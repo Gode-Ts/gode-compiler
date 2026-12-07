@@ -566,6 +566,21 @@ func (c *Checker) noAwait(e *syntax.CallExpr, awaited bool) {
 }
 
 func (c *Checker) userCall(e *syntax.CallExpr, fi *FuncInfo, awaited bool) *Type {
+	if fi.generic != nil {
+		inst, t := c.genericCall(e.Pos, e.Args, fi)
+		if inst == nil {
+			return t
+		}
+		c.Info.Calls[e] = &CallInfo{Kind: CallUser, Func: inst}
+		switch {
+		case inst.Type.Async && !awaited:
+			c.errorf(e.Pos, "GODE_TYPE_002", "async call %q must be awaited", inst.Name)
+		case !inst.Type.Async && awaited:
+			c.errorf(e.Pos, "GODE_TYPE_002", "await target %q must return Promise<T>", inst.Name)
+		}
+		c.noteCall(e.Pos, inst)
+		return t
+	}
 	c.Info.Calls[e] = &CallInfo{Kind: CallUser, Func: fi}
 	c.funcResult(fi)
 	switch {

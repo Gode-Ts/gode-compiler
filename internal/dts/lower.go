@@ -157,7 +157,7 @@ func (l *loader) value(name string, e *entity, depth int) (any, error) {
 			}
 			if fds, ok := v.([]*syntax.FuncDecl); ok {
 				for _, fd := range fds {
-					fields = append(fields, &syntax.Field{Pos: fd.Pos, Name: n, Type: &syntax.TypeExpr{Pos: fd.Pos, Kind: syntax.TypeFunc, Params: fd.Params, Result: fd.Result}})
+					fields = append(fields, &syntax.Field{Pos: fd.Pos, Name: n, Type: funcType(fd)})
 				}
 			}
 		}
@@ -173,7 +173,12 @@ func (l *loader) value(name string, e *entity, depth int) (any, error) {
 }
 
 func funcOf(name string, t *syntax.TypeExpr) *syntax.FuncDecl {
-	return &syntax.FuncDecl{Pos: t.Pos, Name: name, Declare: true, Params: t.Params, Result: t.Result}
+	return &syntax.FuncDecl{Pos: t.Pos, Name: name, Declare: true, Params: t.Params, Result: t.Result, TypeParams: t.TypeParams}
+}
+
+// funcType is the type of a lowered function, as a method field.
+func funcType(fd *syntax.FuncDecl) *syntax.TypeExpr {
+	return &syntax.TypeExpr{Pos: fd.Pos, Kind: syntax.TypeFunc, Params: fd.Params, Result: fd.Result, TypeParams: fd.TypeParams}
 }
 
 // rawField is a member as written, with where to read its types.
@@ -195,7 +200,9 @@ func (l *loader) object(fields []rawField) (any, error) {
 		if err != nil {
 			continue
 		}
-		out = append(out, &syntax.Field{Pos: f.Pos, Name: f.Name, Optional: f.Optional, Type: &syntax.TypeExpr{Pos: f.Pos, Kind: syntax.TypeFunc, Params: fds[0].Params, Result: fds[0].Result}})
+		for _, fd := range fds {
+			out = append(out, &syntax.Field{Pos: f.Pos, Name: f.Name, Optional: f.Optional, Type: funcType(fd)})
+		}
 	}
 	if len(out) == 0 {
 		return nil, errors.New("it has no methods gode can call")
@@ -245,17 +252,133 @@ func signatureKey(fd *syntax.FuncDecl) string {
 // constraints, and trailing optional parameters gode cannot represent are
 // left out.
 func (l *loader) function(fd *syntax.FuncDecl, s *fileScope, outer substs) (*syntax.FuncDecl, error) {
-	sub := outer
-	for _, tp := range fd.TypeParams {
+	fixed := func(sub substs, tp *syntax.TypeParam) substs {
 		switch {
 		case tp.Default != nil:
-			sub = sub.with(tp.Name, &binding{raw: tp.Default, scope: s})
+			return sub.with(tp.Name, &binding{raw: tp.Default, scope: s})
 		case tp.Constraint != nil:
-			sub = sub.with(tp.Name, &binding{raw: tp.Constraint, scope: s})
-		default:
-			sub = sub.with(tp.Name, lowered(&syntax.TypeExpr{Kind: syntax.TypeName, Name: "unknown"}))
+			return sub.with(tp.Name, &binding{raw: tp.Constraint, scope: s})
+		}
+		return sub.with(tp.Name, lowered(named("unknown")))
+	}
+	// Type parameters that parameters mention are kept, for each call to
+	// infer from its arguments; if the signature cannot be lowered with
+	// them, or for the others, they become their defaults or constraints.
+	var kept []*syntax.TypeParam
+	for _, tp := range fd.TypeParams {
+		if mentionsParams(fd.Params, tp.Name) {
+			kept = append(kept, tp)
 		}
 	}
+	if len(kept) > 0 {
+		sub := outer
+		for _, tp := range fd.TypeParams {
+			if containsParam(kept, tp) {
+				sub = sub.with(tp.Name, lowered(&syntax.TypeExpr{Kind: syntax.TypeName, Name: tp.Name, TypeVar: true}))
+			} else {
+				sub = fixed(sub, tp)
+			}
+		}
+		if out, err := l.signature(fd, s, sub); err == nil {
+			for _, tp := range kept {
+				lp := &syntax.TypeParam{Name: tp.Name}
+				if tp.Default != nil {
+					lp.Default, _ = l.lowerType(tp.Default, s, outer, data)
+				}
+				if tp.Constraint != nil {
+					lp.Constraint, _ = l.lowerType(tp.Constraint, s, outer, data)
+				}
+				out.TypeParams = append(out.TypeParams, lp)
+			}
+			return out, nil
+		}
+	}
+	sub := outer
+	for _, tp := range fd.TypeParams {
+		sub = fixed(sub, tp)
+	}
+	return l.signature(fd, s, sub)
+}
+
+func containsParam(list []*syntax.TypeParam, tp *syntax.TypeParam) bool {
+	for _, x := range list {
+		if x == tp {
+			return true
+		}
+	}
+	return false
+}
+
+// mentionsParams reports whether the type name appears in the parameters.
+func mentionsParams(params []*syntax.Param, name string) bool {
+	for _, p := range params {
+		if p.Name != "this" && mentions(p.Type, name) {
+			return true
+		}
+	}
+	return false
+}
+
+func mentions(t *syntax.TypeExpr, name string) bool {
+	if t == nil {
+		return false
+	}
+	if t.Kind == syntax.TypeName && t.Name == name {
+		return true
+	}
+	if mentions(t.Elem, name) || mentions(t.Result, name) || mentionsParams(t.Params, name) {
+		return true
+	}
+	for _, x := range t.Args {
+		if mentions(x, name) {
+			return true
+		}
+	}
+	for _, x := range t.Members {
+		if mentions(x, name) {
+			return true
+		}
+	}
+	for _, f := range t.Fields {
+		if mentions(f.Type, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// containsTypeVar reports whether a lowered type refers to a kept type
+// parameter.
+func containsTypeVar(t *syntax.TypeExpr) bool {
+	if t == nil {
+		return false
+	}
+	if t.TypeVar {
+		return true
+	}
+	if containsTypeVar(t.Elem) || containsTypeVar(t.Result) {
+		return true
+	}
+	for _, p := range t.Params {
+		if containsTypeVar(p.Type) {
+			return true
+		}
+	}
+	for _, x := range append(append([]*syntax.TypeExpr{}, t.Args...), t.Members...) {
+		if containsTypeVar(x) {
+			return true
+		}
+	}
+	for _, f := range t.Fields {
+		if containsTypeVar(f.Type) {
+			return true
+		}
+	}
+	return false
+}
+
+// signature lowers a signature with its type parameters bound by sub.
+func (l *loader) signature(fd *syntax.FuncDecl, s *fileScope, sub substs) (*syntax.FuncDecl, error) {
 	out := &syntax.FuncDecl{Pos: fd.Pos, Name: fd.Name, Declare: true}
 	params := fd.Params
 	if len(params) > 0 && params[0].Name == "this" {
@@ -385,13 +508,14 @@ func (l *loader) lowerType(t *syntax.TypeExpr, s *fileScope, sub substs, m mode)
 			if len(t.Args) == 1 {
 				return l.lowerType(t.Args[0], s, sub, m)
 			}
-		case "Array", "ReadonlyArray", "Record":
+		case "Array", "ReadonlyArray", "ArrayLike", "Record":
 			as, err := args(inner)
 			if err != nil {
 				return nil, err
 			}
 			name := t.Name
-			if name == "ReadonlyArray" {
+			if name == "ReadonlyArray" || name == "ArrayLike" {
+				// gode passes arrays, which are array-like.
 				name = "Array"
 			}
 			return named(name, as...), nil
@@ -426,23 +550,48 @@ func (l *loader) lowerType(t *syntax.TypeExpr, s *fileScope, sub substs, m mode)
 		if e.typ.Kind != syntax.DeclType || e.typ.Err != "" {
 			return nil, errors.New(reason(e.typ))
 		}
-		as, err := args(data)
-		if err != nil {
-			return nil, err
-		}
-		if td := e.typ.TypeDecl; !td.Class && len(td.Extends) == 0 && td.Type != nil && td.Type.Kind != syntax.TypeObject {
-			// An alias of a non-object type is expanded where it is used,
-			// so a parameter can narrow it.
-			if l.depth > 32 {
+		if td := e.typ.TypeDecl; !td.Class && isAlias(td) {
+			// An alias of a non-object type, or an empty interface that
+			// extends one type, is expanded where it is used, so a
+			// parameter can narrow it. Its arguments are read as it is
+			// used, and each expansion is done once.
+			as, err := args(inner)
+			if err != nil {
+				return nil, err
+			}
+			key := fmt.Sprintf("%p/%d", e.typ, m)
+			for _, a := range as {
+				key += "," + typeKey(a)
+			}
+			if r, ok := l.aliases[key]; ok {
+				return r.t, r.err
+			}
+			if l.expanding[e.typ] {
 				return nil, fmt.Errorf("type %s refers to itself", t.Name)
 			}
 			asub, err := typeSubsts(td, e.scope, as)
 			if err != nil {
 				return nil, err
 			}
-			l.depth++
-			defer func() { l.depth-- }()
-			return l.lowerType(td.Type, e.scope, asub, m)
+			l.expanding[e.typ] = true
+			var out *syntax.TypeExpr
+			if len(td.Extends) == 1 {
+				out, err = l.lowerType(td.Extends[0], e.scope, asub, m)
+			} else {
+				out, err = l.lowerType(td.Type, e.scope, asub, m)
+			}
+			delete(l.expanding, e.typ)
+			l.aliases[key] = aliasResult{out, err}
+			return out, err
+		}
+		as, err := args(data)
+		if err != nil {
+			return nil, err
+		}
+		for _, a := range as {
+			if containsTypeVar(a) {
+				return nil, fmt.Errorf("generic type %s with an inferred type argument is not supported", t.Name)
+			}
 		}
 		name, err := l.typeName(e.typ, e.scope, "", as)
 		if err != nil {
@@ -654,6 +803,16 @@ func (l *loader) callback(t *syntax.TypeExpr, s *fileScope, sub substs) (*syntax
 	}
 	out.Result = res
 	return out, nil
+}
+
+func isAlias(td *syntax.TypeDecl) bool {
+	if td.Type == nil {
+		return false
+	}
+	if len(td.Extends) == 0 {
+		return td.Type.Kind != syntax.TypeObject
+	}
+	return len(td.Extends) == 1 && td.Type.Kind == syntax.TypeObject && len(td.Type.Fields) == 0
 }
 
 func union(members []*syntax.TypeExpr) *syntax.TypeExpr {
@@ -884,10 +1043,18 @@ func (l *loader) kindOf(t *syntax.TypeExpr, depth int) string {
 	return ""
 }
 
+type aliasResult struct {
+	t   *syntax.TypeExpr
+	err error
+}
+
 // typeKey spells a lowered type, to tell instantiations apart.
 func typeKey(t *syntax.TypeExpr) string {
 	if t == nil {
 		return ""
+	}
+	if t.TypeVar {
+		return "$" + t.Name
 	}
 	switch t.Kind {
 	case syntax.TypeArray:
@@ -939,11 +1106,17 @@ func (l *loader) typeName(d *syntax.Decl, s *fileScope, want string, args []*syn
 	for i := 2; l.taken[name]; i++ {
 		name = fmt.Sprintf("%s%d", d.Name, i)
 	}
+	if l.instantiating[d] >= 2 {
+		// Wrapper<T> whose methods return Wrapper<T[]>, and so on.
+		return "", fmt.Errorf("type %s nests itself too deeply", d.Name)
+	}
 	l.taken[name] = true
 	l.typeNames[key] = name
 	mark, outMark := len(l.added), len(l.out.Types)
 	l.added = append(l.added, key)
+	l.instantiating[d]++
 	out, err := l.lowerDecl(td, s, sub, name)
+	l.instantiating[d]--
 	if err != nil {
 		// Types added meanwhile may refer to this one.
 		for _, k := range l.added[mark:] {
@@ -1029,7 +1202,7 @@ func (l *loader) lowerDecl(td *syntax.TypeDecl, s *fileScope, sub substs, name s
 			}
 			delete(out.Skipped, f.Name)
 			kept[f.Name] = true
-			out.Type.Fields = append(out.Type.Fields, &syntax.Field{Pos: f.Pos, Name: f.Name, Optional: f.Optional, Type: &syntax.TypeExpr{Pos: f.Pos, Kind: syntax.TypeFunc, Params: lf.Params, Result: lf.Result}})
+			out.Type.Fields = append(out.Type.Fields, &syntax.Field{Pos: f.Pos, Name: f.Name, Optional: f.Optional, Type: funcType(lf)})
 			continue
 		}
 		ft, err := l.lowerType(f.Type, rf.scope, fsub, data)

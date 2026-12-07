@@ -26,6 +26,9 @@ const (
 	DeclExportAssign                  // export = x
 	DeclExportDefault                 // export default x
 	DeclOther                         // anything else, such as a class
+	// DeclAugment is declare module "source" { ... } in a module: its body
+	// adds to the declarations of source.
+	DeclAugment
 )
 
 // Decl is one statement of a declaration file.
@@ -256,7 +259,14 @@ func (c *converter) declStmt(n *tree_sitter.Node, exported bool) (out []*Decl) {
 	case "internal_module", "module":
 		name := n.ChildByFieldName("name")
 		body := n.ChildByFieldName("body")
-		if name == nil || name.Kind() == "string" {
+		if name != nil && name.Kind() == "string" {
+			d := &Decl{Pos: pos, Kind: DeclAugment, Source: c.stringValue(name)}
+			if body != nil {
+				d.Body = c.decls(namedChildren(body))
+			}
+			return []*Decl{d}
+		}
+		if name == nil {
 			return other("nested module declaration")
 		}
 		d := &Decl{Pos: pos, Kind: DeclNamespace, Name: c.text(name), Exported: exported}

@@ -82,7 +82,27 @@ left out, a rest parameter takes up to four arguments, and in parameters a
 union keeps the members of its first kind (`options?: Options | string`
 takes `Options`). `Exclude`/`Extract` over literal unions, `X[keyof X]`,
 `X["k"]`, interfaces that extend others and generic types instantiated with
-their defaults are expanded. Exports it cannot
+their defaults are expanded. Declarations spread over files as in
+`@types/lodash` are followed: `/// <reference path>`, module augmentation
+(`declare module "../index" { ... }`), merged interfaces and namespaces, and
+the methods of an `export =` const as named imports. Only the exports a
+program imports are read.
+
+Generic functions keep the type parameters their parameters use, and each
+call infers them from its arguments and from what its callbacks return,
+getting a wrapper of its own:
+
+```ts
+import { groupBy, sumBy, times } from "lodash-es"
+
+const byTag = groupBy(items, (it) => it.tag) // Record<string, Item[]>
+const total = sumBy(items, (it) => it.price)  // number
+const squares = times(3, (i) => i * i)        // number[]
+```
+
+`ArrayLike<T>` reads as `T[]`. A type parameter that is not inferred is its
+default, its constraint or `unknown`; a generic interface or class used with
+an inferred type argument (`Box<T>`) makes the signature fall back to that. Exports it cannot
 represent are left out with a reason, reported only if the program imports
 them.
 
@@ -145,7 +165,8 @@ emitter.on("sale", (p) => { total += p.price })
 ```
 
 JavaScript's arguments are converted to the callback's parameter types
-(it may take fewer than it is given), and its result back. A callback may
+(it may take fewer than it is given, and an argument the package leaves out
+is the zero value), and its result back. A callback may
 throw: the error crosses the package as a JavaScript exception, which the
 package can catch, and otherwise comes back as an error that `try/catch`
 catches. A callback may call npm code again. Objects a callback receives
@@ -158,9 +179,8 @@ they have one, and the runtime provides `crypto.getRandomValues` and
 `crypto.randomUUID` (from Go's crypto/rand).
 
 Not supported yet: callbacks in object properties (options with
-functions), generics inferred from arguments (a type parameter without a
-default or constraint is `unknown`), interface merging and module
-augmentation (as in `@types/lodash`), generic types without defaults, unions of different types in results, classes as values
+functions), generic interfaces and classes instantiated per call (`Box<T>`,
+`new Seq<T>()`), explicit type arguments (`f<string>(...)`), unions of different types in results, classes as values
 (passing a class itself), packages that need Node built-in modules
 (`fs`, `crypto`, ...), and calling an npm function inside the callback of a
 built-in method such as `xs.map(...)`, because it can throw. Values of type `unknown` that come back

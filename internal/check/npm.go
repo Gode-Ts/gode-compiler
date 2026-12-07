@@ -225,7 +225,7 @@ func (c *Checker) poison(name string) {
 // npmFunc returns the FuncInfo of overload i of a function exported by an
 // npm package.
 func (c *Checker) npmFunc(m *npmModule, fd *syntax.FuncDecl, path []string, overload int) *FuncInfo {
-	return c.npmCallable(m, &NPMRef{Module: m.decl.Name, Path: path}, npmGoName(m, path, overload), fd.Pos, fd.Name, fd.Params, fd.Result, fd.Async)
+	return c.npmCallable(m, &NPMRef{Module: m.decl.Name, Path: path}, npmGoName(m, path, overload), fd.Pos, fd.Name, fd.Params, fd.Result, fd.Async, fd.TypeParams...)
 }
 
 func npmGoName(m *npmModule, path []string, overload int) string {
@@ -247,13 +247,22 @@ func overloadName(goName string, overload int) string {
 
 // npmCallable returns the FuncInfo of the Go wrapper goName, which calls
 // what ref locates with the given signature.
-func (c *Checker) npmCallable(m *npmModule, ref *NPMRef, goName string, pos syntax.Pos, name string, params []*syntax.Param, result *syntax.TypeExpr, async bool) *FuncInfo {
+func (c *Checker) npmCallable(m *npmModule, ref *NPMRef, goName string, pos syntax.Pos, name string, params []*syntax.Param, result *syntax.TypeExpr, async bool, typeParams ...*syntax.TypeParam) *FuncInfo {
 	if fi, ok := m.bound[goName]; ok {
 		return fi
 	}
-	saved, savedPath := c.typeModule, c.path
-	c.typeModule, c.path = m.decl.Name, m.path
-	defer func() { c.typeModule, c.path = saved, savedPath }()
+	if len(typeParams) > 0 {
+		return c.npmTemplate(m, ref, goName, pos, name, params, result, async, typeParams)
+	}
+	return c.npmInstance(m, ref, goName, pos, name, params, result, async, nil)
+}
+
+// npmInstance builds the FuncInfo of a wrapper, with type parameters bound
+// by typeArgs.
+func (c *Checker) npmInstance(m *npmModule, ref *NPMRef, goName string, pos syntax.Pos, name string, params []*syntax.Param, result *syntax.TypeExpr, async bool, typeArgs map[string]*Type) *FuncInfo {
+	saved, savedPath, savedArgs := c.typeModule, c.path, c.typeArgs
+	c.typeModule, c.path, c.typeArgs = m.decl.Name, m.path, typeArgs
+	defer func() { c.typeModule, c.path, c.typeArgs = saved, savedPath, savedArgs }()
 	fi := &FuncInfo{Name: name, GoName: goName, Declare: true, NPM: ref, path: m.path, checked: true}
 	m.bound[goName] = fi
 	fi.Type = c.signature(pos, name, params, result, async, true)
@@ -308,7 +317,7 @@ func (c *Checker) npmMethod(e *syntax.CallExpr, obj *npmObject, name string, awa
 				return Invalid
 			}
 			i := len(overloads)
-			overloads = append(overloads, c.npmCallable(obj.module, &NPMRef{Module: obj.module.decl.Name, Path: path}, npmGoName(obj.module, path, i), f.Pos, name, f.Type.Params, f.Type.Result, false))
+			overloads = append(overloads, c.npmCallable(obj.module, &NPMRef{Module: obj.module.decl.Name, Path: path}, npmGoName(obj.module, path, i), f.Pos, name, f.Type.Params, f.Type.Result, false, f.Type.TypeParams...))
 		}
 		obj.methods[name] = overloads
 	}
@@ -443,7 +452,7 @@ func (c *Checker) shapeFits(a syntax.Expr, t *Type) bool {
 		return t.Kind == KBool
 	case *syntax.Ident:
 		if sym := c.scope.lookup(a.Name); sym != nil && sym.Type != nil && sym.Kind != SymFunc {
-			return Assignable(sym.Type, t) || sym.Type.Kind == KInvalid
+			return shapeCompatible(sym.Type, t)
 		}
 		if sym := c.scope.lookup(a.Name); sym != nil && sym.Kind == SymFunc {
 			return t.Kind == KFunc
@@ -469,7 +478,7 @@ func (c *Checker) classMembers(cls *JSClass) *npmModule {
 		i := counts[f.Name]
 		counts[f.Name]++
 		ref := &NPMRef{Module: cls.Module, Class: cls, Member: f.Name}
-		fi := c.npmCallable(m, ref, overloadName(base+names.Exported(npmIdent(f.Name)), i), f.Pos, f.Name, f.Type.Params, f.Type.Result, false)
+		fi := c.npmCallable(m, ref, overloadName(base+names.Exported(npmIdent(f.Name)), i), f.Pos, f.Name, f.Type.Params, f.Type.Result, false, f.Type.TypeParams...)
 		cls.methods[f.Name] = append(cls.methods[f.Name], fi)
 	}
 	for i, ctor := range cls.decl.Ctors {
@@ -579,4 +588,20 @@ func callbackFits(src, dst *Type) bool {
 		return true
 	}
 	return src.Func.Result != nil && Assignable(src.Func.Result, want.Result)
+}
+
+// shapeCompatible is Assignable where unknown, as in the type of a generic
+// template, takes anything.
+func shapeCompatible(src, dst *Type) bool {
+	switch {
+	case src.Kind == KInvalid || dst.Kind == KUnknown || dst.Kind == KInvalid:
+		return true
+	case dst.Kind == KNullable:
+		return src.Kind == KNull || shapeCompatible(NonNull(src), dst.Elem)
+	case (dst.Kind == KArray || dst.Kind == KRecord) && src.Kind == dst.Kind:
+		return shapeCompatible(src.Elem, dst.Elem)
+	case dst.Kind == KFunc:
+		return src.Kind == KFunc
+	}
+	return Assignable(src, dst)
 }

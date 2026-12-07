@@ -78,7 +78,7 @@ func TestLoad(t *testing.T) {
 		// Re-exports across files, an overloaded generic, typeof through a
 		// namespace import, an object with a method.
 		"kit": {
-			funcs:  []string{"pick(xs: string[], i?: number): string", "dist(a: Point, b: Point): number", "later(n: number): Promise<number>", "greet(name: string, punct?: \"!\" | \"?\"): string"},
+			funcs:  []string{"pick(xs: T[], i?: number): T", "dist(a: Point, b: Point): number", "later(n: number): Promise<number>", "greet(name: string, punct?: \"!\" | \"?\"): string"},
 			types:  []string{"Point"},
 			consts: []string{"tools"},
 		},
@@ -94,6 +94,12 @@ func TestLoad(t *testing.T) {
 				"isAfter: (other: Moment) => boolean", "weeks: number", "fail: () => void", "toJSON: () => Json",
 			}},
 			classes: map[string]string{"Moment": "Moment"},
+		},
+		// Typed like @types/lodash: /// <reference>, augmentation of the
+		// export = namespace from two files, interface merging, methods of
+		// a const as named exports, a recursive alias left out of a union.
+		"augkit": {
+			funcs: []string{"twice(xs: Array<T> | null | undefined): T[]", "count(s: string): number", "flat(xs: Array<T>): T[]"},
 		},
 		// ESM classes, one the default export.
 		"tally": {

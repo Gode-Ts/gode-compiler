@@ -224,8 +224,14 @@ func (g *gen) callbackToJS(f string, fn *check.Func) {
 	args := make([]string, len(fn.Params))
 	for i, p := range fn.Params {
 		args[i] = fmt.Sprintf("p%d", i)
-		g.line("%s, err := %s(call.Argument(%d), %q)", args[i], g.fromJS(p), i, fmt.Sprintf("callback argument %d", i+1))
+		// Packages often pass fewer arguments than their declarations
+		// list: a missing one is the zero value.
+		g.line("var %s %s", args[i], g.goType(p))
+		g.line("if len(call.Arguments) > %d {", i)
+		g.line("var err error")
+		g.line("%s, err = %s(call.Arguments[%d], %q)", args[i], g.fromJS(p), i, fmt.Sprintf("callback argument %d", i+1))
 		g.line("if err != nil {\npanic(godeJSThrow(err))\n}")
+		g.line("}")
 	}
 	call := f + "(" + strings.Join(args, ", ") + ")"
 	if fn.Result.Kind == check.KVoid {

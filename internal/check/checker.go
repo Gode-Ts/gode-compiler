@@ -57,6 +57,9 @@ type FuncInfo struct {
 	// NPM is set for a function exported by an npm package; calls go to the
 	// JavaScript bundle.
 	NPM *NPMRef
+	// generic is set for a generic npm function: a template each call
+	// instantiates with the types it infers.
+	generic *npmGeneric
 	// UsesModuleState is set when the function reads or writes a mutable
 	// module variable, directly or through the functions it calls.
 	UsesModuleState bool
@@ -203,6 +206,9 @@ type Checker struct {
 	// typeModule is the package whose declarations are being resolved;
 	// type names there refer to the package's own types first.
 	typeModule string
+	// typeArgs binds the type parameters of the npm function whose
+	// signature is being resolved.
+	typeArgs map[string]*Type
 }
 
 type callbackCall struct {
@@ -458,6 +464,9 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 }
 
 func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
+	if t, ok := c.typeArgs[te.Name]; ok && len(te.Args) == 0 {
+		return t
+	}
 	arity := func(n int) bool {
 		if len(te.Args) != n {
 			c.errorf(te.Pos, "GODE_TYPE_001", "%s needs %d type argument(s)", te.Name, n)

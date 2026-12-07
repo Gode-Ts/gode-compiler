@@ -1,0 +1,342 @@
+package check
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/Gode-Ts/gode-compiler/internal/syntax"
+)
+
+// npmGeneric is a generic function of an npm package. Each call infers its
+// type parameters from the arguments and gets a wrapper of its own.
+type npmGeneric struct {
+	module     *npmModule
+	ref        *NPMRef
+	goName     string
+	pos        syntax.Pos
+	name       string
+	params     []*syntax.Param
+	result     *syntax.TypeExpr
+	async      bool
+	typeParams []*syntax.TypeParam
+	insts      map[string]*FuncInfo
+}
+
+// npmTemplate builds the FuncInfo of a generic npm function. Its type, with
+// every type parameter unknown, only serves to choose among overloads.
+func (c *Checker) npmTemplate(m *npmModule, ref *NPMRef, goName string, pos syntax.Pos, name string, params []*syntax.Param, result *syntax.TypeExpr, async bool, typeParams []*syntax.TypeParam) *FuncInfo {
+	g := &npmGeneric{module: m, ref: ref, goName: goName, pos: pos, name: name, params: params, result: result, async: async, typeParams: typeParams, insts: map[string]*FuncInfo{}}
+	fi := &FuncInfo{Name: name, GoName: goName, Declare: true, NPM: ref, path: m.path, checked: true, generic: g}
+	m.bound[goName] = fi
+	unknown := map[string]*Type{}
+	for _, tp := range typeParams {
+		unknown[tp.Name] = Unknown
+	}
+	c.inModule(m, unknown, func() {
+		fi.Type = c.signature(pos, name, params, result, async, true)
+	})
+	fi.Type.Throws = true
+	return fi
+}
+
+func (c *Checker) inModule(m *npmModule, typeArgs map[string]*Type, f func()) {
+	saved, savedPath, savedArgs := c.typeModule, c.path, c.typeArgs
+	c.typeModule, c.path, c.typeArgs = m.decl.Name, m.path, typeArgs
+	defer func() { c.typeModule, c.path, c.typeArgs = saved, savedPath, savedArgs }()
+	f()
+}
+
+// genericCall types a call of a generic npm function with args, inferring
+// its type parameters, and returns the instance it calls and its result
+// type. Arguments are typed once, here: first plain ones, then object and
+// array literals, which may need the types inferred so far, then arrows,
+// whose results may complete the inference.
+func (c *Checker) genericCall(pos syntax.Pos, args []syntax.Expr, tmpl *FuncInfo) (*FuncInfo, *Type) {
+	g := tmpl.generic
+	bind := map[string]*Type{}
+	vars := map[string]bool{}
+	for _, tp := range g.typeParams {
+		vars[tp.Name] = true
+	}
+	if len(args) > len(g.params) {
+		c.errorf(pos, "GODE_TYPE_002", "expected %d argument(s), got %d", len(g.params), len(args))
+		c.args(args)
+		return nil, Invalid
+	}
+	types := make([]*Type, len(args))
+	phase := func(a syntax.Expr) int {
+		switch a.(type) {
+		case *syntax.ArrowFunc:
+			return 2
+		case *syntax.ObjectLit, *syntax.ArrayLit:
+			return 1
+		}
+		return 0
+	}
+	for step := 0; step < 3; step++ {
+		for i, a := range args {
+			if phase(a) != step {
+				continue
+			}
+			p := g.params[i]
+			var expected *Type
+			if step == 2 || !unbound(p.Type, vars, bind) {
+				expected = c.expectedParam(g, p, bind, vars)
+			}
+			types[i] = c.expr(a, expected)
+			c.infer(pos, p.Type, types[i], bind, vars)
+		}
+	}
+	for _, tp := range g.typeParams {
+		if bind[tp.Name] != nil {
+			continue
+		}
+		bind[tp.Name] = Unknown
+		for _, d := range []*syntax.TypeExpr{tp.Default, tp.Constraint} {
+			if d != nil {
+				c.inModule(g.module, nil, func() { bind[tp.Name] = c.resolveType(d) })
+				break
+			}
+		}
+	}
+	inst := c.instantiate(tmpl, bind)
+	if n := requiredArgs(inst.Type); len(args) < n {
+		c.errorf(pos, "GODE_TYPE_002", "expected %d argument(s), got %d", len(inst.Type.Params), len(args))
+	}
+	for i, a := range args {
+		param := inst.Type.Params[i]
+		if f := NonNull(param); f.Kind == KFunc && f.Func.NPMCallback {
+			if !callbackFits(types[i], param) {
+				c.errorf(a.ExprPos(), "GODE_TYPE_002", "%s cannot be passed as a callback of type %s", types[i], f)
+			}
+			continue
+		}
+		c.want(a, types[i], param)
+	}
+	return inst, inst.Type.Result
+}
+
+// expectedParam resolves the type of parameter p for typing its argument:
+// type parameters not inferred yet are unknown, except in a callback's
+// result, which the callback then infers.
+func (c *Checker) expectedParam(g *npmGeneric, p *syntax.Param, bind map[string]*Type, vars map[string]bool) *Type {
+	args := map[string]*Type{}
+	for v := range vars {
+		args[v] = Unknown
+		if bind[v] != nil {
+			args[v] = bind[v]
+		}
+	}
+	var t *Type
+	c.inModule(g.module, args, func() {
+		te := p.Type
+		nullable := p.Optional
+		if te.Kind == syntax.TypeUnion {
+			var rest []*syntax.TypeExpr
+			for _, m := range te.Members {
+				if m.Kind == syntax.TypeName && (m.Name == "null" || m.Name == "undefined") {
+					nullable = true
+				} else {
+					rest = append(rest, m)
+				}
+			}
+			if len(rest) == 1 {
+				te = rest[0]
+			}
+		}
+		if te.Kind == syntax.TypeFunc {
+			fn := &Func{NPMCallback: true}
+			for _, fp := range te.Params {
+				pt := c.resolveType(fp.Type)
+				if fp.Optional {
+					pt = NullableOf(pt)
+				}
+				fn.Params = append(fn.Params, pt)
+				fn.Names = append(fn.Names, fp.Name)
+			}
+			fn.Result = Invalid // inferred from the callback
+			if !unbound(te.Result, vars, bind) {
+				fn.Result = c.resolveType(te.Result)
+			}
+			t = &Type{Kind: KFunc, Func: fn}
+		} else {
+			t = c.resolveType(te)
+		}
+		if nullable {
+			t = NullableOf(t)
+		}
+	})
+	return t
+}
+
+func unbound(t *syntax.TypeExpr, vars map[string]bool, bind map[string]*Type) bool {
+	for v := range vars {
+		if bind[v] == nil && mentionsVar(t, map[string]bool{v: true}) {
+			return true
+		}
+	}
+	return false
+}
+
+// mentionsVar reports whether t refers to one of the type parameters.
+func mentionsVar(t *syntax.TypeExpr, vars map[string]bool) bool {
+	if t == nil {
+		return false
+	}
+	if t.Kind == syntax.TypeName && vars[t.Name] && len(t.Args) == 0 {
+		return true
+	}
+	if mentionsVar(t.Elem, vars) || mentionsVar(t.Result, vars) {
+		return true
+	}
+	for _, p := range t.Params {
+		if mentionsVar(p.Type, vars) {
+			return true
+		}
+	}
+	for _, x := range append(append([]*syntax.TypeExpr{}, t.Args...), t.Members...) {
+		if mentionsVar(x, vars) {
+			return true
+		}
+	}
+	for _, f := range t.Fields {
+		if mentionsVar(f.Type, vars) {
+			return true
+		}
+	}
+	return false
+}
+
+// infer binds the type parameters in te, the declared type of a
+// parameter, from t, the type of its argument.
+func (c *Checker) infer(pos syntax.Pos, te *syntax.TypeExpr, t *Type, bind map[string]*Type, vars map[string]bool) {
+	if te == nil || t == nil || t.Kind == KInvalid || t.Kind == KNull || !mentionsVar(te, vars) {
+		return
+	}
+	switch te.Kind {
+	case syntax.TypeName:
+		if vars[te.Name] && len(te.Args) == 0 {
+			prev := bind[te.Name]
+			switch {
+			case prev == nil || Assignable(prev, t):
+				bind[te.Name] = t
+			case Assignable(t, prev):
+			default:
+				c.errorf(pos, "GODE_TYPE_002", "cannot infer %s: it is both %s and %s", te.Name, prev, t)
+			}
+			return
+		}
+		switch {
+		case te.Name == "Array" && len(te.Args) == 1 && t.Kind == KArray:
+			c.infer(pos, te.Args[0], t.Elem, bind, vars)
+		case te.Name == "Record" && len(te.Args) == 2 && t.Kind == KRecord:
+			c.infer(pos, te.Args[1], t.Elem, bind, vars)
+		}
+	case syntax.TypeArray:
+		if t.Kind == KArray {
+			c.infer(pos, te.Elem, t.Elem, bind, vars)
+		}
+	case syntax.TypeUnion:
+		t = NonNull(t)
+		var candidates []*syntax.TypeExpr
+		for _, m := range te.Members {
+			if !(m.Kind == syntax.TypeName && (m.Name == "null" || m.Name == "undefined")) {
+				candidates = append(candidates, m)
+			}
+		}
+		// The member whose shape matches the argument, else a bare type
+		// parameter.
+		for _, m := range candidates {
+			if shapeOf(m) != "" && shapeOf(m) == kindShape(t) {
+				c.infer(pos, m, t, bind, vars)
+				return
+			}
+		}
+		for _, m := range candidates {
+			if m.Kind == syntax.TypeName && vars[m.Name] {
+				c.infer(pos, m, t, bind, vars)
+				return
+			}
+		}
+	case syntax.TypeFunc:
+		if t.Kind == KFunc && t.Func.Result != nil && t.Func.Result.Kind != KVoid {
+			c.infer(pos, te.Result, t.Func.Result, bind, vars)
+		}
+	case syntax.TypeObject:
+		if t.Kind == KStruct {
+			for _, f := range te.Fields {
+				for _, sf := range t.Struct.Fields {
+					if sf.Name == f.Name {
+						c.infer(pos, f.Type, sf.Type, bind, vars)
+					}
+				}
+			}
+		}
+	}
+}
+
+func shapeOf(te *syntax.TypeExpr) string {
+	switch {
+	case te.Kind == syntax.TypeArray, te.Kind == syntax.TypeName && te.Name == "Array":
+		return "array"
+	case te.Kind == syntax.TypeFunc:
+		return "func"
+	case te.Kind == syntax.TypeName && te.Name == "Record", te.Kind == syntax.TypeObject:
+		return "object"
+	}
+	return ""
+}
+
+func kindShape(t *Type) string {
+	switch t.Kind {
+	case KArray:
+		return "array"
+	case KFunc:
+		return "func"
+	case KRecord, KStruct:
+		return "object"
+	}
+	return ""
+}
+
+// instantiate returns the wrapper of a generic npm function for the type
+// arguments bind, built once per distinct set.
+func (c *Checker) instantiate(tmpl *FuncInfo, bind map[string]*Type) *FuncInfo {
+	g := tmpl.generic
+	var key []string
+	for _, tp := range g.typeParams {
+		key = append(key, typeID(bind[tp.Name]))
+	}
+	k := strings.Join(key, ";")
+	if fi, ok := g.insts[k]; ok {
+		return fi
+	}
+	goName := fmt.Sprintf("%s_%d", g.goName, len(g.insts)+1)
+	fi := c.npmInstance(g.module, g.ref, goName, g.pos, g.name, g.params, g.result, g.async, bind)
+	g.insts[k] = fi
+	return fi
+}
+
+// typeID spells a type so that different types differ: structs by
+// identity.
+func typeID(t *Type) string {
+	switch t.Kind {
+	case KStruct:
+		return fmt.Sprintf("struct%p", t.Struct)
+	case KArray, KNullable, KRecord:
+		return fmt.Sprintf("%d(%s)", t.Kind, typeID(t.Elem))
+	case KFunc:
+		var p []string
+		for _, x := range t.Func.Params {
+			p = append(p, typeID(x))
+		}
+		r := ""
+		if t.Func.Result != nil {
+			r = typeID(t.Func.Result)
+		}
+		return "func(" + strings.Join(p, ",") + ")" + r
+	case KHandle:
+		return fmt.Sprintf("handle%p", t.Class)
+	}
+	return t.String()
+}

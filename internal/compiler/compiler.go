@@ -128,13 +128,24 @@ func packageTypings(files []*syntax.File, cfg config.Config, srcDir string) ([]*
 	}
 	var out []*syntax.File
 	var diags diagnostics.List
+	// Only the names the program imports are read: a package such as
+	// lodash declares hundreds.
+	wanted := map[string][]string{}
+	for _, f := range files {
+		for _, imp := range f.Imports {
+			if imp.Default != "" {
+				wanted[imp.Source] = append(wanted[imp.Source], "default")
+			}
+			wanted[imp.Source] = append(wanted[imp.Source], imp.Names...)
+		}
+	}
 	for _, f := range files {
 		for _, imp := range f.Imports {
 			if declared[imp.Source] || strings.HasPrefix(imp.Source, ".") || strings.HasPrefix(imp.Source, "/") {
 				continue
 			}
 			declared[imp.Source] = true
-			md, err := dts.Load(imp.Source, dirs...)
+			md, err := dts.LoadNames(imp.Source, wanted[imp.Source], dirs...)
 			if err != nil {
 				diags = append(diags, diagnostics.Errorf(f.Path, diagnostics.Position{Line: imp.Pos.Line, Column: imp.Pos.Col}, "GODE_BIND_004", "reading the types of %q: %v", imp.Source, err))
 				continue

@@ -93,6 +93,12 @@ export function f(): void { moment().day(1, 2) }`, `no overload of Moment.day ta
 export function f(): void { const c = Tally }`, `class Tally can only be used as new Tally(...)`},
 		"type-only class": {`import type { Moment } from "moment-lite"
 export function f(m: Moment): number { return m.day() }`, ""},
+		"inference conflict": {`import { same } from "gen"
+export function f(): boolean { return same(1, "a") }`, `cannot infer T: it is both number and string`},
+		"generic inferred": {`import { same, map } from "gen"
+export function f(): number { return same("x", "y") ? 1 : map([1], (n) => n * 2)[0] }`, ""},
+		"generic callback result": {`import { map } from "gen"
+export function f(): string[] { return map([1], (n) => n * 2) }`, "type number[] is not assignable to string[]"},
 		"own declaration wins": {`import textcase from "textcase"
 export function f(): number { return textcase(2) }`, ""},
 	}

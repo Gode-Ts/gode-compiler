@@ -206,10 +206,10 @@ func (c *converter) classMember(td *TypeDecl, m *tree_sitter.Node) {
 		name := c.propertyName(nameNode)
 		switch m.Kind() {
 		case "method_signature", "abstract_method_signature", "method_definition":
-			if m.ChildByFieldName("type_parameters") != nil {
-				return // generic methods are left out
-			}
 			fn := &TypeExpr{Pos: c.pos(m), Kind: TypeFunc, Params: c.params(m.ChildByFieldName("parameters"))}
+			if tp := m.ChildByFieldName("type_parameters"); tp != nil {
+				fn.TypeParams = c.typeParams(tp)
+			}
 			if ret := m.ChildByFieldName("return_type"); ret != nil {
 				fn.Result = c.typeAnnotation(ret)
 			}
@@ -574,6 +574,9 @@ func (c *converter) typeExpr(n *tree_sitter.Node) *TypeExpr {
 	case "function_type":
 		t := &TypeExpr{Pos: pos, Kind: TypeFunc, Params: c.params(n.ChildByFieldName("parameters"))}
 		t.Result = c.typeExpr(n.ChildByFieldName("return_type"))
+		if tp := n.ChildByFieldName("type_parameters"); tp != nil && c.decl {
+			t.TypeParams = c.typeParams(tp)
+		}
 		return t
 	}
 	c.unsupported(n, "type")
@@ -637,11 +640,15 @@ func (c *converter) objectMember(t *TypeExpr, member *tree_sitter.Node) {
 			t.Fields = append(t.Fields, f)
 		case "method_signature":
 			// m(x: T): R is the property m: (x: T) => R.
-			if member.ChildByFieldName("type_parameters") != nil {
+			tp := member.ChildByFieldName("type_parameters")
+			if tp != nil && !c.decl {
 				c.unsupported(member, "generic method")
 				return
 			}
 			fn := &TypeExpr{Pos: c.pos(member), Kind: TypeFunc, Params: c.params(member.ChildByFieldName("parameters"))}
+			if tp != nil {
+				fn.TypeParams = c.typeParams(tp)
+			}
 			if ret := member.ChildByFieldName("return_type"); ret != nil {
 				fn.Result = c.typeAnnotation(ret)
 			} else {
@@ -660,10 +667,10 @@ func (c *converter) objectMember(t *TypeExpr, member *tree_sitter.Node) {
 			if member.Kind() == "construct_signature" {
 				name = "new()"
 			}
-			if member.ChildByFieldName("type_parameters") != nil {
-				return
-			}
 			fn := &TypeExpr{Pos: c.pos(member), Kind: TypeFunc, Params: c.params(member.ChildByFieldName("parameters"))}
+			if tp := member.ChildByFieldName("type_parameters"); tp != nil {
+				fn.TypeParams = c.typeParams(tp)
+			}
 			if ret := member.ChildByFieldName("return_type"); ret != nil {
 				fn.Result = c.typeAnnotation(ret)
 			}

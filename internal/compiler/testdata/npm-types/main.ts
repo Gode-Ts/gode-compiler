@@ -9,6 +9,8 @@ import Registry, { Tally } from "tally"
 import { sumBy, times, each, find, retry, attempt, apply, mapValues, filter, Emitter } from "iter"
 import type { Item } from "iter"
 import fmtkit, { render } from "fmtkit"
+import { twice, count as countChars, flat } from "augkit"
+import { first, map, groupBy, pair, identity, times as timesOf, maxBy, compact, wrap, Seq } from "gen"
 
 let seen = 0
 
@@ -88,7 +90,7 @@ export async function main(): Promise<void> {
   console.log(apply(), apply((x) => x * 3))
   const nested = sumBy(items, (it) => sumBy([it, it], (j) => j.price))
   console.log(nested, mapValues({ one: 1, two: 2 }, (v, k) => k + "=" + v)["two"])
-  console.log(filter(["a", "bb", "c"], (x) => x !== null).length)
+  console.log(filter(["a", "bb", "c"], (x) => x !== "bb").length)
   let log = ""
   const em = new Emitter().on("sale", (p) => {
     log += p.name + ":" + p.price + " "
@@ -100,4 +102,23 @@ export async function main(): Promise<void> {
     console.log("self", e.emit("sale", { name: "cup", price: 4 }))
   })
   console.log(fmtkit.render(3, (n) => "n=" + n), fmtkit.render(4, ["a", "b", "c"]), render(5), render(6, null))
+  const nums = [3, 1, 4]
+  const f = first(nums)
+  console.log(f !== undefined ? f + 1 : -1, first(["x"]), map(nums, (n, i) => n * 10 + i).join(","))
+  const labelled = map(items, (it) => ({ label: it.name.toUpperCase(), double: it.price * 2 }))
+  console.log(labelled[1].label, labelled[1].double)
+  const groups = groupBy(items, (it) => it.price > 1 ? "big" : "small")
+  console.log(groups["big"].length, groups["small"][0].name)
+  const pr = pair("k", 7)
+  console.log(pr.first + pr.second, identity(true), identity("s").length)
+  console.log(timesOf(3, (i) => i % 2 === 0).join(","), timesOf(2, (i) => "n" + i).join("+"))
+  const empty: number[] = []
+  const best = maxBy(items, (it) => it.price)
+  console.log(best !== undefined ? best.name : "none", maxBy(empty, (n) => n) === undefined)
+  const w = wrap(5)
+  const holes: (number | null)[] = [1, null, 2]
+  console.log(compact(holes).length, JSON.stringify(w))
+  const seq = new Seq([1, 2, 3])
+  console.log(seq.map((x) => "v" + x).join(""), seq.reduce((acc, x) => acc + x, 100))
+  console.log(twice(["a", "b"]).join(""), countChars("hello"), flat([1, 2]).length)
 }

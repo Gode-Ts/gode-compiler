@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -24,6 +25,15 @@ import (
 // them. It returns nil and no error when the package or its types are not
 // installed.
 func Load(module string, dirs ...string) (*syntax.ModuleDecl, error) {
+	return LoadNames(module, nil, dirs...)
+}
+
+// LoadNames is Load for only the exports named, or all when names is nil.
+func LoadNames(module string, names []string, dirs ...string) (*syntax.ModuleDecl, error) {
+	want := map[string]bool{}
+	for _, n := range names {
+		want[n] = true
+	}
 	entry := ""
 	for _, dir := range dirs {
 		if entry = findTypes(module, dir); entry != "" {
@@ -33,7 +43,7 @@ func Load(module string, dirs ...string) (*syntax.ModuleDecl, error) {
 	if entry == "" {
 		return nil, nil
 	}
-	l := &loader{files: map[string]*fileScope{}, typeNames: map[string]string{}, taken: map[string]bool{}, handles: map[string]bool{}}
+	l := &loader{files: map[string]*fileScope{}, typeNames: map[string]string{}, taken: map[string]bool{}, handles: map[string]bool{}, mergedDecls: map[string]*syntax.Decl{}, aliases: map[string]aliasResult{}, expanding: map[*syntax.Decl]bool{}, instantiating: map[*syntax.Decl]int{}}
 	root, err := l.file(entry)
 	if err != nil {
 		return nil, err
@@ -41,17 +51,19 @@ func Load(module string, dirs ...string) (*syntax.ModuleDecl, error) {
 	out := &syntax.ModuleDecl{Name: module, ExportedConsts: map[string]bool{}, Skipped: map[string]string{}, Classes: map[string]string{}, Typings: entry}
 	l.out = out
 	exports := l.exports(root, map[*fileScope]bool{})
-	names := make([]string, 0, len(exports))
+	all := make([]string, 0, len(exports))
 	for name := range exports {
-		names = append(names, name)
+		if names == nil || want[name] {
+			all = append(all, name)
+		}
 	}
-	sort.Strings(names)
-	for _, name := range names {
+	sort.Strings(all)
+	for _, name := range all {
 		if err := l.export(name, exports[name]); err != nil {
 			out.Skipped[name] = err.Error()
 		}
 	}
-	if _, ok := exports["default"]; !ok && commonJS(module, dirs) {
+	if _, ok := exports["default"]; !ok && (names == nil || want["default"]) && commonJS(module, dirs) {
 		// Node gives a CommonJS package a default export, module.exports,
 		// whose functions are the named exports.
 		if v, err := l.value("default", &entity{module: root}, 0); err == nil {
@@ -258,6 +270,13 @@ type loader struct {
 	inCallback bool
 	// handles are the type names lowered as handles.
 	handles map[string]bool
+	// mergedDecls caches merged interfaces and namespaces.
+	mergedDecls map[string]*syntax.Decl
+	// aliases caches alias expansions; expanding holds those under way.
+	aliases   map[string]aliasResult
+	expanding map[*syntax.Decl]bool
+	// instantiating counts the instantiations of each type under way.
+	instantiating map[*syntax.Decl]int
 }
 
 func (l *loader) file(path string) (*fileScope, error) {
@@ -271,7 +290,82 @@ func (l *loader) file(path string) (*fileScope, error) {
 	df := syntax.ParseDecls(path, src)
 	f := &fileScope{path: path, decls: df.Decls}
 	l.files[path] = f
+	// Files named by /// <reference path="..." /> are part of the
+	// package's declarations: they may augment this one.
+	for _, m := range referencePath.FindAllSubmatch(src, -1) {
+		l.file(declFile(filepath.Join(filepath.Dir(path), string(m[1]))))
+	}
+	for _, d := range f.decls {
+		if d.Kind != syntax.DeclAugment {
+			continue
+		}
+		if target, err := l.resolve(f, d.Source); err == nil {
+			l.augment(target, d.Body)
+		}
+	}
 	return f, nil
+}
+
+var referencePath = regexp.MustCompile(`(?m)^\s*///\s*<reference\s+path\s*=\s*["']([^"']+)["']`)
+
+// augment adds decls to a module's declarations. A module that is
+// export = x, with x merged with a namespace, gets them in the namespace.
+func (l *loader) augment(target *fileScope, decls []*syntax.Decl) {
+	for _, d := range target.decls {
+		if d.Kind != syntax.DeclExportAssign {
+			continue
+		}
+		for _, ns := range target.decls {
+			if ns.Kind == syntax.DeclNamespace && ns.Name == d.Name {
+				ns.Body = append(ns.Body, decls...)
+				target.exported = nil
+				return
+			}
+		}
+	}
+	target.decls = append(target.decls, decls...)
+	target.exported = nil
+}
+
+// merged returns one declaration for several of the same name, as
+// TypeScript merges interfaces and namespaces, built once.
+func (l *loader) merged(ds []*syntax.Decl) *syntax.Decl {
+	if len(ds) == 1 {
+		return ds[0]
+	}
+	key := ""
+	for _, d := range ds {
+		key += fmt.Sprintf("%p,", d)
+	}
+	if m, ok := l.mergedDecls[key]; ok {
+		return m
+	}
+	first := ds[0]
+	m := *first
+	switch first.Kind {
+	case syntax.DeclNamespace:
+		m.Body = nil
+		for _, d := range ds {
+			m.Body = append(m.Body, d.Body...)
+		}
+	case syntax.DeclType:
+		td := *first.TypeDecl
+		td.Type = &syntax.TypeExpr{Pos: td.Pos, Kind: syntax.TypeObject}
+		td.Extends = nil
+		for _, d := range ds {
+			if d.TypeDecl.Type != nil {
+				td.Type.Fields = append(td.Type.Fields, d.TypeDecl.Type.Fields...)
+			}
+			td.Extends = append(td.Extends, d.TypeDecl.Extends...)
+		}
+		m.TypeDecl = &td
+	}
+	l.mergedDecls[key] = &m
+	return &m
+}
+
+func isInterface(d *syntax.Decl) bool {
+	return d.Kind == syntax.DeclType && d.Err == "" && d.TypeDecl != nil && !d.TypeDecl.Class && d.TypeDecl.Type != nil && d.TypeDecl.Type.Kind == syntax.TypeObject
 }
 
 // resolve opens the file an import in scope s refers to.
@@ -307,6 +401,15 @@ func (l *loader) lookup(s *fileScope, name string) *entity {
 
 func (l *loader) local(s *fileScope, name string) *entity {
 	e := &entity{scope: s}
+	var interfaces, namespaces []*syntax.Decl
+	defer func() {
+		if len(interfaces) > 1 {
+			e.typ = l.merged(interfaces)
+		}
+		if len(namespaces) > 1 {
+			e.ns = l.namespace(s, l.merged(namespaces))
+		}
+	}()
 	for _, d := range s.decls {
 		switch d.Kind {
 		case syntax.DeclFunc:
@@ -322,10 +425,14 @@ func (l *loader) local(s *fileScope, name string) *entity {
 		case syntax.DeclType:
 			if d.Name == name {
 				e.typ = d
+				if isInterface(d) {
+					interfaces = append(interfaces, d)
+				}
 			}
 		case syntax.DeclNamespace:
 			if d.Name == name {
 				e.ns = l.namespace(s, d)
+				namespaces = append(namespaces, d)
 			}
 		case syntax.DeclImport:
 			for _, spec := range d.Specs {
@@ -434,6 +541,13 @@ func (l *loader) exports(s *fileScope, visiting map[*fileScope]bool) map[string]
 					}
 				}
 			}
+			// export = x, with x a const of an interface type: its methods
+			// are named imports too, as lodash's import { times }.
+			for name, member := range l.methodExports(e) {
+				if _, ok := out[name]; !ok {
+					out[name] = member
+				}
+			}
 		}
 	}
 	s.exported = out
@@ -458,4 +572,34 @@ func (l *loader) member(s *fileScope, dotted string) *entity {
 		}
 	}
 	return e
+}
+
+// methodExports returns the methods of a const's interface type as
+// entities, by name.
+func (l *loader) methodExports(e *entity) map[string]*entity {
+	if e == nil || e.vars == nil || e.vars.Type == nil || e.vars.Type.Kind != syntax.TypeName {
+		return nil
+	}
+	te := l.member(e.scope, e.vars.Type.Name)
+	if te == nil || te.typ == nil || te.typ.TypeDecl == nil || te.typ.TypeDecl.Class {
+		return nil
+	}
+	fields, err := l.members(te.typ.TypeDecl, te.scope, nil, 0)
+	if err != nil {
+		return nil
+	}
+	out := map[string]*entity{}
+	for _, rf := range fields {
+		f := rf.f
+		if f.Type == nil || f.Type.Kind != syntax.TypeFunc || f.Name == "()" || f.Name == "new()" {
+			continue
+		}
+		m := out[f.Name]
+		if m == nil {
+			m = &entity{scope: rf.scope}
+			out[f.Name] = m
+		}
+		m.funcs = append(m.funcs, funcOf(f.Name, f.Type))
+	}
+	return out
 }
