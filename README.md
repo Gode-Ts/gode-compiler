@@ -60,3 +60,48 @@ order.
 Not supported yet: classes, generics, npm imports other than `gopress`,
 `any`, union types other than `T | null`, `return` inside `try`, and
 callbacks that await or throw.
+
+## npm packages
+
+A program can import pure JavaScript npm packages. Their types come from a
+`declare module` block in a `.d.ts` file next to the sources:
+
+```ts
+// src/npm.d.ts
+declare module "slugify" {
+  export type Options = { lower?: boolean, strict?: boolean }
+  export default function slugify(text: string, options?: Options): string
+}
+declare module "validator" {
+  const validator: { isEmail(s: string): boolean }
+  export default validator
+}
+```
+
+```ts
+import slugify from "slugify"
+import validator from "validator"
+```
+
+`godec compile` bundles the imported packages from `node_modules` (next to
+`gode.json`, or `--npm-root`) with esbuild into `gode_npm_bundle.js`, and
+lists in `gode_npm.json` the Go module the build needs
+([goja](https://github.com/dop251/goja), a JavaScript engine in Go). The
+generated Go embeds the bundle and calls each function through a typed
+wrapper: arguments and results cross as JSON-shaped values and are checked
+against the declaration, so a package returning a number where the
+declaration says string raises an error instead of corrupting data. A
+JavaScript exception becomes an error that `try/catch` catches.
+
+What a declaration can use: functions (`export function`,
+`export default function`), objects with methods (`export const x: { m(): T }`),
+and types made of primitives, arrays, records and plain objects. Functions
+returning `Promise<T>` are awaited; their promise must settle without
+timers or I/O.
+
+Not supported yet: callbacks (functions as arguments), objects returned as
+handles (such as a dayjs instance), packages that need Node built-in modules
+(`fs`, `crypto`, ...), and calling an npm function inside a callback such as
+`xs.map(...)`, because it can throw.
+
+npm code runs in one JavaScript runtime, one call at a time, as in Node.

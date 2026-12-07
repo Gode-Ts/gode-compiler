@@ -70,7 +70,7 @@ func TestCheckReportsErrorsWithPositions(t *testing.T) {
 		"unknown name":      {"function f(): number {\n  return y\n}", `in.ts:2:10 GODE_BIND_002 error: unknown name "y"`},
 		"nullable access":   {"type U = { n?: string }\nfunction f(u: U): number {\n  return u.n.length\n}", "in.ts:3:10 GODE_TYPE_002 error: u.n may be null"},
 		"missing property":  {"type U = { a: string, b: number }\nfunction f(): U {\n  return { a: \"x\" }\n}", `property "b" is missing in U`},
-		"npm import":        {"import { v4 } from \"uuid\"", `cannot import "uuid": npm packages are not supported yet`},
+		"npm import":        {"import { v4 } from \"uuid\"", `cannot import "uuid": declare the package's types`},
 		"push to param":     {"function f(xs: string[]): number {\n  return xs.push(\"a\")\n}", `cannot push to or pop from parameter "xs"`},
 		"callback throws":   {"function g(n: number): number {\n  if (n > 1) {\n    throw new Error(\"x\")\n  }\n  return n\n}\nfunction f(xs: number[]): number[] {\n  return xs.map((x) => g(x))\n}", "g can raise an error, which a callback cannot pass on"},
 		"const assign":      {"function f(): number {\n  const a = 1\n  a = 2\n  return a\n}", `cannot assign to "a" because it is a constant`},

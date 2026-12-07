@@ -18,6 +18,9 @@ type Result struct {
 	Go          string
 	Metadata    string
 	Diagnostics diagnostics.List
+	// NPMModules are the npm packages the program imports; the generated
+	// Go embeds them bundled as gen.NPMBundle.
+	NPMModules []string
 }
 
 func CompileFile(path string, src []byte, cfg config.Config) Result {
@@ -92,6 +95,7 @@ func compileTyped(sources []sourceFile, cfg config.Config) (result Result) {
 		return result
 	}
 	result.Go = goSrc
+	result.NPMModules = info.NPMModules
 	if _, ok := info.Lib.(*check.GopressLib); ok {
 		result.Metadata = typedRouteMetadata(files, info)
 	}
@@ -118,7 +122,7 @@ func collectTSFiles(root string) ([]string, error) {
 			}
 			return nil
 		}
-		if strings.HasSuffix(path, ".ts") && !strings.HasSuffix(path, ".d.ts") {
+		if strings.HasSuffix(path, ".ts") {
 			files = append(files, path)
 		}
 		return nil

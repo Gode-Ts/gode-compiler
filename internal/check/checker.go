@@ -17,6 +17,9 @@ const (
 	SymNamespace // Math, JSON, console, ...
 	SymGlobalFunc
 	SymLib // a library value such as the gopress import
+	// SymNPMObject is an object exported by an npm package, used as
+	// x.method(...).
+	SymNPMObject
 )
 
 // Symbol is a declared name.
@@ -34,6 +37,8 @@ type Symbol struct {
 	// Mutable module variables are shared by concurrent requests; functions
 	// that touch them run under a lock.
 	Mutable bool
+	// NPMObject is set for SymNPMObject.
+	NPMObject *npmObject
 }
 
 // FuncInfo describes a top-level function.
@@ -44,6 +49,9 @@ type FuncInfo struct {
 	Type    *Func
 	Params  []*Symbol
 	Declare bool
+	// NPM is set for a function exported by an npm package; calls go to the
+	// JavaScript bundle.
+	NPM *NPMRef
 	// UsesModuleState is set when the function reads or writes a mutable
 	// module variable, directly or through the functions it calls.
 	UsesModuleState bool
@@ -109,6 +117,10 @@ type Info struct {
 	ModuleVars []*ModuleVar
 	// Lib holds what a library binding (gopress) recorded.
 	Lib any
+	// NPMFuncs are the npm functions and methods the program uses, and
+	// NPMModules the packages they come from, sorted.
+	NPMFuncs   []*FuncInfo
+	NPMModules []string
 }
 
 // ModuleVar is a top-level variable.
@@ -177,6 +189,12 @@ type Checker struct {
 	// callbackCalls are calls made inside callbacks, which cannot propagate
 	// errors; they are validated once throwing functions are known.
 	callbackCalls []callbackCall
+	// modules are the declare module blocks, by package name.
+	modules    map[string]*npmModule
+	pendingNPM []npmImport
+	// typeModule is the package whose declarations are being resolved;
+	// type names there refer to the package's own types first.
+	typeModule string
 }
 
 type callbackCall struct {
@@ -189,6 +207,9 @@ type namedType struct {
 	path     string
 	resolved *Type
 	busy     bool
+	// Types declared in a declare module block carry their package, the
+	// name to show and the Go name.
+	module, display, goName string
 }
 
 // Check type-checks the files of one package.
@@ -205,11 +226,13 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 		},
 		named: map[string]*namedType{},
 		funcs: map[string]*FuncInfo{},
-		libs:  libs,
+		libs:    libs,
+		modules: map[string]*npmModule{},
 	}
 	c.module = &scope{parent: universe(), syms: map[string]*Symbol{}}
 	c.scope = c.module
 
+	c.collectModules(files)
 	for _, f := range files {
 		c.path = f.Path
 		for _, imp := range f.Imports {
@@ -237,6 +260,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 			c.declareFunc(fd)
 		}
 	}
+	c.bindNPMValues()
 	// Module variables first: function bodies may use them wherever they are
 	// declared.
 	for _, f := range files {
@@ -295,7 +319,11 @@ func (c *Checker) bindImport(imp *syntax.Import) {
 			return
 		}
 	}
-	c.errorf(imp.Pos, "GODE_BIND_003", "cannot import %q: npm packages are not supported yet (only \"gopress\" can be imported)", imp.Source)
+	if m, ok := c.modules[imp.Source]; ok {
+		c.bindNPMImport(imp, m)
+		return
+	}
+	c.errorf(imp.Pos, "GODE_BIND_003", "cannot import %q: declare the package's types in a .d.ts file with declare module %q { ... }", imp.Source, imp.Source)
 }
 
 // Declare adds a module-level symbol; libraries use it to bind imports.
@@ -315,11 +343,14 @@ func (c *Checker) resolveNamed(name string, pos syntax.Pos) *Type {
 	}
 	nt.busy = true
 	defer func() { nt.busy = false }()
-	saved := c.path
-	c.path = nt.path
-	defer func() { c.path = saved }()
+	saved, savedModule := c.path, c.typeModule
+	c.path, c.typeModule = nt.path, nt.module
+	defer func() { c.path, c.typeModule = saved, savedModule }()
 	if nt.decl.Type != nil && nt.decl.Type.Kind == syntax.TypeObject {
 		st := &Struct{Name: name, GoName: names.Exported(name), External: nt.decl.Declare}
+		if nt.goName != "" {
+			st.Name, st.GoName = nt.display, nt.goName
+		}
 		nt.resolved = &Type{Kind: KStruct, Struct: st}
 		st.Fields = c.fields(nt.decl.Type)
 		if !st.External {
@@ -455,6 +486,11 @@ func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 	case "Promise":
 		c.errorf(te.Pos, "GODE_TYPE_002", "Promise<T> is only supported as the return type of an async function")
 		return Invalid
+	}
+	if c.typeModule != "" {
+		if key := npmTypeKey(c.typeModule, te.Name); c.named[key] != nil {
+			return c.resolveNamed(key, te.Pos)
+		}
 	}
 	if _, ok := c.named[te.Name]; ok {
 		if len(te.Args) > 0 {

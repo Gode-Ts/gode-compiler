@@ -96,6 +96,10 @@ func Generate(files []*syntax.File, info *check.Info, opts Options) (string, err
 		g.function(fi)
 		g.line("")
 	}
+	for _, fi := range info.NPMFuncs {
+		g.npmFunc(fi)
+		g.line("")
+	}
 	if _, ok := info.Lib.(*check.GopressLib); ok {
 		g.gopressApp(files)
 	}

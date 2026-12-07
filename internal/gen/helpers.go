@@ -158,6 +158,211 @@ func godeBuilderString(b *strings.Builder, hint *atomic.Int64) string {
 	return b.String()
 }`},
 
+	"godeJS": {imports: []string{"embed", "encoding/json", "errors", "fmt", "os", "strings", "sync", "github.com/dop251/goja"}, code: `
+//go:embed gode_npm_bundle.js
+var godeJSFiles embed.FS
+
+// godeJS is the JavaScript runtime that runs the npm packages the program
+// imports. It starts on first use and runs one call at a time, as Node runs
+// one JavaScript thread.
+var godeJS struct {
+	sync.Mutex
+	started   bool
+	err       error
+	vm        *goja.Runtime
+	modules   *goja.Object
+	parse     goja.Callable
+	stringify goja.Callable
+	funcs     map[string]godeJSFunc
+}
+
+type godeJSFunc struct {
+	this goja.Value
+	fn   goja.Callable
+}
+
+// godeJSStart loads the bundle. The caller holds godeJS.
+func godeJSStart() error {
+	if godeJS.started {
+		return godeJS.err
+	}
+	godeJS.started = true
+	godeJS.err = func() error {
+		src, err := godeJSFiles.ReadFile("gode_npm_bundle.js")
+		if err != nil {
+			return err
+		}
+		vm := goja.New()
+		console := vm.NewObject()
+		for _, name := range []string{"log", "info", "debug", "warn", "error"} {
+			out := os.Stdout
+			if name == "warn" || name == "error" {
+				out = os.Stderr
+			}
+			console.Set(name, func(call goja.FunctionCall) goja.Value {
+				parts := make([]string, len(call.Arguments))
+				for i, a := range call.Arguments {
+					parts[i] = a.String()
+				}
+				fmt.Fprintln(out, strings.Join(parts, " "))
+				return goja.Undefined()
+			})
+		}
+		vm.Set("console", console)
+		if _, err := vm.RunScript("gode_npm_bundle.js", string(src)); err != nil {
+			return fmt.Errorf("loading npm packages: %w", err)
+		}
+		godeJS.vm = vm
+		godeJS.modules = vm.Get("__gode").ToObject(vm)
+		json := vm.Get("JSON").ToObject(vm)
+		godeJS.parse, _ = goja.AssertFunction(json.Get("parse"))
+		godeJS.stringify, _ = goja.AssertFunction(json.Get("stringify"))
+		godeJS.funcs = map[string]godeJSFunc{}
+		return nil
+	}()
+	return godeJS.err
+}
+
+// godeJSLookup returns the function at path in the bundle's module m. The
+// caller holds godeJS.
+func godeJSLookup(what, m string, path ...string) (godeJSFunc, error) {
+	if err := godeJSStart(); err != nil {
+		return godeJSFunc{}, err
+	}
+	key := m + "." + strings.Join(path, ".")
+	if f, ok := godeJS.funcs[key]; ok {
+		return f, nil
+	}
+	var this goja.Value = goja.Undefined()
+	v := godeJS.modules.Get(m)
+	for i, p := range path {
+		if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
+			break
+		}
+		obj := v.ToObject(godeJS.vm)
+		if i > 0 {
+			this = obj
+		}
+		v = obj.Get(p)
+	}
+	fn, ok := goja.AssertFunction(v)
+	if !ok {
+		return godeJSFunc{}, fmt.Errorf("%s is not a function in the installed npm package", what)
+	}
+	f := godeJSFunc{this: this, fn: fn}
+	godeJS.funcs[key] = f
+	return f, nil
+}
+
+// godeJSCall calls f and waits for the promise it may return. npm code
+// runs without an event loop: a promise must settle through microtasks.
+func godeJSCall(f godeJSFunc, args ...goja.Value) (goja.Value, error) {
+	// Omitted optional arguments are left out, as in f(x), so that
+	// arguments.length matches.
+	for len(args) > 0 && goja.IsUndefined(args[len(args)-1]) {
+		args = args[:len(args)-1]
+	}
+	v, err := f.fn(f.this, args...)
+	if err != nil {
+		var ex *goja.Exception
+		if errors.As(err, &ex) {
+			return nil, godeJSThrown(ex.Value())
+		}
+		return nil, err
+	}
+	if p, ok := v.Export().(*goja.Promise); ok {
+		switch p.State() {
+		case goja.PromiseStateFulfilled:
+			return p.Result(), nil
+		case goja.PromiseStateRejected:
+			return nil, godeJSThrown(p.Result())
+		default:
+			return nil, errors.New("an npm promise did not settle: timers and I/O in npm code are not supported")
+		}
+	}
+	return v, nil
+}
+
+// godeJSThrown turns a thrown JavaScript value into an error with its
+// message.
+func godeJSThrown(v goja.Value) error {
+	if obj, ok := v.(*goja.Object); ok {
+		if m := obj.Get("message"); m != nil && !goja.IsUndefined(m) {
+			return errors.New(m.String())
+		}
+	}
+	return errors.New(v.String())
+}
+
+func godeJSTypeOf(v goja.Value) string {
+	switch {
+	case v == nil || goja.IsUndefined(v):
+		return "undefined"
+	case goja.IsNull(v):
+		return "null"
+	}
+	switch v.Export().(type) {
+	case string:
+		return "a string"
+	case int64, float64:
+		return "a number"
+	case bool:
+		return "a boolean"
+	}
+	return "an object"
+}
+
+func godeJSString(v goja.Value, what string) (string, error) {
+	if s, ok := v.Export().(string); ok {
+		return s, nil
+	}
+	return "", fmt.Errorf("%s returned %s; its declaration says string", what, godeJSTypeOf(v))
+}
+
+func godeJSNumber(v goja.Value, what string) (float64, error) {
+	switch n := v.Export().(type) {
+	case int64:
+		return float64(n), nil
+	case float64:
+		return n, nil
+	}
+	return 0, fmt.Errorf("%s returned %s; its declaration says number", what, godeJSTypeOf(v))
+}
+
+func godeJSBool(v goja.Value, what string) (bool, error) {
+	if b, ok := v.Export().(bool); ok {
+		return b, nil
+	}
+	return false, fmt.Errorf("%s returned %s; its declaration says boolean", what, godeJSTypeOf(v))
+}
+
+// godeJSEncode turns JSON into a JavaScript value.
+func godeJSEncode(b []byte) (goja.Value, error) {
+	return godeJS.parse(goja.Undefined(), godeJS.vm.ToValue(string(b)))
+}
+
+// godeJSDecode stores the JavaScript value v in out through JSON.
+func godeJSDecode(v goja.Value, out any, what string, nullable bool) error {
+	if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
+		if nullable {
+			return nil
+		}
+		return fmt.Errorf("%s returned %s; its declaration says it cannot be null", what, godeJSTypeOf(v))
+	}
+	s, err := godeJS.stringify(goja.Undefined(), v)
+	if err != nil {
+		var ex *goja.Exception
+		if errors.As(err, &ex) {
+			return godeJSThrown(ex.Value())
+		}
+		return err
+	}
+	if err := json.Unmarshal([]byte(s.String()), out); err != nil {
+		return fmt.Errorf("%s returned a value that does not match its declaration: %v", what, err)
+	}
+	return nil
+}`},
+
 	"godePtr": {code: `
 func godePtr[T any](v T) *T { return &v }`},
 

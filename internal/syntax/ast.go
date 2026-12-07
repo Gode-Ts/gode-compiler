@@ -20,14 +20,36 @@ type File struct {
 	Stmts []Stmt
 	// DefaultExport names the identifier in `export default x`, if any.
 	DefaultExport string
+	// Modules are `declare module "name" { ... }` blocks, which type npm
+	// packages.
+	Modules []*ModuleDecl
 }
 
-// Import is `import def, { a, b } from "source"`.
+// Import is `import def, { a, b as c } from "source"`.
 type Import struct {
 	Pos     Pos
 	Default string
-	Names   []string
+	Names   []string // imported names
+	Locals  []string // local names, Locals[i] for Names[i]
 	Source  string
+	// TypeOnly is set for import type { ... }.
+	TypeOnly bool
+}
+
+// ModuleDecl is `declare module "name" { ... }`: the typed surface of an
+// npm package.
+type ModuleDecl struct {
+	Pos   Pos
+	Name  string
+	Types []*TypeDecl
+	Funcs []*FuncDecl // Exported marks export function
+	// Consts are `const x: T` declarations; ExportedConsts lists those
+	// written `export const`.
+	Consts         []*VarStmt
+	ExportedConsts map[string]bool
+	// Default names the default export: `export default function f` or
+	// `export default x`.
+	Default string
 }
 
 // TypeDecl is a type alias or an interface.

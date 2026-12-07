@@ -10,6 +10,8 @@ import (
 
 	"github.com/Gode-Ts/gode-compiler/internal/compiler"
 	"github.com/Gode-Ts/gode-compiler/internal/config"
+	"github.com/Gode-Ts/gode-compiler/internal/gen"
+	"github.com/Gode-Ts/gode-compiler/internal/npm"
 )
 
 const version = "0.1.23"
@@ -46,6 +48,7 @@ func runCompileLike(args []string, stdout, stderr io.Writer, emit bool) int {
 	format := fs.String("format", "human", "diagnostic format: human|json")
 	emitOnError := fs.Bool("emit-on-error", false, "emit Go even when diagnostics contain errors")
 	strict := fs.Bool("strict", true, "enable strict subset validation")
+	npmRoot := fs.String("npm-root", "", "directory to resolve npm packages from (default: the config's directory)")
 	flagArgs, positional := splitFlagArgs(args)
 	if err := fs.Parse(flagArgs); err != nil {
 		return 2
@@ -91,6 +94,36 @@ func runCompileLike(args []string, stdout, stderr io.Writer, emit bool) int {
 	if result.Metadata != "" {
 		if err := os.WriteFile(filepath.Join(cfg.Out, "gode_routes.json"), []byte(result.Metadata), 0o644); err != nil {
 			fmt.Fprintf(stderr, "failed to write route metadata: %v\n", err)
+			return 1
+		}
+	}
+	if len(result.NPMModules) > 0 {
+		// node_modules sits next to gode.json, or above the sources.
+		root := entry
+		if *cfgPath != "" {
+			root = filepath.Dir(*cfgPath)
+		} else if info, err := os.Stat(entry); err == nil && !info.IsDir() {
+			root = filepath.Dir(entry)
+		}
+		if *npmRoot != "" {
+			root = *npmRoot
+		}
+		abs, err := filepath.Abs(root)
+		if err != nil {
+			fmt.Fprintf(stderr, "%v\n", err)
+			return 1
+		}
+		bundle, err := npm.Bundle(result.NPMModules, abs, gen.NPMGlobal)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		if err := os.WriteFile(filepath.Join(cfg.Out, gen.NPMBundle), bundle, 0o644); err != nil {
+			fmt.Fprintf(stderr, "failed to write npm bundle: %v\n", err)
+			return 1
+		}
+		if err := os.WriteFile(filepath.Join(cfg.Out, "gode_npm.json"), npm.ManifestJSON(result.NPMModules), 0o644); err != nil {
+			fmt.Fprintf(stderr, "failed to write npm manifest: %v\n", err)
 			return 1
 		}
 	}

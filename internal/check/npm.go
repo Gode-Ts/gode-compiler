@@ -1,0 +1,273 @@
+package check
+
+import (
+	"sort"
+	"strings"
+	"unicode"
+
+	"github.com/Gode-Ts/gode-compiler/internal/names"
+	"github.com/Gode-Ts/gode-compiler/internal/syntax"
+)
+
+// NPMRef locates a value exported by an npm package: the package name and
+// the property path from its module namespace, such as ["default"] for a
+// default export or ["marked", "parse"] for marked.parse.
+type NPMRef struct {
+	Module string
+	Path   []string
+}
+
+// npmModule is a `declare module "name" { ... }` block.
+type npmModule struct {
+	decl   *syntax.ModuleDecl
+	path   string
+	funcs  map[string]*syntax.FuncDecl
+	consts map[string]*syntax.VarStmt
+	types  map[string]*syntax.TypeDecl
+	// bound caches the FuncInfo of each exported function, by path.
+	bound map[string]*FuncInfo
+}
+
+// npmImport is a value import waiting for the module's types.
+type npmImport struct {
+	imp    *syntax.Import
+	module *npmModule
+	name   string // imported name; "default" for the default import
+	local  string
+	path   string // the importing file
+}
+
+// npmObject is a const exported by an npm package whose methods can be
+// called, such as validator in validator.isEmail(s).
+type npmObject struct {
+	module  *npmModule
+	path    []string
+	fields  []*syntax.Field
+	methods map[string]*FuncInfo
+}
+
+func npmTypeKey(module, name string) string { return "npm:" + module + ":" + name }
+
+// collectModules registers every declare module block and its types.
+func (c *Checker) collectModules(files []*syntax.File) {
+	for _, f := range files {
+		for _, md := range f.Modules {
+			if md.Name == "" {
+				continue
+			}
+			if _, dup := c.modules[md.Name]; dup {
+				c.path = f.Path
+				c.errorf(md.Pos, "GODE_BIND_001", "module %q is declared twice", md.Name)
+				continue
+			}
+			m := &npmModule{decl: md, path: f.Path, funcs: map[string]*syntax.FuncDecl{}, consts: map[string]*syntax.VarStmt{}, types: map[string]*syntax.TypeDecl{}, bound: map[string]*FuncInfo{}}
+			c.modules[md.Name] = m
+			for _, td := range md.Types {
+				m.types[td.Name] = td
+				c.named[npmTypeKey(md.Name, td.Name)] = &namedType{decl: td, path: f.Path, module: md.Name, display: td.Name, goName: "Npm" + npmIdent(md.Name) + names.Exported(td.Name)}
+			}
+			for _, fd := range md.Funcs {
+				m.funcs[fd.Name] = fd
+			}
+			for _, v := range md.Consts {
+				m.consts[v.Name] = v
+			}
+		}
+	}
+}
+
+// npmIdent turns a package name such as @scope/my-pkg into ScopeMyPkg.
+func npmIdent(module string) string {
+	var b strings.Builder
+	upper := true
+	for _, r := range module {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			upper = true
+			continue
+		}
+		if upper {
+			r = unicode.ToUpper(r)
+			upper = false
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// bindNPMImport binds an import of a declared npm package. Types are bound
+// now; values once the module's types can be resolved.
+func (c *Checker) bindNPMImport(imp *syntax.Import, m *npmModule) {
+	if imp.Default != "" {
+		if m.decl.Default == "" {
+			c.errorf(imp.Pos, "GODE_BIND_002", "module %q has no default export", m.decl.Name)
+		} else {
+			c.pendingNPM = append(c.pendingNPM, npmImport{imp: imp, module: m, name: "default", local: imp.Default, path: c.path})
+		}
+	}
+	for i, name := range imp.Names {
+		local := name
+		if i < len(imp.Locals) {
+			local = imp.Locals[i]
+		}
+		if _, ok := m.types[name]; ok {
+			if _, dup := c.named[local]; dup {
+				c.errorf(imp.Pos, "GODE_BIND_001", "duplicate type %q", local)
+				continue
+			}
+			c.named[local] = c.named[npmTypeKey(m.decl.Name, name)]
+			continue
+		}
+		c.pendingNPM = append(c.pendingNPM, npmImport{imp: imp, module: m, name: name, local: local, path: c.path})
+	}
+}
+
+// bindNPMValues declares the values imported from npm packages.
+func (c *Checker) bindNPMValues() {
+	used := map[string]bool{}
+	for _, p := range c.pendingNPM {
+		c.path = p.module.path
+		m := p.module
+		export := p.name
+		if p.name == "default" {
+			export = m.decl.Default
+		}
+		exported := p.name == "default"
+		var sym *Symbol
+		if fd, ok := m.funcs[export]; ok {
+			exported = exported || fd.Exported
+			fi := c.npmFunc(m, fd, []string{p.name})
+			sym = &Symbol{Name: p.local, GoName: fi.GoName, Kind: SymFunc, Type: &Type{Kind: KFunc, Func: fi.Type}, Const: true, Func: fi}
+		} else if v, ok := m.consts[export]; ok {
+			exported = exported || m.decl.ExportedConsts[export]
+			obj := c.npmObjectOf(m, v, []string{p.name})
+			if obj == nil {
+				continue
+			}
+			sym = &Symbol{Name: p.local, Kind: SymNPMObject, Type: Invalid, Const: true, NPMObject: obj}
+		}
+		c.path = p.path
+		if sym == nil || !exported {
+			c.errorf(p.imp.Pos, "GODE_BIND_002", "module %q has no export %q", m.decl.Name, p.name)
+			continue
+		}
+		if prev := c.module.syms[p.local]; prev != nil {
+			c.errorf(p.imp.Pos, "GODE_BIND_001", "duplicate symbol %q", p.local)
+			continue
+		}
+		c.module.syms[p.local] = sym
+		used[m.decl.Name] = true
+	}
+	for name := range used {
+		c.Info.NPMModules = append(c.Info.NPMModules, name)
+	}
+	sort.Strings(c.Info.NPMModules)
+}
+
+// npmFunc returns the FuncInfo of a function exported by an npm package.
+func (c *Checker) npmFunc(m *npmModule, fd *syntax.FuncDecl, path []string) *FuncInfo {
+	return c.npmCallable(m, path, fd.Pos, fd.Name, fd.Params, fd.Result, fd.Async)
+}
+
+func (c *Checker) npmCallable(m *npmModule, path []string, pos syntax.Pos, name string, params []*syntax.Param, result *syntax.TypeExpr, async bool) *FuncInfo {
+	key := strings.Join(path, ".")
+	if fi, ok := m.bound[key]; ok {
+		return fi
+	}
+	goName := "npm" + npmIdent(m.decl.Name)
+	for _, p := range path {
+		if p != "default" {
+			goName += names.Exported(npmIdent(p))
+		}
+	}
+	saved, savedPath := c.typeModule, c.path
+	c.typeModule, c.path = m.decl.Name, m.path
+	defer func() { c.typeModule, c.path = saved, savedPath }()
+	fi := &FuncInfo{Name: name, GoName: goName, Declare: true, NPM: &NPMRef{Module: m.decl.Name, Path: path}, path: m.path, checked: true}
+	fi.Type = c.signature(pos, name, params, result, async, true)
+	fi.Type.Throws = true // JavaScript can always throw
+	for i, p := range params {
+		if p.Name == "" {
+			c.errorf(p.Pos, "GODE_SUBSET_001", "npm function parameters must be plain names")
+		}
+		pt := fi.Type.Params[i]
+		c.npmBoundary(p.Pos, pt, false)
+		fi.Params = append(fi.Params, &Symbol{Name: p.Name, GoName: goLocal(p.Name), Kind: SymParam, Type: pt})
+	}
+	c.npmBoundary(pos, fi.Type.Result, true)
+	m.bound[key] = fi
+	c.Info.NPMFuncs = append(c.Info.NPMFuncs, fi)
+	return fi
+}
+
+// npmObjectOf returns the callable view of `const x: { m(...): T }`.
+func (c *Checker) npmObjectOf(m *npmModule, v *syntax.VarStmt, path []string) *npmObject {
+	te := v.Type
+	if te.Kind == syntax.TypeName {
+		if td, ok := m.types[te.Name]; ok && td.Type != nil {
+			te = td.Type
+		}
+	}
+	if te.Kind != syntax.TypeObject {
+		c.errorf(v.Pos, "GODE_SUBSET_001", "npm export %q must have an object type with methods; plain values are not supported yet", v.Name)
+		return nil
+	}
+	return &npmObject{module: m, path: path, fields: te.Fields, methods: map[string]*FuncInfo{}}
+}
+
+// npmMethod types obj.name(...).
+func (c *Checker) npmMethod(e *syntax.CallExpr, obj *npmObject, name string, awaited bool) *Type {
+	fi, ok := obj.methods[name]
+	if !ok {
+		for _, f := range obj.fields {
+			if f.Name != name {
+				continue
+			}
+			if f.Type == nil || f.Type.Kind != syntax.TypeFunc {
+				c.errorf(e.Pos, "GODE_SUBSET_001", "%s is not a method; npm properties that are not methods are not supported yet", name)
+				c.args(e.Args)
+				return Invalid
+			}
+			path := append(append([]string{}, obj.path...), name)
+			fi = c.npmCallable(obj.module, path, f.Pos, name, f.Type.Params, f.Type.Result, false)
+			break
+		}
+		obj.methods[name] = fi
+	}
+	if fi == nil {
+		c.errorf(e.Pos, "GODE_TYPE_002", "module %q declares no method %s", obj.module.decl.Name, name)
+		c.args(e.Args)
+		return Invalid
+	}
+	return c.userCall(e, fi, awaited)
+}
+
+// npmBoundary checks that values of type t can cross between Go and
+// JavaScript: primitives, and arrays, records and objects of them.
+func (c *Checker) npmBoundary(pos syntax.Pos, t *Type, result bool) {
+	var ok func(t *Type, seen map[*Struct]bool) bool
+	ok = func(t *Type, seen map[*Struct]bool) bool {
+		switch t.Kind {
+		case KNumber, KString, KBool, KInvalid:
+			return true
+		case KVoid:
+			return result
+		case KNullable, KArray, KRecord:
+			return ok(t.Elem, seen)
+		case KStruct:
+			if seen[t.Struct] {
+				return true
+			}
+			seen[t.Struct] = true
+			for _, f := range t.Struct.Fields {
+				if !ok(f.Type, seen) {
+					return false
+				}
+			}
+			return true
+		}
+		return false
+	}
+	if !ok(t, map[*Struct]bool{}) {
+		c.errorf(pos, "GODE_SUBSET_001", "%s cannot be passed to or from an npm package yet; use primitives, arrays, records and plain objects", t)
+	}
+}

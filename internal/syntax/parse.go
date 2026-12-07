@@ -92,6 +92,8 @@ func (c *converter) topLevel(file *File, n *tree_sitter.Node, exported bool) {
 	case "ambient_declaration":
 		for _, inner := range namedChildren(n) {
 			switch inner.Kind() {
+			case "module":
+				file.Modules = append(file.Modules, c.moduleDecl(inner))
 			case "function_signature":
 				file.Funcs = append(file.Funcs, c.funcDecl(inner, exported, true))
 			case "type_alias_declaration", "interface_declaration":
@@ -115,8 +117,77 @@ func (c *converter) topLevel(file *File, n *tree_sitter.Node, exported bool) {
 	}
 }
 
+// moduleDecl converts the body of `declare module "name" { ... }`.
+func (c *converter) moduleDecl(n *tree_sitter.Node) *ModuleDecl {
+	m := &ModuleDecl{Pos: c.pos(n), ExportedConsts: map[string]bool{}}
+	name := n.ChildByFieldName("name")
+	if name == nil || name.Kind() != "string" {
+		c.unsupported(n, "module declaration (only declare module \"package\" { ... })")
+		return m
+	}
+	m.Name = c.stringValue(name)
+	body := n.ChildByFieldName("body")
+	if body == nil {
+		return m
+	}
+	var member func(n *tree_sitter.Node, exported, isDefault bool)
+	member = func(n *tree_sitter.Node, exported, isDefault bool) {
+		switch n.Kind() {
+		case "comment", "empty_statement":
+		case "export_statement":
+			isDefault := hasToken(n, "default")
+			if decl := n.ChildByFieldName("declaration"); decl != nil {
+				member(decl, true, isDefault)
+				return
+			}
+			if value := n.ChildByFieldName("value"); value != nil && value.Kind() == "identifier" && isDefault {
+				m.Default = c.text(value)
+				return
+			}
+			c.unsupported(n, "export form in a module declaration")
+		case "type_alias_declaration", "interface_declaration":
+			f := &File{}
+			c.topLevel(f, n, exported)
+			m.Types = append(m.Types, f.Types...)
+		case "function_signature", "function_declaration":
+			if n.ChildByFieldName("body") != nil {
+				c.unsupported(n, "function body in a module declaration")
+				return
+			}
+			fd := c.funcDecl(n, exported, true)
+			m.Funcs = append(m.Funcs, fd)
+			if isDefault {
+				m.Default = fd.Name
+			}
+		case "lexical_declaration", "variable_declaration":
+			for _, d := range namedChildren(n) {
+				if d.Kind() != "variable_declarator" {
+					continue
+				}
+				id := d.ChildByFieldName("name")
+				typ := d.ChildByFieldName("type")
+				if id == nil || id.Kind() != "identifier" || typ == nil || d.ChildByFieldName("value") != nil {
+					c.unsupported(d, "declaration in a module (write const name: Type)")
+					continue
+				}
+				v := &VarStmt{Pos: c.pos(d), Const: true, Exported: exported, Name: c.text(id), Type: c.typeAnnotation(typ)}
+				m.Consts = append(m.Consts, v)
+				if exported {
+					m.ExportedConsts[v.Name] = true
+				}
+			}
+		default:
+			c.unsupported(n, "declaration in a module")
+		}
+	}
+	for _, child := range namedChildren(body) {
+		member(child, false, false)
+	}
+	return m
+}
+
 func (c *converter) importStmt(n *tree_sitter.Node) *Import {
-	imp := &Import{Pos: c.pos(n)}
+	imp := &Import{Pos: c.pos(n), TypeOnly: hasToken(n, "type")}
 	if source := n.ChildByFieldName("source"); source != nil {
 		imp.Source = c.stringValue(source)
 	}
@@ -131,7 +202,13 @@ func (c *converter) importStmt(n *tree_sitter.Node) *Import {
 			case "named_imports":
 				for _, spec := range namedChildren(part) {
 					if spec.Kind() == "import_specifier" {
-						imp.Names = append(imp.Names, c.text(spec.ChildByFieldName("name")))
+						name := c.text(spec.ChildByFieldName("name"))
+						local := name
+						if alias := spec.ChildByFieldName("alias"); alias != nil {
+							local = c.text(alias)
+						}
+						imp.Names = append(imp.Names, name)
+						imp.Locals = append(imp.Locals, local)
 					}
 				}
 			default:
@@ -261,6 +338,20 @@ func (c *converter) objectType(n *tree_sitter.Node) *TypeExpr {
 				f.Type = c.typeAnnotation(typ)
 			}
 			t.Fields = append(t.Fields, f)
+		case "method_signature":
+			// m(x: T): R is the property m: (x: T) => R.
+			if member.ChildByFieldName("type_parameters") != nil {
+				c.unsupported(member, "generic method")
+				continue
+			}
+			fn := &TypeExpr{Pos: c.pos(member), Kind: TypeFunc, Params: c.params(member.ChildByFieldName("parameters"))}
+			if ret := member.ChildByFieldName("return_type"); ret != nil {
+				fn.Result = c.typeAnnotation(ret)
+			} else {
+				c.errorf(member, "GODE_TYPE_001", "method %s needs a return type annotation", c.propertyName(member.ChildByFieldName("name")))
+				fn.Result = &TypeExpr{Pos: c.pos(member), Kind: TypeName, Name: "void"}
+			}
+			t.Fields = append(t.Fields, &Field{Pos: c.pos(member), Name: c.propertyName(member.ChildByFieldName("name")), Optional: hasToken(member, "?"), Type: fn})
 		case "comment":
 		default:
 			c.unsupported(member, "object type member")

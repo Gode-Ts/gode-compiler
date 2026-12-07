@@ -31,6 +31,9 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 		case SymNamespace, SymGlobalFunc:
 			c.errorf(e.Pos, "GODE_SUBSET_001", "%s can only be called or used as %s.member", e.Name, e.Name)
 			return Invalid
+		case SymNPMObject:
+			c.errorf(e.Pos, "GODE_SUBSET_001", "%s can only be used to call its methods, as %s.method(...)", e.Name, e.Name)
+			return Invalid
 		case SymFunc:
 			c.funcResult(sym.Func)
 			if sym.Func.Type.Async || sym.Func.Declare {
@@ -328,6 +331,11 @@ func (c *Checker) member(e *syntax.MemberExpr) *Type {
 			c.errorf(e.Pos, "GODE_SUBSET_001", "%s is not supported", key)
 			return Invalid
 		}
+		if sym := c.scope.lookup(id.Name); sym != nil && sym.Kind == SymNPMObject {
+			c.Info.Uses[id] = sym
+			c.errorf(e.Pos, "GODE_SUBSET_001", "%s.%s: only methods of npm objects can be used yet", id.Name, e.Name)
+			return Invalid
+		}
 	}
 	x := c.expr(e.X, nil)
 	if e.Optional {
@@ -471,6 +479,10 @@ func (c *Checker) call0(e *syntax.CallExpr, awaited bool) *Type {
 				c.Info.Uses[id] = sym
 				c.noAwait(e, awaited)
 				return c.namespaceCall(e, id.Name, fn.Name)
+			}
+			if sym := c.scope.lookup(id.Name); sym != nil && sym.Kind == SymNPMObject {
+				c.Info.Uses[id] = sym
+				return c.npmMethod(e, sym.NPMObject, fn.Name, awaited)
 			}
 		}
 		recv := c.expr(fn.X, nil)
