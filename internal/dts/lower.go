@@ -275,9 +275,12 @@ func (l *loader) function(fd *syntax.FuncDecl, s *fileScope, outer substs) (*syn
 	// Type parameters that parameters mention are kept, for each call to
 	// infer from its arguments; if the signature cannot be lowered with
 	// them, or for the others, they become their defaults or constraints.
+	// So are those only the result mentions, as T of parse<T = any>(text:
+	// string): T, which a call names (parse<Config>(text)) or leaves to
+	// its default.
 	var kept []*syntax.TypeParam
 	for _, tp := range fd.TypeParams {
-		if mentionsParams(fd.Params, tp.Name) {
+		if mentionsParams(fd.Params, tp.Name) || mentions(fd.Result, tp.Name) {
 			kept = append(kept, tp)
 		}
 	}

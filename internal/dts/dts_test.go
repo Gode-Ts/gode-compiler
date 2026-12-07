@@ -154,7 +154,7 @@ func TestLoad(t *testing.T) {
 		// parameters is read as its first argument.
 		"pairkit": {
 			funcs: []string{"partition(xs: T[], pred: (x: T) => x is S): [S[], T[]]", "toPairs(obj: Record<string, T>): [string, T][]",
-				"fromPairs(pairs: [string, T][]): Record<string, T>", "stats(xs: number[]): [number, number, number]", "span(s: string, c: string): [number, number?]"},
+				"fromPairs(pairs: [string, T][]): Record<string, T>", "stats(xs: number[]): [number, number, number]", "span(s: string, c: string): [number, number?]", "decode(text: string): T"},
 		},
 		"guardkit": {
 			funcs: []string{"isText(v: unknown): v is string", "isCount(value?: unknown): value is number", "assertText(v: unknown): void",

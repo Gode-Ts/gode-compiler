@@ -151,9 +151,10 @@ them or pass them back. Declarations spread over files as in
 the methods of an `export =` const as named imports. Only the exports a
 program imports are read.
 
-Generic functions keep the type parameters their parameters use, and each
-call infers them from its arguments and from what its callbacks return,
-getting a wrapper of its own:
+Generic functions keep the type parameters their parameters or result use,
+and each call infers them from its arguments and from what its callbacks
+return, or takes them from the call (`JSON5.parse<Config>(text)`, decoded
+into `Config`) or their defaults, getting a wrapper of its own:
 
 ```ts
 import { groupBy, sumBy, times } from "lodash-es"
