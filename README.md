@@ -63,8 +63,27 @@ callbacks that await or throw.
 
 ## npm packages
 
-A program can import pure JavaScript npm packages. Their types come from a
-`declare module` block in a `.d.ts` file next to the sources:
+A program can import pure JavaScript npm packages:
+
+```ts
+import slugify from "slugify"
+import { v4 } from "uuid"
+import validator from "validator" // types from @types/validator
+```
+
+godec reads each package's own declarations (`types`, `typings` or
+`exports` in its package.json, `index.d.ts`, or `@types/name`), following
+re-exports, `export =`, namespaces and `typeof` across files, and keeps what
+gode can call: type parameters become their constraints, the first overload
+gode can represent is used, trailing optional parameters of unsupported
+types are left out, and in parameters a union keeps the members of its
+first kind (`options?: Options | string` takes `Options`). Exports it cannot
+represent are left out with a reason, reported only if the program imports
+them.
+
+A `declare module` block in a `.d.ts` file next to the sources replaces a
+package's declarations, for packages without types or to type what gode
+skipped:
 
 ```ts
 // src/npm.d.ts
@@ -72,15 +91,6 @@ declare module "slugify" {
   export type Options = { lower?: boolean, strict?: boolean }
   export default function slugify(text: string, options?: Options): string
 }
-declare module "validator" {
-  const validator: { isEmail(s: string): boolean }
-  export default validator
-}
-```
-
-```ts
-import slugify from "slugify"
-import validator from "validator"
 ```
 
 `godec compile` bundles the imported packages from `node_modules` (next to
@@ -93,14 +103,17 @@ against the declaration, so a package returning a number where the
 declaration says string raises an error instead of corrupting data. A
 JavaScript exception becomes an error that `try/catch` catches.
 
-What a declaration can use: functions (`export function`,
-`export default function`), objects with methods (`export const x: { m(): T }`),
-and types made of primitives, arrays, records and plain objects. Functions
-returning `Promise<T>` are awaited; their promise must settle without
-timers or I/O.
+What crosses between Go and JavaScript: functions, objects with methods
+(`export const x: { m(): T }`, namespaces), and values made of primitives,
+arrays, records, plain objects and `unknown` (`any` reads as `unknown`).
+Functions returning `Promise<T>` are awaited; their promise must settle
+without timers or I/O. Packages are bundled from their browser builds when
+they have one, and the runtime provides `crypto.getRandomValues` and
+`crypto.randomUUID` (from Go's crypto/rand).
 
-Not supported yet: callbacks (functions as arguments), objects returned as
-handles (such as a dayjs instance), packages that need Node built-in modules
+Not supported yet: callbacks (functions as arguments), classes and objects
+returned as handles (such as a dayjs instance), generic types, unions of
+different types in results, packages that need Node built-in modules
 (`fs`, `crypto`, ...), and calling an npm function inside a callback such as
 `xs.map(...)`, because it can throw.
 

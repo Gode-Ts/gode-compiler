@@ -158,7 +158,7 @@ func godeBuilderString(b *strings.Builder, hint *atomic.Int64) string {
 	return b.String()
 }`},
 
-	"godeJS": {imports: []string{"embed", "encoding/json", "errors", "fmt", "os", "strings", "sync", "github.com/dop251/goja"}, code: `
+	"godeJS": {imports: []string{"crypto/rand", "embed", "encoding/json", "errors", "fmt", "os", "strings", "sync", "github.com/dop251/goja"}, code: `
 //go:embed gode_npm_bundle.js
 var godeJSFiles embed.FS
 
@@ -209,6 +209,14 @@ func godeJSStart() error {
 			})
 		}
 		vm.Set("console", console)
+		vm.Set("__godeRandom", func(n int) goja.ArrayBuffer {
+			b := make([]byte, n)
+			rand.Read(b)
+			return vm.NewArrayBuffer(b)
+		})
+		if _, err := vm.RunScript("gode_npm_shims.js", godeJSShims); err != nil {
+			return err
+		}
 		if _, err := vm.RunScript("gode_npm_bundle.js", string(src)); err != nil {
 			return fmt.Errorf("loading npm packages: %w", err)
 		}
@@ -222,6 +230,32 @@ func godeJSStart() error {
 	}()
 	return godeJS.err
 }
+
+// godeJSShims gives npm code the Web APIs it commonly expects and goja
+// lacks: crypto.getRandomValues and crypto.randomUUID, backed by Go's
+// crypto/rand, and TypedArray.from on strings.
+const godeJSShims = ` + "`" + `(function () {
+  var g = globalThis, random = g.__godeRandom;
+  delete g.__godeRandom;
+  if (!g.crypto) g.crypto = {};
+  g.crypto.getRandomValues = function (a) {
+    new Uint8Array(a.buffer, a.byteOffset, a.byteLength).set(new Uint8Array(random(a.byteLength)));
+    return a;
+  };
+  g.crypto.randomUUID = function () {
+    var b = new Uint8Array(random(16)), h = [];
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    for (var i = 0; i < 16; i++) h.push((b[i] + 0x100).toString(16).slice(1));
+    return h.slice(0, 4).join("") + "-" + h.slice(4, 6).join("") + "-" + h.slice(6, 8).join("") + "-" + h.slice(8, 10).join("") + "-" + h.slice(10).join("");
+  };
+  var TA = Object.getPrototypeOf(Uint8Array), from = TA.from;
+  Object.defineProperty(TA, "from", { configurable: true, writable: true, value: function (src) {
+    var args = Array.prototype.slice.call(arguments);
+    if (typeof src === "string") args[0] = Array.from(src);
+    return from.apply(this, args);
+  } });
+})();` + "`" + `
 
 // godeJSLookup returns the function at path in the bundle's module m. The
 // caller holds godeJS.

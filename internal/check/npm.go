@@ -98,7 +98,10 @@ func npmIdent(module string) string {
 // now; values once the module's types can be resolved.
 func (c *Checker) bindNPMImport(imp *syntax.Import, m *npmModule) {
 	if imp.Default != "" {
-		if m.decl.Default == "" {
+		if why, ok := m.decl.Skipped["default"]; ok {
+			c.errorf(imp.Pos, "GODE_BIND_004", "cannot use the default export of %q: %s (read from %s); declare the parts you use with declare module %q { ... } in a .d.ts file", m.decl.Name, why, m.decl.Typings, m.decl.Name)
+			c.poison(imp.Default)
+		} else if m.decl.Default == "" {
 			c.errorf(imp.Pos, "GODE_BIND_002", "module %q has no default export", m.decl.Name)
 		} else {
 			c.pendingNPM = append(c.pendingNPM, npmImport{imp: imp, module: m, name: "default", local: imp.Default, path: c.path})
@@ -108,6 +111,10 @@ func (c *Checker) bindNPMImport(imp *syntax.Import, m *npmModule) {
 		local := name
 		if i < len(imp.Locals) {
 			local = imp.Locals[i]
+		}
+		if why, ok := m.decl.Skipped[name]; ok && m.types[name] == nil && m.funcs[name] == nil && m.consts[name] == nil {
+			c.errorf(imp.Pos, "GODE_BIND_004", "cannot use %q from %q: %s (read from %s); declare the parts you use with declare module %q { ... } in a .d.ts file", name, m.decl.Name, why, m.decl.Typings, m.decl.Name)
+			continue
 		}
 		if _, ok := m.types[name]; ok {
 			if _, dup := c.named[local]; dup {
@@ -146,6 +153,11 @@ func (c *Checker) bindNPMValues() {
 			sym = &Symbol{Name: p.local, Kind: SymNPMObject, Type: Invalid, Const: true, NPMObject: obj}
 		}
 		c.path = p.path
+		if why, ok := m.decl.Skipped[p.name]; ok && sym == nil {
+			c.errorf(p.imp.Pos, "GODE_BIND_004", "cannot use %q from %q: %s (read from %s); declare the parts you use with declare module %q { ... } in a .d.ts file", p.name, m.decl.Name, why, m.decl.Typings, m.decl.Name)
+			c.poison(p.local)
+			continue
+		}
 		if sym == nil || !exported {
 			c.errorf(p.imp.Pos, "GODE_BIND_002", "module %q has no export %q", m.decl.Name, p.name)
 			continue
@@ -161,6 +173,14 @@ func (c *Checker) bindNPMValues() {
 		c.Info.NPMModules = append(c.Info.NPMModules, name)
 	}
 	sort.Strings(c.Info.NPMModules)
+}
+
+// poison declares a name whose import failed, so that its uses raise no
+// further errors.
+func (c *Checker) poison(name string) {
+	if c.module.syms[name] == nil {
+		c.module.syms[name] = &Symbol{Name: name, Kind: SymModuleVar, Type: Invalid, Const: true}
+	}
 }
 
 // npmFunc returns the FuncInfo of a function exported by an npm package.
@@ -247,7 +267,7 @@ func (c *Checker) npmBoundary(pos syntax.Pos, t *Type, result bool) {
 	var ok func(t *Type, seen map[*Struct]bool) bool
 	ok = func(t *Type, seen map[*Struct]bool) bool {
 		switch t.Kind {
-		case KNumber, KString, KBool, KInvalid:
+		case KNumber, KString, KBool, KUnknown, KInvalid:
 			return true
 		case KVoid:
 			return result

@@ -93,7 +93,13 @@ func (g *gen) npmArg(name, x string, t *check.Type, fail string) {
 		g.line("}")
 		return
 	}
-	g.line("%s, err := godeJSEncode(%s(nil, %s))", name, g.jsonEncoder(t), x)
+	if enc := g.jsonEncoder(t); enc != "" {
+		g.line("%s, err := godeJSEncode(%s(nil, %s))", name, enc, x)
+	} else {
+		// unknown values have no static shape.
+		g.helper("godeJSON")
+		g.line("%s, err := godeJSEncode([]byte(godeJSON(%s)))", name, x)
+	}
 	g.line("if err != nil {\n%s\n}", fail)
 }
 
@@ -106,6 +112,10 @@ func (g *gen) npmResult(r string, t *check.Type, what string) {
 		g.line("return godeJSString(%s, %q)", r, what)
 	case check.KBool:
 		g.line("return godeJSBool(%s, %q)", r, what)
+	case check.KUnknown:
+		g.line("var v %s", g.goType(t))
+		g.line("err = godeJSDecode(%s, &v, %q, true)", r, what)
+		g.line("return v, err")
 	case check.KNullable:
 		if !t.Elem.IsReference() {
 			g.line("if goja.IsUndefined(%s) || goja.IsNull(%s) {\nreturn nil, nil\n}", r, r)

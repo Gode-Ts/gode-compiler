@@ -19,6 +19,9 @@ type Config struct {
 	// single-pass compiler; anything else ("v2", or empty) the typed
 	// pipeline.
 	Compiler string `json:"compiler"`
+	// NPMRoot is where node_modules is looked for, upwards; godec sets it
+	// to the config's directory. The sources' directory is tried too.
+	NPMRoot string `json:"-"`
 }
 
 func Default() Config {

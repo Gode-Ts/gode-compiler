@@ -50,6 +50,11 @@ type ModuleDecl struct {
 	// Default names the default export: `export default function f` or
 	// `export default x`.
 	Default string
+	// Typings is set when the block was read from the package's own
+	// declaration file, and Skipped then gives, for each export left out,
+	// why gode cannot use it.
+	Typings string
+	Skipped map[string]string
 }
 
 // TypeDecl is a type alias or an interface.
@@ -72,6 +77,15 @@ type FuncDecl struct {
 	Params   []*Param
 	Result   *TypeExpr
 	Body     *Block
+	// TypeParams are only read in declaration files.
+	TypeParams []*TypeParam
+}
+
+// TypeParam is <T extends Constraint = Default>.
+type TypeParam struct {
+	Name       string
+	Constraint *TypeExpr
+	Default    *TypeExpr
 }
 
 // Param is a function or arrow parameter.
@@ -104,6 +118,9 @@ const (
 	TypeUnion   TypeKind = "union"
 	TypeFunc    TypeKind = "func"
 	TypeLiteral TypeKind = "literal"
+	// TypeQuery is typeof x.y, read only in declaration files; Name holds
+	// the dotted name.
+	TypeQuery TypeKind = "typeof"
 )
 
 // Field is a property in an object type.

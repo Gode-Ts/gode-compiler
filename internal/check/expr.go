@@ -443,6 +443,10 @@ func (c *Checker) call0(e *syntax.CallExpr, awaited bool) *Type {
 			return Invalid
 		}
 		c.useSymbol(fn, sym)
+		if sym.Kind == SymModuleVar && sym.Type.Kind == KInvalid {
+			c.args(e.Args) // already reported
+			return Invalid
+		}
 		switch sym.Kind {
 		case SymFunc:
 			return c.userCall(e, sym.Func, awaited)
@@ -479,6 +483,11 @@ func (c *Checker) call0(e *syntax.CallExpr, awaited bool) *Type {
 				c.Info.Uses[id] = sym
 				c.noAwait(e, awaited)
 				return c.namespaceCall(e, id.Name, fn.Name)
+			}
+			if sym := c.scope.lookup(id.Name); sym != nil && sym.Type.Kind == KInvalid && sym.Kind == SymModuleVar {
+				c.Info.Uses[id] = sym
+				c.args(e.Args) // already reported
+				return Invalid
 			}
 			if sym := c.scope.lookup(id.Name); sym != nil && sym.Kind == SymNPMObject {
 				c.Info.Uses[id] = sym

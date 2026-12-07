@@ -10,6 +10,7 @@ import (
 	"github.com/Gode-Ts/gode-compiler/internal/check"
 	"github.com/Gode-Ts/gode-compiler/internal/config"
 	"github.com/Gode-Ts/gode-compiler/internal/diagnostics"
+	"github.com/Gode-Ts/gode-compiler/internal/dts"
 	"github.com/Gode-Ts/gode-compiler/internal/gen"
 	"github.com/Gode-Ts/gode-compiler/internal/syntax"
 )
@@ -27,7 +28,7 @@ func CompileFile(path string, src []byte, cfg config.Config) Result {
 	if isGopressSource(src, cfg) && cfg.Compiler == "legacy" {
 		return CompileGopress(path, src, cfg)
 	}
-	return compileTyped([]sourceFile{{path, src}}, cfg)
+	return compileTyped([]sourceFile{{path, src}}, cfg, filepath.Dir(path))
 }
 
 func CompileDir(path string, cfg config.Config) Result {
@@ -51,7 +52,7 @@ func CompileDir(path string, cfg config.Config) Result {
 		}
 		return CompileGopress(path, combined, cfg)
 	}
-	return compileTyped(sources, cfg)
+	return compileTyped(sources, cfg, path)
 }
 
 type sourceFile struct {
@@ -61,7 +62,7 @@ type sourceFile struct {
 
 // compileTyped runs the typed pipeline: parse every file, check them as one
 // package, and generate Go.
-func compileTyped(sources []sourceFile, cfg config.Config) (result Result) {
+func compileTyped(sources []sourceFile, cfg config.Config, srcDir string) (result Result) {
 	var files []*syntax.File
 	for _, f := range sources {
 		file, diags := syntax.Parse(f.path, f.src)
@@ -70,6 +71,13 @@ func compileTyped(sources []sourceFile, cfg config.Config) (result Result) {
 	}
 	if result.Diagnostics.HasErrors() {
 		return result
+	}
+	if typings, diags := packageTypings(files, cfg, srcDir); len(typings) > 0 || len(diags) > 0 {
+		files = append(files, typings...)
+		result.Diagnostics = append(result.Diagnostics, diags...)
+		if diags.HasErrors() {
+			return result
+		}
 	}
 	info, diags := check.Check(files, check.Gopress{})
 	result.Diagnostics = append(result.Diagnostics, diags...)
@@ -100,6 +108,43 @@ func compileTyped(sources []sourceFile, cfg config.Config) (result Result) {
 		result.Metadata = typedRouteMetadata(files, info)
 	}
 	return result
+}
+
+// packageTypings reads the declarations of imported npm packages that the
+// program does not declare itself.
+func packageTypings(files []*syntax.File, cfg config.Config, srcDir string) ([]*syntax.File, diagnostics.List) {
+	declared := map[string]bool{"gopress": true}
+	for _, f := range files {
+		for _, m := range f.Modules {
+			declared[m.Name] = true
+		}
+	}
+	var dirs []string
+	if cfg.NPMRoot != "" {
+		dirs = append(dirs, cfg.NPMRoot)
+	}
+	if abs, err := filepath.Abs(srcDir); err == nil {
+		dirs = append(dirs, abs)
+	}
+	var out []*syntax.File
+	var diags diagnostics.List
+	for _, f := range files {
+		for _, imp := range f.Imports {
+			if declared[imp.Source] || strings.HasPrefix(imp.Source, ".") || strings.HasPrefix(imp.Source, "/") {
+				continue
+			}
+			declared[imp.Source] = true
+			md, err := dts.Load(imp.Source, dirs...)
+			if err != nil {
+				diags = append(diags, diagnostics.Errorf(f.Path, diagnostics.Position{Line: imp.Pos.Line, Column: imp.Pos.Col}, "GODE_BIND_004", "reading the types of %q: %v", imp.Source, err))
+				continue
+			}
+			if md != nil {
+				out = append(out, &syntax.File{Path: md.Typings, Modules: []*syntax.ModuleDecl{md}})
+			}
+		}
+	}
+	return out, diags
 }
 
 func collectTSFiles(root string) ([]string, error) {

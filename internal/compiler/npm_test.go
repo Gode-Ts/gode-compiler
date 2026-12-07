@@ -14,7 +14,7 @@ const npmTypes = `declare module "lib" {
   export type Opts = { lower?: boolean }
   export default function slug(s: string, o?: Opts): string
   export function each(xs: string[], f: (s: string) => void): void
-  export function parse(s: string): unknown
+  export function maker(): () => string
   export const obj: { run(n: number): number, version: string }
   function hidden(): string
 }
@@ -62,8 +62,8 @@ func TestNPMDiagnostics(t *testing.T) {
 export function f(): void {}`, `cannot import "other": declare the package's types in a .d.ts file with declare module "other"`},
 		"callback parameter": {`import { each } from "lib"
 export function f(): void { each([], (s: string) => {}) }`, "(s: string) => void cannot be passed to or from an npm package yet"},
-		"unknown result": {`import { parse } from "lib"
-export function f(): void {}`, "unknown cannot be passed to or from an npm package yet"},
+		"callback result": {`import { maker } from "lib"
+export function f(): void {}`, "() => string cannot be passed to or from an npm package yet"},
 		"not exported": {`import { hidden } from "lib"
 export function f(): void {}`, `module "lib" has no export "hidden"`},
 		"property": {`import { obj } from "lib"

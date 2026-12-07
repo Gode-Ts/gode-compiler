@@ -11,7 +11,7 @@ import (
 func (g *gen) call(e *syntax.CallExpr) string {
 	ci := g.info.Calls[e]
 	if ci == nil {
-		panic("gen: unresolved call")
+		panic(fmt.Sprintf("gen: unresolved call at %v", e.Pos))
 	}
 	switch ci.Kind {
 	case check.CallUser:

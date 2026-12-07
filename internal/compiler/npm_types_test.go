@@ -1,0 +1,106 @@
+package compiler_test
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Gode-Ts/gode-compiler/internal/compiler"
+	"github.com/Gode-Ts/gode-compiler/internal/config"
+	"github.com/Gode-Ts/gode-compiler/internal/gen"
+	"github.com/Gode-Ts/gode-compiler/internal/npm"
+)
+
+// TestPackageTypingsMatchNode compiles testdata/npm-types, which declares
+// nothing itself: the types come from the packages' own .d.ts files and
+// from @types. It runs the program and compares its output with Node.
+func TestPackageTypingsMatchNode(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a Go program")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	dir, _ := filepath.Abs(filepath.Join("testdata", "npm-types"))
+	src := t.TempDir()
+	main, err := os.ReadFile(filepath.Join(dir, "main.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(src, "main.ts"), main, 0o644)
+	cfg := config.Default().WithPackage("main")
+	cfg.NPMRoot = dir
+	result := compiler.CompileDir(src, cfg)
+	if result.Diagnostics.HasErrors() {
+		t.Fatal(result.Diagnostics.String())
+	}
+	bundle, err := npm.Bundle(result.NPMModules, dir, gen.NPMGlobal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	write := func(name, content string) {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("go.mod", "module run\n\ngo 1.22\n\nrequire "+npm.GojaModule+" "+npm.GojaVersion+"\n")
+	write("main.go", result.Go+"\nfunc main() {\nif err := Main(context.Background()); err != nil {\npanic(err)\n}\n}\n")
+	write(gen.NPMBundle, string(bundle))
+	build := exec.Command("go", "build", "-mod=mod", "-o", "prog", ".")
+	build.Dir = root
+	if out, err := build.CombinedOutput(); err != nil {
+		if bytes.Contains(out, []byte("dial tcp")) || bytes.Contains(out, []byte("no such host")) {
+			t.Skipf("goja is not in the module cache and the network is unreachable:\n%s", out)
+		}
+		t.Fatalf("go build: %v\n%s", err, out)
+	}
+	got, err := exec.Command(filepath.Join(root, "prog")).CombinedOutput()
+	if err != nil {
+		t.Fatalf("go program: %v\n%s", err, got)
+	}
+	script := filepath.Join(dir, "main_node_test.ts")
+	os.WriteFile(script, append(main, []byte("\nawait main()\n")...), 0o644)
+	defer os.Remove(script)
+	want, err := exec.Command(node, "--no-warnings", script).CombinedOutput()
+	if err != nil {
+		t.Fatalf("node: %v\n%s", err, want)
+	}
+	t.Logf("go output:\n%s", got)
+	if !bytes.Equal(got, want) {
+		t.Errorf("output differs\n--- node\n%s--- go\n%s", want, got)
+	}
+}
+
+func TestPackageTypingsDiagnostics(t *testing.T) {
+	dir, _ := filepath.Abs(filepath.Join("testdata", "npm-types"))
+	cases := map[string]struct{ src, want string }{
+		"unsupported result": {`import { bad } from "textcase"
+export function f(): void { bad(1) }`, `cannot use "bad" from "textcase": its result: type RegExp is not supported (read from `},
+		"no typings": {`import x from "nothing-here"
+export function f(): void {}`, `cannot import "nothing-here": declare the package's types`},
+		"own declaration wins": {`import textcase from "textcase"
+export function f(): number { return textcase(2) }`, ""},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			src := t.TempDir()
+			os.WriteFile(filepath.Join(src, "main.ts"), []byte(tc.src), 0o644)
+			if name == "own declaration wins" {
+				os.WriteFile(filepath.Join(src, "types.d.ts"), []byte(`declare module "textcase" {
+  export default function textcase(n: number): number
+}`), 0o644)
+			}
+			cfg := config.Default().WithPackage("main")
+			cfg.NPMRoot = dir
+			got := compiler.CompileDir(src, cfg).Diagnostics.String()
+			if tc.want == "" && got != "" || !strings.Contains(got, tc.want) {
+				t.Errorf("want %q in:\n%s", tc.want, got)
+			}
+		})
+	}
+}

@@ -65,6 +65,19 @@ func runCompileLike(args []string, stdout, stderr io.Writer, emit bool) int {
 	if len(positional) > 0 {
 		entry = positional[0]
 	}
+	// node_modules sits next to gode.json, or above the sources.
+	root := entry
+	if *cfgPath != "" {
+		root = filepath.Dir(*cfgPath)
+	} else if info, err := os.Stat(entry); err == nil && !info.IsDir() {
+		root = filepath.Dir(entry)
+	}
+	if *npmRoot != "" {
+		root = *npmRoot
+	}
+	if abs, err := filepath.Abs(root); err == nil {
+		cfg.NPMRoot = abs
+	}
 	result := compiler.CompileDir(entry, cfg)
 	if len(result.Diagnostics) > 0 {
 		if *format == "json" {
@@ -98,22 +111,7 @@ func runCompileLike(args []string, stdout, stderr io.Writer, emit bool) int {
 		}
 	}
 	if len(result.NPMModules) > 0 {
-		// node_modules sits next to gode.json, or above the sources.
-		root := entry
-		if *cfgPath != "" {
-			root = filepath.Dir(*cfgPath)
-		} else if info, err := os.Stat(entry); err == nil && !info.IsDir() {
-			root = filepath.Dir(entry)
-		}
-		if *npmRoot != "" {
-			root = *npmRoot
-		}
-		abs, err := filepath.Abs(root)
-		if err != nil {
-			fmt.Fprintf(stderr, "%v\n", err)
-			return 1
-		}
-		bundle, err := npm.Bundle(result.NPMModules, abs, gen.NPMGlobal)
+		bundle, err := npm.Bundle(result.NPMModules, cfg.NPMRoot, gen.NPMGlobal)
 		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1

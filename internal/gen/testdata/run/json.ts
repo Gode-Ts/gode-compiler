@@ -33,3 +33,12 @@ export function main(): void {
   console.log(JSON.stringify({ empty: "", list: [[1], [2, 3]], flag: true }))
   console.log(JSON.stringify("x y"), JSON.stringify(3), JSON.stringify(true))
 }
+
+type Flags = { a?: boolean | undefined, b?: number | null, c?: string }
+
+export function printFlags(): void {
+  const f: Flags = { a: true, c: "x" }
+  console.log(JSON.stringify(f))
+  const g: Flags = { b: 2 }
+  console.log(JSON.stringify(g))
+}

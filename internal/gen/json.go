@@ -145,8 +145,17 @@ func (g *gen) encodeValue(x string, t *check.Type, top bool) {
 			}
 			g.line("b = append(b, %s...)", name)
 			ft := f.Type
-			if optional && !ft.IsReference() {
-				g.encodeValue("*"+field, ft, false)
+			if optional {
+				// x?: T and x?: T | undefined are both a nil pointer when
+				// left out, which the check above skips.
+				if ft.Kind == check.KNullable {
+					ft = ft.Elem
+				}
+				if ft.IsReference() {
+					g.encodeValue(field, ft, false)
+				} else {
+					g.encodeValue("*"+field, ft, false)
+				}
 			} else {
 				g.encodeValue(field, ft, false)
 			}

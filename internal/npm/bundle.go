@@ -20,7 +20,7 @@ const (
 
 // prelude gives npm code the few Node globals that pure JavaScript packages
 // commonly read.
-const prelude = `var global = globalThis;
+const prelude = `var global = globalThis; var self = globalThis;
 var process = globalThis.process || { env: { NODE_ENV: "production" }, argv: [], platform: "linux", version: "v20.0.0", versions: {}, nextTick: function (f) { var args = Array.prototype.slice.call(arguments, 1); Promise.resolve().then(function () { f.apply(null, args); }); } };`
 
 // Bundle bundles modules, resolved from node_modules above resolveDir, into
@@ -40,9 +40,11 @@ func Bundle(modules []string, resolveDir, global string) ([]byte, error) {
 		Bundle:       true,
 		Format:       api.FormatIIFE,
 		GlobalName:   global,
-		Platform:     api.PlatformNeutral,
-		MainFields:   []string{"module", "main"},
-		Conditions:   []string{"import", "require", "default"},
+		// Browser builds rely on Web APIs (which the runtime provides in
+		// part) rather than Node's (Buffer, fs), which goja lacks.
+		Platform:     api.PlatformBrowser,
+		MainFields:   []string{"browser", "module", "main"},
+		Conditions:   []string{"browser", "import", "default"},
 		Target:       api.ES2017,
 		Banner:       map[string]string{"js": prelude},
 		Define:       map[string]string{"process.env.NODE_ENV": `"production"`},

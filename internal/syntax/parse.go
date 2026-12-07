@@ -45,6 +45,9 @@ type converter struct {
 	path  string
 	src   []byte
 	diags diagnostics.List
+	// decl is set when reading an npm package's declaration files, which
+	// use more of TypeScript than programs may.
+	decl bool
 }
 
 func (c *converter) pos(n *tree_sitter.Node) Pos {
@@ -221,8 +224,25 @@ func (c *converter) importStmt(n *tree_sitter.Node) *Import {
 
 func (c *converter) funcDecl(n *tree_sitter.Node, exported, declare bool) *FuncDecl {
 	fn := &FuncDecl{Pos: c.pos(n), Name: c.text(n.ChildByFieldName("name")), Exported: exported, Declare: declare, Async: hasToken(n, "async")}
-	if n.ChildByFieldName("type_parameters") != nil {
-		c.unsupported(n, "generic function")
+	if tp := n.ChildByFieldName("type_parameters"); tp != nil {
+		if !c.decl {
+			c.unsupported(n, "generic function")
+		}
+		for _, p := range namedChildren(tp) {
+			if p.Kind() != "type_parameter" {
+				continue
+			}
+			param := &TypeParam{Name: c.text(p.ChildByFieldName("name"))}
+			if con := p.ChildByFieldName("constraint"); con != nil {
+				if inner := namedChildren(con); len(inner) > 0 {
+					param.Constraint = c.typeExpr(inner[0])
+				}
+			}
+			if def := p.ChildByFieldName("value"); def != nil {
+				param.Default = c.typeAnnotation(def)
+			}
+			fn.TypeParams = append(fn.TypeParams, param)
+		}
 	}
 	fn.Params = c.params(n.ChildByFieldName("parameters"))
 	if ret := n.ChildByFieldName("return_type"); ret != nil {
@@ -284,6 +304,29 @@ func (c *converter) typeExpr(n *tree_sitter.Node) *TypeExpr {
 	switch n.Kind() {
 	case "predefined_type", "type_identifier":
 		return &TypeExpr{Pos: pos, Kind: TypeName, Name: c.text(n)}
+	case "intersection_type":
+		// string & {} is how declaration files spell "any string, with
+		// these literals suggested": it is the other side.
+		if c.decl {
+			parts := namedChildren(n)
+			if len(parts) == 2 {
+				for i, p := range parts {
+					if p.Kind() == "object_type" && len(namedChildren(p)) == 0 {
+						return c.typeExpr(parts[1-i])
+					}
+				}
+			}
+		}
+	case "nested_type_identifier":
+		if c.decl {
+			return &TypeExpr{Pos: pos, Kind: TypeName, Name: c.text(n)}
+		}
+	case "type_query":
+		if c.decl {
+			if inner := namedChildren(n); len(inner) == 1 && (inner[0].Kind() == "identifier" || inner[0].Kind() == "member_expression") {
+				return &TypeExpr{Pos: pos, Kind: TypeQuery, Name: c.text(inner[0])}
+			}
+		}
 	case "generic_type":
 		t := &TypeExpr{Pos: pos, Kind: TypeName, Name: c.text(n.ChildByFieldName("name"))}
 		for _, arg := range namedChildren(n.ChildByFieldName("type_arguments")) {
@@ -329,6 +372,19 @@ func (c *converter) typeExpr(n *tree_sitter.Node) *TypeExpr {
 }
 
 func (c *converter) objectType(n *tree_sitter.Node) *TypeExpr {
+	// { [key: string]: T } is Record<string, T>.
+	members := namedChildren(n)
+	if len(members) == 1 && members[0].Kind() == "index_signature" {
+		sig := members[0]
+		key := sig.ChildByFieldName("index_type")
+		value := sig.ChildByFieldName("type")
+		if key != nil && c.text(key) == "string" && value != nil {
+			return &TypeExpr{Pos: c.pos(n), Kind: TypeName, Name: "Record", Args: []*TypeExpr{
+				{Pos: c.pos(key), Kind: TypeName, Name: "string"},
+				c.typeAnnotation(value),
+			}}
+		}
+	}
 	t := &TypeExpr{Pos: c.pos(n), Kind: TypeObject}
 	for _, member := range namedChildren(n) {
 		switch member.Kind() {
