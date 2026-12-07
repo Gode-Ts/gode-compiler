@@ -1,0 +1,779 @@
+package check
+
+import (
+	"github.com/Gode-Ts/gode-compiler/internal/syntax"
+)
+
+// Expr types an expression; libraries call it for arguments.
+func (c *Checker) Expr(e syntax.Expr, expected *Type) *Type { return c.expr(e, expected) }
+
+// expr types e, using expected as the contextual type for object and array
+// literals and arrow functions. The result is recorded in Info.Types.
+func (c *Checker) expr(e syntax.Expr, expected *Type) *Type {
+	t := c.expr0(e, expected)
+	if t == nil {
+		t = Invalid
+	}
+	c.Info.Types[e] = t
+	return t
+}
+
+func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
+	switch e := e.(type) {
+	case *syntax.Ident:
+		sym := c.scope.lookup(e.Name)
+		if sym == nil {
+			c.errorf(e.Pos, "GODE_BIND_002", "unknown name %q", e.Name)
+			return Invalid
+		}
+		c.useSymbol(e, sym)
+		switch sym.Kind {
+		case SymNamespace, SymGlobalFunc:
+			c.errorf(e.Pos, "GODE_SUBSET_001", "%s can only be called or used as %s.member", e.Name, e.Name)
+			return Invalid
+		case SymFunc:
+			if sym.Func.Type.Async || sym.Func.Declare {
+				c.errorf(e.Pos, "GODE_SUBSET_001", "%s can only be called, not used as a value", e.Name)
+			}
+		}
+		return sym.Type
+	case *syntax.NumberLit:
+		return Number
+	case *syntax.StringLit:
+		return String
+	case *syntax.BoolLit:
+		return Bool
+	case *syntax.NullLit:
+		return Null
+	case *syntax.TemplateLit:
+		for _, x := range e.Exprs {
+			t := c.expr(x, nil)
+			if !isPrintable(t) {
+				c.errorf(x.ExprPos(), "GODE_TYPE_002", "cannot put a %s in a template string; convert it first", t)
+			}
+		}
+		return String
+	case *syntax.BinaryExpr:
+		return c.binary(e, expected)
+	case *syntax.UnaryExpr:
+		x := c.expr(e.X, nil)
+		switch e.Op {
+		case "!":
+			c.truthyType(e.X.ExprPos(), x)
+			return Bool
+		case "-":
+			c.want(e.X, x, Number)
+			return Number
+		case "+":
+			if x.Kind != KNumber && x.Kind != KString && x.Kind != KBool && x.Kind != KInvalid {
+				c.errorf(e.Pos, "GODE_TYPE_002", "unary + needs a number, string or boolean, got %s", x)
+			}
+			return Number
+		case "typeof":
+			if x.Kind == KNullable {
+				c.errorf(e.Pos, "GODE_SUBSET_001", "typeof on a value that can be null is not supported")
+			}
+			return String
+		}
+		return Invalid
+	case *syntax.CondExpr:
+		c.truthy(e.Cond)
+		then := c.expr(e.Then, expected)
+		otherwise := c.expr(e.Else, expected)
+		return c.unify(e.Pos, then, otherwise, expected)
+	case *syntax.MemberExpr:
+		return c.member(e)
+	case *syntax.IndexExpr:
+		x := c.expr(e.X, nil)
+		switch x.Kind {
+		case KArray:
+			c.want(e.Index, c.expr(e.Index, Number), Number)
+			return x.Elem
+		case KRecord:
+			c.want(e.Index, c.expr(e.Index, String), String)
+			return x.Elem
+		case KString:
+			c.want(e.Index, c.expr(e.Index, Number), Number)
+			return String
+		case KInvalid:
+			c.expr(e.Index, nil)
+			return Invalid
+		}
+		c.errorf(e.Pos, "GODE_TYPE_002", "cannot index a %s", x)
+		return Invalid
+	case *syntax.CallExpr:
+		return c.call(e, false)
+	case *syntax.NewExpr:
+		if e.Name != "Error" {
+			c.errorf(e.Pos, "GODE_SUBSET_001", "new %s is not supported; only new Error(message)", e.Name)
+			return Invalid
+		}
+		if len(e.Args) != 1 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "new Error needs one message argument")
+		}
+		for _, a := range e.Args {
+			c.want(a, c.expr(a, String), String)
+		}
+		return ErrorT
+	case *syntax.AwaitExpr:
+		call, ok := e.X.(*syntax.CallExpr)
+		if !ok {
+			c.expr(e.X, nil)
+			c.errorf(e.Pos, "GODE_TYPE_002", "await target must be a call returning Promise<T>")
+			return Invalid
+		}
+		if c.fn == nil || !c.fn.async {
+			c.errorf(e.Pos, "GODE_SUBSET_001", "await is only valid inside async functions")
+		}
+		return c.call(call, true)
+	case *syntax.ObjectLit:
+		return c.object(e, expected)
+	case *syntax.ArrayLit:
+		return c.array(e, expected)
+	case *syntax.ArrowFunc:
+		return c.arrow(e, expected, false)
+	}
+	c.errorf(e.ExprPos(), "GODE_SUBSET_001", "unsupported expression")
+	return Invalid
+}
+
+func (c *Checker) useSymbol(id *syntax.Ident, sym *Symbol) {
+	c.Info.Uses[id] = sym
+	if sym.Kind == SymModuleVar && sym.Mutable && c.fn != nil {
+		if c.fn.info != nil {
+			c.fn.info.UsesModuleState = true
+		}
+		if c.fn.arrow != nil {
+			c.fn.arrow.UsesModuleState = true
+		}
+	}
+}
+
+func (c *Checker) want(e syntax.Expr, got, want *Type) {
+	if !Assignable(got, want) {
+		c.errorf(e.ExprPos(), "GODE_TYPE_002", "expected %s, got %s", want, got)
+	}
+}
+
+func isPrintable(t *Type) bool {
+	switch t.Kind {
+	case KNumber, KString, KBool, KInvalid:
+		return true
+	}
+	return false
+}
+
+// truthy checks a condition.
+func (c *Checker) truthy(e syntax.Expr) {
+	c.truthyType(e.ExprPos(), c.expr(e, nil))
+}
+
+func (c *Checker) truthyType(pos syntax.Pos, t *Type) {
+	switch t.Kind {
+	case KVoid:
+		c.errorf(pos, "GODE_TYPE_002", "a function that returns nothing cannot be used as a condition")
+	case KFunc, KLib:
+		c.errorf(pos, "GODE_TYPE_002", "a %s is always truthy", t)
+	}
+}
+
+func (c *Checker) unify(pos syntax.Pos, a, b, expected *Type) *Type {
+	switch {
+	case Identical(a, b):
+		return a
+	case a.Kind == KInvalid:
+		return b
+	case b.Kind == KInvalid:
+		return a
+	case a.Kind == KNull:
+		return NullableOf(b)
+	case b.Kind == KNull:
+		return NullableOf(a)
+	case a.Kind == KNullable && Assignable(b, a):
+		return a
+	case b.Kind == KNullable && Assignable(a, b):
+		return b
+	case expected != nil && Assignable(a, expected) && Assignable(b, expected):
+		return expected
+	}
+	c.errorf(pos, "GODE_TYPE_002", "both branches must have the same type, got %s and %s", a, b)
+	return Invalid
+}
+
+func (c *Checker) binary(e *syntax.BinaryExpr, expected *Type) *Type {
+	switch e.Op {
+	case "&&", "||":
+		x := c.expr(e.X, nil)
+		c.truthyType(e.X.ExprPos(), x)
+		var narrowed []*Symbol
+		narrowed = c.narrowing(e.X, e.Op == "&&")
+		c.push()
+		for _, sym := range narrowed {
+			c.scope.syms[sym.Name] = sym
+		}
+		y := c.expr(e.Y, NonNull(x))
+		c.pop()
+		c.truthyType(e.Y.ExprPos(), y)
+		if x.Kind == KBool && y.Kind == KBool {
+			return Bool
+		}
+		if e.Op == "||" && Assignable(y, NonNull(x)) && y.Kind != KNull {
+			// name || "anonymous": the result has the right operand's type.
+			if y.Kind == KNullable {
+				return x
+			}
+			return NonNull(x)
+		}
+		if x.Kind == KInvalid || y.Kind == KInvalid {
+			return Invalid
+		}
+		c.errorf(e.Pos, "GODE_TYPE_002", "operator %s on %s and %s is not supported; compare explicitly", e.Op, x, y)
+		return Invalid
+	case "??":
+		x := c.expr(e.X, nil)
+		if IsRecordLookup(c.Info, e.X) {
+			// A missing key reads as undefined, so ?? supplies the default.
+			x = NullableOf(x)
+		}
+		y := c.expr(e.Y, NonNull(x))
+		if x.Kind != KNullable {
+			if x.Kind != KInvalid {
+				c.errorf(e.Pos, "GODE_TYPE_002", "left side of ?? is a %s and can never be null", x)
+			}
+			return x
+		}
+		if !Assignable(y, x) {
+			c.errorf(e.Y.ExprPos(), "GODE_TYPE_002", "expected %s, got %s", x.Elem, y)
+			return Invalid
+		}
+		if y.Kind == KNullable || y.Kind == KNull {
+			return x
+		}
+		return x.Elem
+	}
+	x := c.expr(e.X, nil)
+	y := c.expr(e.Y, nil)
+	if x.Kind == KInvalid || y.Kind == KInvalid {
+		switch e.Op {
+		case "==", "!=", "===", "!==", "<", "<=", ">", ">=":
+			return Bool
+		}
+		return Invalid
+	}
+	switch e.Op {
+	case "+":
+		if x.Kind == KNumber && y.Kind == KNumber {
+			return Number
+		}
+		if (x.Kind == KString && isPrintable(y)) || (y.Kind == KString && isPrintable(x)) {
+			return String
+		}
+		c.errorf(e.Pos, "GODE_TYPE_002", "operator + needs numbers or a string, got %s and %s", x, y)
+		return Invalid
+	case "-", "*", "/", "%", "**":
+		c.want(e.X, x, Number)
+		c.want(e.Y, y, Number)
+		return Number
+	case "<", "<=", ">", ">=":
+		if !(x.Kind == KNumber && y.Kind == KNumber) && !(x.Kind == KString && y.Kind == KString) {
+			c.errorf(e.Pos, "GODE_TYPE_002", "operator %s needs two numbers or two strings, got %s and %s", e.Op, x, y)
+		}
+		return Bool
+	case "==", "!=", "===", "!==":
+		switch {
+		case x.Kind == KNull || y.Kind == KNull:
+			other := x
+			if x.Kind == KNull {
+				other = y
+			}
+			if other.Kind != KNullable && other.Kind != KNull && !other.IsReference() {
+				c.errorf(e.Pos, "GODE_TYPE_002", "a %s is never null", other)
+			}
+		case Identical(NonNull(x), NonNull(y)):
+			switch NonNull(x).Kind {
+			case KArray, KRecord, KFunc:
+				c.errorf(e.Pos, "GODE_SUBSET_001", "comparing %s values by reference is not supported", x)
+			case KStruct:
+				if NonNull(x).Struct.External {
+					c.errorf(e.Pos, "GODE_SUBSET_001", "comparing %s values is not supported", x)
+				}
+			}
+		default:
+			c.errorf(e.Pos, "GODE_TYPE_002", "comparing %s and %s is always false", x, y)
+		}
+		return Bool
+	}
+	c.errorf(e.Pos, "GODE_SUBSET_001", "unsupported operator %s", e.Op)
+	return Invalid
+}
+
+func (c *Checker) member(e *syntax.MemberExpr) *Type {
+	if id, ok := e.X.(*syntax.Ident); ok {
+		if sym := c.scope.lookup(id.Name); sym != nil && sym.Kind == SymNamespace {
+			c.Info.Uses[id] = sym
+			key := id.Name + "." + e.Name
+			if t, ok := namespaceProps[key]; ok {
+				c.Info.Members[e] = &MemberInfo{Builtin: key}
+				return t
+			}
+			c.errorf(e.Pos, "GODE_SUBSET_001", "%s is not supported", key)
+			return Invalid
+		}
+	}
+	x := c.expr(e.X, nil)
+	if e.Optional {
+		if x.Kind != KNullable {
+			if x.Kind != KInvalid && !x.IsReference() {
+				c.errorf(e.Pos, "GODE_TYPE_002", "?. on a %s that is never null", x)
+			}
+		}
+		t := c.memberOf(e, NonNull(x))
+		if t.Kind == KInvalid {
+			return t
+		}
+		return NullableOf(t)
+	}
+	if x.Kind == KNullable {
+		c.errorf(e.Pos, "GODE_TYPE_002", "%s may be null; check it first or use ?.", describe(e.X))
+		return Invalid
+	}
+	return c.memberOf(e, x)
+}
+
+func (c *Checker) memberOf(e *syntax.MemberExpr, x *Type) *Type {
+	switch x.Kind {
+	case KStruct:
+		for _, f := range x.Struct.Fields {
+			if f.Name == e.Name {
+				c.Info.Members[e] = &MemberInfo{Field: f}
+				// Optional fields of external (Go-defined) types are plain
+				// values that default to their zero value.
+				if f.Optional && !x.Struct.External {
+					return NullableOf(f.Type)
+				}
+				return f.Type
+			}
+		}
+		c.errorf(e.Pos, "GODE_TYPE_002", "property %q does not exist on %s", e.Name, x)
+	case KString:
+		if e.Name == "length" {
+			c.Info.Members[e] = &MemberInfo{Builtin: "string.length"}
+			return Number
+		}
+		c.notCalled(e, stringMethods[e.Name].result != nil)
+	case KArray:
+		if e.Name == "length" {
+			c.Info.Members[e] = &MemberInfo{Builtin: "array.length"}
+			return Number
+		}
+		c.notCalled(e, arrayMethods[e.Name])
+	case KRecord:
+		c.Info.Members[e] = &MemberInfo{Builtin: "record.key"}
+		return x.Elem
+	case KError:
+		if e.Name == "message" {
+			c.Info.Members[e] = &MemberInfo{Builtin: "error.message"}
+			return String
+		}
+		c.errorf(e.Pos, "GODE_SUBSET_001", "only .message is supported on errors")
+	case KLib:
+		if c.usedLib != nil {
+			if t, ok := c.usedLib.Member(c, e, x); ok {
+				return t
+			}
+		}
+		c.errorf(e.Pos, "GODE_SUBSET_001", "%s.%s is not supported", x, e.Name)
+	case KInvalid:
+	default:
+		c.errorf(e.Pos, "GODE_TYPE_002", "property %q does not exist on %s", e.Name, x)
+	}
+	return Invalid
+}
+
+func (c *Checker) notCalled(e *syntax.MemberExpr, isMethod bool) {
+	if isMethod {
+		c.errorf(e.Pos, "GODE_SUBSET_001", "method %s must be called", e.Name)
+		return
+	}
+	c.errorf(e.Pos, "GODE_SUBSET_001", "%s is not supported", e.Name)
+}
+
+func describe(e syntax.Expr) string {
+	switch e := e.(type) {
+	case *syntax.Ident:
+		return e.Name
+	case *syntax.MemberExpr:
+		return describe(e.X) + "." + e.Name
+	}
+	return "the value"
+}
+
+// ---- calls ----
+
+func (c *Checker) call(e *syntax.CallExpr, awaited bool) *Type {
+	t := c.call0(e, awaited)
+	c.Info.Types[e] = t
+	return t
+}
+
+func (c *Checker) call0(e *syntax.CallExpr, awaited bool) *Type {
+	switch fn := e.Fn.(type) {
+	case *syntax.Ident:
+		sym := c.scope.lookup(fn.Name)
+		if sym == nil {
+			c.errorf(fn.Pos, "GODE_BIND_002", "unknown function %q", fn.Name)
+			c.args(e.Args)
+			return Invalid
+		}
+		c.useSymbol(fn, sym)
+		switch sym.Kind {
+		case SymFunc:
+			return c.userCall(e, sym.Func, awaited)
+		case SymGlobalFunc:
+			c.Info.Calls[e] = &CallInfo{Kind: CallBuiltin, Builtin: fn.Name}
+			c.noAwait(e, awaited)
+			return c.globalCall(e, fn.Name)
+		case SymLib:
+			if c.usedLib != nil {
+				if t, ok := c.usedLib.Call(c, e, sym.Type, ""); ok {
+					return t
+				}
+			}
+		default:
+			if sym.Type.Kind == KFunc {
+				c.Info.Types[fn] = sym.Type
+				c.Info.Calls[e] = &CallInfo{Kind: CallValue}
+				c.noAwait(e, awaited)
+				return c.callArgs(e, sym.Type.Func)
+			}
+		}
+		c.errorf(fn.Pos, "GODE_TYPE_002", "%s is not a function", fn.Name)
+		c.args(e.Args)
+		return Invalid
+	case *syntax.MemberExpr:
+		if id, ok := fn.X.(*syntax.Ident); ok {
+			if sym := c.scope.lookup(id.Name); sym != nil && sym.Kind == SymNamespace {
+				c.Info.Uses[id] = sym
+				c.noAwait(e, awaited)
+				return c.namespaceCall(e, id.Name, fn.Name)
+			}
+		}
+		recv := c.expr(fn.X, nil)
+		if recv.Kind == KNullable {
+			c.errorf(fn.Pos, "GODE_TYPE_002", "%s may be null; check it first", describe(fn.X))
+			c.args(e.Args)
+			return Invalid
+		}
+		switch recv.Kind {
+		case KString:
+			c.noAwait(e, awaited)
+			return c.stringCall(e, fn.Name)
+		case KArray:
+			c.noAwait(e, awaited)
+			return c.arrayCall(e, recv, fn.Name)
+		case KLib:
+			if c.usedLib != nil {
+				if t, ok := c.usedLib.Call(c, e, recv, fn.Name); ok {
+					return t
+				}
+			}
+			c.errorf(fn.Pos, "GODE_SUBSET_001", "%s.%s() is not supported", recv, fn.Name)
+		case KInvalid:
+		default:
+			c.errorf(fn.Pos, "GODE_SUBSET_001", "method %s() on %s is not supported", fn.Name, recv)
+		}
+		c.args(e.Args)
+		return Invalid
+	}
+	c.errorf(e.Pos, "GODE_SUBSET_001", "only named functions and methods can be called")
+	c.args(e.Args)
+	return Invalid
+}
+
+func (c *Checker) args(args []syntax.Expr) {
+	for _, a := range args {
+		c.expr(a, nil)
+	}
+}
+
+func (c *Checker) noAwait(e *syntax.CallExpr, awaited bool) {
+	if awaited {
+		c.errorf(e.Pos, "GODE_TYPE_002", "await target must be a call returning Promise<T>")
+	}
+}
+
+func (c *Checker) userCall(e *syntax.CallExpr, fi *FuncInfo, awaited bool) *Type {
+	c.Info.Calls[e] = &CallInfo{Kind: CallUser, Func: fi}
+	switch {
+	case fi.Type.Async && !awaited:
+		c.errorf(e.Pos, "GODE_TYPE_002", "async call %q must be awaited", fi.Name)
+	case !fi.Type.Async && awaited:
+		c.errorf(e.Pos, "GODE_TYPE_002", "await target %q must return Promise<T>", fi.Name)
+	}
+	if c.fn != nil {
+		if c.fn.info != nil {
+			c.fn.info.calls = append(c.fn.info.calls, fi)
+			if c.fn.tryDepth == 0 {
+				c.fn.info.throwCalls = append(c.fn.info.throwCalls, fi)
+			}
+		}
+		if c.fn.arrow != nil {
+			c.fn.arrow.calls = append(c.fn.arrow.calls, fi)
+			if c.fn.tryDepth == 0 {
+				c.fn.arrow.throwCalls = append(c.fn.arrow.throwCalls, fi)
+			}
+		}
+		if !c.fn.canThrow {
+			c.callbackCalls = append(c.callbackCalls, callbackCall{pos: e.Pos, fn: fi})
+		}
+	} else if fi.Type.Async {
+		c.errorf(e.Pos, "GODE_SUBSET_001", "async functions cannot be called at the top level")
+	}
+	return c.callArgs(e, fi.Type)
+}
+
+func (c *Checker) callArgs(e *syntax.CallExpr, fn *Func) *Type {
+	required := 0
+	for i, p := range fn.Params {
+		if p.Kind != KNullable {
+			required = i + 1
+		}
+	}
+	if len(e.Args) < required || len(e.Args) > len(fn.Params) {
+		c.errorf(e.Pos, "GODE_TYPE_002", "expected %d argument(s), got %d", len(fn.Params), len(e.Args))
+	}
+	for i, a := range e.Args {
+		if i >= len(fn.Params) {
+			c.expr(a, nil)
+			continue
+		}
+		c.want(a, c.expr(a, fn.Params[i]), fn.Params[i])
+	}
+	return fn.Result
+}
+
+// ---- object and array literals, arrows ----
+
+func (c *Checker) object(e *syntax.ObjectLit, expected *Type) *Type {
+	target := expected
+	if target != nil {
+		target = NonNull(target)
+	}
+	if target != nil && target.Kind == KStruct {
+		return c.structLiteral(e, target)
+	}
+	if target != nil && target.Kind == KRecord {
+		for _, p := range e.Props {
+			if p.Spread {
+				c.want(p.Value, c.expr(p.Value, target), target)
+				continue
+			}
+			c.want(p.Value, c.expr(p.Value, target.Elem), target.Elem)
+		}
+		return target
+	}
+	// {...base, key: value} has the type of base.
+	for _, p := range e.Props {
+		if !p.Spread {
+			continue
+		}
+		base := c.expr(p.Value, nil)
+		switch base.Kind {
+		case KStruct:
+			return c.structLiteral(e, base)
+		case KRecord:
+			return c.object(e, base)
+		case KInvalid:
+			return Invalid
+		}
+		c.errorf(p.Pos, "GODE_TYPE_002", "cannot spread a %s into an object", base)
+		return Invalid
+	}
+	// No usable contextual type: the literal defines an anonymous struct.
+	st := &Struct{}
+	seen := map[string]bool{}
+	for _, p := range e.Props {
+		if p.Spread {
+			c.errorf(p.Pos, "GODE_TYPE_001", "spread needs a known object type; annotate the variable")
+			c.expr(p.Value, nil)
+			continue
+		}
+		t := c.expr(p.Value, nil)
+		switch t.Kind {
+		case KNull:
+			c.errorf(p.Pos, "GODE_TYPE_001", "cannot infer the type of %q from null; annotate the object", p.Key)
+			t = Invalid
+		case KVoid:
+			c.errorf(p.Pos, "GODE_TYPE_002", "%q gets a function result that is nothing", p.Key)
+			t = Invalid
+		}
+		if seen[p.Key] {
+			c.errorf(p.Pos, "GODE_BIND_001", "duplicate property %q", p.Key)
+			continue
+		}
+		seen[p.Key] = true
+		st.Fields = append(st.Fields, &Field{Name: p.Key, GoName: exportedField(p.Key), Type: t})
+	}
+	return &Type{Kind: KStruct, Struct: st}
+}
+
+func (c *Checker) structLiteral(e *syntax.ObjectLit, target *Type) *Type {
+	set := map[string]bool{}
+	spread := false
+	for _, p := range e.Props {
+		if p.Spread {
+			c.want(p.Value, c.expr(p.Value, target), target)
+			spread = true
+			continue
+		}
+		var field *Field
+		for _, f := range target.Struct.Fields {
+			if f.Name == p.Key {
+				field = f
+			}
+		}
+		if field == nil {
+			c.errorf(p.Pos, "GODE_TYPE_002", "property %q does not exist on %s", p.Key, target)
+			c.expr(p.Value, nil)
+			continue
+		}
+		set[p.Key] = true
+		ft := field.Type
+		if field.Optional && !target.Struct.External {
+			ft = NullableOf(ft)
+		}
+		c.want(p.Value, c.expr(p.Value, ft), ft)
+	}
+	if !spread {
+		for _, f := range target.Struct.Fields {
+			if !f.Optional && !set[f.Name] {
+				c.errorf(e.Pos, "GODE_TYPE_002", "property %q is missing in %s", f.Name, target)
+			}
+		}
+	}
+	return target
+}
+
+func (c *Checker) array(e *syntax.ArrayLit, expected *Type) *Type {
+	if expected != nil && NonNull(expected).Kind == KArray {
+		target := NonNull(expected)
+		for _, x := range e.Elems {
+			c.want(x, c.expr(x, target.Elem), target.Elem)
+		}
+		return target
+	}
+	if len(e.Elems) == 0 {
+		c.errorf(e.Pos, "GODE_TYPE_001", "cannot infer the element type of []; annotate it, as in const xs: string[] = []")
+		return Invalid
+	}
+	first := c.expr(e.Elems[0], nil)
+	for _, x := range e.Elems[1:] {
+		t := c.expr(x, first)
+		if !Identical(t, first) && t.Kind != KInvalid && first.Kind != KInvalid {
+			c.errorf(x.ExprPos(), "GODE_TYPE_002", "array elements must have one type, got %s and %s", first, t)
+		}
+	}
+	if first.Kind == KNull {
+		c.errorf(e.Pos, "GODE_TYPE_001", "cannot infer the element type from null; annotate the array")
+		return Invalid
+	}
+	return ArrayOf(first)
+}
+
+// arrow types an arrow function. Callback arrows (handler false) cannot
+// await or throw. The expected type, when known, supplies parameter types.
+func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type {
+	var want *Func
+	if expected != nil && expected.Kind == KFunc {
+		want = expected.Func
+	}
+	fn := &Func{Async: e.Async}
+	info := &ArrowInfo{Type: fn, Handler: handler}
+	c.Info.Arrows[e] = info
+	saved := c.scope
+	c.scope = &scope{parent: c.scope, syms: map[string]*Symbol{}}
+	defer func() { c.scope = saved }()
+	for i, p := range e.Params {
+		var t *Type
+		switch {
+		case p.Type != nil:
+			t = c.resolveType(p.Type)
+			if want != nil && i < len(want.Params) && !Identical(t, want.Params[i]) {
+				c.errorf(p.Pos, "GODE_TYPE_002", "parameter %q should be %s", p.Name, want.Params[i])
+			}
+		case want != nil && i < len(want.Params):
+			t = want.Params[i]
+		default:
+			c.errorf(p.Pos, "GODE_TYPE_001", "parameter %q needs a type annotation", p.Name)
+			t = Invalid
+		}
+		fn.Params = append(fn.Params, t)
+		fn.Names = append(fn.Names, p.Name)
+		sym := &Symbol{Name: p.Name, GoName: goLocal(p.Name), Kind: SymParam, Type: t}
+		c.scope.syms[p.Name] = sym
+		info.Params = append(info.Params, sym)
+	}
+	if want != nil && len(e.Params) > len(want.Params) {
+		c.errorf(e.Pos, "GODE_TYPE_002", "the callback takes at most %d parameter(s)", len(want.Params))
+	}
+	var result *Type
+	switch {
+	case e.Result != nil:
+		result = c.resolveType(e.Result)
+	case want != nil && want.Result != nil && want.Result.Kind != KInvalid:
+		result = want.Result
+	}
+	if e.Async && !handler {
+		c.errorf(e.Pos, "GODE_SUBSET_001", "async callbacks are not supported; use a for...of loop with await")
+	}
+	savedFn := c.fn
+	c.fn = &funcCtx{result: result, async: e.Async, canThrow: handler, arrow: info}
+	if e.Expr != nil {
+		t := c.expr(e.Expr, result)
+		if result == nil {
+			result = t
+		} else if result.Kind != KVoid {
+			c.want(e.Expr, t, result)
+		}
+	} else {
+		c.block(e.Body, false)
+		if result == nil {
+			result = Void
+			for _, r := range c.fn.inferred {
+				if r.Kind != KVoid {
+					result = r
+				}
+			}
+			for _, r := range c.fn.inferred {
+				if !Identical(r, result) && r.Kind != KInvalid {
+					c.errorf(e.Pos, "GODE_TYPE_002", "all returns of a callback must have one type")
+					break
+				}
+			}
+		}
+	}
+	c.fn = savedFn
+	fn.Result = result
+	return &Type{Kind: KFunc, Func: fn}
+}
+
+// Arrow types an arrow function used as a library handler.
+func (c *Checker) Arrow(e *syntax.ArrowFunc, expected *Type) *Type {
+	t := c.arrow(e, expected, true)
+	c.Info.Types[e] = t
+	return t
+}
+
+// IsRecordLookup reports whether e reads a key of a Record, which yields
+// undefined in JavaScript when the key is missing.
+func IsRecordLookup(info *Info, e syntax.Expr) bool {
+	switch e := e.(type) {
+	case *syntax.IndexExpr:
+		t := info.Types[e.X]
+		return t != nil && t.Kind == KRecord
+	case *syntax.MemberExpr:
+		m := info.Members[e]
+		return m != nil && m.Builtin == "record.key"
+	}
+	return false
+}

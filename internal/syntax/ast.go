@@ -1,0 +1,294 @@
+// Package syntax defines the TypeScript syntax tree used by the typed
+// pipeline. Every node carries its source position, so later stages report
+// diagnostics at the exact place in the user's file.
+package syntax
+
+// Pos is a 1-based line and column (in bytes) in a source file.
+type Pos struct {
+	Line int `json:"line"`
+	Col  int `json:"col"`
+}
+
+// File is one parsed TypeScript source file.
+type File struct {
+	Path    string    `json:"path"`
+	Imports []*Import `json:"imports,omitempty"`
+	Types   []*TypeDecl
+	Funcs   []*FuncDecl
+	// Stmts holds top-level statements in source order: module variables and
+	// executable statements such as app.get(...) registrations.
+	Stmts []Stmt
+	// DefaultExport names the identifier in `export default x`, if any.
+	DefaultExport string
+}
+
+// Import is `import def, { a, b } from "source"`.
+type Import struct {
+	Pos     Pos
+	Default string
+	Names   []string
+	Source  string
+}
+
+// TypeDecl is a type alias or an interface.
+type TypeDecl struct {
+	Pos      Pos
+	Name     string
+	Exported bool
+	Declare  bool
+	Type     *TypeExpr
+}
+
+// FuncDecl is a function declaration, or `declare function` when Declare is
+// set (Body is nil then).
+type FuncDecl struct {
+	Pos      Pos
+	Name     string
+	Exported bool
+	Declare  bool
+	Async    bool
+	Params   []*Param
+	Result   *TypeExpr
+	Body     *Block
+}
+
+// Param is a function or arrow parameter.
+type Param struct {
+	Pos      Pos
+	Name     string
+	Type     *TypeExpr
+	Optional bool
+}
+
+// TypeExpr is a written type.
+type TypeExpr struct {
+	Pos     Pos
+	Kind    TypeKind
+	Name    string      // TypeName: identifier; TypeLiteral: literal text
+	Args    []*TypeExpr // TypeName: generic arguments
+	Elem    *TypeExpr   // TypeArray
+	Fields  []*Field    // TypeObject
+	Members []*TypeExpr // TypeUnion
+	Params  []*Param    // TypeFunc
+	Result  *TypeExpr   // TypeFunc
+}
+
+type TypeKind string
+
+const (
+	TypeName    TypeKind = "name"
+	TypeArray   TypeKind = "array"
+	TypeObject  TypeKind = "object"
+	TypeUnion   TypeKind = "union"
+	TypeFunc    TypeKind = "func"
+	TypeLiteral TypeKind = "literal"
+)
+
+// Field is a property in an object type.
+type Field struct {
+	Pos      Pos
+	Name     string
+	Optional bool
+	Type     *TypeExpr
+}
+
+// Stmt is a statement.
+type Stmt interface{ StmtPos() Pos }
+
+// Expr is an expression.
+type Expr interface{ ExprPos() Pos }
+
+type (
+	Block struct {
+		Pos   Pos
+		Stmts []Stmt
+	}
+	// VarStmt is const/let. Names is set instead of Name for array patterns.
+	VarStmt struct {
+		Pos      Pos
+		Const    bool
+		Exported bool
+		Name     string
+		Names    []string
+		Type     *TypeExpr
+		Value    Expr
+	}
+	ExprStmt struct {
+		Pos Pos
+		X   Expr
+	}
+	// AssignStmt is `target op value` with op "=", "+=", "-=", ... It also
+	// represents x++ and x-- as statements (op "+=" / "-=" with value 1).
+	AssignStmt struct {
+		Pos    Pos
+		Op     string
+		Target Expr
+		Value  Expr
+	}
+	IfStmt struct {
+		Pos  Pos
+		Cond Expr
+		Then *Block
+		Else Stmt // *Block, *IfStmt or nil
+	}
+	ForStmt struct {
+		Pos  Pos
+		Init Stmt
+		Cond Expr
+		Post Stmt
+		Body *Block
+	}
+	ForOfStmt struct {
+		Pos  Pos
+		Name string
+		Iter Expr
+		Body *Block
+	}
+	WhileStmt struct {
+		Pos  Pos
+		Cond Expr
+		Body *Block
+	}
+	ReturnStmt struct {
+		Pos   Pos
+		Value Expr
+	}
+	BreakStmt    struct{ Pos Pos }
+	ContinueStmt struct{ Pos Pos }
+	ThrowStmt    struct {
+		Pos   Pos
+		Value Expr
+	}
+	TryStmt struct {
+		Pos       Pos
+		Body      *Block
+		CatchName string
+		Catch     *Block
+	}
+)
+
+func (s *Block) StmtPos() Pos        { return s.Pos }
+func (s *VarStmt) StmtPos() Pos      { return s.Pos }
+func (s *ExprStmt) StmtPos() Pos     { return s.Pos }
+func (s *AssignStmt) StmtPos() Pos   { return s.Pos }
+func (s *IfStmt) StmtPos() Pos       { return s.Pos }
+func (s *ForStmt) StmtPos() Pos      { return s.Pos }
+func (s *ForOfStmt) StmtPos() Pos    { return s.Pos }
+func (s *WhileStmt) StmtPos() Pos    { return s.Pos }
+func (s *ReturnStmt) StmtPos() Pos   { return s.Pos }
+func (s *BreakStmt) StmtPos() Pos    { return s.Pos }
+func (s *ContinueStmt) StmtPos() Pos { return s.Pos }
+func (s *ThrowStmt) StmtPos() Pos    { return s.Pos }
+func (s *TryStmt) StmtPos() Pos      { return s.Pos }
+
+type (
+	Ident struct {
+		Pos  Pos
+		Name string
+	}
+	NumberLit struct {
+		Pos   Pos
+		Text  string
+		Value float64
+	}
+	StringLit struct {
+		Pos   Pos
+		Value string // cooked: escapes resolved
+	}
+	BoolLit struct {
+		Pos   Pos
+		Value bool
+	}
+	// NullLit is null, or undefined when Undefined is set.
+	NullLit struct {
+		Pos       Pos
+		Undefined bool
+	}
+	// TemplateLit has len(Parts) == len(Exprs)+1: Parts[0] Exprs[0] Parts[1] ...
+	TemplateLit struct {
+		Pos   Pos
+		Parts []string
+		Exprs []Expr
+	}
+	BinaryExpr struct {
+		Pos  Pos
+		Op   string
+		X, Y Expr
+	}
+	UnaryExpr struct {
+		Pos Pos
+		Op  string // "!", "-", "+", "typeof"
+		X   Expr
+	}
+	CondExpr struct {
+		Pos              Pos
+		Cond, Then, Else Expr
+	}
+	MemberExpr struct {
+		Pos      Pos
+		X        Expr
+		Name     string
+		Optional bool // a?.b
+	}
+	IndexExpr struct {
+		Pos      Pos
+		X, Index Expr
+	}
+	CallExpr struct {
+		Pos  Pos
+		Fn   Expr
+		Args []Expr
+	}
+	NewExpr struct {
+		Pos  Pos
+		Name string
+		Args []Expr
+	}
+	AwaitExpr struct {
+		Pos Pos
+		X   Expr
+	}
+	ObjectLit struct {
+		Pos   Pos
+		Props []*Prop
+	}
+	ArrayLit struct {
+		Pos   Pos
+		Elems []Expr
+	}
+	// ArrowFunc has either Body or Expr.
+	ArrowFunc struct {
+		Pos    Pos
+		Async  bool
+		Params []*Param
+		Result *TypeExpr
+		Body   *Block
+		Expr   Expr
+	}
+)
+
+// Prop is `key: value`, a shorthand `key`, or a spread `...value`.
+type Prop struct {
+	Pos    Pos
+	Key    string
+	Value  Expr
+	Spread bool
+}
+
+func (e *Ident) ExprPos() Pos       { return e.Pos }
+func (e *NumberLit) ExprPos() Pos   { return e.Pos }
+func (e *StringLit) ExprPos() Pos   { return e.Pos }
+func (e *BoolLit) ExprPos() Pos     { return e.Pos }
+func (e *NullLit) ExprPos() Pos     { return e.Pos }
+func (e *TemplateLit) ExprPos() Pos { return e.Pos }
+func (e *BinaryExpr) ExprPos() Pos  { return e.Pos }
+func (e *UnaryExpr) ExprPos() Pos   { return e.Pos }
+func (e *CondExpr) ExprPos() Pos    { return e.Pos }
+func (e *MemberExpr) ExprPos() Pos  { return e.Pos }
+func (e *IndexExpr) ExprPos() Pos   { return e.Pos }
+func (e *CallExpr) ExprPos() Pos    { return e.Pos }
+func (e *NewExpr) ExprPos() Pos     { return e.Pos }
+func (e *AwaitExpr) ExprPos() Pos   { return e.Pos }
+func (e *ObjectLit) ExprPos() Pos   { return e.Pos }
+func (e *ArrayLit) ExprPos() Pos    { return e.Pos }
+func (e *ArrowFunc) ExprPos() Pos   { return e.Pos }

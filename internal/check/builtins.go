@@ -1,0 +1,344 @@
+package check
+
+import (
+	"github.com/Gode-Ts/gode-compiler/internal/names"
+	"github.com/Gode-Ts/gode-compiler/internal/syntax"
+)
+
+// universe holds the JavaScript globals the subset supports.
+func universe() *scope {
+	s := &scope{syms: map[string]*Symbol{}}
+	for _, ns := range []string{"Math", "JSON", "console", "Object", "Date", "Promise"} {
+		s.syms[ns] = &Symbol{Name: ns, Kind: SymNamespace, Type: Invalid, Const: true}
+	}
+	for _, fn := range []string{"String", "Number", "Boolean", "parseInt", "parseFloat", "isNaN"} {
+		s.syms[fn] = &Symbol{Name: fn, Kind: SymGlobalFunc, Type: Invalid, Const: true}
+	}
+	return s
+}
+
+func exportedField(name string) string { return names.Exported(name) }
+
+var namespaceProps = map[string]*Type{
+	"Math.PI": Number,
+	"Math.E":  Number,
+}
+
+type methodSig struct {
+	params   []*Type
+	required int
+	result   *Type
+}
+
+var stringMethods = map[string]methodSig{
+	"toUpperCase": {nil, 0, String},
+	"toLowerCase": {nil, 0, String},
+	"trim":        {nil, 0, String},
+	"trimStart":   {nil, 0, String},
+	"trimEnd":     {nil, 0, String},
+	"includes":    {[]*Type{String}, 1, Bool},
+	"startsWith":  {[]*Type{String}, 1, Bool},
+	"endsWith":    {[]*Type{String}, 1, Bool},
+	"indexOf":     {[]*Type{String}, 1, Number},
+	"lastIndexOf": {[]*Type{String}, 1, Number},
+	"slice":       {[]*Type{Number, Number}, 1, String},
+	"substring":   {[]*Type{Number, Number}, 1, String},
+	"split":       {[]*Type{String}, 1, ArrayOf(String)},
+	"replace":     {[]*Type{String, String}, 2, String},
+	"replaceAll":  {[]*Type{String, String}, 2, String},
+	"repeat":      {[]*Type{Number}, 1, String},
+	"padStart":    {[]*Type{Number, String}, 1, String},
+	"padEnd":      {[]*Type{Number, String}, 1, String},
+	"charAt":      {[]*Type{Number}, 1, String},
+}
+
+var arrayMethods = map[string]bool{
+	"push": true, "pop": true, "includes": true, "indexOf": true, "join": true, "slice": true,
+	"map": true, "filter": true, "find": true, "findIndex": true, "some": true, "every": true,
+	"forEach": true, "reduce": true, "concat": true,
+}
+
+func (c *Checker) fixedArgs(e *syntax.CallExpr, name string, sig methodSig) *Type {
+	if len(e.Args) < sig.required || len(e.Args) > len(sig.params) {
+		c.errorf(e.Pos, "GODE_TYPE_002", "%s expects %d to %d argument(s), got %d", name, sig.required, len(sig.params), len(e.Args))
+	}
+	for i, a := range e.Args {
+		if i < len(sig.params) {
+			c.want(a, c.expr(a, sig.params[i]), sig.params[i])
+		} else {
+			c.expr(a, nil)
+		}
+	}
+	return sig.result
+}
+
+func (c *Checker) stringCall(e *syntax.CallExpr, method string) *Type {
+	sig, ok := stringMethods[method]
+	if !ok {
+		c.errorf(e.Fn.ExprPos(), "GODE_SUBSET_001", "string method %s() is not supported", method)
+		c.args(e.Args)
+		return Invalid
+	}
+	c.Info.Calls[e] = &CallInfo{Kind: CallBuiltin, Builtin: "string." + method, Recv: String}
+	return c.fixedArgs(e, method, sig)
+}
+
+func (c *Checker) arrayCall(e *syntax.CallExpr, recv *Type, method string) *Type {
+	elem := recv.Elem
+	c.Info.Calls[e] = &CallInfo{Kind: CallBuiltin, Builtin: "array." + method, Recv: recv}
+	callback := func(result *Type, withIndex bool) *Type {
+		params := []*Type{elem}
+		if withIndex {
+			params = append(params, Number)
+		}
+		return &Type{Kind: KFunc, Func: &Func{Params: params, Result: result}}
+	}
+	cb := func(i int, result *Type) *Type {
+		if len(e.Args) <= i {
+			c.errorf(e.Pos, "GODE_TYPE_002", "%s needs a callback", method)
+			return Invalid
+		}
+		arrow, ok := e.Args[i].(*syntax.ArrowFunc)
+		if !ok {
+			c.errorf(e.Args[i].ExprPos(), "GODE_SUBSET_001", "%s needs an inline arrow function", method)
+			c.expr(e.Args[i], nil)
+			return Invalid
+		}
+		t := c.arrow(arrow, callback(result, true), false)
+		c.Info.Types[arrow] = t
+		if result != nil && result.Kind != KInvalid {
+			c.want(arrow, t.Func.Result, result)
+		}
+		return t.Func.Result
+	}
+	extra := func(n int) {
+		if len(e.Args) > n {
+			c.errorf(e.Pos, "GODE_TYPE_002", "%s takes %d argument(s)", method, n)
+		}
+	}
+	switch method {
+	case "push":
+		if len(e.Args) == 0 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "push needs a value")
+		}
+		for _, a := range e.Args {
+			c.want(a, c.expr(a, elem), elem)
+		}
+		c.checkPushTarget(e)
+		return Number
+	case "pop":
+		extra(0)
+		c.checkPushTarget(e)
+		return NullableOf(elem)
+	case "includes", "indexOf":
+		extra(1)
+		if len(e.Args) == 0 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "%s needs a value", method)
+			return Invalid
+		}
+		if elem.Kind == KStruct && elem.Struct.External {
+			c.errorf(e.Pos, "GODE_SUBSET_001", "%s on arrays of %s is not supported", method, elem)
+		}
+		c.want(e.Args[0], c.expr(e.Args[0], elem), elem)
+		if method == "includes" {
+			return Bool
+		}
+		return Number
+	case "join":
+		extra(1)
+		if !isPrintable(elem) {
+			c.errorf(e.Pos, "GODE_TYPE_002", "join needs an array of strings, numbers or booleans")
+		}
+		if len(e.Args) == 1 {
+			c.want(e.Args[0], c.expr(e.Args[0], String), String)
+		}
+		return String
+	case "slice":
+		extra(2)
+		for _, a := range e.Args {
+			c.want(a, c.expr(a, Number), Number)
+		}
+		return recv
+	case "concat":
+		extra(1)
+		if len(e.Args) != 1 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "concat needs one array")
+			return recv
+		}
+		c.want(e.Args[0], c.expr(e.Args[0], recv), recv)
+		return recv
+	case "map":
+		extra(1)
+		result := cb(0, nil)
+		if result.Kind == KVoid {
+			c.errorf(e.Pos, "GODE_TYPE_002", "map callback must return a value")
+			return Invalid
+		}
+		return ArrayOf(result)
+	case "filter":
+		extra(1)
+		cb(0, Bool)
+		return recv
+	case "find":
+		extra(1)
+		cb(0, Bool)
+		return NullableOf(elem)
+	case "findIndex":
+		extra(1)
+		cb(0, Bool)
+		return Number
+	case "some", "every":
+		extra(1)
+		cb(0, Bool)
+		return Bool
+	case "forEach":
+		extra(1)
+		cb(0, nil)
+		return Void
+	case "reduce":
+		if len(e.Args) != 2 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "reduce needs a callback and an initial value")
+			c.args(e.Args)
+			return Invalid
+		}
+		init := c.expr(e.Args[1], nil)
+		arrow, ok := e.Args[0].(*syntax.ArrowFunc)
+		if !ok {
+			c.errorf(e.Args[0].ExprPos(), "GODE_SUBSET_001", "reduce needs an inline arrow function")
+			return Invalid
+		}
+		t := c.arrow(arrow, &Type{Kind: KFunc, Func: &Func{Params: []*Type{init, elem, Number}, Result: init}}, false)
+		c.Info.Types[arrow] = t
+		c.want(arrow, t.Func.Result, init)
+		return init
+	}
+	c.errorf(e.Fn.ExprPos(), "GODE_SUBSET_001", "array method %s() is not supported", method)
+	c.args(e.Args)
+	return Invalid
+}
+
+// checkPushTarget rejects mutating an array received as a parameter: Go
+// slices would not show the change to the caller, unlike JavaScript arrays.
+func (c *Checker) checkPushTarget(e *syntax.CallExpr) {
+	m := e.Fn.(*syntax.MemberExpr)
+	if id, ok := m.X.(*syntax.Ident); ok {
+		if sym := c.Info.Uses[id]; sym != nil && sym.Kind == SymParam {
+			c.errorf(e.Pos, "GODE_SUBSET_001", "cannot push to or pop from parameter %q: the caller would not see the change; return a new array instead", id.Name)
+		}
+	}
+}
+
+func (c *Checker) globalCall(e *syntax.CallExpr, name string) *Type {
+	one := func() *Type {
+		if len(e.Args) != 1 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "%s takes one argument", name)
+			c.args(e.Args)
+			return Invalid
+		}
+		return c.expr(e.Args[0], nil)
+	}
+	switch name {
+	case "String":
+		t := one()
+		if !isPrintable(t) && t.Kind != KError && NonNull(t).Kind != KNumber && NonNull(t).Kind != KString && NonNull(t).Kind != KBool {
+			c.errorf(e.Pos, "GODE_TYPE_002", "String() of a %s is not supported", t)
+		}
+		return String
+	case "Number":
+		t := one()
+		if t.Kind != KString && t.Kind != KNumber && t.Kind != KBool && t.Kind != KInvalid {
+			c.errorf(e.Pos, "GODE_TYPE_002", "Number() needs a string, number or boolean, got %s", t)
+		}
+		return Number
+	case "Boolean":
+		c.truthyType(e.Pos, one())
+		return Bool
+	case "parseFloat":
+		c.want(e, one(), String)
+		return Number
+	case "isNaN":
+		c.want(e, one(), Number)
+		return Bool
+	case "parseInt":
+		if len(e.Args) < 1 || len(e.Args) > 2 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "parseInt takes a string and an optional radix")
+			c.args(e.Args)
+			return Number
+		}
+		c.want(e.Args[0], c.expr(e.Args[0], String), String)
+		if len(e.Args) == 2 {
+			c.want(e.Args[1], c.expr(e.Args[1], Number), Number)
+		}
+		return Number
+	}
+	return Invalid
+}
+
+func (c *Checker) namespaceCall(e *syntax.CallExpr, ns, method string) *Type {
+	key := ns + "." + method
+	c.Info.Calls[e] = &CallInfo{Kind: CallBuiltin, Builtin: key}
+	numbers := func(min, max int) *Type {
+		if len(e.Args) < min || (max >= 0 && len(e.Args) > max) {
+			c.errorf(e.Pos, "GODE_TYPE_002", "%s got %d argument(s)", key, len(e.Args))
+		}
+		for _, a := range e.Args {
+			c.want(a, c.expr(a, Number), Number)
+		}
+		return Number
+	}
+	switch key {
+	case "Math.floor", "Math.ceil", "Math.round", "Math.trunc", "Math.abs", "Math.sqrt", "Math.sign", "Math.log", "Math.exp":
+		return numbers(1, 1)
+	case "Math.min", "Math.max":
+		return numbers(1, -1)
+	case "Math.pow":
+		return numbers(2, 2)
+	case "Math.random":
+		return numbers(0, 0)
+	case "Date.now":
+		return numbers(0, 0)
+	case "JSON.stringify":
+		if len(e.Args) != 1 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "JSON.stringify takes one value")
+			c.args(e.Args)
+			return String
+		}
+		t := c.expr(e.Args[0], nil)
+		if t.Kind == KFunc || t.Kind == KVoid || t.Kind == KLib {
+			c.errorf(e.Pos, "GODE_TYPE_002", "JSON.stringify of a %s is not supported", t)
+		}
+		return String
+	case "console.log", "console.info", "console.warn", "console.error":
+		for _, a := range e.Args {
+			t := c.expr(a, nil)
+			if t.Kind == KVoid || t.Kind == KFunc {
+				c.errorf(a.ExprPos(), "GODE_TYPE_002", "cannot log a %s", t)
+			}
+		}
+		return Void
+	case "Object.keys", "Object.values":
+		if len(e.Args) != 1 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "%s takes one object", key)
+			c.args(e.Args)
+			return Invalid
+		}
+		t := c.expr(e.Args[0], nil)
+		if t.Kind != KRecord {
+			if t.Kind != KInvalid {
+				c.errorf(e.Pos, "GODE_SUBSET_001", "%s is only supported on Record<string, T>", key)
+			}
+			return Invalid
+		}
+		if method == "keys" {
+			return ArrayOf(String)
+		}
+		return ArrayOf(t.Elem)
+	case "Promise.all":
+		c.errorf(e.Pos, "GODE_SUBSET_001", "Promise.all is only supported as const [a, b] = await Promise.all([...])")
+		c.args(e.Args)
+		return Invalid
+	}
+	c.errorf(e.Pos, "GODE_SUBSET_001", "%s() is not supported", key)
+	c.args(e.Args)
+	return Invalid
+}

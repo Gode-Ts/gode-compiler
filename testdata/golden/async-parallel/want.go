@@ -17,27 +17,26 @@ type Profile struct {
 }
 
 type UserBundle struct {
-	User    User    `json:"user"`
-	Profile Profile `json:"profile"`
+	User    *User    `json:"user"`
+	Profile *Profile `json:"profile"`
 }
 
-func LoadBundle(ctx context.Context, id string) (UserBundle, error) {
+func LoadBundle(ctx context.Context, id string) (*UserBundle, error) {
 	g, gctx := errgroup.WithContext(ctx)
-	var user User
+	var user *User
 	g.Go(func() error {
 		var err error
 		user, err = FetchUser(gctx, id)
 		return err
 	})
-	var profile Profile
+	var profile *Profile
 	g.Go(func() error {
 		var err error
 		profile, err = FetchProfile(gctx, id)
 		return err
 	})
 	if err := g.Wait(); err != nil {
-		var zero UserBundle
-		return zero, err
+		return nil, err
 	}
-	return UserBundle{User: user, Profile: profile}, nil
+	return &UserBundle{User: user, Profile: profile}, nil
 }

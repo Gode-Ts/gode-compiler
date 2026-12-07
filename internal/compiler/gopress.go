@@ -14,7 +14,6 @@ import (
 
 	"github.com/Gode-Ts/gode-compiler/internal/config"
 	"github.com/Gode-Ts/gode-compiler/internal/diagnostics"
-	"github.com/Gode-Ts/gode-compiler/internal/ir"
 	"github.com/Gode-Ts/gode-compiler/internal/names"
 )
 
@@ -173,7 +172,7 @@ func CompileGopress(path string, src []byte, cfg config.Config) Result {
 	}
 	goSrc, diags := app.emit()
 	app.diags = append(app.diags, diags...)
-	return Result{IR: ir.Module{PackageName: cfg.Package}, Go: goSrc, Metadata: app.routeMetadata(), Diagnostics: app.diags}
+	return Result{Go: goSrc, Metadata: app.routeMetadata(), Diagnostics: app.diags}
 }
 
 func parseGopress(path string, src string, cfg config.Config) *gopressApp {

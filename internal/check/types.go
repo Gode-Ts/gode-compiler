@@ -1,0 +1,228 @@
+// Package check type-checks a syntax.File against the TypeScript subset godec
+// compiles, resolves every identifier, call and member access, and records
+// the results in Info for the Go emitter.
+package check
+
+import (
+	"fmt"
+	"strings"
+)
+
+// Kind classifies a Type.
+type Kind int
+
+const (
+	KInvalid  Kind = iota // after an error; assignable everywhere to avoid cascades
+	KNumber               // float64
+	KString               // string
+	KBool                 // bool
+	KVoid                 // no value
+	KNull                 // the type of null and undefined literals
+	KUnknown              // a value of unknown shape (Go any)
+	KArray                // []Elem
+	KRecord               // map[string]Elem
+	KStruct               // *Struct, or Struct for external types
+	KNullable             // Elem | null | undefined
+	KFunc                 // a function value
+	KError                // an Error object (Go error)
+	KLib                  // an opaque library object, such as a gopress Response
+)
+
+// Type is a TypeScript type the compiler understands.
+type Type struct {
+	Kind   Kind
+	Elem   *Type
+	Struct *Struct
+	Func   *Func
+	Lib    string
+}
+
+// Struct is an object type. Named structs come from type aliases and
+// interfaces; anonymous ones from object literals without a contextual type.
+type Struct struct {
+	Name   string // TypeScript name; empty when anonymous
+	GoName string
+	Fields []*Field
+	// External structs are declared with `declare type` and defined in Go by
+	// the runtime. They keep Go value semantics; program structs are pointers,
+	// which gives them JavaScript reference semantics.
+	External bool
+}
+
+// Field is a struct property.
+type Field struct {
+	Name     string
+	GoName   string
+	Type     *Type
+	Optional bool
+}
+
+// Func is a function signature.
+type Func struct {
+	Params []*Type
+	Names  []string
+	Result *Type // KVoid when nothing is returned
+	Async  bool
+	// Throws is set for functions that can raise an error; in Go they return
+	// an extra error value. Async functions always return one.
+	Throws bool
+}
+
+var (
+	Invalid = &Type{Kind: KInvalid}
+	Number  = &Type{Kind: KNumber}
+	String  = &Type{Kind: KString}
+	Bool    = &Type{Kind: KBool}
+	Void    = &Type{Kind: KVoid}
+	Null    = &Type{Kind: KNull}
+	Unknown = &Type{Kind: KUnknown}
+	ErrorT  = &Type{Kind: KError}
+)
+
+func ArrayOf(elem *Type) *Type  { return &Type{Kind: KArray, Elem: elem} }
+func RecordOf(elem *Type) *Type { return &Type{Kind: KRecord, Elem: elem} }
+func LibType(name string) *Type { return &Type{Kind: KLib, Lib: name} }
+
+// NullableOf returns t | null. Nullable types do not nest.
+func NullableOf(t *Type) *Type {
+	if t.Kind == KNullable || t.Kind == KInvalid || t.Kind == KUnknown {
+		return t
+	}
+	return &Type{Kind: KNullable, Elem: t}
+}
+
+// NonNull strips null and undefined from t.
+func NonNull(t *Type) *Type {
+	if t.Kind == KNullable {
+		return t.Elem
+	}
+	return t
+}
+
+// IsReference reports whether Go represents t with a type that is nil-able by
+// itself, so t | null needs no extra pointer.
+func (t *Type) IsReference() bool {
+	switch t.Kind {
+	case KArray, KRecord, KFunc, KUnknown, KError, KLib:
+		return true
+	case KStruct:
+		return !t.Struct.External
+	}
+	return false
+}
+
+func (t *Type) String() string {
+	switch t.Kind {
+	case KInvalid:
+		return "<invalid>"
+	case KNumber:
+		return "number"
+	case KString:
+		return "string"
+	case KBool:
+		return "boolean"
+	case KVoid:
+		return "void"
+	case KNull:
+		return "null"
+	case KUnknown:
+		return "unknown"
+	case KArray:
+		if t.Elem.Kind == KNullable || t.Elem.Kind == KFunc {
+			return "(" + t.Elem.String() + ")[]"
+		}
+		return t.Elem.String() + "[]"
+	case KRecord:
+		return "Record<string, " + t.Elem.String() + ">"
+	case KStruct:
+		if t.Struct.Name != "" {
+			return t.Struct.Name
+		}
+		parts := make([]string, 0, len(t.Struct.Fields))
+		for _, f := range t.Struct.Fields {
+			opt := ""
+			if f.Optional {
+				opt = "?"
+			}
+			parts = append(parts, fmt.Sprintf("%s%s: %s", f.Name, opt, f.Type))
+		}
+		return "{ " + strings.Join(parts, ", ") + " }"
+	case KNullable:
+		return t.Elem.String() + " | null"
+	case KFunc:
+		params := make([]string, 0, len(t.Func.Params))
+		for i, p := range t.Func.Params {
+			name := fmt.Sprintf("arg%d", i)
+			if i < len(t.Func.Names) {
+				name = t.Func.Names[i]
+			}
+			params = append(params, name+": "+p.String())
+		}
+		result := t.Func.Result.String()
+		if t.Func.Async {
+			result = "Promise<" + result + ">"
+		}
+		return "(" + strings.Join(params, ", ") + ") => " + result
+	case KError:
+		return "Error"
+	case KLib:
+		return t.Lib
+	}
+	return "?"
+}
+
+// Identical reports whether a and b are the same type.
+func Identical(a, b *Type) bool {
+	if a == b {
+		return true
+	}
+	if a.Kind != b.Kind {
+		return false
+	}
+	switch a.Kind {
+	case KArray, KRecord, KNullable:
+		return Identical(a.Elem, b.Elem)
+	case KStruct:
+		if a.Struct == b.Struct {
+			return true
+		}
+		if a.Struct.Name != "" || b.Struct.Name != "" || len(a.Struct.Fields) != len(b.Struct.Fields) {
+			return false
+		}
+		for i, f := range a.Struct.Fields {
+			g := b.Struct.Fields[i]
+			if f.Name != g.Name || f.Optional != g.Optional || !Identical(f.Type, g.Type) {
+				return false
+			}
+		}
+		return true
+	case KFunc:
+		if len(a.Func.Params) != len(b.Func.Params) || a.Func.Async != b.Func.Async || !Identical(a.Func.Result, b.Func.Result) {
+			return false
+		}
+		for i := range a.Func.Params {
+			if !Identical(a.Func.Params[i], b.Func.Params[i]) {
+				return false
+			}
+		}
+		return true
+	case KLib:
+		return a.Lib == b.Lib
+	}
+	return true
+}
+
+// Assignable reports whether a value of type src can be stored where dst is
+// expected.
+func Assignable(src, dst *Type) bool {
+	if src.Kind == KInvalid || dst.Kind == KInvalid {
+		return true
+	}
+	if dst.Kind == KUnknown {
+		return src.Kind != KVoid
+	}
+	if dst.Kind == KNullable {
+		return src.Kind == KNull || Assignable(NonNull(src), dst.Elem)
+	}
+	return Identical(src, dst)
+}

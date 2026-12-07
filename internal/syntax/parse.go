@@ -1,0 +1,743 @@
+package syntax
+
+import (
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	tree_sitter "github.com/tree-sitter/go-tree-sitter"
+	tree_sitter_typescript "github.com/tree-sitter/tree-sitter-typescript/bindings/go"
+
+	"github.com/Gode-Ts/gode-compiler/internal/diagnostics"
+)
+
+var tsLanguage = tree_sitter.NewLanguage(tree_sitter_typescript.LanguageTypescript())
+
+// Parse parses one TypeScript file. Constructs outside the supported subset
+// are reported as diagnostics at their position; parsing continues so one run
+// reports every problem in the file.
+func Parse(path string, src []byte) (*File, diagnostics.List) {
+	p := tree_sitter.NewParser()
+	defer p.Close()
+	if err := p.SetLanguage(tsLanguage); err != nil {
+		return nil, diagnostics.List{diagnostics.Errorf(path, diagnostics.Position{Line: 1, Column: 1}, "GODE_PARSE_001", "failed to load TypeScript grammar: %v", err)}
+	}
+	tree := p.Parse(src, nil)
+	if tree == nil {
+		return nil, diagnostics.List{diagnostics.Errorf(path, diagnostics.Position{Line: 1, Column: 1}, "GODE_PARSE_001", "invalid TypeScript syntax")}
+	}
+	defer tree.Close()
+	c := &converter{path: path, src: src}
+	root := tree.RootNode()
+	if root.HasError() {
+		bad := firstErrorNode(root)
+		c.errorf(bad, "GODE_PARSE_001", "invalid TypeScript syntax near %q", snippet(bad.Utf8Text(src)))
+		return nil, c.diags
+	}
+	file := &File{Path: path}
+	for _, n := range namedChildren(root) {
+		c.topLevel(file, n, false)
+	}
+	return file, c.diags
+}
+
+type converter struct {
+	path  string
+	src   []byte
+	diags diagnostics.List
+}
+
+func (c *converter) pos(n *tree_sitter.Node) Pos {
+	p := n.StartPosition()
+	return Pos{Line: int(p.Row) + 1, Col: int(p.Column) + 1}
+}
+
+func (c *converter) text(n *tree_sitter.Node) string { return n.Utf8Text(c.src) }
+
+func (c *converter) errorf(n *tree_sitter.Node, code, format string, args ...any) {
+	p := c.pos(n)
+	c.diags = append(c.diags, diagnostics.Errorf(c.path, diagnostics.Position{Line: p.Line, Column: p.Col}, code, format, args...))
+}
+
+func (c *converter) unsupported(n *tree_sitter.Node, what string) {
+	c.errorf(n, "GODE_SUBSET_001", "unsupported %s: %s", what, snippet(c.text(n)))
+}
+
+func (c *converter) topLevel(file *File, n *tree_sitter.Node, exported bool) {
+	switch n.Kind() {
+	case "comment", "empty_statement":
+	case "import_statement":
+		file.Imports = append(file.Imports, c.importStmt(n))
+	case "export_statement":
+		if decl := n.ChildByFieldName("declaration"); decl != nil {
+			c.topLevel(file, decl, true)
+			return
+		}
+		if value := n.ChildByFieldName("value"); value != nil && value.Kind() == "identifier" {
+			file.DefaultExport = c.text(value)
+			return
+		}
+		c.unsupported(n, "export form")
+	case "type_alias_declaration":
+		file.Types = append(file.Types, &TypeDecl{Pos: c.pos(n), Name: c.text(n.ChildByFieldName("name")), Exported: exported, Type: c.typeExpr(n.ChildByFieldName("value"))})
+	case "interface_declaration":
+		if n.ChildByFieldName("type_parameters") != nil {
+			c.unsupported(n, "generic interface")
+			return
+		}
+		body := n.ChildByFieldName("body")
+		file.Types = append(file.Types, &TypeDecl{Pos: c.pos(n), Name: c.text(n.ChildByFieldName("name")), Exported: exported, Type: c.objectType(body)})
+	case "function_declaration":
+		file.Funcs = append(file.Funcs, c.funcDecl(n, exported, false))
+	case "ambient_declaration":
+		for _, inner := range namedChildren(n) {
+			switch inner.Kind() {
+			case "function_signature":
+				file.Funcs = append(file.Funcs, c.funcDecl(inner, exported, true))
+			case "type_alias_declaration", "interface_declaration":
+				before := len(file.Types)
+				c.topLevel(file, inner, exported)
+				for _, t := range file.Types[before:] {
+					t.Declare = true
+				}
+			default:
+				c.unsupported(inner, "declare form")
+			}
+		}
+	default:
+		stmt := c.stmt(n)
+		if v, ok := stmt.(*VarStmt); ok {
+			v.Exported = exported
+		}
+		if stmt != nil {
+			file.Stmts = append(file.Stmts, stmt)
+		}
+	}
+}
+
+func (c *converter) importStmt(n *tree_sitter.Node) *Import {
+	imp := &Import{Pos: c.pos(n)}
+	if source := n.ChildByFieldName("source"); source != nil {
+		imp.Source = c.stringValue(source)
+	}
+	for _, child := range namedChildren(n) {
+		if child.Kind() != "import_clause" {
+			continue
+		}
+		for _, part := range namedChildren(child) {
+			switch part.Kind() {
+			case "identifier":
+				imp.Default = c.text(part)
+			case "named_imports":
+				for _, spec := range namedChildren(part) {
+					if spec.Kind() == "import_specifier" {
+						imp.Names = append(imp.Names, c.text(spec.ChildByFieldName("name")))
+					}
+				}
+			default:
+				c.unsupported(part, "import form")
+			}
+		}
+	}
+	return imp
+}
+
+func (c *converter) funcDecl(n *tree_sitter.Node, exported, declare bool) *FuncDecl {
+	fn := &FuncDecl{Pos: c.pos(n), Name: c.text(n.ChildByFieldName("name")), Exported: exported, Declare: declare, Async: hasToken(n, "async")}
+	if n.ChildByFieldName("type_parameters") != nil {
+		c.unsupported(n, "generic function")
+	}
+	fn.Params = c.params(n.ChildByFieldName("parameters"))
+	if ret := n.ChildByFieldName("return_type"); ret != nil {
+		fn.Result = c.typeAnnotation(ret)
+	}
+	if body := n.ChildByFieldName("body"); body != nil {
+		fn.Body = c.block(body)
+	}
+	return fn
+}
+
+func (c *converter) params(n *tree_sitter.Node) []*Param {
+	if n == nil {
+		return nil
+	}
+	var out []*Param
+	for _, p := range namedChildren(n) {
+		switch p.Kind() {
+		case "required_parameter", "optional_parameter":
+			pattern := p.ChildByFieldName("pattern")
+			if pattern == nil || pattern.Kind() != "identifier" {
+				c.unsupported(p, "parameter pattern")
+				continue
+			}
+			param := &Param{Pos: c.pos(p), Name: c.text(pattern), Optional: p.Kind() == "optional_parameter"}
+			if t := p.ChildByFieldName("type"); t != nil {
+				param.Type = c.typeAnnotation(t)
+			}
+			if p.ChildByFieldName("value") != nil {
+				c.unsupported(p, "default parameter value")
+			}
+			out = append(out, param)
+		case "comment":
+		default:
+			c.unsupported(p, "parameter")
+		}
+	}
+	return out
+}
+
+// ---- types ----
+
+func (c *converter) typeAnnotation(n *tree_sitter.Node) *TypeExpr {
+	if n.Kind() == "type_annotation" {
+		inner := namedChildren(n)
+		if len(inner) == 0 {
+			return nil
+		}
+		return c.typeExpr(inner[0])
+	}
+	return c.typeExpr(n)
+}
+
+func (c *converter) typeExpr(n *tree_sitter.Node) *TypeExpr {
+	if n == nil {
+		return nil
+	}
+	pos := c.pos(n)
+	switch n.Kind() {
+	case "predefined_type", "type_identifier":
+		return &TypeExpr{Pos: pos, Kind: TypeName, Name: c.text(n)}
+	case "generic_type":
+		t := &TypeExpr{Pos: pos, Kind: TypeName, Name: c.text(n.ChildByFieldName("name"))}
+		for _, arg := range namedChildren(n.ChildByFieldName("type_arguments")) {
+			t.Args = append(t.Args, c.typeExpr(arg))
+		}
+		return t
+	case "array_type":
+		return &TypeExpr{Pos: pos, Kind: TypeArray, Elem: c.typeExpr(namedChildren(n)[0])}
+	case "object_type":
+		return c.objectType(n)
+	case "union_type":
+		t := &TypeExpr{Pos: pos, Kind: TypeUnion}
+		for _, member := range namedChildren(n) {
+			sub := c.typeExpr(member)
+			if sub != nil && sub.Kind == TypeUnion {
+				t.Members = append(t.Members, sub.Members...)
+			} else if sub != nil {
+				t.Members = append(t.Members, sub)
+			}
+		}
+		return t
+	case "literal_type":
+		inner := namedChildren(n)
+		if len(inner) == 1 {
+			switch inner[0].Kind() {
+			case "null", "undefined":
+				return &TypeExpr{Pos: pos, Kind: TypeName, Name: inner[0].Kind()}
+			case "string":
+				return &TypeExpr{Pos: pos, Kind: TypeLiteral, Name: strconv.Quote(c.stringValue(inner[0]))}
+			case "number", "true", "false":
+				return &TypeExpr{Pos: pos, Kind: TypeLiteral, Name: c.text(inner[0])}
+			}
+		}
+	case "parenthesized_type":
+		return c.typeExpr(namedChildren(n)[0])
+	case "function_type":
+		t := &TypeExpr{Pos: pos, Kind: TypeFunc, Params: c.params(n.ChildByFieldName("parameters"))}
+		t.Result = c.typeExpr(n.ChildByFieldName("return_type"))
+		return t
+	}
+	c.unsupported(n, "type")
+	return &TypeExpr{Pos: pos, Kind: TypeName, Name: "any"}
+}
+
+func (c *converter) objectType(n *tree_sitter.Node) *TypeExpr {
+	t := &TypeExpr{Pos: c.pos(n), Kind: TypeObject}
+	for _, member := range namedChildren(n) {
+		switch member.Kind() {
+		case "property_signature":
+			f := &Field{Pos: c.pos(member), Name: c.propertyName(member.ChildByFieldName("name")), Optional: hasToken(member, "?")}
+			if typ := member.ChildByFieldName("type"); typ != nil {
+				f.Type = c.typeAnnotation(typ)
+			}
+			t.Fields = append(t.Fields, f)
+		case "comment":
+		default:
+			c.unsupported(member, "object type member")
+		}
+	}
+	return t
+}
+
+func (c *converter) propertyName(n *tree_sitter.Node) string {
+	if n == nil {
+		return ""
+	}
+	if n.Kind() == "string" {
+		return c.stringValue(n)
+	}
+	return c.text(n)
+}
+
+// ---- statements ----
+
+func (c *converter) block(n *tree_sitter.Node) *Block {
+	b := &Block{Pos: c.pos(n)}
+	if n.Kind() != "statement_block" {
+		if s := c.stmt(n); s != nil {
+			b.Stmts = append(b.Stmts, s)
+		}
+		return b
+	}
+	for _, child := range namedChildren(n) {
+		if s := c.stmt(child); s != nil {
+			b.Stmts = append(b.Stmts, s)
+		}
+	}
+	return b
+}
+
+func (c *converter) stmt(n *tree_sitter.Node) Stmt {
+	pos := c.pos(n)
+	switch n.Kind() {
+	case "comment", "empty_statement":
+		return nil
+	case "statement_block":
+		return c.block(n)
+	case "lexical_declaration":
+		decls := namedChildren(n)
+		if len(decls) != 1 {
+			c.unsupported(n, "multiple declarations in one statement")
+			return nil
+		}
+		return c.varDeclarator(decls[0], n.Child(0).Kind() == "const")
+	case "variable_declaration":
+		c.unsupported(n, "var declaration (use const or let)")
+		return nil
+	case "expression_statement":
+		inner := namedChildren(n)
+		if len(inner) == 0 {
+			return nil
+		}
+		return c.exprStmt(inner[0])
+	case "if_statement":
+		s := &IfStmt{Pos: pos, Cond: c.expr(n.ChildByFieldName("condition")), Then: c.block(n.ChildByFieldName("consequence"))}
+		if alt := n.ChildByFieldName("alternative"); alt != nil {
+			inner := namedChildren(alt)[0]
+			if inner.Kind() == "if_statement" {
+				s.Else = c.stmt(inner)
+			} else {
+				s.Else = c.block(inner)
+			}
+		}
+		return s
+	case "for_statement":
+		s := &ForStmt{Pos: pos, Body: c.block(n.ChildByFieldName("body"))}
+		if init := n.ChildByFieldName("initializer"); init != nil {
+			s.Init = c.stmt(init)
+		}
+		if cond := n.ChildByFieldName("condition"); cond != nil {
+			if cond.Kind() == "expression_statement" {
+				cond = namedChildren(cond)[0]
+			}
+			s.Cond = c.expr(cond)
+		}
+		if inc := n.ChildByFieldName("increment"); inc != nil {
+			s.Post = c.exprStmt(inc)
+		}
+		return s
+	case "for_in_statement":
+		if !hasToken(n, "of") {
+			c.unsupported(n, "for...in loop (use for...of)")
+			return nil
+		}
+		left := n.ChildByFieldName("left")
+		if left.Kind() != "identifier" {
+			c.unsupported(left, "for...of pattern")
+			return nil
+		}
+		return &ForOfStmt{Pos: pos, Name: c.text(left), Iter: c.expr(n.ChildByFieldName("right")), Body: c.block(n.ChildByFieldName("body"))}
+	case "while_statement":
+		return &WhileStmt{Pos: pos, Cond: c.expr(n.ChildByFieldName("condition")), Body: c.block(n.ChildByFieldName("body"))}
+	case "return_statement":
+		s := &ReturnStmt{Pos: pos}
+		if inner := namedChildren(n); len(inner) > 0 {
+			s.Value = c.expr(inner[0])
+		}
+		return s
+	case "break_statement":
+		if n.ChildByFieldName("label") != nil {
+			c.unsupported(n, "labeled break")
+		}
+		return &BreakStmt{Pos: pos}
+	case "continue_statement":
+		if n.ChildByFieldName("label") != nil {
+			c.unsupported(n, "labeled continue")
+		}
+		return &ContinueStmt{Pos: pos}
+	case "throw_statement":
+		return &ThrowStmt{Pos: pos, Value: c.expr(namedChildren(n)[0])}
+	case "try_statement":
+		s := &TryStmt{Pos: pos, Body: c.block(n.ChildByFieldName("body"))}
+		if n.ChildByFieldName("finalizer") != nil {
+			c.unsupported(n, "finally block")
+		}
+		handler := n.ChildByFieldName("handler")
+		if handler == nil {
+			c.unsupported(n, "try without catch")
+			return s
+		}
+		if param := handler.ChildByFieldName("parameter"); param != nil {
+			s.CatchName = c.text(param)
+		}
+		s.Catch = c.block(handler.ChildByFieldName("body"))
+		return s
+	case "class_declaration", "abstract_class_declaration":
+		c.unsupported(n, "class")
+		return nil
+	case "function_declaration":
+		c.unsupported(n, "nested function declaration (use a top-level function)")
+		return nil
+	}
+	c.unsupported(n, "statement")
+	return nil
+}
+
+func (c *converter) varDeclarator(n *tree_sitter.Node, isConst bool) Stmt {
+	s := &VarStmt{Pos: c.pos(n), Const: isConst}
+	name := n.ChildByFieldName("name")
+	switch name.Kind() {
+	case "identifier":
+		s.Name = c.text(name)
+	case "array_pattern":
+		for _, elem := range namedChildren(name) {
+			if elem.Kind() != "identifier" {
+				c.unsupported(elem, "destructuring element")
+				return nil
+			}
+			s.Names = append(s.Names, c.text(elem))
+		}
+	default:
+		c.unsupported(name, "destructuring pattern")
+		return nil
+	}
+	if t := n.ChildByFieldName("type"); t != nil {
+		s.Type = c.typeAnnotation(t)
+	}
+	if v := n.ChildByFieldName("value"); v != nil {
+		s.Value = c.expr(v)
+	}
+	return s
+}
+
+// exprStmt converts an expression used as a statement. Assignments and
+// updates become AssignStmt; everything else is an ExprStmt.
+func (c *converter) exprStmt(n *tree_sitter.Node) Stmt {
+	pos := c.pos(n)
+	switch n.Kind() {
+	case "assignment_expression":
+		return &AssignStmt{Pos: pos, Op: "=", Target: c.expr(n.ChildByFieldName("left")), Value: c.expr(n.ChildByFieldName("right"))}
+	case "augmented_assignment_expression":
+		op := c.text(n.ChildByFieldName("operator"))
+		switch op {
+		case "+=", "-=", "*=", "/=", "%=":
+		default:
+			c.unsupported(n, "assignment operator "+op)
+		}
+		return &AssignStmt{Pos: pos, Op: op, Target: c.expr(n.ChildByFieldName("left")), Value: c.expr(n.ChildByFieldName("right"))}
+	case "update_expression":
+		op := "+="
+		if c.text(n.ChildByFieldName("operator")) == "--" {
+			op = "-="
+		}
+		return &AssignStmt{Pos: pos, Op: op, Target: c.expr(n.ChildByFieldName("argument")), Value: &NumberLit{Pos: pos, Text: "1", Value: 1}}
+	case "sequence_expression":
+		c.unsupported(n, "comma expression")
+		return nil
+	}
+	return &ExprStmt{Pos: pos, X: c.expr(n)}
+}
+
+// ---- expressions ----
+
+func (c *converter) expr(n *tree_sitter.Node) Expr {
+	if n == nil {
+		return nil
+	}
+	pos := c.pos(n)
+	switch n.Kind() {
+	case "parenthesized_expression":
+		return c.expr(namedChildren(n)[0])
+	case "identifier", "shorthand_property_identifier":
+		if c.text(n) == "undefined" {
+			return &NullLit{Pos: pos, Undefined: true}
+		}
+		return &Ident{Pos: pos, Name: c.text(n)}
+	case "undefined":
+		return &NullLit{Pos: pos, Undefined: true}
+	case "null":
+		return &NullLit{Pos: pos}
+	case "true", "false":
+		return &BoolLit{Pos: pos, Value: n.Kind() == "true"}
+	case "number":
+		value, ok := parseNumber(c.text(n))
+		if !ok {
+			c.errorf(n, "GODE_PARSE_001", "invalid number %q", c.text(n))
+		}
+		return &NumberLit{Pos: pos, Text: c.text(n), Value: value}
+	case "string":
+		return &StringLit{Pos: pos, Value: c.stringValue(n)}
+	case "template_string":
+		return c.template(n)
+	case "binary_expression":
+		op := c.text(n.ChildByFieldName("operator"))
+		switch op {
+		case "+", "-", "*", "/", "%", "**", "==", "!=", "===", "!==", "<", "<=", ">", ">=", "&&", "||", "??":
+		default:
+			c.unsupported(n, "operator "+op)
+		}
+		return &BinaryExpr{Pos: pos, Op: op, X: c.expr(n.ChildByFieldName("left")), Y: c.expr(n.ChildByFieldName("right"))}
+	case "unary_expression":
+		op := c.text(n.ChildByFieldName("operator"))
+		switch op {
+		case "!", "-", "+", "typeof":
+		default:
+			c.unsupported(n, "operator "+op)
+		}
+		return &UnaryExpr{Pos: pos, Op: op, X: c.expr(n.ChildByFieldName("argument"))}
+	case "ternary_expression":
+		return &CondExpr{Pos: pos, Cond: c.expr(n.ChildByFieldName("condition")), Then: c.expr(n.ChildByFieldName("consequence")), Else: c.expr(n.ChildByFieldName("alternative"))}
+	case "member_expression":
+		property := n.ChildByFieldName("property")
+		if property.Kind() == "private_property_identifier" {
+			c.unsupported(property, "private member")
+		}
+		return &MemberExpr{Pos: pos, X: c.expr(n.ChildByFieldName("object")), Name: c.text(property), Optional: n.ChildByFieldName("optional_chain") != nil}
+	case "subscript_expression":
+		if n.ChildByFieldName("optional_chain") != nil {
+			c.unsupported(n, "optional index access")
+		}
+		return &IndexExpr{Pos: pos, X: c.expr(n.ChildByFieldName("object")), Index: c.expr(n.ChildByFieldName("index"))}
+	case "call_expression":
+		if n.ChildByFieldName("optional_chain") != nil {
+			c.unsupported(n, "optional call")
+		}
+		fn := n.ChildByFieldName("function")
+		args := n.ChildByFieldName("arguments")
+		if args == nil || args.Kind() != "arguments" {
+			c.unsupported(n, "tagged template")
+			return &CallExpr{Pos: pos, Fn: c.expr(fn)}
+		}
+		call := &CallExpr{Pos: pos, Fn: c.expr(fn)}
+		for _, arg := range namedChildren(args) {
+			if arg.Kind() == "spread_element" {
+				c.unsupported(arg, "spread argument")
+				continue
+			}
+			call.Args = append(call.Args, c.expr(arg))
+		}
+		return call
+	case "new_expression":
+		ctor := n.ChildByFieldName("constructor")
+		e := &NewExpr{Pos: pos, Name: c.text(ctor)}
+		if args := n.ChildByFieldName("arguments"); args != nil {
+			for _, arg := range namedChildren(args) {
+				e.Args = append(e.Args, c.expr(arg))
+			}
+		}
+		return e
+	case "await_expression":
+		return &AwaitExpr{Pos: pos, X: c.expr(namedChildren(n)[0])}
+	case "object":
+		obj := &ObjectLit{Pos: pos}
+		for _, prop := range namedChildren(n) {
+			switch prop.Kind() {
+			case "pair":
+				obj.Props = append(obj.Props, &Prop{Pos: c.pos(prop), Key: c.propertyName(prop.ChildByFieldName("key")), Value: c.expr(prop.ChildByFieldName("value"))})
+			case "shorthand_property_identifier":
+				obj.Props = append(obj.Props, &Prop{Pos: c.pos(prop), Key: c.text(prop), Value: &Ident{Pos: c.pos(prop), Name: c.text(prop)}})
+			case "spread_element":
+				obj.Props = append(obj.Props, &Prop{Pos: c.pos(prop), Spread: true, Value: c.expr(namedChildren(prop)[0])})
+			case "comment":
+			default:
+				c.unsupported(prop, "object member")
+			}
+		}
+		return obj
+	case "array":
+		arr := &ArrayLit{Pos: pos}
+		for _, elem := range namedChildren(n) {
+			if elem.Kind() == "spread_element" {
+				c.unsupported(elem, "array spread")
+				continue
+			}
+			arr.Elems = append(arr.Elems, c.expr(elem))
+		}
+		return arr
+	case "arrow_function":
+		fn := &ArrowFunc{Pos: pos, Async: hasToken(n, "async")}
+		if single := n.ChildByFieldName("parameter"); single != nil {
+			fn.Params = []*Param{{Pos: c.pos(single), Name: c.text(single)}}
+		} else {
+			fn.Params = c.params(n.ChildByFieldName("parameters"))
+		}
+		if ret := n.ChildByFieldName("return_type"); ret != nil {
+			fn.Result = c.typeAnnotation(ret)
+		}
+		body := n.ChildByFieldName("body")
+		if body.Kind() == "statement_block" {
+			fn.Body = c.block(body)
+		} else {
+			fn.Expr = c.expr(body)
+		}
+		return fn
+	case "as_expression", "satisfies_expression":
+		c.unsupported(n, "type assertion")
+		return c.expr(namedChildren(n)[0])
+	case "non_null_expression":
+		c.unsupported(n, "non-null assertion")
+		return c.expr(namedChildren(n)[0])
+	case "this":
+		c.unsupported(n, "this")
+		return &NullLit{Pos: pos}
+	case "function_expression":
+		c.unsupported(n, "function expression (use an arrow function)")
+		return &NullLit{Pos: pos}
+	case "assignment_expression", "augmented_assignment_expression", "update_expression":
+		c.unsupported(n, "assignment inside an expression")
+		return &NullLit{Pos: pos}
+	}
+	c.unsupported(n, "expression")
+	return &NullLit{Pos: pos}
+}
+
+func (c *converter) template(n *tree_sitter.Node) Expr {
+	t := &TemplateLit{Pos: c.pos(n)}
+	var part strings.Builder
+	for _, child := range namedChildren(n) {
+		switch child.Kind() {
+		case "string_fragment":
+			part.WriteString(c.text(child))
+		case "escape_sequence":
+			part.WriteString(cookEscape(c.text(child)))
+		case "template_substitution":
+			t.Parts = append(t.Parts, part.String())
+			part.Reset()
+			t.Exprs = append(t.Exprs, c.expr(namedChildren(child)[0]))
+		}
+	}
+	t.Parts = append(t.Parts, part.String())
+	return t
+}
+
+func (c *converter) stringValue(n *tree_sitter.Node) string {
+	var b strings.Builder
+	for _, child := range namedChildren(n) {
+		switch child.Kind() {
+		case "string_fragment":
+			b.WriteString(c.text(child))
+		case "escape_sequence":
+			b.WriteString(cookEscape(c.text(child)))
+		}
+	}
+	return b.String()
+}
+
+// cookEscape resolves one JavaScript escape sequence such as \n or é.
+func cookEscape(seq string) string {
+	if len(seq) < 2 {
+		return seq
+	}
+	switch seq[1] {
+	case 'n':
+		return "\n"
+	case 't':
+		return "\t"
+	case 'r':
+		return "\r"
+	case 'b':
+		return "\b"
+	case 'f':
+		return "\f"
+	case 'v':
+		return "\v"
+	case '0':
+		return "\x00"
+	case 'x':
+		if v, err := strconv.ParseUint(seq[2:], 16, 32); err == nil {
+			return string(rune(v))
+		}
+	case 'u':
+		hex := strings.TrimSuffix(strings.TrimPrefix(seq[2:], "{"), "}")
+		if v, err := strconv.ParseUint(hex, 16, 32); err == nil && utf8.ValidRune(rune(v)) {
+			return string(rune(v))
+		}
+	case '\n':
+		return ""
+	}
+	return seq[1:]
+}
+
+func parseNumber(text string) (float64, bool) {
+	clean := strings.ReplaceAll(text, "_", "")
+	lower := strings.ToLower(clean)
+	for _, prefix := range []struct {
+		p    string
+		base int
+	}{{"0x", 16}, {"0o", 8}, {"0b", 2}} {
+		if strings.HasPrefix(lower, prefix.p) {
+			v, err := strconv.ParseUint(lower[2:], prefix.base, 64)
+			return float64(v), err == nil
+		}
+	}
+	v, err := strconv.ParseFloat(clean, 64)
+	return v, err == nil
+}
+
+func namedChildren(n *tree_sitter.Node) []*tree_sitter.Node {
+	if n == nil {
+		return nil
+	}
+	out := make([]*tree_sitter.Node, 0, n.NamedChildCount())
+	for i := uint(0); i < n.NamedChildCount(); i++ {
+		child := n.NamedChild(i)
+		if child.Kind() == "comment" {
+			continue
+		}
+		out = append(out, child)
+	}
+	return out
+}
+
+// hasToken reports whether n has a direct anonymous child with this text,
+// such as the async keyword or the ? of an optional property.
+func hasToken(n *tree_sitter.Node, token string) bool {
+	for i := uint(0); i < n.ChildCount(); i++ {
+		child := n.Child(i)
+		if !child.IsNamed() && child.Kind() == token {
+			return true
+		}
+	}
+	return false
+}
+
+func firstErrorNode(n *tree_sitter.Node) *tree_sitter.Node {
+	if n.IsError() || n.IsMissing() {
+		return n
+	}
+	for i := uint(0); i < n.ChildCount(); i++ {
+		child := n.Child(i)
+		if child.HasError() || child.IsMissing() {
+			return firstErrorNode(child)
+		}
+	}
+	return n
+}
+
+func snippet(text string) string {
+	text = strings.Join(strings.Fields(text), " ")
+	if len(text) > 60 {
+		return text[:57] + "..."
+	}
+	return text
+}

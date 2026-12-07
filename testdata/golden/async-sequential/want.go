@@ -15,20 +15,18 @@ type Profile struct {
 }
 
 type UserBundle struct {
-	User    User    `json:"user"`
-	Profile Profile `json:"profile"`
+	User    *User    `json:"user"`
+	Profile *Profile `json:"profile"`
 }
 
-func LoadBundle(ctx context.Context, id string) (UserBundle, error) {
+func LoadBundle(ctx context.Context, id string) (*UserBundle, error) {
 	user, err := FetchUser(ctx, id)
 	if err != nil {
-		var zero UserBundle
-		return zero, err
+		return nil, err
 	}
 	profile, err := FetchProfile(ctx, id)
 	if err != nil {
-		var zero UserBundle
-		return zero, err
+		return nil, err
 	}
-	return UserBundle{User: user, Profile: profile}, nil
+	return &UserBundle{User: user, Profile: profile}, nil
 }

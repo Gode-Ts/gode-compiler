@@ -1,0 +1,1102 @@
+package check
+
+import (
+	"github.com/Gode-Ts/gode-compiler/internal/diagnostics"
+	"github.com/Gode-Ts/gode-compiler/internal/names"
+	"github.com/Gode-Ts/gode-compiler/internal/syntax"
+)
+
+// SymKind says what a name refers to.
+type SymKind int
+
+const (
+	SymLocal SymKind = iota
+	SymParam
+	SymModuleVar
+	SymFunc
+	SymNamespace // Math, JSON, console, ...
+	SymGlobalFunc
+	SymLib // a library value such as the gopress import
+)
+
+// Symbol is a declared name.
+type Symbol struct {
+	Name   string
+	GoName string
+	Kind   SymKind
+	Type   *Type
+	Const  bool
+	Func   *FuncInfo
+	// NarrowedFrom is set on the view of a nullable variable inside a block
+	// where it is known not to be null. The Go variable keeps its nullable
+	// type, so the emitter dereferences it when needed.
+	NarrowedFrom *Symbol
+	// Mutable module variables are shared by concurrent requests; functions
+	// that touch them run under a lock.
+	Mutable bool
+}
+
+// FuncInfo describes a top-level function.
+type FuncInfo struct {
+	Decl    *syntax.FuncDecl
+	Name    string
+	GoName  string
+	Type    *Func
+	Params  []*Symbol
+	Declare bool
+	// UsesModuleState is set when the function reads or writes a mutable
+	// module variable, directly or through the functions it calls.
+	UsesModuleState bool
+	calls           []*FuncInfo
+	throwCalls      []*FuncInfo // calls outside try blocks
+	throwsDirectly  bool
+}
+
+// ArrowInfo describes an arrow function value.
+type ArrowInfo struct {
+	Type   *Func
+	Params []*Symbol
+	// Handler arrows (gopress route handlers) are full functions: they can be
+	// async, await and throw. Other arrows are callbacks and can do neither.
+	Handler         bool
+	UsesModuleState bool
+	calls           []*FuncInfo
+	throwCalls      []*FuncInfo
+}
+
+// CallKind classifies a resolved call.
+type CallKind int
+
+const (
+	CallUser    CallKind = iota // a top-level function
+	CallValue                   // a local function value
+	CallBuiltin                 // String(x), Math.floor(x), s.trim(), xs.map(f), ...
+	CallLib                     // a library method such as res.json(v)
+)
+
+// CallInfo is the resolution of a call expression.
+type CallInfo struct {
+	Kind    CallKind
+	Func    *FuncInfo
+	Builtin string // "Math.floor", "string.trim", "array.map", ...
+	Recv    *Type  // receiver type for methods
+}
+
+// MemberInfo is the resolution of a member access that is not a call.
+type MemberInfo struct {
+	Field   *Field // struct field
+	Builtin string // "string.length", "array.length", "Math.PI", "error.message", "record.key"
+	Lib     string // library property
+}
+
+// Info is everything the emitter needs to know about a checked program.
+type Info struct {
+	Types   map[syntax.Expr]*Type
+	Uses    map[*syntax.Ident]*Symbol
+	Defs    map[syntax.Stmt][]*Symbol // VarStmt, ForOfStmt and TryStmt (catch name)
+	Calls   map[*syntax.CallExpr]*CallInfo
+	Members map[*syntax.MemberExpr]*MemberInfo
+	Arrows  map[*syntax.ArrowFunc]*ArrowInfo
+	// Parallel marks `const [a, b] = await Promise.all([...])` statements.
+	Parallel map[*syntax.VarStmt]bool
+	Funcs    []*FuncInfo
+	Structs  []*Struct // named program structs in declaration order
+	// ModuleVars are top-level variables in declaration order, with their
+	// statements.
+	ModuleVars []*ModuleVar
+	// Lib holds what a library binding (gopress) recorded.
+	Lib any
+}
+
+// ModuleVar is a top-level variable.
+type ModuleVar struct {
+	Stmt *syntax.VarStmt
+	Sym  *Symbol
+}
+
+// Library binds an imported module, such as gopress, to the checker.
+type Library interface {
+	// Bind declares the imported names and returns false if the import is
+	// not served by this library.
+	Bind(c *Checker, imp *syntax.Import) bool
+	// TypeNamed resolves a type name such as Request.
+	TypeNamed(name string) (*Type, bool)
+	// Member types a property access on a library value.
+	Member(c *Checker, e *syntax.MemberExpr, recv *Type) (*Type, bool)
+	// Call types a method call on a library value.
+	Call(c *Checker, call *syntax.CallExpr, recv *Type, method string) (*Type, bool)
+	// TopLevel checks a top-level statement that is not a declaration.
+	TopLevel(c *Checker, stmt syntax.Stmt) bool
+	// Finish runs after every function body is checked.
+	Finish(c *Checker)
+}
+
+type scope struct {
+	parent *scope
+	syms   map[string]*Symbol
+}
+
+func (s *scope) lookup(name string) *Symbol {
+	for ; s != nil; s = s.parent {
+		if sym, ok := s.syms[name]; ok {
+			return sym
+		}
+	}
+	return nil
+}
+
+// funcCtx is the function whose body is being checked.
+type funcCtx struct {
+	result     *Type // expected result; nil while an arrow's result is inferred
+	inferred   []*Type
+	async      bool
+	canThrow   bool
+	tryDepth   int
+	loopDepth  int
+	loopAtTry  []int
+	info       *FuncInfo
+	arrow      *ArrowInfo
+	returnsSet bool
+}
+
+// Checker type-checks a program.
+type Checker struct {
+	Info    *Info
+	diags   diagnostics.List
+	path    string
+	named   map[string]*namedType
+	module  *scope
+	scope   *scope
+	fn      *funcCtx
+	libs    []Library
+	usedLib Library
+	funcs   map[string]*FuncInfo
+	// callbackCalls are calls made inside callbacks, which cannot propagate
+	// errors; they are validated once throwing functions are known.
+	callbackCalls []callbackCall
+}
+
+type callbackCall struct {
+	pos syntax.Pos
+	fn  *FuncInfo
+}
+
+type namedType struct {
+	decl     *syntax.TypeDecl
+	path     string
+	resolved *Type
+	busy     bool
+}
+
+// Check type-checks the files of one package.
+func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
+	c := &Checker{
+		Info: &Info{
+			Types:    map[syntax.Expr]*Type{},
+			Uses:     map[*syntax.Ident]*Symbol{},
+			Defs:     map[syntax.Stmt][]*Symbol{},
+			Calls:    map[*syntax.CallExpr]*CallInfo{},
+			Members:  map[*syntax.MemberExpr]*MemberInfo{},
+			Arrows:   map[*syntax.ArrowFunc]*ArrowInfo{},
+			Parallel: map[*syntax.VarStmt]bool{},
+		},
+		named: map[string]*namedType{},
+		funcs: map[string]*FuncInfo{},
+		libs:  libs,
+	}
+	c.module = &scope{parent: universe(), syms: map[string]*Symbol{}}
+	c.scope = c.module
+
+	for _, f := range files {
+		c.path = f.Path
+		for _, imp := range f.Imports {
+			c.bindImport(imp)
+		}
+		for _, td := range f.Types {
+			if _, dup := c.named[td.Name]; dup {
+				c.errorf(td.Pos, "GODE_BIND_001", "duplicate type %q", td.Name)
+				continue
+			}
+			c.named[td.Name] = &namedType{decl: td, path: f.Path}
+		}
+	}
+	for _, f := range files {
+		c.path = f.Path
+		for _, td := range f.Types {
+			if nt := c.named[td.Name]; nt != nil && nt.decl == td {
+				c.resolveNamed(td.Name, td.Pos)
+			}
+		}
+	}
+	for _, f := range files {
+		c.path = f.Path
+		for _, fd := range f.Funcs {
+			c.declareFunc(fd)
+		}
+	}
+	// Module variables first: function bodies may use them wherever they are
+	// declared.
+	for _, f := range files {
+		c.path = f.Path
+		for _, stmt := range f.Stmts {
+			if v, ok := stmt.(*syntax.VarStmt); ok {
+				c.moduleVar(v)
+			}
+		}
+	}
+	for _, f := range files {
+		c.path = f.Path
+		for _, fi := range c.Info.Funcs {
+			if fi.Decl.Body != nil && c.funcs[fi.Name] == fi && fileOf(f, fi.Decl) {
+				c.funcBody(fi)
+			}
+		}
+		for _, stmt := range f.Stmts {
+			if _, ok := stmt.(*syntax.VarStmt); ok {
+				continue
+			}
+			if c.usedLib == nil || !c.usedLib.TopLevel(c, stmt) {
+				c.errorf(stmt.StmtPos(), "GODE_SUBSET_001", "top-level statements are only supported in gopress apps; move this into a function")
+			}
+		}
+	}
+	c.propagate()
+	if c.usedLib != nil {
+		c.usedLib.Finish(c)
+	}
+	return c.Info, c.diags
+}
+
+func fileOf(f *syntax.File, fd *syntax.FuncDecl) bool {
+	for _, x := range f.Funcs {
+		if x == fd {
+			return true
+		}
+	}
+	return false
+}
+
+// Errorf reports a diagnostic at pos in the file being checked.
+func (c *Checker) Errorf(pos syntax.Pos, code, format string, args ...any) {
+	c.errorf(pos, code, format, args...)
+}
+
+func (c *Checker) errorf(pos syntax.Pos, code, format string, args ...any) {
+	c.diags = append(c.diags, diagnostics.Errorf(c.path, diagnostics.Position{Line: pos.Line, Column: pos.Col}, code, format, args...))
+}
+
+func (c *Checker) bindImport(imp *syntax.Import) {
+	for _, lib := range c.libs {
+		if lib.Bind(c, imp) {
+			c.usedLib = lib
+			return
+		}
+	}
+	c.errorf(imp.Pos, "GODE_BIND_003", "cannot import %q: npm packages are not supported yet (only \"gopress\" can be imported)", imp.Source)
+}
+
+// Declare adds a module-level symbol; libraries use it to bind imports.
+func (c *Checker) Declare(sym *Symbol) { c.module.syms[sym.Name] = sym }
+
+// ---- types ----
+
+func (c *Checker) resolveNamed(name string, pos syntax.Pos) *Type {
+	nt := c.named[name]
+	if nt.resolved != nil {
+		return nt.resolved
+	}
+	if nt.busy {
+		// Recursive object types resolve through the struct placeholder.
+		c.errorf(pos, "GODE_TYPE_001", "type %q refers to itself through a non-object type", name)
+		return Invalid
+	}
+	nt.busy = true
+	defer func() { nt.busy = false }()
+	saved := c.path
+	c.path = nt.path
+	defer func() { c.path = saved }()
+	if nt.decl.Type != nil && nt.decl.Type.Kind == syntax.TypeObject {
+		st := &Struct{Name: name, GoName: names.Exported(name), External: nt.decl.Declare}
+		nt.resolved = &Type{Kind: KStruct, Struct: st}
+		st.Fields = c.fields(nt.decl.Type)
+		if !st.External {
+			c.Info.Structs = append(c.Info.Structs, st)
+		}
+		return nt.resolved
+	}
+	nt.resolved = c.resolveType(nt.decl.Type)
+	return nt.resolved
+}
+
+func (c *Checker) fields(te *syntax.TypeExpr) []*Field {
+	out := make([]*Field, 0, len(te.Fields))
+	seen := map[string]bool{}
+	for _, f := range te.Fields {
+		if seen[f.Name] {
+			c.errorf(f.Pos, "GODE_BIND_001", "duplicate property %q", f.Name)
+			continue
+		}
+		seen[f.Name] = true
+		typ := Invalid
+		if f.Type == nil {
+			c.errorf(f.Pos, "GODE_TYPE_001", "property %q needs a type", f.Name)
+		} else {
+			typ = c.resolveType(f.Type)
+		}
+		out = append(out, &Field{Name: f.Name, GoName: names.Exported(f.Name), Type: typ, Optional: f.Optional})
+	}
+	return out
+}
+
+// ResolveType converts a written type.
+func (c *Checker) ResolveType(te *syntax.TypeExpr) *Type { return c.resolveType(te) }
+
+func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
+	if te == nil {
+		return Invalid
+	}
+	switch te.Kind {
+	case syntax.TypeName:
+		return c.namedTypeRef(te)
+	case syntax.TypeArray:
+		return ArrayOf(c.resolveType(te.Elem))
+	case syntax.TypeObject:
+		return &Type{Kind: KStruct, Struct: &Struct{Fields: c.fields(te)}}
+	case syntax.TypeLiteral:
+		switch {
+		case te.Name == "true" || te.Name == "false":
+			return Bool
+		case len(te.Name) > 0 && te.Name[0] == '"':
+			return String
+		default:
+			return Number
+		}
+	case syntax.TypeUnion:
+		var rest []*Type
+		nullable := false
+		for _, m := range te.Members {
+			if m.Kind == syntax.TypeName && (m.Name == "null" || m.Name == "undefined") {
+				nullable = true
+				continue
+			}
+			rest = append(rest, c.resolveType(m))
+		}
+		if len(rest) == 0 {
+			return Null
+		}
+		base := rest[0]
+		for _, t := range rest[1:] {
+			if !Identical(t, base) {
+				c.errorf(te.Pos, "GODE_TYPE_001", "union types are only supported as T | null, or unions of literals of one type")
+				return Invalid
+			}
+		}
+		if nullable {
+			return NullableOf(base)
+		}
+		return base
+	case syntax.TypeFunc:
+		fn := &Func{}
+		for _, p := range te.Params {
+			fn.Params = append(fn.Params, c.resolveType(p.Type))
+			fn.Names = append(fn.Names, p.Name)
+		}
+		fn.Result = c.resolveType(te.Result)
+		if fn.Result.Kind == KStruct && fn.Result.Struct == nil {
+			fn.Result = Invalid
+		}
+		return &Type{Kind: KFunc, Func: fn}
+	}
+	return Invalid
+}
+
+func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
+	arity := func(n int) bool {
+		if len(te.Args) != n {
+			c.errorf(te.Pos, "GODE_TYPE_001", "%s needs %d type argument(s)", te.Name, n)
+			return false
+		}
+		return true
+	}
+	switch te.Name {
+	case "number":
+		return Number
+	case "string":
+		return String
+	case "boolean":
+		return Bool
+	case "void":
+		return Void
+	case "null", "undefined":
+		return Null
+	case "unknown":
+		return Unknown
+	case "Error":
+		return ErrorT
+	case "any":
+		c.errorf(te.Pos, "GODE_TYPE_001", "any is not supported; use a concrete type or unknown")
+		return Invalid
+	case "Array":
+		if !arity(1) {
+			return Invalid
+		}
+		return ArrayOf(c.resolveType(te.Args[0]))
+	case "Record":
+		if !arity(2) {
+			return Invalid
+		}
+		if key := c.resolveType(te.Args[0]); key.Kind != KString {
+			c.errorf(te.Pos, "GODE_TYPE_001", "Record keys must be string")
+		}
+		return RecordOf(c.resolveType(te.Args[1]))
+	case "Promise":
+		c.errorf(te.Pos, "GODE_TYPE_002", "Promise<T> is only supported as the return type of an async function")
+		return Invalid
+	}
+	if _, ok := c.named[te.Name]; ok {
+		if len(te.Args) > 0 {
+			c.errorf(te.Pos, "GODE_TYPE_001", "generic types are not supported")
+		}
+		return c.resolveNamed(te.Name, te.Pos)
+	}
+	if c.usedLib != nil {
+		if t, ok := c.usedLib.TypeNamed(te.Name); ok {
+			return t
+		}
+	}
+	c.errorf(te.Pos, "GODE_BIND_002", "unknown type %q", te.Name)
+	return Invalid
+}
+
+// ---- functions ----
+
+func (c *Checker) declareFunc(fd *syntax.FuncDecl) {
+	if prev := c.module.syms[fd.Name]; prev != nil {
+		c.errorf(fd.Pos, "GODE_BIND_001", "duplicate symbol %q", fd.Name)
+		return
+	}
+	fi := &FuncInfo{Decl: fd, Name: fd.Name, GoName: names.Exported(fd.Name), Declare: fd.Declare}
+	fi.Type = c.signature(fd.Pos, fd.Name, fd.Params, fd.Result, fd.Async, fd.Declare)
+	for i, p := range fd.Params {
+		fi.Params = append(fi.Params, &Symbol{Name: p.Name, GoName: goLocal(p.Name), Kind: SymParam, Type: fi.Type.Params[i], Const: false})
+	}
+	c.funcs[fd.Name] = fi
+	c.Info.Funcs = append(c.Info.Funcs, fi)
+	c.module.syms[fd.Name] = &Symbol{Name: fd.Name, GoName: fi.GoName, Kind: SymFunc, Type: &Type{Kind: KFunc, Func: fi.Type}, Const: true, Func: fi}
+}
+
+func (c *Checker) signature(pos syntax.Pos, name string, params []*syntax.Param, result *syntax.TypeExpr, async, declare bool) *Func {
+	fn := &Func{Async: async}
+	for _, p := range params {
+		var t *Type
+		if p.Type == nil {
+			c.errorf(p.Pos, "GODE_TYPE_001", "parameter %q needs a type annotation", p.Name)
+			t = Invalid
+		} else {
+			t = c.resolveType(p.Type)
+		}
+		if p.Optional {
+			t = NullableOf(t)
+		}
+		fn.Params = append(fn.Params, t)
+		fn.Names = append(fn.Names, p.Name)
+	}
+	switch {
+	case result == nil:
+		c.errorf(pos, "GODE_TYPE_001", "function %q needs a return type annotation", name)
+		fn.Result = Invalid
+	case result.Kind == syntax.TypeName && result.Name == "Promise":
+		if declare {
+			// declare function f(): Promise<T> describes an async function.
+			fn.Async = true
+		} else if !async {
+			c.errorf(result.Pos, "GODE_TYPE_002", "a function returning Promise<T> must be declared async")
+		}
+		if len(result.Args) != 1 {
+			c.errorf(result.Pos, "GODE_TYPE_001", "Promise needs 1 type argument")
+			fn.Result = Invalid
+		} else {
+			fn.Result = c.resolveType(result.Args[0])
+		}
+	default:
+		if async {
+			c.errorf(result.Pos, "GODE_TYPE_002", "async function %q must return Promise<T>", name)
+		}
+		fn.Result = c.resolveType(result)
+	}
+	return fn
+}
+
+func (c *Checker) funcBody(fi *FuncInfo) {
+	saved := c.scope
+	c.scope = &scope{parent: c.module, syms: map[string]*Symbol{}}
+	for _, p := range fi.Params {
+		c.scope.syms[p.Name] = p
+	}
+	c.fn = &funcCtx{result: fi.Type.Result, async: fi.Type.Async, canThrow: true, info: fi}
+	c.block(fi.Decl.Body, false)
+	if fi.Type.Result.Kind != KVoid && fi.Type.Result.Kind != KInvalid && !alwaysExits(fi.Decl.Body.Stmts) {
+		c.errorf(fi.Decl.Pos, "GODE_TYPE_002", "function %q must return a %s on every path", fi.Name, fi.Type.Result)
+	}
+	c.fn = nil
+	c.scope = saved
+}
+
+// propagate computes which functions throw and touch module state, through
+// the call graph.
+func (c *Checker) propagate() {
+	for _, fi := range c.Info.Funcs {
+		fi.Type.Throws = fi.throwsDirectly && !fi.Declare
+	}
+	for changed := true; changed; {
+		changed = false
+		for _, fi := range c.Info.Funcs {
+			for _, callee := range fi.throwCalls {
+				if callee.Type.Throws && !fi.Type.Throws {
+					fi.Type.Throws = true
+					changed = true
+				}
+			}
+			for _, callee := range fi.calls {
+				if callee.UsesModuleState && !fi.UsesModuleState {
+					fi.UsesModuleState = true
+					changed = true
+				}
+			}
+		}
+	}
+	for _, arrow := range c.Info.Arrows {
+		for _, callee := range arrow.calls {
+			if callee.UsesModuleState {
+				arrow.UsesModuleState = true
+			}
+		}
+		for _, callee := range arrow.throwCalls {
+			if callee.Type.Throws {
+				arrow.Type.Throws = true
+			}
+		}
+	}
+	for _, call := range c.callbackCalls {
+		if call.fn.Type.Throws || call.fn.Type.Async {
+			c.errorf(call.pos, "GODE_SUBSET_001", "%s can raise an error, which a callback cannot pass on; use a for...of loop", call.fn.Name)
+		}
+	}
+}
+
+// ---- module variables ----
+
+func (c *Checker) moduleVar(v *syntax.VarStmt) {
+	if v.Names != nil {
+		c.errorf(v.Pos, "GODE_SUBSET_001", "destructuring is not supported at the top level")
+		return
+	}
+	if prev := c.module.syms[v.Name]; prev != nil {
+		c.errorf(v.Pos, "GODE_BIND_001", "duplicate symbol %q", v.Name)
+		return
+	}
+	if c.usedLib != nil {
+		if sym := c.libModuleVar(v); sym != nil {
+			c.module.syms[v.Name] = sym
+			return
+		}
+	}
+	typ := c.varType(v)
+	mutable := !v.Const || typ.Kind == KArray || typ.Kind == KRecord || (typ.Kind == KStruct && !typ.Struct.External)
+	sym := &Symbol{Name: v.Name, GoName: goModuleVar(v.Name), Kind: SymModuleVar, Type: typ, Const: v.Const, Mutable: mutable}
+	c.module.syms[v.Name] = sym
+	c.Info.Defs[v] = []*Symbol{sym}
+	c.Info.ModuleVars = append(c.Info.ModuleVars, &ModuleVar{Stmt: v, Sym: sym})
+}
+
+// libModuleVar lets the library claim `const app = gopress()`.
+func (c *Checker) libModuleVar(v *syntax.VarStmt) *Symbol {
+	call, ok := v.Value.(*syntax.CallExpr)
+	if !ok {
+		return nil
+	}
+	saved := len(c.diags)
+	t := c.expr(call, nil)
+	if t.Kind != KLib {
+		c.diags = c.diags[:saved]
+		delete(c.Info.Types, call)
+		return nil
+	}
+	sym := &Symbol{Name: v.Name, GoName: goLocal(v.Name), Kind: SymLib, Type: t, Const: true}
+	c.Info.Defs[v] = []*Symbol{sym}
+	return sym
+}
+
+func (c *Checker) varType(v *syntax.VarStmt) *Type {
+	if v.Type != nil {
+		t := c.resolveType(v.Type)
+		if v.Value == nil {
+			if v.Const {
+				c.errorf(v.Pos, "GODE_PARSE_001", "const %q needs a value", v.Name)
+			}
+			return t
+		}
+		got := c.expr(v.Value, t)
+		c.assign(v.Value.ExprPos(), got, t)
+		return t
+	}
+	if v.Value == nil {
+		c.errorf(v.Pos, "GODE_TYPE_001", "%q needs a type annotation or a value", v.Name)
+		return Invalid
+	}
+	t := c.expr(v.Value, nil)
+	switch t.Kind {
+	case KNull:
+		c.errorf(v.Pos, "GODE_TYPE_001", "cannot infer the type of %q from null; add a type annotation such as T | null", v.Name)
+		return Invalid
+	case KVoid:
+		c.errorf(v.Pos, "GODE_TYPE_002", "%q gets the result of a function that returns nothing", v.Name)
+		return Invalid
+	}
+	return t
+}
+
+func (c *Checker) assign(pos syntax.Pos, src, dst *Type) {
+	if !Assignable(src, dst) {
+		c.errorf(pos, "GODE_TYPE_002", "type %s is not assignable to %s", src, dst)
+	}
+}
+
+// ---- statements ----
+
+func (c *Checker) block(b *syntax.Block, newScope bool) {
+	if b == nil {
+		return
+	}
+	if newScope {
+		c.push()
+		defer c.pop()
+	}
+	for i := 0; i < len(b.Stmts); i++ {
+		stmt := b.Stmts[i]
+		c.stmt(stmt)
+		// `if (x === null) return ...` narrows x for the rest of the block.
+		if ifs, ok := stmt.(*syntax.IfStmt); ok && ifs.Else == nil && alwaysExits(ifs.Then.Stmts) {
+			if narrowed := c.narrowing(ifs.Cond, false); len(narrowed) > 0 {
+				c.push()
+				defer c.pop()
+				for _, sym := range narrowed {
+					c.scope.syms[sym.Name] = sym
+				}
+			}
+		}
+	}
+}
+
+func (c *Checker) push() { c.scope = &scope{parent: c.scope, syms: map[string]*Symbol{}} }
+func (c *Checker) pop()  { c.scope = c.scope.parent }
+
+func (c *Checker) define(pos syntax.Pos, sym *Symbol) {
+	if _, dup := c.scope.syms[sym.Name]; dup {
+		c.errorf(pos, "GODE_BIND_001", "%q is already declared in this block", sym.Name)
+	}
+	c.scope.syms[sym.Name] = sym
+}
+
+func (c *Checker) stmt(s syntax.Stmt) {
+	switch s := s.(type) {
+	case *syntax.Block:
+		c.block(s, true)
+	case *syntax.VarStmt:
+		c.localVar(s)
+	case *syntax.ExprStmt:
+		t := c.expr(s.X, nil)
+		if _, isCall := s.X.(*syntax.CallExpr); !isCall {
+			if _, isAwait := s.X.(*syntax.AwaitExpr); !isAwait {
+				c.errorf(s.Pos, "GODE_SUBSET_001", "expression statement has no effect")
+			}
+		}
+		_ = t
+	case *syntax.AssignStmt:
+		c.assignStmt(s)
+	case *syntax.IfStmt:
+		c.truthy(s.Cond)
+		c.push()
+		for _, sym := range c.narrowing(s.Cond, true) {
+			c.scope.syms[sym.Name] = sym
+		}
+		c.block(s.Then, true)
+		c.pop()
+		if s.Else != nil {
+			c.push()
+			for _, sym := range c.narrowing(s.Cond, false) {
+				c.scope.syms[sym.Name] = sym
+			}
+			c.stmt(s.Else)
+			c.pop()
+		}
+	case *syntax.ForStmt:
+		c.push()
+		if s.Init != nil {
+			c.stmt(s.Init)
+		}
+		if s.Cond != nil {
+			c.truthy(s.Cond)
+		}
+		if s.Post != nil {
+			c.stmt(s.Post)
+		}
+		c.loop(s.Body)
+		c.pop()
+	case *syntax.ForOfStmt:
+		iter := c.expr(s.Iter, nil)
+		elem := Invalid
+		switch iter.Kind {
+		case KArray:
+			elem = iter.Elem
+		case KInvalid:
+		default:
+			c.errorf(s.Iter.ExprPos(), "GODE_TYPE_002", "for...of needs an array, got %s", iter)
+		}
+		c.push()
+		sym := &Symbol{Name: s.Name, GoName: goLocal(s.Name), Kind: SymLocal, Type: elem, Const: true}
+		c.define(s.Pos, sym)
+		c.Info.Defs[s] = []*Symbol{sym}
+		c.loop(s.Body)
+		c.pop()
+	case *syntax.WhileStmt:
+		c.truthy(s.Cond)
+		c.loop(s.Body)
+	case *syntax.ReturnStmt:
+		c.returnStmt(s)
+	case *syntax.BreakStmt, *syntax.ContinueStmt:
+		if c.fn == nil || c.fn.loopDepth == 0 {
+			c.errorf(s.StmtPos(), "GODE_SUBSET_001", "break and continue must be inside a loop")
+		} else if len(c.fn.loopAtTry) > 0 && c.fn.loopAtTry[len(c.fn.loopAtTry)-1] == c.fn.loopDepth {
+			c.errorf(s.StmtPos(), "GODE_SUBSET_001", "break and continue inside try cannot leave the try block yet")
+		}
+	case *syntax.ThrowStmt:
+		c.throwStmt(s)
+	case *syntax.TryStmt:
+		c.fn.tryDepth++
+		c.fn.loopAtTry = append(c.fn.loopAtTry, c.fn.loopDepth)
+		c.block(s.Body, true)
+		c.fn.loopAtTry = c.fn.loopAtTry[:len(c.fn.loopAtTry)-1]
+		c.fn.tryDepth--
+		c.push()
+		if s.CatchName != "" {
+			sym := &Symbol{Name: s.CatchName, GoName: goLocal(s.CatchName), Kind: SymLocal, Type: ErrorT, Const: true}
+			c.define(s.Pos, sym)
+			c.Info.Defs[s] = []*Symbol{sym}
+		}
+		c.block(s.Catch, false)
+		c.pop()
+	default:
+		c.errorf(s.StmtPos(), "GODE_SUBSET_001", "unsupported statement")
+	}
+}
+
+func (c *Checker) loop(body *syntax.Block) {
+	c.fn.loopDepth++
+	c.block(body, true)
+	c.fn.loopDepth--
+}
+
+func (c *Checker) localVar(v *syntax.VarStmt) {
+	if v.Names != nil {
+		c.parallelVar(v)
+		return
+	}
+	typ := c.varType(v)
+	sym := &Symbol{Name: v.Name, GoName: goLocal(v.Name), Kind: SymLocal, Type: typ, Const: v.Const}
+	c.define(v.Pos, sym)
+	c.Info.Defs[v] = []*Symbol{sym}
+}
+
+// parallelVar checks `const [a, b] = await Promise.all([f(x), g(y)])`, the
+// only way to run awaits concurrently.
+func (c *Checker) parallelVar(v *syntax.VarStmt) {
+	fail := func() {
+		c.errorf(v.Pos, "GODE_SUBSET_001", "array destructuring is only supported as const [a, b] = await Promise.all([f(), g()])")
+	}
+	await, ok := v.Value.(*syntax.AwaitExpr)
+	if !ok {
+		fail()
+		return
+	}
+	call, ok := await.X.(*syntax.CallExpr)
+	if !ok || !isPromiseAll(call.Fn) || len(call.Args) != 1 {
+		fail()
+		return
+	}
+	arr, ok := call.Args[0].(*syntax.ArrayLit)
+	if !ok || len(arr.Elems) != len(v.Names) {
+		c.errorf(v.Pos, "GODE_SUBSET_001", "Promise.all must get an array literal with one call per destructured name")
+		return
+	}
+	if !c.fn.async {
+		c.errorf(v.Pos, "GODE_SUBSET_001", "await is only valid inside async functions")
+	}
+	syms := make([]*Symbol, len(v.Names))
+	for i, elem := range arr.Elems {
+		elemCall, ok := elem.(*syntax.CallExpr)
+		var t *Type = Invalid
+		if !ok {
+			c.errorf(elem.ExprPos(), "GODE_SUBSET_001", "Promise.all elements must be calls to async functions")
+		} else {
+			t = c.call(elemCall, true)
+		}
+		syms[i] = &Symbol{Name: v.Names[i], GoName: goLocal(v.Names[i]), Kind: SymLocal, Type: t, Const: v.Const}
+	}
+	for _, sym := range syms {
+		c.define(v.Pos, sym)
+	}
+	c.Info.Defs[v] = syms
+	c.Info.Parallel[v] = true
+}
+
+func isPromiseAll(fn syntax.Expr) bool {
+	m, ok := fn.(*syntax.MemberExpr)
+	if !ok || m.Name != "all" {
+		return false
+	}
+	id, ok := m.X.(*syntax.Ident)
+	return ok && id.Name == "Promise"
+}
+
+func (c *Checker) assignStmt(s *syntax.AssignStmt) {
+	var target *Type
+	switch t := s.Target.(type) {
+	case *syntax.Ident:
+		sym := c.scope.lookup(t.Name)
+		if sym == nil {
+			c.errorf(t.Pos, "GODE_BIND_002", "unknown name %q", t.Name)
+			return
+		}
+		c.useSymbol(t, sym)
+		switch {
+		case sym.NarrowedFrom != nil:
+			c.errorf(t.Pos, "GODE_SUBSET_001", "cannot assign to %q inside a block that checked it for null", t.Name)
+		case sym.Const:
+			c.errorf(t.Pos, "GODE_TYPE_002", "cannot assign to %q because it is a constant", t.Name)
+		case sym.Kind != SymLocal && sym.Kind != SymParam && sym.Kind != SymModuleVar:
+			c.errorf(t.Pos, "GODE_TYPE_002", "cannot assign to %q", t.Name)
+		}
+		target = sym.Type
+		c.Info.Types[t] = target
+	case *syntax.MemberExpr:
+		target = c.expr(t, nil)
+		if info := c.Info.Members[t]; info == nil || info.Field == nil && info.Builtin != "record.key" {
+			c.errorf(t.Pos, "GODE_SUBSET_001", "cannot assign to %s", t.Name)
+		}
+		if info := c.Info.Members[t]; info != nil && info.Field != nil && info.Field.Optional && Assignable(Null, target) {
+			target = NullableOf(info.Field.Type)
+		}
+	case *syntax.IndexExpr:
+		target = c.expr(t, nil)
+		if x := c.Info.Types[t.X]; x != nil && x.Kind == KString {
+			c.errorf(t.Pos, "GODE_TYPE_002", "strings are immutable")
+		}
+	default:
+		c.errorf(s.Pos, "GODE_SUBSET_001", "unsupported assignment target")
+		return
+	}
+	value := c.expr(s.Value, target)
+	switch s.Op {
+	case "=":
+		c.assign(s.Value.ExprPos(), value, target)
+	case "+=":
+		if target.Kind == KString && (value.Kind == KString || value.Kind == KNumber || value.Kind == KBool) {
+			return
+		}
+		fallthrough
+	default:
+		if target.Kind != KNumber && target.Kind != KInvalid || value.Kind != KNumber && value.Kind != KInvalid {
+			c.errorf(s.Pos, "GODE_TYPE_002", "operator %s needs numbers, got %s and %s", s.Op, target, value)
+		}
+	}
+}
+
+func (c *Checker) returnStmt(s *syntax.ReturnStmt) {
+	fn := c.fn
+	if fn.tryDepth > 0 {
+		c.errorf(s.Pos, "GODE_SUBSET_001", "return inside try is not supported yet; assign a variable and return after the try")
+	}
+	if fn.result == nil { // inferring an arrow's result
+		if s.Value == nil {
+			fn.inferred = append(fn.inferred, Void)
+		} else {
+			fn.inferred = append(fn.inferred, c.expr(s.Value, nil))
+		}
+		return
+	}
+	if s.Value == nil {
+		if fn.result.Kind != KVoid && fn.result.Kind != KInvalid {
+			c.errorf(s.Pos, "GODE_TYPE_002", "missing return value of type %s", fn.result)
+		}
+		return
+	}
+	if fn.result.Kind == KVoid {
+		// `return res.json(...)` in a handler returns nothing useful; allow
+		// returning a void call so early returns read naturally.
+		if t := c.expr(s.Value, nil); t.Kind != KVoid && t.Kind != KInvalid {
+			c.errorf(s.Pos, "GODE_TYPE_002", "this function returns nothing, but the return has a %s", t)
+		}
+		return
+	}
+	got := c.expr(s.Value, fn.result)
+	c.assign(s.Value.ExprPos(), got, fn.result)
+}
+
+func (c *Checker) throwStmt(s *syntax.ThrowStmt) {
+	t := c.expr(s.Value, nil)
+	if t.Kind != KError && t.Kind != KInvalid {
+		c.errorf(s.Pos, "GODE_TYPE_002", "only Error values can be thrown, as in throw new Error(\"message\")")
+	}
+	c.markThrow(s.Pos)
+}
+
+// markThrow records that the current function may raise an error here.
+func (c *Checker) markThrow(pos syntax.Pos) {
+	fn := c.fn
+	if fn == nil {
+		c.errorf(pos, "GODE_SUBSET_001", "errors cannot be raised at the top level")
+		return
+	}
+	if !fn.canThrow {
+		c.errorf(pos, "GODE_SUBSET_001", "callbacks cannot throw or await; use a for...of loop")
+		return
+	}
+	if fn.tryDepth > 0 {
+		return
+	}
+	if fn.info != nil {
+		fn.info.throwsDirectly = true
+	}
+	if fn.arrow != nil {
+		fn.arrow.Type.Throws = true
+	}
+}
+
+// alwaysExits reports whether a statement list ends in return or throw on
+// every path.
+func alwaysExits(stmts []syntax.Stmt) bool {
+	if len(stmts) == 0 {
+		return false
+	}
+	switch s := stmts[len(stmts)-1].(type) {
+	case *syntax.ReturnStmt, *syntax.ThrowStmt:
+		return true
+	case *syntax.Block:
+		return alwaysExits(s.Stmts)
+	case *syntax.IfStmt:
+		if s.Else == nil || !alwaysExits(s.Then.Stmts) {
+			return false
+		}
+		switch e := s.Else.(type) {
+		case *syntax.Block:
+			return alwaysExits(e.Stmts)
+		default:
+			return alwaysExits([]syntax.Stmt{e})
+		}
+	case *syntax.TryStmt:
+		return alwaysExits(s.Body.Stmts) && alwaysExits(s.Catch.Stmts)
+	}
+	return false
+}
+
+// ---- narrowing ----
+
+// narrowing returns the non-null views of variables that cond proves are not
+// null when it evaluates to want.
+func (c *Checker) narrowing(cond syntax.Expr, want bool) []*Symbol {
+	switch e := cond.(type) {
+	case *syntax.UnaryExpr:
+		if e.Op == "!" {
+			return c.narrowing(e.X, !want)
+		}
+	case *syntax.Ident:
+		if want {
+			return c.narrowIdent(e)
+		}
+	case *syntax.BinaryExpr:
+		switch e.Op {
+		case "&&":
+			if want {
+				return append(c.narrowing(e.X, true), c.narrowing(e.Y, true)...)
+			}
+		case "||":
+			if !want {
+				return append(c.narrowing(e.X, false), c.narrowing(e.Y, false)...)
+			}
+		case "!==", "!=", "===", "==":
+			notEqual := e.Op == "!==" || e.Op == "!="
+			if notEqual != want {
+				return nil
+			}
+			if id, ok := e.X.(*syntax.Ident); ok && isNullLit(e.Y) {
+				return c.narrowIdent(id)
+			}
+			if id, ok := e.Y.(*syntax.Ident); ok && isNullLit(e.X) {
+				return c.narrowIdent(id)
+			}
+		}
+	}
+	return nil
+}
+
+func (c *Checker) narrowIdent(id *syntax.Ident) []*Symbol {
+	sym := c.scope.lookup(id.Name)
+	if sym == nil || sym.Type.Kind != KNullable {
+		return nil
+	}
+	view := *sym
+	view.Type = sym.Type.Elem
+	view.NarrowedFrom = sym
+	if sym.NarrowedFrom != nil {
+		view.NarrowedFrom = sym.NarrowedFrom
+	}
+	return []*Symbol{&view}
+}
+
+func isNullLit(e syntax.Expr) bool {
+	_, ok := e.(*syntax.NullLit)
+	return ok
+}
+
+// ---- names ----
+
+var goReserved = map[string]bool{
+	"break": true, "case": true, "chan": true, "const": true, "continue": true, "default": true,
+	"defer": true, "else": true, "fallthrough": true, "for": true, "func": true, "go": true,
+	"goto": true, "if": true, "import": true, "interface": true, "map": true, "package": true,
+	"range": true, "return": true, "select": true, "struct": true, "switch": true, "type": true,
+	"var": true, "nil": true, "true": true, "false": true, "iota": true, "len": true, "cap": true,
+	"make": true, "new": true, "append": true, "copy": true, "delete": true, "panic": true,
+	"recover": true, "print": true, "println": true, "close": true, "error": true, "string": true,
+	"bool": true, "int": true, "float64": true, "any": true, "byte": true, "rune": true,
+	"min": true, "max": true, "clear": true, "complex": true, "real": true, "imag": true,
+	// packages and helpers the generated code imports or declares
+	"context": true, "errgroup": true, "errors": true, "fmt": true, "json": true, "math": true,
+	"strconv": true, "strings": true, "sync": true, "time": true, "utf16": true, "sort": true,
+	"gopress": true, "http": true, "err": true, "ctx": true, "g": true, "gctx": true,
+	"req": false, "res": false,
+}
+
+// goLocal turns a TypeScript identifier into a Go local name.
+func goLocal(name string) string {
+	out := make([]byte, 0, len(name))
+	for i := 0; i < len(name); i++ {
+		if name[i] == '$' {
+			out = append(out, "_S"...)
+			continue
+		}
+		out = append(out, name[i])
+	}
+	s := string(out)
+	if s == "ctx" {
+		// async functions take the Go context as ctx
+		return "godeCtx"
+	}
+	if goReserved[s] {
+		return s + "_"
+	}
+	return s
+}
+
+func goModuleVar(name string) string { return "mod" + names.Exported(goLocal(name)) }

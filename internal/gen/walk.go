@@ -1,0 +1,136 @@
+package gen
+
+import "github.com/Gode-Ts/gode-compiler/internal/syntax"
+
+// countReads records how often each symbol is read. Go rejects a local that
+// is declared and only assigned, so those get a blank use.
+func (g *gen) countReads(files []*syntax.File) {
+	w := &reader{g: g}
+	for _, f := range files {
+		for _, fd := range f.Funcs {
+			if fd.Body != nil {
+				w.stmts(fd.Body.Stmts)
+			}
+		}
+		for _, s := range f.Stmts {
+			w.stmt(s)
+		}
+	}
+}
+
+type reader struct{ g *gen }
+
+func (w *reader) read(id *syntax.Ident) {
+	sym := w.g.info.Uses[id]
+	if sym == nil {
+		return
+	}
+	if sym.NarrowedFrom != nil {
+		sym = sym.NarrowedFrom
+	}
+	w.g.reads[sym]++
+}
+
+func (w *reader) stmts(list []syntax.Stmt) {
+	for _, s := range list {
+		w.stmt(s)
+	}
+}
+
+func (w *reader) block(b *syntax.Block) {
+	if b != nil {
+		w.stmts(b.Stmts)
+	}
+}
+
+func (w *reader) stmt(s syntax.Stmt) {
+	switch s := s.(type) {
+	case *syntax.Block:
+		w.block(s)
+	case *syntax.VarStmt:
+		w.expr(s.Value)
+	case *syntax.ExprStmt:
+		w.expr(s.X)
+	case *syntax.AssignStmt:
+		if _, isIdent := s.Target.(*syntax.Ident); !isIdent {
+			w.expr(s.Target)
+		}
+		w.expr(s.Value)
+	case *syntax.IfStmt:
+		w.expr(s.Cond)
+		w.block(s.Then)
+		if s.Else != nil {
+			w.stmt(s.Else)
+		}
+	case *syntax.ForStmt:
+		if s.Init != nil {
+			w.stmt(s.Init)
+		}
+		w.expr(s.Cond)
+		if s.Post != nil {
+			w.stmt(s.Post)
+		}
+		w.block(s.Body)
+	case *syntax.ForOfStmt:
+		w.expr(s.Iter)
+		w.block(s.Body)
+	case *syntax.WhileStmt:
+		w.expr(s.Cond)
+		w.block(s.Body)
+	case *syntax.ReturnStmt:
+		w.expr(s.Value)
+	case *syntax.ThrowStmt:
+		w.expr(s.Value)
+	case *syntax.TryStmt:
+		w.block(s.Body)
+		w.block(s.Catch)
+	}
+}
+
+func (w *reader) expr(e syntax.Expr) {
+	switch e := e.(type) {
+	case nil:
+	case *syntax.Ident:
+		w.read(e)
+	case *syntax.TemplateLit:
+		for _, x := range e.Exprs {
+			w.expr(x)
+		}
+	case *syntax.BinaryExpr:
+		w.expr(e.X)
+		w.expr(e.Y)
+	case *syntax.UnaryExpr:
+		w.expr(e.X)
+	case *syntax.CondExpr:
+		w.expr(e.Cond)
+		w.expr(e.Then)
+		w.expr(e.Else)
+	case *syntax.MemberExpr:
+		w.expr(e.X)
+	case *syntax.IndexExpr:
+		w.expr(e.X)
+		w.expr(e.Index)
+	case *syntax.CallExpr:
+		w.expr(e.Fn)
+		for _, a := range e.Args {
+			w.expr(a)
+		}
+	case *syntax.NewExpr:
+		for _, a := range e.Args {
+			w.expr(a)
+		}
+	case *syntax.AwaitExpr:
+		w.expr(e.X)
+	case *syntax.ObjectLit:
+		for _, p := range e.Props {
+			w.expr(p.Value)
+		}
+	case *syntax.ArrayLit:
+		for _, x := range e.Elems {
+			w.expr(x)
+		}
+	case *syntax.ArrowFunc:
+		w.block(e.Body)
+		w.expr(e.Expr)
+	}
+}

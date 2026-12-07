@@ -1,0 +1,353 @@
+package gen
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/Gode-Ts/gode-compiler/internal/check"
+	"github.com/Gode-Ts/gode-compiler/internal/syntax"
+)
+
+func (g *gen) call(e *syntax.CallExpr) string {
+	ci := g.info.Calls[e]
+	if ci == nil {
+		panic("gen: unresolved call")
+	}
+	switch ci.Kind {
+	case check.CallUser:
+		fn, args := g.callParts(e)
+		return g.checkErr(fn+"("+args+")", ci.Func.Type)
+	case check.CallValue:
+		ft := g.typeOf(e.Fn).Func
+		f := g.expr(e.Fn)
+		args := g.args(e.Args, ft.Params)
+		if ft.Async {
+			args = append([]string{g.ctx()}, args...)
+		}
+		return g.checkErr(f+"("+strings.Join(args, ", ")+")", ft)
+	case check.CallBuiltin:
+		return g.builtin(e, ci)
+	}
+	panic("gen: library calls are not supported here")
+}
+
+// callParts returns the Go function name and arguments of a call to a
+// top-level function.
+func (g *gen) callParts(e *syntax.CallExpr) (string, string) {
+	fi := g.info.Calls[e].Func
+	name := fi.GoName
+	if impl, ok := g.impl[fi]; ok {
+		name = impl
+	}
+	args := g.args(e.Args, fi.Type.Params)
+	if fi.Type.Async {
+		args = append([]string{g.ctx()}, args...)
+	}
+	return name, strings.Join(args, ", ")
+}
+
+func (g *gen) ctx() string {
+	if g.fn != nil && g.fn.ctx != "" {
+		return g.fn.ctx
+	}
+	g.use("context")
+	return "context.Background()"
+}
+
+func (g *gen) args(args []syntax.Expr, params []*check.Type) []string {
+	return g.seq(len(params), func(i int) string {
+		if i < len(args) {
+			return g.valueAs(args[i], params[i])
+		}
+		return "nil" // omitted optional parameter
+	})
+}
+
+// checkErr writes the error check of a call to a function that can fail
+// and returns the expression for its result.
+func (g *gen) checkErr(call string, fn *check.Func) string {
+	if !fn.Async && !fn.Throws {
+		return call
+	}
+	if fn.Result.Kind == check.KVoid {
+		g.line("if err := %s; err != nil {", call)
+		g.fail("err")
+		g.line("}")
+		return ""
+	}
+	tmp := g.temp()
+	g.line("%s, err := %s", tmp, call)
+	g.line("if err != nil {")
+	g.fail("err")
+	g.line("}")
+	return tmp
+}
+
+// callStmt writes calls whose statement form differs from their value.
+func (g *gen) callStmt(e *syntax.CallExpr) bool {
+	ci := g.info.Calls[e]
+	if ci == nil || ci.Builtin != "array.push" {
+		return false
+	}
+	g.push(e)
+	return true
+}
+
+func (g *gen) push(e *syntax.CallExpr) string {
+	m := e.Fn.(*syntax.MemberExpr)
+	elem := g.typeOf(m.X).Elem
+	vals := make([]string, len(e.Args))
+	for i, a := range e.Args {
+		vals[i] = g.valueAs(a, elem)
+	}
+	target := g.lvalue(m.X)
+	g.line("%s = append(%s, %s)", target, target, strings.Join(vals, ", "))
+	return "float64(len(" + target + "))"
+}
+
+func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
+	name := ci.Builtin
+	switch {
+	case strings.HasPrefix(name, "string."):
+		return g.stringMethod(e, strings.TrimPrefix(name, "string."))
+	case strings.HasPrefix(name, "array."):
+		return g.arrayMethod(e, ci.Recv, strings.TrimPrefix(name, "array."))
+	}
+	arg := func(i int) string { return g.expr(e.Args[i]) }
+	numbers := func() string {
+		return strings.Join(g.seq(len(e.Args), arg), ", ")
+	}
+	mathCall := func(fn string) string {
+		g.use("math")
+		return fmt.Sprintf("math.%s(%s)", fn, numbers())
+	}
+	helperCall := func(fn string) string {
+		g.helper(fn)
+		return fmt.Sprintf("%s(%s)", fn, numbers())
+	}
+	switch name {
+	case "String":
+		return g.str(e.Args[0])
+	case "Number":
+		x := arg(0)
+		switch g.typeOf(e.Args[0]).Kind {
+		case check.KString:
+			g.helper("godeToNumber")
+			return "godeToNumber(" + x + ")"
+		case check.KBool:
+			g.helper("godeBoolNum")
+			return "godeBoolNum(" + x + ")"
+		}
+		return x
+	case "Boolean":
+		return g.cond(e.Args[0])
+	case "parseInt":
+		return helperCall("godeParseInt")
+	case "parseFloat":
+		return helperCall("godeParseFloat")
+	case "isNaN":
+		return mathCall("IsNaN")
+	case "Math.floor":
+		return mathCall("Floor")
+	case "Math.ceil":
+		return mathCall("Ceil")
+	case "Math.trunc":
+		return mathCall("Trunc")
+	case "Math.abs":
+		return mathCall("Abs")
+	case "Math.sqrt":
+		return mathCall("Sqrt")
+	case "Math.log":
+		return mathCall("Log")
+	case "Math.exp":
+		return mathCall("Exp")
+	case "Math.pow":
+		return mathCall("Pow")
+	case "Math.round":
+		return helperCall("godeRound")
+	case "Math.sign":
+		return helperCall("godeSign")
+	case "Math.min":
+		return helperCall("godeMin")
+	case "Math.max":
+		return helperCall("godeMax")
+	case "Math.random":
+		g.use("math/rand")
+		return "rand.Float64()"
+	case "Date.now":
+		return helperCall("godeNow")
+	case "JSON.stringify":
+		g.helper("godeJSON")
+		return "godeJSON(" + arg(0) + ")"
+	case "console.log", "console.info", "console.warn", "console.error":
+		g.helper("godeLog")
+		parts := []string{"false"}
+		if name == "console.warn" || name == "console.error" {
+			parts[0] = "true"
+		}
+		parts = append(parts, g.seq(len(e.Args), func(i int) string { return g.logStr(e.Args[i]) })...)
+		return "godeLog(" + strings.Join(parts, ", ") + ")"
+	case "Object.keys":
+		g.helper("godeKeys")
+		return "godeKeys(" + arg(0) + ")"
+	case "Object.values":
+		g.helper("godeValues")
+		return "godeValues(" + arg(0) + ")"
+	}
+	panic("gen: unsupported builtin " + name)
+}
+
+// logStr formats a console.log argument.
+func (g *gen) logStr(e syntax.Expr) string {
+	t := g.typeOf(e)
+	switch t.Kind {
+	case check.KString, check.KNumber, check.KBool, check.KNullable:
+		return g.str(e)
+	case check.KError:
+		return g.expr(e) + ".Error()"
+	}
+	g.helper("godeJSON")
+	return "godeJSON(" + g.expr(e) + ")"
+}
+
+func (g *gen) stringMethod(e *syntax.CallExpr, method string) string {
+	all := append([]syntax.Expr{e.Fn.(*syntax.MemberExpr).X}, e.Args...)
+	args := g.seq(len(all), func(i int) string { return g.expr(all[i]) })
+	recv := args[0]
+	call := func(fn string) string { return fn + "(" + strings.Join(args, ", ") + ")" }
+	std := func(fn string) string {
+		g.use("strings")
+		return call("strings." + fn)
+	}
+	helper := func(fn string) string {
+		g.helper(fn)
+		return call(fn)
+	}
+	switch method {
+	case "toUpperCase":
+		return std("ToUpper")
+	case "toLowerCase":
+		return std("ToLower")
+	case "trim":
+		return std("TrimSpace")
+	case "trimStart":
+		g.use("unicode")
+		g.use("strings")
+		return "strings.TrimLeftFunc(" + recv + ", unicode.IsSpace)"
+	case "trimEnd":
+		g.use("unicode")
+		g.use("strings")
+		return "strings.TrimRightFunc(" + recv + ", unicode.IsSpace)"
+	case "includes":
+		return std("Contains")
+	case "startsWith":
+		return std("HasPrefix")
+	case "endsWith":
+		return std("HasSuffix")
+	case "split":
+		return std("Split")
+	case "replace":
+		g.use("strings")
+		return "strings.Replace(" + strings.Join(args, ", ") + ", 1)"
+	case "replaceAll":
+		return std("ReplaceAll")
+	case "repeat":
+		g.helper("godeRepeat")
+		return call("godeRepeat")
+	case "indexOf":
+		return helper("godeIndexOf")
+	case "lastIndexOf":
+		return helper("godeLastIndexOf")
+	case "slice":
+		return helper("godeStrSlice")
+	case "substring":
+		return helper("godeSubstring")
+	case "padStart":
+		return helper("godePadStart")
+	case "padEnd":
+		return helper("godePadEnd")
+	case "charAt":
+		return helper("godeCharAt")
+	}
+	panic("gen: unsupported string method " + method)
+}
+
+func (g *gen) arrayMethod(e *syntax.CallExpr, recvType *check.Type, method string) string {
+	m := e.Fn.(*syntax.MemberExpr)
+	elem := recvType.Elem
+	if method == "push" {
+		return g.push(e)
+	}
+	if method == "pop" {
+		target := g.lvalue(m.X)
+		t := g.typeOf(e)
+		tmp := g.temp()
+		g.line("var %s %s", tmp, g.goType(t))
+		g.line("if n := len(%s); n > 0 {", target)
+		g.line("%s = %s", tmp, g.convert(target+"[n-1]", elem, t))
+		g.line("%s = %s[:n-1]", target, target)
+		g.line("}")
+		return tmp
+	}
+	recv := g.expr(m.X)
+	callback := func(i int, params ...*check.Type) string {
+		arrow := e.Args[i].(*syntax.ArrowFunc)
+		info := g.info.Arrows[arrow]
+		return g.arrow(arrow, &check.Func{Params: params, Result: info.Type.Result})
+	}
+	helper := func(fn string, args ...string) string {
+		g.helper(fn)
+		return fn + "(" + strings.Join(append([]string{recv}, args...), ", ") + ")"
+	}
+	switch method {
+	case "includes":
+		g.use("slices")
+		return fmt.Sprintf("slices.Contains(%s, %s)", recv, g.typedConst(g.valueAs(e.Args[0], elem), elem))
+	case "indexOf":
+		g.use("slices")
+		return fmt.Sprintf("float64(slices.Index(%s, %s))", recv, g.typedConst(g.valueAs(e.Args[0], elem), elem))
+	case "join":
+		sep := `","`
+		if len(e.Args) == 1 {
+			sep = g.expr(e.Args[0])
+		}
+		switch elem.Kind {
+		case check.KString:
+			g.use("strings")
+			return fmt.Sprintf("strings.Join(%s, %s)", recv, sep)
+		case check.KNumber:
+			return helper("godeJoinNum", sep)
+		}
+		return helper("godeJoinBool", sep)
+	case "slice":
+		args := make([]string, len(e.Args))
+		for i, a := range e.Args {
+			args[i] = g.expr(a)
+		}
+		return helper("godeArrSlice", args...)
+	case "concat":
+		return helper("godeConcat", g.expr(e.Args[0]))
+	case "map":
+		return helper("godeMap", callback(0, elem, check.Number))
+	case "filter":
+		return helper("godeFilter", callback(0, elem, check.Number))
+	case "find":
+		if elem.IsReference() {
+			return helper("godeFind", callback(0, elem, check.Number))
+		}
+		return helper("godeFindPtr", callback(0, elem, check.Number))
+	case "findIndex":
+		return helper("godeFindIndex", callback(0, elem, check.Number))
+	case "some":
+		return helper("godeSome", callback(0, elem, check.Number))
+	case "every":
+		return helper("godeEvery", callback(0, elem, check.Number))
+	case "forEach":
+		return helper("godeForEach", callback(0, elem, check.Number))
+	case "reduce":
+		acc := g.typeOf(e)
+		init := g.typedConst(g.valueAs(e.Args[1], acc), acc)
+		return helper("godeReduce", init, callback(0, acc, elem, check.Number))
+	}
+	panic("gen: unsupported array method " + method)
+}

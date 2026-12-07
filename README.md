@@ -12,10 +12,40 @@ godec compile ./src --out ./gen --package api
 godec version
 ```
 
-## V1 Defaults
+## How it compiles
 
-- TypeScript `number` lowers to Go `float64`.
-- Optional object fields lower to pointers and `json:",omitempty"`.
-- `async/await` uses Gode concurrency semantics, lowering independent awaits to Go `errgroup`.
-- V1 emits a single Go package.
+`godec` parses with tree-sitter into a typed syntax tree (`internal/syntax`),
+type-checks it (`internal/check`) and writes Go from the checked program
+(`internal/gen`). Errors point at the TypeScript line and column.
+gopress apps still use the older single-pass compiler in
+`internal/compiler/gopress.go`.
 
+Generated Go keeps TypeScript semantics where the languages differ:
+
+- `number` is `float64`. Constant expressions fold with float64 arithmetic,
+  so `0.1 + 0.2` and `7 / 2` give the JavaScript results. `%` is `math.Mod`.
+- Numbers become strings as in JavaScript (`String(1e21)` is `1e+21`).
+- `length`, `slice`, `indexOf` and the other string methods count UTF-16
+  code units.
+- Object types are Go struct pointers, so objects are shared by reference.
+  Types declared with `declare type` are defined in Go and stay values.
+- Optional fields and `T | null` are pointers (or nil-able Go types), with
+  `json:",omitempty"` on optional fields. Checks such as `x !== null`,
+  `if (!x) return` and `x ?? fallback` narrow them.
+- `throw new Error(...)` and calls to functions that can throw become Go
+  `error` results; `try`/`catch` catches them.
+- `async` functions take a `context.Context` and return an error. Awaits run
+  in order; `const [a, b] = await Promise.all([f(), g()])` runs the calls in
+  an `errgroup`, unless they touch module state.
+- Functions that read or write mutable module variables run under one lock,
+  because requests run concurrently in Go but never in JavaScript.
+
+Supported library surface: `String`, `Number`, `Boolean`, `parseInt`,
+`parseFloat`, `isNaN`, `Math.*`, `JSON.stringify`, `console.*`,
+`Date.now`, `Object.keys`/`values` on `Record<string, T>`, the common string
+methods, and the common array methods (`map`, `filter`, `find`, `reduce`, ...)
+with inline arrow callbacks.
+
+Not supported yet: classes, generics, npm imports other than `gopress`,
+`any`, union types other than `T | null`, `return` inside `try`, and
+callbacks that await or throw.

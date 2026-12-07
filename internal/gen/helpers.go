@@ -1,0 +1,660 @@
+package gen
+
+import (
+	"sort"
+	"strings"
+)
+
+// helperDef is Go source the generated file includes when it is used.
+type helperDef struct {
+	imports []string
+	deps    []string
+	code    string
+}
+
+func (g *gen) helper(name string) {
+	if _, ok := helperDefs[name]; !ok {
+		panic("gen: unknown helper " + name)
+	}
+	g.helpers[name] = true
+}
+
+// helperSource returns the used helpers, with their dependencies, and adds
+// their imports.
+func (g *gen) helperSource() string {
+	var visit func(string)
+	visit = func(name string) {
+		for _, dep := range helperDefs[name].deps {
+			if !g.helpers[dep] {
+				g.helpers[dep] = true
+				visit(dep)
+			}
+		}
+	}
+	for name := range g.helpers {
+		visit(name)
+	}
+	names := make([]string, 0, len(g.helpers))
+	for name := range g.helpers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var b strings.Builder
+	for _, name := range names {
+		def := helperDefs[name]
+		for _, imp := range def.imports {
+			g.use(imp)
+		}
+		b.WriteString("\n")
+		b.WriteString(strings.TrimSpace(def.code))
+		b.WriteString("\n")
+	}
+	return b.String()
+}
+
+var helperDefs = map[string]helperDef{
+	"godeMu": {imports: []string{"sync"}, code: `
+// godeMu serializes functions that touch module state, which JavaScript
+// never runs concurrently.
+var godeMu sync.Mutex`},
+
+	"godePtr": {code: `
+func godePtr[T any](v T) *T { return &v }`},
+
+	"godeNumStr": {imports: []string{"math", "strconv", "strings"}, code: `
+// godeNumStr converts a number to a string as JavaScript does.
+func godeNumStr(v float64) string {
+	switch {
+	case math.IsNaN(v):
+		return "NaN"
+	case math.IsInf(v, 1):
+		return "Infinity"
+	case math.IsInf(v, -1):
+		return "-Infinity"
+	case v == 0:
+		return "0"
+	}
+	if abs := math.Abs(v); abs >= 1e21 || abs < 1e-6 {
+		s := strconv.FormatFloat(v, 'e', -1, 64)
+		mant, exp, _ := strings.Cut(s, "e")
+		return mant + "e" + exp[:1] + strings.TrimLeft(exp[1:], "0")
+	}
+	return strconv.FormatFloat(v, 'f', -1, 64)
+}`},
+
+	"godeNullStr": {code: `
+func godeNullStr(ok bool, f func() string) string {
+	if !ok {
+		return "null"
+	}
+	return f()
+}`},
+
+	"godeTruthy": {imports: []string{"math"}, code: `
+func godeTruthy(v float64) bool { return v != 0 && !math.IsNaN(v) }`},
+
+	"godeTruthyAny": {deps: []string{"godeTruthy"}, code: `
+func godeTruthyAny(v any) bool {
+	switch v := v.(type) {
+	case nil:
+		return false
+	case bool:
+		return v
+	case float64:
+		return godeTruthy(v)
+	case string:
+		return v != ""
+	}
+	return true
+}`},
+
+	"godeTypeof": {code: `
+func godeTypeof(v any) string {
+	switch v.(type) {
+	case nil:
+		return "undefined"
+	case bool:
+		return "boolean"
+	case float64:
+		return "number"
+	case string:
+		return "string"
+	}
+	return "object"
+}`},
+
+	"godeEqPtr": {code: `
+func godeEqPtr[T comparable](a *T, b T) bool { return a != nil && *a == b }`},
+
+	"godeEqPtrs": {code: `
+func godeEqPtrs[T comparable](a, b *T) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
+}`},
+
+	"godeBoolNum": {code: `
+func godeBoolNum(b bool) float64 {
+	if b {
+		return 1
+	}
+	return 0
+}`},
+
+	"godeToNumber": {imports: []string{"math", "strconv", "strings"}, code: `
+// godeToNumber converts a string to a number as Number(s) does.
+func godeToNumber(s string) float64 {
+	s = strings.TrimSpace(s)
+	switch s {
+	case "":
+		return 0
+	case "Infinity", "+Infinity":
+		return math.Inf(1)
+	case "-Infinity":
+		return math.Inf(-1)
+	}
+	if len(s) > 2 && s[0] == '0' {
+		base := 0
+		switch s[1] {
+		case 'x', 'X':
+			base = 16
+		case 'o', 'O':
+			base = 8
+		case 'b', 'B':
+			base = 2
+		}
+		if base != 0 {
+			n, err := strconv.ParseUint(s[2:], base, 64)
+			if err != nil {
+				return math.NaN()
+			}
+			return float64(n)
+		}
+	}
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; !(c >= '0' && c <= '9' || c == '.' || c == 'e' || c == 'E' || c == '+' || c == '-') {
+			return math.NaN()
+		}
+	}
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil {
+		if ne, ok := err.(*strconv.NumError); ok && ne.Err == strconv.ErrRange {
+			return v
+		}
+		return math.NaN()
+	}
+	return v
+}`},
+
+	"godeParseFloat": {imports: []string{"math", "strconv", "strings", "unicode"}, code: `
+// godeParseFloat parses the longest numeric prefix, as parseFloat does.
+func godeParseFloat(s string) float64 {
+	s = strings.TrimLeftFunc(s, unicode.IsSpace)
+	if strings.HasPrefix(s, "Infinity") || strings.HasPrefix(s, "+Infinity") {
+		return math.Inf(1)
+	}
+	if strings.HasPrefix(s, "-Infinity") {
+		return math.Inf(-1)
+	}
+	end, digits, dot, exp := 0, false, false, false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= '0' && c <= '9':
+			digits = true
+			end = i + 1
+		case (c == '+' || c == '-') && (i == 0 || s[i-1] == 'e' || s[i-1] == 'E'):
+		case c == '.' && !dot && !exp:
+			dot = true
+			if digits {
+				end = i + 1
+			}
+		case (c == 'e' || c == 'E') && digits && !exp:
+			exp = true
+		default:
+			i = len(s)
+		}
+	}
+	if !digits {
+		return math.NaN()
+	}
+	v, err := strconv.ParseFloat(strings.TrimSuffix(s[:end], "."), 64)
+	if err != nil {
+		return math.NaN()
+	}
+	return v
+}`},
+
+	"godeParseInt": {imports: []string{"math", "strings", "unicode"}, code: `
+// godeParseInt parses an integer prefix, as parseInt does.
+func godeParseInt(s string, radix ...float64) float64 {
+	s = strings.TrimLeftFunc(s, unicode.IsSpace)
+	sign := 1.0
+	if s != "" && (s[0] == '+' || s[0] == '-') {
+		if s[0] == '-' {
+			sign = -1
+		}
+		s = s[1:]
+	}
+	base := 10
+	if len(radix) > 0 && radix[0] != 0 {
+		base = int(radix[0])
+		if base < 2 || base > 36 {
+			return math.NaN()
+		}
+	}
+	if (base == 10 && len(radix) == 0 || base == 16) && len(s) > 1 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X') {
+		base = 16
+		s = s[2:]
+	} else if len(radix) > 0 && radix[0] == 0 && len(s) > 1 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X') {
+		base = 16
+		s = s[2:]
+	}
+	v, n := 0.0, 0
+	for ; n < len(s); n++ {
+		c := s[n]
+		var d int
+		switch {
+		case c >= '0' && c <= '9':
+			d = int(c - '0')
+		case c >= 'a' && c <= 'z':
+			d = int(c-'a') + 10
+		case c >= 'A' && c <= 'Z':
+			d = int(c-'A') + 10
+		default:
+			d = 99
+		}
+		if d >= base {
+			break
+		}
+		v = v*float64(base) + float64(d)
+	}
+	if n == 0 {
+		return math.NaN()
+	}
+	return sign * v
+}`},
+
+	"godeRound": {imports: []string{"math"}, code: `
+// godeRound rounds halves up, as Math.round does.
+func godeRound(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return v
+	}
+	r := math.Floor(v)
+	if v-r >= 0.5 {
+		r++
+	}
+	if r == 0 && math.Signbit(v) {
+		return math.Copysign(0, -1)
+	}
+	return r
+}`},
+
+	"godeSign": {imports: []string{"math"}, code: `
+func godeSign(v float64) float64 {
+	switch {
+	case math.IsNaN(v), v == 0:
+		return v
+	case v > 0:
+		return 1
+	}
+	return -1
+}`},
+
+	"godeMin": {imports: []string{"math"}, code: `
+func godeMin(vs ...float64) float64 {
+	r := math.Inf(1)
+	for _, v := range vs {
+		if math.IsNaN(v) {
+			return v
+		}
+		if v < r || v == 0 && r == 0 && math.Signbit(v) {
+			r = v
+		}
+	}
+	return r
+}`},
+
+	"godeMax": {imports: []string{"math"}, code: `
+func godeMax(vs ...float64) float64 {
+	r := math.Inf(-1)
+	for _, v := range vs {
+		if math.IsNaN(v) {
+			return v
+		}
+		if v > r || v == 0 && r == 0 && !math.Signbit(v) {
+			r = v
+		}
+	}
+	return r
+}`},
+
+	"godeNow": {imports: []string{"time"}, code: `
+func godeNow() float64 { return float64(time.Now().UnixMilli()) }`},
+
+	"godeJSON": {imports: []string{"bytes", "encoding/json", "strings"}, code: `
+// godeJSON encodes v as JSON.stringify does: no HTML escaping, no newline.
+func godeJSON(v any) string {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return "null"
+	}
+	return strings.TrimSuffix(b.String(), "\n")
+}`},
+
+	"godeLog": {imports: []string{"os", "strings"}, code: `
+func godeLog(stderr bool, parts ...string) {
+	out := os.Stdout
+	if stderr {
+		out = os.Stderr
+	}
+	out.WriteString(strings.Join(parts, " ") + "\n")
+}`},
+
+	"godeKeys": {imports: []string{"sort"}, code: `
+func godeKeys[T any](m map[string]T) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}`},
+
+	"godeValues": {deps: []string{"godeKeys"}, code: `
+func godeValues[T any](m map[string]T) []T {
+	out := make([]T, 0, len(m))
+	for _, k := range godeKeys(m) {
+		out = append(out, m[k])
+	}
+	return out
+}`},
+
+	// Strings index by UTF-16 code units, as JavaScript does.
+	"godeUnits": {imports: []string{"unicode/utf16"}, code: `
+func godeUnits(s string) []uint16 { return utf16.Encode([]rune(s)) }`},
+
+	"godeFromUnits": {imports: []string{"unicode/utf16"}, code: `
+func godeFromUnits(u []uint16) string { return string(utf16.Decode(u)) }`},
+
+	"godeASCII": {code: `
+func godeASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}`},
+
+	"godeStrLen": {deps: []string{"godeASCII"}, code: `
+func godeStrLen(s string) float64 {
+	if godeASCII(s) {
+		return float64(len(s))
+	}
+	n := 0
+	for _, r := range s {
+		if r >= 0x10000 {
+			n += 2
+		} else {
+			n++
+		}
+	}
+	return float64(n)
+}`},
+
+	"godeIndex": {imports: []string{"math"}, code: `
+// godeIndex converts a relative index argument the way slice() does.
+func godeIndex(v float64, n int) int {
+	if math.IsNaN(v) {
+		return 0
+	}
+	v = math.Trunc(v)
+	if v < 0 {
+		v += float64(n)
+		if v < 0 {
+			return 0
+		}
+	}
+	if v > float64(n) {
+		return n
+	}
+	return int(v)
+}`},
+
+	"godeClamp": {imports: []string{"math"}, code: `
+// godeClamp converts an index argument the way substring() does.
+func godeClamp(v float64, n int) int {
+	if math.IsNaN(v) || v < 0 {
+		return 0
+	}
+	if v > float64(n) {
+		return n
+	}
+	return int(v)
+}`},
+
+	"godeStrSlice": {deps: []string{"godeASCII", "godeUnits", "godeFromUnits", "godeIndex"}, code: `
+func godeStrSlice(s string, args ...float64) string {
+	if godeASCII(s) {
+		start, end := godeIndex(args[0], len(s)), len(s)
+		if len(args) > 1 {
+			end = godeIndex(args[1], len(s))
+		}
+		if start >= end {
+			return ""
+		}
+		return s[start:end]
+	}
+	u := godeUnits(s)
+	start, end := godeIndex(args[0], len(u)), len(u)
+	if len(args) > 1 {
+		end = godeIndex(args[1], len(u))
+	}
+	if start >= end {
+		return ""
+	}
+	return godeFromUnits(u[start:end])
+}`},
+
+	"godeSubstring": {deps: []string{"godeUnits", "godeFromUnits", "godeClamp"}, code: `
+func godeSubstring(s string, args ...float64) string {
+	u := godeUnits(s)
+	start, end := godeClamp(args[0], len(u)), len(u)
+	if len(args) > 1 {
+		end = godeClamp(args[1], len(u))
+	}
+	if start > end {
+		start, end = end, start
+	}
+	return godeFromUnits(u[start:end])
+}`},
+
+	"godeCharAt": {deps: []string{"godeUnits", "godeFromUnits"}, code: `
+func godeCharAt(s string, i float64) string {
+	u := godeUnits(s)
+	if i < 0 || i >= float64(len(u)) || i != i {
+		return ""
+	}
+	return godeFromUnits(u[int(i) : int(i)+1])
+}`},
+
+	"godeIndexOf": {imports: []string{"strings"}, deps: []string{"godeStrLen"}, code: `
+func godeIndexOf(s, sub string) float64 {
+	i := strings.Index(s, sub)
+	if i < 0 {
+		return -1
+	}
+	return godeStrLen(s[:i])
+}`},
+
+	"godeLastIndexOf": {imports: []string{"strings"}, deps: []string{"godeStrLen"}, code: `
+func godeLastIndexOf(s, sub string) float64 {
+	i := strings.LastIndex(s, sub)
+	if i < 0 {
+		return -1
+	}
+	return godeStrLen(s[:i])
+}`},
+
+	"godeRepeat": {imports: []string{"strings"}, code: `
+func godeRepeat(s string, n float64) string {
+	if n < 0 || n != n {
+		panic("RangeError: Invalid count value")
+	}
+	return strings.Repeat(s, int(n))
+}`},
+
+	"godePad": {deps: []string{"godeStrLen", "godeUnits", "godeFromUnits"}, code: `
+func godePad(s string, n float64, pad []string) string {
+	fill := " "
+	if len(pad) > 0 {
+		fill = pad[0]
+	}
+	missing := int(n) - int(godeStrLen(s))
+	if missing <= 0 || fill == "" {
+		return ""
+	}
+	var u []uint16
+	f := godeUnits(fill)
+	for len(u) < missing {
+		u = append(u, f...)
+	}
+	return godeFromUnits(u[:missing])
+}`},
+
+	"godePadStart": {deps: []string{"godePad"}, code: `
+func godePadStart(s string, n float64, pad ...string) string { return godePad(s, n, pad) + s }`},
+
+	"godePadEnd": {deps: []string{"godePad"}, code: `
+func godePadEnd(s string, n float64, pad ...string) string { return s + godePad(s, n, pad) }`},
+
+	"godeJoinNum": {imports: []string{"strings"}, deps: []string{"godeNumStr"}, code: `
+func godeJoinNum(xs []float64, sep string) string {
+	parts := make([]string, len(xs))
+	for i, x := range xs {
+		parts[i] = godeNumStr(x)
+	}
+	return strings.Join(parts, sep)
+}`},
+
+	"godeJoinBool": {imports: []string{"strconv", "strings"}, code: `
+func godeJoinBool(xs []bool, sep string) string {
+	parts := make([]string, len(xs))
+	for i, x := range xs {
+		parts[i] = strconv.FormatBool(x)
+	}
+	return strings.Join(parts, sep)
+}`},
+
+	"godeArrSlice": {deps: []string{"godeIndex"}, code: `
+func godeArrSlice[T any](xs []T, args ...float64) []T {
+	start, end := 0, len(xs)
+	if len(args) > 0 {
+		start = godeIndex(args[0], len(xs))
+	}
+	if len(args) > 1 {
+		end = godeIndex(args[1], len(xs))
+	}
+	if start >= end {
+		return []T{}
+	}
+	return append([]T{}, xs[start:end]...)
+}`},
+
+	"godeConcat": {code: `
+func godeConcat[T any](a, b []T) []T {
+	out := make([]T, 0, len(a)+len(b))
+	return append(append(out, a...), b...)
+}`},
+
+	"godeMap": {code: `
+func godeMap[T, R any](xs []T, f func(T, float64) R) []R {
+	out := make([]R, len(xs))
+	for i, x := range xs {
+		out[i] = f(x, float64(i))
+	}
+	return out
+}`},
+
+	"godeFilter": {code: `
+func godeFilter[T any](xs []T, f func(T, float64) bool) []T {
+	out := []T{}
+	for i, x := range xs {
+		if f(x, float64(i)) {
+			out = append(out, x)
+		}
+	}
+	return out
+}`},
+
+	"godeFind": {code: `
+func godeFind[T any](xs []T, f func(T, float64) bool) T {
+	for i, x := range xs {
+		if f(x, float64(i)) {
+			return x
+		}
+	}
+	var zero T
+	return zero
+}`},
+
+	"godeFindPtr": {code: `
+func godeFindPtr[T any](xs []T, f func(T, float64) bool) *T {
+	for i, x := range xs {
+		if f(x, float64(i)) {
+			return &x
+		}
+	}
+	return nil
+}`},
+
+	"godeFindIndex": {code: `
+func godeFindIndex[T any](xs []T, f func(T, float64) bool) float64 {
+	for i, x := range xs {
+		if f(x, float64(i)) {
+			return float64(i)
+		}
+	}
+	return -1
+}`},
+
+	"godeSome": {code: `
+func godeSome[T any](xs []T, f func(T, float64) bool) bool {
+	for i, x := range xs {
+		if f(x, float64(i)) {
+			return true
+		}
+	}
+	return false
+}`},
+
+	"godeEvery": {code: `
+func godeEvery[T any](xs []T, f func(T, float64) bool) bool {
+	for i, x := range xs {
+		if !f(x, float64(i)) {
+			return false
+		}
+	}
+	return true
+}`},
+
+	"godeForEach": {code: `
+func godeForEach[T any](xs []T, f func(T, float64)) {
+	for i, x := range xs {
+		f(x, float64(i))
+	}
+}`},
+
+	"godeReduce": {code: `
+func godeReduce[T, A any](xs []T, acc A, f func(A, T, float64) A) A {
+	for i, x := range xs {
+		acc = f(acc, x, float64(i))
+	}
+	return acc
+}`},
+}

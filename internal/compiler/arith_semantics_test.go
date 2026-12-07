@@ -29,6 +29,10 @@ export function groupedHalf(): number {
 export function plain(a: number, b: number, c: number): number {
   return a + b * c
 }
+
+export function floatSum(): number {
+  return 0.1 + 0.2
+}
 `)
 	result := compiler.CompileFile("input.ts", src, config.Default().WithPackage("api"))
 	if result.Diagnostics.HasErrors() {
@@ -37,8 +41,10 @@ export function plain(a: number, b: number, c: number): number {
 	for _, want := range []string{
 		"return (a + b) * c",
 		"return a - (b - c)",
-		"return float64(7) / 2",
-		"return float64((1+2)*3) / (1 + 1)",
+		// constant expressions fold with float64 arithmetic, as in JavaScript
+		"return 3.5",
+		"return 4.5",
+		"return 0.30000000000000004",
 		"return a + b*c",
 	} {
 		if !strings.Contains(result.Go, want) {

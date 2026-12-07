@@ -32,10 +32,10 @@ export async function getUser(ctx: GodeContext): Promise<GodeResponse> {
 	if strings.Contains(result.Go, "func GetUser(ctx context.Context, ctx GodeContext)") {
 		t.Fatalf("async function emitted duplicate ctx parameters:\n%s", result.Go)
 	}
-	if !strings.Contains(result.Go, "func GetUser(ctx context.Context, godeCtx GodeContext) (GodeResponse, error)") {
+	if !strings.Contains(result.Go, "func GetUser(ctx context.Context, godeCtx *GodeContext) (*GodeResponse, error)") {
 		t.Fatalf("expected user ctx param to be renamed to godeCtx, got:\n%s", result.Go)
 	}
-	if !strings.Contains(result.Go, "return GodeResponse{Status: 200, Body: godeCtx.Path, ContentType: \"text/plain\"}, nil") {
+	if !strings.Contains(result.Go, "return &GodeResponse{Status: 200, Body: godeCtx.Path, ContentType: \"text/plain\"}, nil") {
 		t.Fatalf("expected renamed parameter references in function body, got:\n%s", result.Go)
 	}
 }

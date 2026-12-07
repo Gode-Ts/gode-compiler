@@ -1,0 +1,784 @@
+package gen
+
+import (
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+
+	"github.com/Gode-Ts/gode-compiler/internal/check"
+	"github.com/Gode-Ts/gode-compiler/internal/syntax"
+)
+
+// seq evaluates n operands left to right. When a later operand needs
+// statements of its own, earlier operands are saved in temporaries first,
+// so those statements cannot change values already evaluated.
+func (g *gen) seq(n int, f func(i int) string) []string {
+	vals := make([]string, n)
+	pres := make([]string, n)
+	last := -1
+	for i := 0; i < n; i++ {
+		pres[i] = g.capture(func() { vals[i] = f(i) })
+		if pres[i] != "" {
+			last = i
+		}
+	}
+	for i := 0; i < n; i++ {
+		g.out.WriteString(pres[i])
+		if i < last && !isStable(vals[i]) {
+			tmp := g.temp()
+			g.line("%s := %s", tmp, vals[i])
+			vals[i] = tmp
+		}
+	}
+	return vals
+}
+
+// isStable reports whether x is a literal or a temporary, which later
+// statements cannot change.
+func isStable(x string) bool {
+	switch x {
+	case "nil", "true", "false", `""`:
+		return true
+	}
+	if strings.HasPrefix(x, "godeT") && isSimple(x) {
+		return true
+	}
+	if _, err := strconv.ParseFloat(x, 64); err == nil {
+		return true
+	}
+	if _, err := strconv.Unquote(x); err == nil {
+		return true
+	}
+	return false
+}
+
+func (g *gen) typeOf(e syntax.Expr) *check.Type {
+	if t := g.info.Types[e]; t != nil {
+		return t
+	}
+	return check.Invalid
+}
+
+// valueAs evaluates e for a slot of type t.
+func (g *gen) valueAs(e syntax.Expr, t *check.Type) string {
+	return g.convert(g.expr(e), g.typeOf(e), t)
+}
+
+// expr returns the Go expression for e. Work that Go cannot express inline,
+// such as checking the error of a call, is written as statements before the
+// statement being built.
+func (g *gen) expr(e syntax.Expr) string {
+	if v, ok := constNumber(e); ok {
+		return g.number(v)
+	}
+	switch e := e.(type) {
+	case *syntax.Ident:
+		return g.ident(e)
+	case *syntax.StringLit:
+		return strconv.Quote(e.Value)
+	case *syntax.BoolLit:
+		return strconv.FormatBool(e.Value)
+	case *syntax.NullLit:
+		return "nil"
+	case *syntax.TemplateLit:
+		vals := g.seq(len(e.Exprs), func(i int) string { return g.str(e.Exprs[i]) })
+		var parts []string
+		for i, text := range e.Parts {
+			if text != "" {
+				parts = append(parts, strconv.Quote(text))
+			}
+			if i < len(e.Exprs) {
+				parts = append(parts, vals[i])
+			}
+		}
+		if len(parts) == 0 {
+			return `""`
+		}
+		return strings.Join(parts, " + ")
+	case *syntax.BinaryExpr:
+		return g.binary(e)
+	case *syntax.UnaryExpr:
+		return g.unary(e)
+	case *syntax.CondExpr:
+		t := g.typeOf(e)
+		tmp := g.temp()
+		cond := g.cond(e.Cond)
+		g.line("var %s %s", tmp, g.goType(t))
+		g.line("if %s {", cond)
+		g.line("%s = %s", tmp, g.valueAs(e.Then, t))
+		g.line("} else {")
+		g.line("%s = %s", tmp, g.valueAs(e.Else, t))
+		g.line("}")
+		return tmp
+	case *syntax.MemberExpr:
+		return g.member(e)
+	case *syntax.IndexExpr:
+		x := g.expr(e.X)
+		switch g.typeOf(e.X).Kind {
+		case check.KRecord:
+			return fmt.Sprintf("%s[%s]", x, g.expr(e.Index))
+		case check.KString:
+			g.helper("godeCharAt")
+			return fmt.Sprintf("godeCharAt(%s, %s)", x, g.expr(e.Index))
+		}
+		return fmt.Sprintf("%s[int(%s)]", x, g.expr(e.Index))
+	case *syntax.CallExpr:
+		return g.call(e)
+	case *syntax.AwaitExpr:
+		return g.expr(e.X)
+	case *syntax.NewExpr:
+		return g.errorValue(e)
+	case *syntax.ObjectLit:
+		return g.object(e)
+	case *syntax.ArrayLit:
+		t := g.typeOf(e)
+		elems := g.seq(len(e.Elems), func(i int) string { return g.valueAs(e.Elems[i], t.Elem) })
+		return g.goType(t) + "{" + strings.Join(elems, ", ") + "}"
+	case *syntax.ArrowFunc:
+		return g.arrow(e, nil)
+	}
+	panic(fmt.Sprintf("gen: unexpected expression %T", e))
+}
+
+func (g *gen) ident(e *syntax.Ident) string {
+	sym := g.info.Uses[e]
+	if sym == nil {
+		panic("gen: unresolved identifier " + e.Name)
+	}
+	if sym.Kind == check.SymFunc {
+		if impl, ok := g.impl[sym.Func]; ok {
+			return impl
+		}
+		return sym.GoName
+	}
+	if sym.NarrowedFrom != nil && !sym.Type.IsReference() {
+		// Narrowed nullable primitive: the Go variable is a pointer.
+		return "*" + sym.GoName
+	}
+	return sym.GoName
+}
+
+// ---- numbers ----
+
+// constNumber folds numeric constant expressions with float64 arithmetic,
+// as JavaScript evaluates them. Go would fold them exactly instead
+// (0.1 + 0.2 == 0.3), and treat 7 / 2 as integer division.
+func constNumber(e syntax.Expr) (float64, bool) {
+	switch e := e.(type) {
+	case *syntax.NumberLit:
+		return e.Value, true
+	case *syntax.UnaryExpr:
+		x, ok := constNumber(e.X)
+		if !ok {
+			return 0, false
+		}
+		switch e.Op {
+		case "-":
+			return -x, true
+		case "+":
+			return x, true
+		}
+	case *syntax.BinaryExpr:
+		x, ok1 := constNumber(e.X)
+		y, ok2 := constNumber(e.Y)
+		if !ok1 || !ok2 {
+			return 0, false
+		}
+		switch e.Op {
+		case "+":
+			return x + y, true
+		case "-":
+			return x - y, true
+		case "*":
+			return x * y, true
+		case "/":
+			return x / y, true
+		case "%":
+			return math.Mod(x, y), true
+		case "**":
+			return math.Pow(x, y), true
+		}
+	}
+	return 0, false
+}
+
+func (g *gen) number(v float64) string {
+	switch {
+	case math.IsNaN(v):
+		g.use("math")
+		return "math.NaN()"
+	case math.IsInf(v, 1):
+		g.use("math")
+		return "math.Inf(1)"
+	case math.IsInf(v, -1):
+		g.use("math")
+		return "math.Inf(-1)"
+	case v == 0 && math.Signbit(v):
+		g.use("math")
+		return "math.Copysign(0, -1)"
+	}
+	return strconv.FormatFloat(v, 'g', -1, 64)
+}
+
+// formatNumber converts a number to a string the way JavaScript does.
+func formatNumber(v float64) string {
+	switch {
+	case math.IsNaN(v):
+		return "NaN"
+	case math.IsInf(v, 1):
+		return "Infinity"
+	case math.IsInf(v, -1):
+		return "-Infinity"
+	case v == 0:
+		return "0"
+	}
+	if abs := math.Abs(v); abs >= 1e21 || abs < 1e-6 {
+		s := strconv.FormatFloat(v, 'e', -1, 64)
+		mant, exp, _ := strings.Cut(s, "e")
+		return mant + "e" + exp[:1] + strings.TrimLeft(exp[1:], "0")
+	}
+	return strconv.FormatFloat(v, 'f', -1, 64)
+}
+
+// ---- conversions to string and boolean ----
+
+// str converts e to a string as JavaScript string conversion does.
+func (g *gen) str(e syntax.Expr) string {
+	if v, ok := constNumber(e); ok {
+		return strconv.Quote(formatNumber(v))
+	}
+	return g.strOf(g.expr(e), g.typeOf(e))
+}
+
+func (g *gen) strOf(x string, t *check.Type) string {
+	switch t.Kind {
+	case check.KString:
+		return x
+	case check.KNumber:
+		g.helper("godeNumStr")
+		return "godeNumStr(" + x + ")"
+	case check.KBool:
+		g.use("strconv")
+		return "strconv.FormatBool(" + x + ")"
+	case check.KError:
+		return `"Error: " + ` + x + ".Error()"
+	case check.KNullable:
+		g.helper("godeNullStr")
+		tmp := g.temp()
+		g.line("%s := %s", tmp, x)
+		return fmt.Sprintf("godeNullStr(%s != nil, func() string { return %s })", tmp, g.strOf("*"+tmp, t.Elem))
+	}
+	g.helper("godeJSON")
+	return "godeJSON(" + x + ")"
+}
+
+// cond returns e as a Go bool, following JavaScript truthiness.
+func (g *gen) cond(e syntax.Expr) string {
+	return g.truthy(g.expr(e), g.typeOf(e))
+}
+
+func (g *gen) truthy(x string, t *check.Type) string {
+	switch t.Kind {
+	case check.KBool, check.KInvalid:
+		return x
+	case check.KNumber:
+		g.helper("godeTruthy")
+		return "godeTruthy(" + x + ")"
+	case check.KString:
+		return paren(x) + ` != ""`
+	case check.KNullable:
+		if t.Elem.IsReference() || t.Elem.Kind == check.KStruct {
+			return paren(x) + " != nil"
+		}
+		tmp := x
+		if !isSimple(x) {
+			tmp = g.temp()
+			g.line("%s := %s", tmp, x)
+		}
+		return fmt.Sprintf("%s != nil && %s", tmp, g.truthy("*"+tmp, t.Elem))
+	case check.KUnknown:
+		g.helper("godeTruthyAny")
+		return "godeTruthyAny(" + x + ")"
+	}
+	// Objects, arrays and functions are always truthy.
+	if !isSimple(x) {
+		g.line("_ = %s", x)
+	}
+	return "true"
+}
+
+// isSimple reports whether x is a name or a selector, safe to repeat.
+func isSimple(x string) bool {
+	for i := 0; i < len(x); i++ {
+		ch := x[i]
+		if !(ch == '_' || ch == '.' || ch == '*' || ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9') {
+			return false
+		}
+	}
+	return x != ""
+}
+
+// paren wraps x in parentheses unless it is a single operand.
+func paren(x string) string {
+	if isSimple(x) || isCallLike(x) {
+		return x
+	}
+	return "(" + x + ")"
+}
+
+// isCallLike reports whether x is a call or a literal with balanced
+// brackets and no top-level spaces.
+func isCallLike(x string) bool {
+	depth := 0
+	inStr := false
+	for i := 0; i < len(x); i++ {
+		ch := x[i]
+		switch {
+		case inStr:
+			if ch == '\\' {
+				i++
+			} else if ch == '"' {
+				inStr = false
+			}
+		case ch == '"':
+			inStr = true
+		case ch == '(' || ch == '[' || ch == '{':
+			depth++
+		case ch == ')' || ch == ']' || ch == '}':
+			depth--
+		case ch == ' ' || ch == '\n':
+			if depth == 0 {
+				return false
+			}
+		}
+	}
+	return depth == 0
+}
+
+// ---- operators ----
+
+var goPrec = map[string]int{
+	"*": 5, "/": 5,
+	"+": 4, "-": 4,
+	"==": 3, "!=": 3, "===": 3, "!==": 3, "<": 3, "<=": 3, ">": 3, ">=": 3,
+	"&&": 2, "||": 1,
+}
+
+// operand writes a binary operand, parenthesized when Go precedence needs.
+func (g *gen) operand(parent string, e syntax.Expr, right bool) string {
+	x := g.expr(e)
+	if b, ok := e.(*syntax.BinaryExpr); ok {
+		if _, folded := constNumber(b); !folded {
+			pc, ok1 := goPrec[b.Op]
+			pp, ok2 := goPrec[parent]
+			if ok1 && ok2 && (pc < pp || pc == pp && right) && !isCallLike(x) {
+				return "(" + x + ")"
+			}
+		}
+	}
+	return x
+}
+
+func (g *gen) binary(e *syntax.BinaryExpr) string {
+	t := g.typeOf(e)
+	switch e.Op {
+	case "&&", "||":
+		return g.logical(e, t)
+	case "??":
+		return g.coalesce(e, t)
+	case "%":
+		g.use("math")
+		v := g.seq(2, func(i int) string { return g.expr([]syntax.Expr{e.X, e.Y}[i]) })
+		return fmt.Sprintf("math.Mod(%s, %s)", v[0], v[1])
+	case "**":
+		g.use("math")
+		v := g.seq(2, func(i int) string { return g.expr([]syntax.Expr{e.X, e.Y}[i]) })
+		return fmt.Sprintf("math.Pow(%s, %s)", v[0], v[1])
+	case "+":
+		if t.Kind == check.KString {
+			v := g.seq(2, func(i int) string { return g.strOperand([]syntax.Expr{e.X, e.Y}[i]) })
+			return v[0] + " + " + v[1]
+		}
+	case "===", "==", "!==", "!=":
+		return g.equality(e)
+	}
+	v := g.operands(e)
+	return v[0] + " " + e.Op + " " + v[1]
+}
+
+func (g *gen) operands(e *syntax.BinaryExpr) []string {
+	return g.seq(2, func(i int) string {
+		if i == 0 {
+			return g.operand(e.Op, e.X, false)
+		}
+		return g.operand(e.Op, e.Y, true)
+	})
+}
+
+func (g *gen) strOperand(e syntax.Expr) string {
+	if b, ok := e.(*syntax.BinaryExpr); ok && b.Op == "+" && g.typeOf(b).Kind == check.KString {
+		return g.expr(b)
+	}
+	s := g.str(e)
+	if !isCallLike(s) && !isSimple(s) {
+		return "(" + s + ")"
+	}
+	return s
+}
+
+func (g *gen) equality(e *syntax.BinaryExpr) string {
+	negate := e.Op == "!==" || e.Op == "!="
+	op := "=="
+	if negate {
+		op = "!="
+	}
+	x, y := g.typeOf(e.X), g.typeOf(e.Y)
+	if y.Kind == check.KNull {
+		return paren(g.expr(e.X)) + " " + op + " nil"
+	}
+	if x.Kind == check.KNull {
+		return paren(g.expr(e.Y)) + " " + op + " nil"
+	}
+	xNullPrim := x.Kind == check.KNullable && !x.Elem.IsReference()
+	yNullPrim := y.Kind == check.KNullable && !y.Elem.IsReference()
+	not := ""
+	if negate {
+		not = "!"
+	}
+	if xNullPrim || yNullPrim {
+		v := g.seq(2, func(i int) string { return g.expr([]syntax.Expr{e.X, e.Y}[i]) })
+		switch {
+		case xNullPrim && yNullPrim:
+			g.helper("godeEqPtrs")
+			return fmt.Sprintf("%sgodeEqPtrs(%s, %s)", not, v[0], v[1])
+		case xNullPrim:
+			g.helper("godeEqPtr")
+			return fmt.Sprintf("%sgodeEqPtr(%s, %s)", not, v[0], g.typedConst(v[1], y))
+		default:
+			g.helper("godeEqPtr")
+			return fmt.Sprintf("%sgodeEqPtr(%s, %s)", not, v[1], g.typedConst(v[0], x))
+		}
+	}
+	v := g.operands(e)
+	return v[0] + " " + op + " " + v[1]
+}
+
+// logical writes && and ||, which evaluate their right side only when
+// needed and, in JavaScript, produce one of their operands.
+func (g *gen) logical(e *syntax.BinaryExpr, t *check.Type) string {
+	xt := g.typeOf(e.X)
+	if t.Kind == check.KBool && xt.Kind == check.KBool {
+		left := g.operand(e.Op, e.X, false)
+		var right string
+		pre := g.capture(func() { right = g.operand(e.Op, e.Y, true) })
+		if pre == "" {
+			return left + " " + e.Op + " " + right
+		}
+		tmp := g.temp()
+		g.line("%s := %s", tmp, left)
+		if e.Op == "&&" {
+			g.line("if %s {", tmp)
+		} else {
+			g.line("if !%s {", tmp)
+		}
+		g.out.WriteString(pre)
+		g.line("%s = %s", tmp, right)
+		g.line("}")
+		return tmp
+	}
+	// x || fallback with a non-boolean x
+	x := g.expr(e.X)
+	if !isSimple(x) {
+		tx := g.temp()
+		g.line("%s := %s", tx, x)
+		x = tx
+	}
+	tmp := g.temp()
+	g.line("var %s %s", tmp, g.goType(t))
+	g.line("if %s {", g.truthy(x, xt))
+	g.line("%s = %s", tmp, g.narrowTo(x, xt, t))
+	g.line("} else {")
+	g.line("%s = %s", tmp, g.valueAs(e.Y, t))
+	g.line("}")
+	return tmp
+}
+
+// narrowTo converts x, known not to be null, from type from to type to.
+func (g *gen) narrowTo(x string, from, to *check.Type) string {
+	if from.Kind == check.KNullable && to.Kind != check.KNullable && !from.Elem.IsReference() {
+		return "*" + x
+	}
+	return g.convert(x, from, to)
+}
+
+func (g *gen) coalesce(e *syntax.BinaryExpr, t *check.Type) string {
+	tmp := g.temp()
+	if check.IsRecordLookup(g.info, e.X) {
+		var m, key string
+		switch x := e.X.(type) {
+		case *syntax.IndexExpr:
+			m, key = g.expr(x.X), g.expr(x.Index)
+		case *syntax.MemberExpr:
+			m, key = g.expr(x.X), strconv.Quote(x.Name)
+		}
+		elem := g.typeOf(e.X)
+		g.line("var %s %s", tmp, g.goType(t))
+		g.line("if v, ok := %s[%s]; ok {", m, key)
+		g.line("%s = %s", tmp, g.convert("v", elem, t))
+		g.line("} else {")
+		g.line("%s = %s", tmp, g.valueAs(e.Y, t))
+		g.line("}")
+		return tmp
+	}
+	xt := g.typeOf(e.X)
+	x := g.expr(e.X)
+	if !isSimple(x) {
+		tx := g.temp()
+		g.line("%s := %s", tx, x)
+		x = tx
+	}
+	g.line("var %s %s", tmp, g.goType(t))
+	g.line("if %s != nil {", x)
+	g.line("%s = %s", tmp, g.narrowTo(x, xt, t))
+	g.line("} else {")
+	g.line("%s = %s", tmp, g.valueAs(e.Y, t))
+	g.line("}")
+	return tmp
+}
+
+func (g *gen) unary(e *syntax.UnaryExpr) string {
+	switch e.Op {
+	case "!":
+		return "!" + paren(g.cond(e.X))
+	case "-":
+		return "-" + paren(g.expr(e.X))
+	case "+":
+		x := g.expr(e.X)
+		switch g.typeOf(e.X).Kind {
+		case check.KString:
+			g.helper("godeToNumber")
+			return "godeToNumber(" + x + ")"
+		case check.KBool:
+			g.helper("godeBoolNum")
+			return "godeBoolNum(" + x + ")"
+		}
+		return x
+	case "typeof":
+		x := g.expr(e.X)
+		t := g.typeOf(e.X)
+		if t.Kind == check.KUnknown {
+			g.helper("godeTypeof")
+			return "godeTypeof(" + x + ")"
+		}
+		if !isSimple(x) {
+			g.line("_ = %s", x)
+		}
+		return strconv.Quote(typeofName(t))
+	}
+	panic("gen: unexpected unary operator " + e.Op)
+}
+
+func typeofName(t *check.Type) string {
+	switch t.Kind {
+	case check.KNumber:
+		return "number"
+	case check.KString:
+		return "string"
+	case check.KBool:
+		return "boolean"
+	case check.KFunc:
+		return "function"
+	}
+	return "object"
+}
+
+// ---- members ----
+
+func (g *gen) member(e *syntax.MemberExpr) string {
+	if !e.Optional {
+		return g.memberOn(g.expr(e.X), e)
+	}
+	t := g.typeOf(e)
+	xt := g.typeOf(e.X)
+	x := g.expr(e.X)
+	if !isSimple(x) {
+		tx := g.temp()
+		g.line("%s := %s", tx, x)
+		x = tx
+	}
+	recv := x
+	if xt.Kind == check.KNullable && !xt.Elem.IsReference() && xt.Elem.Kind != check.KStruct {
+		recv = "*" + x
+	}
+	tmp := g.temp()
+	g.line("var %s %s", tmp, g.goType(t))
+	g.line("if %s != nil {", x)
+	g.line("%s = %s", tmp, g.convert(g.memberOn(recv, e), g.memberType(e), t))
+	g.line("}")
+	return tmp
+}
+
+// memberType is the type of the member itself, before ?. makes it
+// nullable.
+func (g *gen) memberType(e *syntax.MemberExpr) *check.Type {
+	info := g.info.Members[e]
+	switch {
+	case info == nil:
+		return check.Invalid
+	case info.Field != nil:
+		if info.Field.Optional && !g.externalRecv(e) {
+			return check.NullableOf(info.Field.Type)
+		}
+		return info.Field.Type
+	case info.Builtin == "string.length", info.Builtin == "array.length":
+		return check.Number
+	case info.Builtin == "error.message":
+		return check.String
+	}
+	return check.NonNull(g.typeOf(e))
+}
+
+func (g *gen) memberOn(x string, e *syntax.MemberExpr) string {
+	info := g.info.Members[e]
+	if info == nil {
+		panic("gen: unresolved member " + e.Name)
+	}
+	switch info.Builtin {
+	case "string.length":
+		g.helper("godeStrLen")
+		return "godeStrLen(" + x + ")"
+	case "array.length":
+		return "float64(len(" + x + "))"
+	case "error.message":
+		return x + ".Error()"
+	case "record.key":
+		return fmt.Sprintf("%s[%q]", x, e.Name)
+	case "Math.PI":
+		g.use("math")
+		return "math.Pi"
+	case "Math.E":
+		g.use("math")
+		return "math.E"
+	}
+	if info.Field != nil {
+		if strings.HasPrefix(x, "*") {
+			x = "(" + x + ")"
+		}
+		return x + "." + info.Field.GoName
+	}
+	panic("gen: unsupported member " + e.Name)
+}
+
+// ---- object literals and arrows ----
+
+func (g *gen) object(e *syntax.ObjectLit) string {
+	t := g.typeOf(e)
+	spread := false
+	for _, p := range e.Props {
+		spread = spread || p.Spread
+	}
+	if t.Kind == check.KRecord {
+		if !spread {
+			vals := g.seq(len(e.Props), func(i int) string { return g.valueAs(e.Props[i].Value, t.Elem) })
+			parts := make([]string, len(e.Props))
+			for i, p := range e.Props {
+				parts[i] = fmt.Sprintf("%q: %s", p.Key, vals[i])
+			}
+			return g.goType(t) + "{" + strings.Join(parts, ", ") + "}"
+		}
+		tmp := g.temp()
+		g.line("%s := %s{}", tmp, g.goType(t))
+		for _, p := range e.Props {
+			if p.Spread {
+				g.line("for k, v := range %s {\n%s[k] = v\n}", g.expr(p.Value), tmp)
+				continue
+			}
+			g.line("%s[%q] = %s", tmp, p.Key, g.valueAs(p.Value, t.Elem))
+		}
+		return tmp
+	}
+	st := t.Struct
+	typeName := st.GoName
+	if st.Name == "" {
+		typeName = g.structBody(st)
+	}
+	addr := "&"
+	if st.External {
+		addr = ""
+	}
+	field := func(key string) *check.Field {
+		for _, f := range st.Fields {
+			if f.Name == key {
+				return f
+			}
+		}
+		panic("gen: unknown field " + key)
+	}
+	slot := func(f *check.Field) *check.Type {
+		if f.Optional && !st.External {
+			return check.NullableOf(f.Type)
+		}
+		return f.Type
+	}
+	if !spread {
+		vals := g.seq(len(e.Props), func(i int) string { return g.valueAs(e.Props[i].Value, slot(field(e.Props[i].Key))) })
+		parts := make([]string, len(e.Props))
+		for i, p := range e.Props {
+			parts[i] = field(p.Key).GoName + ": " + vals[i]
+		}
+		return addr + typeName + "{" + strings.Join(parts, ", ") + "}"
+	}
+	tmp := g.temp()
+	g.line("%s := %s{}", tmp, typeName)
+	for _, p := range e.Props {
+		if p.Spread {
+			src := g.expr(p.Value)
+			if !st.External {
+				src = "*" + paren(src)
+			}
+			g.line("%s = %s", tmp, src)
+			continue
+		}
+		f := field(p.Key)
+		g.line("%s.%s = %s", tmp, f.GoName, g.valueAs(p.Value, slot(f)))
+	}
+	return addr + tmp
+}
+
+// arrow writes a function literal. want, when given, is the callback type
+// the caller passes it as, which may have more parameters than the arrow
+// declares.
+func (g *gen) arrow(e *syntax.ArrowFunc, want *check.Func) string {
+	info := g.info.Arrows[e]
+	fn := info.Type
+	if want == nil {
+		want = fn
+	}
+	params := make([]string, len(want.Params))
+	for i, p := range want.Params {
+		name := "_"
+		if i < len(info.Params) {
+			name = info.Params[i].GoName
+		}
+		params[i] = name + " " + g.goType(p)
+	}
+	sig := fmt.Sprintf("func(%s)%s", strings.Join(params, ", "), g.results(fn))
+	saved := g.fn
+	g.fn = &fnState{result: fn.Result, hasErr: fn.Throws || fn.Async}
+	if fn.Async && saved != nil {
+		g.fn.ctx = saved.ctx
+	}
+	body := g.capture(func() {
+		if e.Expr != nil {
+			g.returnStmt(&syntax.ReturnStmt{Pos: e.Pos, Value: e.Expr})
+			return
+		}
+		g.stmts(e.Body.Stmts)
+		if g.fn.hasErr && fn.Result.Kind == check.KVoid && !endsInExit(e.Body.Stmts) {
+			g.line("return nil")
+		}
+	})
+	g.fn = saved
+	return sig + " {\n" + body + "}"
+}

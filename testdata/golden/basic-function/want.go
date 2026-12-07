@@ -8,6 +8,6 @@ type User struct {
 	Active *bool   `json:"active,omitempty"`
 }
 
-func IsAdult(user User) bool {
+func IsAdult(user *User) bool {
 	return user.Age >= 18
 }
