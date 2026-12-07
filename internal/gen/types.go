@@ -49,9 +49,7 @@ func (g *gen) goType(t *check.Type) string {
 		}
 		return "func(" + strings.Join(params, ", ") + ")" + result
 	case check.KLib:
-		if g.lib != nil {
-			return g.lib.GoType(t)
-		}
+		return g.libType(t)
 	}
 	return "any"
 }

@@ -21,7 +21,7 @@ type Result struct {
 }
 
 func CompileFile(path string, src []byte, cfg config.Config) Result {
-	if isGopressSource(src, cfg) {
+	if isGopressSource(src, cfg) && cfg.Compiler != "v2" {
 		return CompileGopress(path, src, cfg)
 	}
 	return compileTyped([]sourceFile{{path, src}}, cfg)
@@ -40,7 +40,7 @@ func CompileDir(path string, cfg config.Config) Result {
 		}
 		sources = append(sources, sourceFile{file, src})
 	}
-	if cfg.Framework == "gopress" {
+	if cfg.Framework == "gopress" && cfg.Compiler != "v2" {
 		var combined []byte
 		for _, f := range sources {
 			combined = append(combined, f.src...)
@@ -68,7 +68,7 @@ func compileTyped(sources []sourceFile, cfg config.Config) (result Result) {
 	if result.Diagnostics.HasErrors() {
 		return result
 	}
-	info, diags := check.Check(files)
+	info, diags := check.Check(files, check.Gopress{})
 	result.Diagnostics = append(result.Diagnostics, diags...)
 	if diags.HasErrors() && !cfg.EmitOnError {
 		return result

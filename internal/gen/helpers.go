@@ -58,6 +58,106 @@ var helperDefs = map[string]helperDef{
 // never runs concurrently.
 var godeMu sync.Mutex`},
 
+	"godeLookup": {code: `
+// godeLookup reads a request map; a missing key is undefined.
+func godeLookup(m map[string]string, key string) *string {
+	if v, ok := m[key]; ok {
+		return &v
+	}
+	return nil
+}`},
+
+	"godeAppendNum": {imports: []string{"math", "strconv"}, code: `
+// godeAppendNum appends a number as JSON.stringify writes it.
+func godeAppendNum(b []byte, v float64) []byte {
+	switch {
+	case math.IsNaN(v) || math.IsInf(v, 0):
+		return append(b, "null"...)
+	case v == 0:
+		return append(b, '0')
+	case v == math.Trunc(v) && math.Abs(v) < 1e21:
+		return strconv.AppendFloat(b, v, 'f', -1, 64)
+	}
+	if abs := math.Abs(v); abs >= 1e21 || abs < 1e-6 {
+		start := len(b)
+		b = strconv.AppendFloat(b, v, 'e', -1, 64)
+		// Go writes e+06 and e-07; JavaScript writes e+6 and e-7.
+		for i := start; i < len(b); i++ {
+			if b[i] == 'e' {
+				j := i + 2
+				k := j
+				for k < len(b)-1 && b[k] == '0' {
+					k++
+				}
+				return append(b[:j], b[k:]...)
+			}
+		}
+		return b
+	}
+	return strconv.AppendFloat(b, v, 'f', -1, 64)
+}`},
+
+	"godeAppendStr": {imports: []string{"unicode/utf8"}, code: `
+// godeAppendStr appends a JSON string as JSON.stringify writes it: only
+// quotes, backslashes and control characters are escaped.
+func godeAppendStr(b []byte, s string) []byte {
+	b = append(b, '"')
+	start := 0
+	for i := 0; i < len(s); {
+		c := s[i]
+		if c >= 0x20 && c != '"' && c != '\\' {
+			if c < utf8.RuneSelf {
+				i++
+				continue
+			}
+			r, size := utf8.DecodeRuneInString(s[i:])
+			if r == utf8.RuneError && size == 1 {
+				b = append(b, s[start:i]...)
+				b = append(b, "\\ufffd"...)
+				i++
+				start = i
+				continue
+			}
+			i += size
+			continue
+		}
+		b = append(b, s[start:i]...)
+		switch c {
+		case '"':
+			b = append(b, '\\', '"')
+		case '\\':
+			b = append(b, '\\', '\\')
+		case '\n':
+			b = append(b, '\\', 'n')
+		case '\r':
+			b = append(b, '\\', 'r')
+		case '\t':
+			b = append(b, '\\', 't')
+		case '\b':
+			b = append(b, '\\', 'b')
+		case '\f':
+			b = append(b, '\\', 'f')
+		default:
+			const hex = "0123456789abcdef"
+			b = append(b, '\\', 'u', '0', '0', hex[c>>4], hex[c&0xf])
+		}
+		i++
+		start = i
+	}
+	b = append(b, s[start:]...)
+	return append(b, '"')
+}`},
+
+	"godeBuilderHint": {imports: []string{"strings", "sync/atomic"}, code: `
+// godeBuilderString returns the built string and records its size, so the
+// next builder at the same place starts with enough room.
+func godeBuilderString(b *strings.Builder, hint *atomic.Int64) string {
+	if n := int64(b.Len()); n > hint.Load() && n <= 1<<20 {
+		hint.Store(n)
+	}
+	return b.String()
+}`},
+
 	"godePtr": {code: `
 func godePtr[T any](v T) *T { return &v }`},
 
@@ -330,6 +430,13 @@ func godeMax(vs ...float64) float64 {
 	}
 	return r
 }`},
+
+	"godePerfNow": {imports: []string{"time"}, code: `
+var godeStart = time.Now()
+
+// godePerfNow returns milliseconds since the program started, as
+// performance.now does.
+func godePerfNow() float64 { return float64(time.Since(godeStart).Nanoseconds()) / 1e6 }`},
 
 	"godeNow": {imports: []string{"time"}, code: `
 func godeNow() float64 { return float64(time.Now().UnixMilli()) }`},

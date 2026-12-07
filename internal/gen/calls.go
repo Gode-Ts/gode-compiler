@@ -27,8 +27,10 @@ func (g *gen) call(e *syntax.CallExpr) string {
 		return g.checkErr(f+"("+strings.Join(args, ", ")+")", ft)
 	case check.CallBuiltin:
 		return g.builtin(e, ci)
+	case check.CallLib:
+		return g.libCall(e, ci)
 	}
-	panic("gen: library calls are not supported here")
+	panic("gen: unknown call kind")
 }
 
 // callParts returns the Go function name and arguments of a call to a
@@ -176,9 +178,15 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 		return "rand.Float64()"
 	case "Date.now":
 		return helperCall("godeNow")
+	case "performance.now":
+		return helperCall("godePerfNow")
 	case "JSON.stringify":
+		v := arg(0)
+		if enc := g.jsonBytes(v, g.typeOf(e.Args[0]), 64); enc != "" {
+			return "string(" + enc + ")"
+		}
 		g.helper("godeJSON")
-		return "godeJSON(" + arg(0) + ")"
+		return "godeJSON(" + v + ")"
 	case "console.log", "console.info", "console.warn", "console.error":
 		g.helper("godeLog")
 		parts := []string{"false"}

@@ -17,8 +17,15 @@ godec version
 `godec` parses with tree-sitter into a typed syntax tree (`internal/syntax`),
 type-checks it (`internal/check`) and writes Go from the checked program
 (`internal/gen`). Errors point at the TypeScript line and column.
-gopress apps still use the older single-pass compiler in
-`internal/compiler/gopress.go`.
+
+gopress apps use the original single-pass compiler
+(`internal/compiler/gopress.go`) unless `gode.json` sets
+`"compiler": "v2"`, which sends them through the typed pipeline as well.
+v2 matches Node on every case of gode-server's differential suite;
+`internal/check/gopress.go` and `internal/gen/gopress.go` hold the
+gopress binding. With v2, `req.query.x`, `req.headers.x` and
+`req.cookies.x` are `string | undefined`, as in JavaScript, and routes with
+a single handler that does not use `next` take gopress's fast path.
 
 Generated Go keeps TypeScript semantics where the languages differ:
 
@@ -45,6 +52,10 @@ Supported library surface: `String`, `Number`, `Boolean`, `parseInt`,
 `Date.now`, `Object.keys`/`values` on `Record<string, T>`, the common string
 methods, and the common array methods (`map`, `filter`, `find`, `reduce`, ...)
 with inline arrow callbacks.
+
+Known difference: `Record<string, T>` is a Go map, so `Object.keys`,
+`Object.values` and JSON list its keys sorted rather than in insertion
+order.
 
 Not supported yet: classes, generics, npm imports other than `gopress`,
 `any`, union types other than `T | null`, `return` inside `try`, and

@@ -15,6 +15,9 @@ type Config struct {
 	Strict      bool   `json:"strict"`
 	EmitOnError bool   `json:"emitOnError"`
 	Framework   string `json:"framework"`
+	// Compiler selects the gopress compiler: "v2" uses the typed pipeline,
+	// anything else the original one.
+	Compiler string `json:"compiler"`
 }
 
 func Default() Config {

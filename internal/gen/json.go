@@ -1,0 +1,196 @@
+package gen
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/Gode-Ts/gode-compiler/internal/check"
+)
+
+// jsonEncoder returns the name of a generated function that appends the
+// JSON form of a value of type t, following JSON.stringify: no HTML
+// escaping, NaN and Infinity as null, optional fields left out only when
+// undefined. It returns "" when t has no static shape (unknown).
+func (g *gen) jsonEncoder(t *check.Type) string {
+	if !jsonStatic(t, map[*check.Struct]bool{}) {
+		return ""
+	}
+	key := g.goType(t)
+	if name, ok := g.encoders[key]; ok {
+		return name
+	}
+	name := fmt.Sprintf("godeEncode%d", len(g.encoders)+1)
+	g.encoders[key] = name
+	var body strings.Builder
+	saved := g.out
+	g.out = &body
+	g.line("func %s(b []byte, v %s) []byte {", name, key)
+	g.encodeValue("v", t, true)
+	g.line("return b")
+	g.line("}")
+	g.out = saved
+	g.encoderSrc.WriteString("\n" + body.String())
+	return name
+}
+
+// jsonStatic reports whether every part of t has a known shape.
+func jsonStatic(t *check.Type, seen map[*check.Struct]bool) bool {
+	switch t.Kind {
+	case check.KNumber, check.KString, check.KBool, check.KError:
+		return true
+	case check.KArray, check.KRecord, check.KNullable:
+		return jsonStatic(t.Elem, seen)
+	case check.KStruct:
+		if seen[t.Struct] {
+			return true
+		}
+		seen[t.Struct] = true
+		for _, f := range t.Struct.Fields {
+			if !jsonStatic(f.Type, seen) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// encodeValue writes statements appending x, of type t, to b. top is set
+// for the value a function encodes, where nested encoders are not needed.
+func (g *gen) encodeValue(x string, t *check.Type, top bool) {
+	switch t.Kind {
+	case check.KNumber:
+		g.helper("godeAppendNum")
+		g.line("b = godeAppendNum(b, %s)", x)
+	case check.KString:
+		g.helper("godeAppendStr")
+		g.line("b = godeAppendStr(b, %s)", x)
+	case check.KBool:
+		g.use("strconv")
+		g.line("b = strconv.AppendBool(b, %s)", x)
+	case check.KError:
+		g.line(`b = append(b, "{}"...)`)
+	case check.KNullable:
+		if t.Elem.IsReference() {
+			g.encodeValue(x, t.Elem, top)
+			return
+		}
+		g.line("if %s == nil {", x)
+		g.line(`b = append(b, "null"...)`)
+		g.line("} else {")
+		g.encodeValue("*"+x, t.Elem, false)
+		g.line("}")
+	case check.KArray:
+		if !top {
+			g.line("b = %s(b, %s)", g.jsonEncoder(t), x)
+			return
+		}
+		g.line("b = append(b, '[')")
+		g.line("for i, e := range %s {", x)
+		g.line("if i > 0 {\nb = append(b, ',')\n}")
+		g.encodeElem("e", t.Elem)
+		g.line("}")
+		g.line("b = append(b, ']')")
+	case check.KRecord:
+		if !top {
+			g.line("b = %s(b, %s)", g.jsonEncoder(t), x)
+			return
+		}
+		// Go maps have no order; keys are sorted, as encoding/json does.
+		g.helper("godeKeys")
+		g.line("b = append(b, '{')")
+		g.line("for i, k := range godeKeys(%s) {", x)
+		g.line("if i > 0 {\nb = append(b, ',')\n}")
+		g.helper("godeAppendStr")
+		g.line("b = godeAppendStr(b, k)")
+		g.line("b = append(b, ':')")
+		g.encodeElem(x+"[k]", t.Elem)
+		g.line("}")
+		g.line("b = append(b, '}')")
+	case check.KStruct:
+		if !top {
+			g.line("b = %s(b, %s)", g.jsonEncoder(t), x)
+			return
+		}
+		st := t.Struct
+		if !st.External {
+			g.line("if %s == nil {\nreturn append(b, \"null\"...)\n}", x)
+		}
+		g.line("b = append(b, '{')")
+		// first tracks whether a comma is needed once optional fields can
+		// be left out.
+		hasOptional := false
+		for _, f := range st.Fields {
+			if f.Optional && !st.External {
+				hasOptional = true
+			}
+		}
+		if hasOptional {
+			g.line("first := true")
+		}
+		for i, f := range st.Fields {
+			field := x + "." + f.GoName
+			name := strconv.Quote(jsonKey(f.Name) + ":")
+			optional := f.Optional && !st.External
+			if optional {
+				g.line("if %s != nil {", field)
+			}
+			switch {
+			case hasOptional:
+				g.line("if !first {\nb = append(b, ',')\n}")
+				g.line("first = false")
+			case i > 0:
+				g.line("b = append(b, ',')")
+			}
+			g.line("b = append(b, %s...)", name)
+			ft := f.Type
+			if optional && !ft.IsReference() {
+				g.encodeValue("*"+field, ft, false)
+			} else {
+				g.encodeValue(field, ft, false)
+			}
+			if optional {
+				g.line("}")
+			}
+		}
+		g.line("b = append(b, '}')")
+	default:
+		panic("gen: no JSON encoding for " + t.String())
+	}
+}
+
+// encodeElem appends an array element or record value; JSON.stringify
+// writes null for missing values there.
+func (g *gen) encodeElem(x string, t *check.Type) {
+	g.encodeValue(x, t, false)
+}
+
+// jsonKey returns the JSON text of a property name, quotes included.
+func jsonKey(name string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range name {
+		switch {
+		case r == '"' || r == '\\':
+			b.WriteByte('\\')
+			b.WriteRune(r)
+		case r < 0x20:
+			fmt.Fprintf(&b, "\\u%04x", r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
+// jsonCall returns Go code for JSON.stringify(x) of type t as a []byte, or
+// "" when only the reflective encoder can handle it.
+func (g *gen) jsonBytes(x string, t *check.Type, capacity int) string {
+	enc := g.jsonEncoder(t)
+	if enc == "" {
+		return ""
+	}
+	return fmt.Sprintf("%s(make([]byte, 0, %d), %s)", enc, capacity, x)
+}

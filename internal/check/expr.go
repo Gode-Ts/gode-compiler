@@ -32,6 +32,7 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 			c.errorf(e.Pos, "GODE_SUBSET_001", "%s can only be called or used as %s.member", e.Name, e.Name)
 			return Invalid
 		case SymFunc:
+			c.funcResult(sym.Func)
 			if sym.Func.Type.Async || sym.Func.Declare {
 				c.errorf(e.Pos, "GODE_SUBSET_001", "%s can only be called, not used as a value", e.Name)
 			}
@@ -98,6 +99,14 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 		case KInvalid:
 			c.expr(e.Index, nil)
 			return Invalid
+		case KLib:
+			if ix, ok := c.usedLib.(interface {
+				Index(*Checker, *syntax.IndexExpr, *Type) (*Type, bool)
+			}); ok {
+				if t, ok := ix.Index(c, e, x); ok {
+					return t
+				}
+			}
 		}
 		c.errorf(e.Pos, "GODE_TYPE_002", "cannot index a %s", x)
 		return Invalid
@@ -440,6 +449,12 @@ func (c *Checker) call0(e *syntax.CallExpr, awaited bool) *Type {
 				}
 			}
 		default:
+			if sym.Type.Kind == KLib && c.usedLib != nil {
+				if t, ok := c.usedLib.Call(c, e, sym.Type, ""); ok {
+					c.noAwait(e, awaited)
+					return t
+				}
+			}
 			if sym.Type.Kind == KFunc {
 				c.Info.Types[fn] = sym.Type
 				c.Info.Calls[e] = &CallInfo{Kind: CallValue}
@@ -504,6 +519,7 @@ func (c *Checker) noAwait(e *syntax.CallExpr, awaited bool) {
 
 func (c *Checker) userCall(e *syntax.CallExpr, fi *FuncInfo, awaited bool) *Type {
 	c.Info.Calls[e] = &CallInfo{Kind: CallUser, Func: fi}
+	c.funcResult(fi)
 	switch {
 	case fi.Type.Async && !awaited:
 		c.errorf(e.Pos, "GODE_TYPE_002", "async call %q must be awaited", fi.Name)
@@ -572,22 +588,8 @@ func (c *Checker) object(e *syntax.ObjectLit, expected *Type) *Type {
 		}
 		return target
 	}
-	// {...base, key: value} has the type of base.
-	for _, p := range e.Props {
-		if !p.Spread {
-			continue
-		}
-		base := c.expr(p.Value, nil)
-		switch base.Kind {
-		case KStruct:
-			return c.structLiteral(e, base)
-		case KRecord:
-			return c.object(e, base)
-		case KInvalid:
-			return Invalid
-		}
-		c.errorf(p.Pos, "GODE_TYPE_002", "cannot spread a %s into an object", base)
-		return Invalid
+	if t, ok := c.spreadObject(e); ok {
+		return t
 	}
 	// No usable contextual type: the literal defines an anonymous struct.
 	st := &Struct{}
@@ -612,7 +614,9 @@ func (c *Checker) object(e *syntax.ObjectLit, expected *Type) *Type {
 			continue
 		}
 		seen[p.Key] = true
-		st.Fields = append(st.Fields, &Field{Name: p.Key, GoName: exportedField(p.Key), Type: t})
+		// A property that may be undefined is left out of JSON, as
+		// JSON.stringify does.
+		st.Fields = append(st.Fields, &Field{Name: p.Key, GoName: exportedField(p.Key), Type: NonNull(t), Optional: t.Kind == KNullable})
 	}
 	return &Type{Kind: KStruct, Struct: st}
 }
@@ -776,4 +780,84 @@ func IsRecordLookup(info *Info, e syntax.Expr) bool {
 		return m != nil && m.Builtin == "record.key"
 	}
 	return false
+}
+
+// spreadObject types an object literal with spreads and no contextual
+// type. {...base, key: value} keeps the type of base when base has every
+// key; otherwise the literal gets a new type with the fields of every
+// spread and property, later ones replacing earlier ones.
+func (c *Checker) spreadObject(e *syntax.ObjectLit) (*Type, bool) {
+	var spreads []*syntax.Prop
+	for _, p := range e.Props {
+		if p.Spread {
+			spreads = append(spreads, p)
+		}
+	}
+	if len(spreads) == 0 {
+		return nil, false
+	}
+	if len(spreads) == 1 {
+		base := c.expr(spreads[0].Value, nil)
+		switch base.Kind {
+		case KInvalid:
+			return Invalid, true
+		case KRecord:
+			return c.object(e, base), true
+		case KStruct:
+			all := true
+			for _, p := range e.Props {
+				if !p.Spread && fieldNamed(base.Struct, p.Key) == nil {
+					all = false
+				}
+			}
+			if all {
+				return c.structLiteral(e, base), true
+			}
+		default:
+			c.errorf(spreads[0].Pos, "GODE_TYPE_002", "cannot spread a %s into an object", base)
+			return Invalid, true
+		}
+	}
+	st := &Struct{}
+	set := func(f *Field) {
+		for i, old := range st.Fields {
+			if old.Name == f.Name {
+				st.Fields[i] = f
+				return
+			}
+		}
+		st.Fields = append(st.Fields, f)
+	}
+	for _, p := range e.Props {
+		if p.Spread {
+			base := c.expr(p.Value, nil)
+			if base.Kind != KStruct {
+				if base.Kind != KInvalid {
+					c.errorf(p.Pos, "GODE_TYPE_002", "cannot spread a %s into an object without a type annotation", base)
+				}
+				continue
+			}
+			for _, f := range base.Struct.Fields {
+				copied := *f
+				set(&copied)
+			}
+			continue
+		}
+		t := c.expr(p.Value, nil)
+		if t.Kind == KNull || t.Kind == KVoid {
+			c.errorf(p.Pos, "GODE_TYPE_001", "cannot infer the type of %q; annotate the object", p.Key)
+			t = Invalid
+		}
+		set(&Field{Name: p.Key, GoName: exportedField(p.Key), Type: NonNull(t), Optional: t.Kind == KNullable})
+	}
+	return &Type{Kind: KStruct, Struct: st}, true
+}
+
+func fieldNamed(st *Struct, name string) *Field {
+	for _, f := range st.Fields {
+		if f.Name == name {
+			return f
+		}
+	}
+	return nil
 }

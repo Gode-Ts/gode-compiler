@@ -14,4 +14,21 @@ export function main(): void {
   console.log("5".padStart(3, "0"), "x".padEnd(4, "ab") + "|", "😀é".slice(1))
   console.log("a" + 1 + 2, 1 + 2 + "a", "n=" + 0.5, "b=" + true)
   console.log("b" > "a", "B" < "a", "abc" === "abc")
+  console.log(build(4), build(0))
+}
+
+export function build(n: number): string {
+  let out = "["
+  let unused = ""
+  for (let i = 0; i < n; i++) {
+    if (i > 0) {
+      out += ","
+    }
+    out += i * 1.5
+    unused += "x"
+  }
+  out += "]"
+  const len = out.length
+  out = out + " len=" + len
+  return out
 }

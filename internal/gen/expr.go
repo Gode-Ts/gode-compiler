@@ -121,6 +121,8 @@ func (g *gen) expr(e syntax.Expr) string {
 		case check.KString:
 			g.helper("godeCharAt")
 			return fmt.Sprintf("godeCharAt(%s, %s)", x, g.expr(e.Index))
+		case check.KLib:
+			return g.libIndex(e, x)
 		}
 		return fmt.Sprintf("%s[int(%s)]", x, g.expr(e.Index))
 	case *syntax.CallExpr:
@@ -151,6 +153,9 @@ func (g *gen) ident(e *syntax.Ident) string {
 			return impl
 		}
 		return sym.GoName
+	}
+	if g.builders[sym] {
+		return fmt.Sprintf("godeBuilderString(&%s, &%s)", sym.GoName, g.builderHint[sym])
 	}
 	if sym.NarrowedFrom != nil && !sym.Type.IsReference() {
 		// Narrowed nullable primitive: the Go variable is a pointer.
@@ -550,7 +555,11 @@ func (g *gen) coalesce(e *syntax.BinaryExpr, t *check.Type) string {
 func (g *gen) unary(e *syntax.UnaryExpr) string {
 	switch e.Op {
 	case "!":
-		return "!" + paren(g.cond(e.X))
+		c := g.cond(e.X)
+		if x, ok := strings.CutSuffix(c, " != nil"); ok && isSimple(x) {
+			return x + " == nil"
+		}
+		return "!" + paren(c)
 	case "-":
 		return "-" + paren(g.expr(e.X))
 	case "+":
@@ -661,6 +670,9 @@ func (g *gen) memberOn(x string, e *syntax.MemberExpr) string {
 		g.use("math")
 		return "math.E"
 	}
+	if info.Lib != "" {
+		return g.libMember(x, e, info)
+	}
 	if info.Field != nil {
 		if strings.HasPrefix(x, "*") {
 			x = "(" + x + ")"
@@ -731,13 +743,34 @@ func (g *gen) object(e *syntax.ObjectLit) string {
 	}
 	tmp := g.temp()
 	g.line("%s := %s{}", tmp, typeName)
-	for _, p := range e.Props {
+	for i, p := range e.Props {
 		if p.Spread {
 			src := g.expr(p.Value)
-			if !st.External {
-				src = "*" + paren(src)
+			srcType := check.NonNull(g.typeOf(p.Value))
+			if srcType.Struct == st {
+				if !st.External {
+					src = "*" + paren(src)
+				}
+				g.line("%s = %s", tmp, src)
+				continue
 			}
-			g.line("%s = %s", tmp, src)
+			// A different type: copy the fields no later property replaces.
+			later := map[string]bool{}
+			for _, q := range e.Props[i+1:] {
+				if !q.Spread {
+					later[q.Key] = true
+				}
+			}
+			if !isSimple(src) {
+				s := g.temp()
+				g.line("%s := %s", s, src)
+				src = s
+			}
+			for _, f := range srcType.Struct.Fields {
+				if !later[f.Name] {
+					g.line("%s.%s = %s.%s", tmp, fieldNamed(st, f.Name).GoName, src, f.GoName)
+				}
+			}
 			continue
 		}
 		f := field(p.Key)
@@ -781,4 +814,13 @@ func (g *gen) arrow(e *syntax.ArrowFunc, want *check.Func) string {
 	})
 	g.fn = saved
 	return sig + " {\n" + body + "}"
+}
+
+func fieldNamed(st *check.Struct, name string) *check.Field {
+	for _, f := range st.Fields {
+		if f.Name == name {
+			return f
+		}
+	}
+	panic("gen: unknown field " + name)
 }

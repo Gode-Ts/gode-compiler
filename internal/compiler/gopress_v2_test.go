@@ -1,0 +1,89 @@
+package compiler_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/Gode-Ts/gode-compiler/internal/compiler"
+	"github.com/Gode-Ts/gode-compiler/internal/config"
+)
+
+func compileGopressV2(src string) compiler.Result {
+	cfg := config.Default().WithPackage("app")
+	cfg.Framework = "gopress"
+	cfg.Compiler = "v2"
+	return compiler.CompileFile("app.ts", []byte(src), cfg)
+}
+
+func TestGopressV2BuildsApp(t *testing.T) {
+	result := compileGopressV2(`
+import gopress, { Router, Request, Response } from "gopress"
+
+const app = gopress()
+const api = Router()
+let hits = 0
+
+api.get("/items/:id", async (req: Request, res: Response) => {
+  hits++
+  res.status(200).json({ id: req.params.id, q: req.query.q ?? "none", hits })
+})
+
+app.use("/api", api)
+
+export default app
+`)
+	if result.Diagnostics.HasErrors() {
+		t.Fatalf("unexpected diagnostics:\n%s", result.Diagnostics.String())
+	}
+	for _, want := range []string{
+		"func BuildGopressApp() *gopress.App {",
+		"app := gopress.New()",
+		"api := gopress.Router()",
+		`api.HandleFastOptions("GET", "/items/:id", gopress.FastRequestOptions{Query: true}, func(req *gopress.Request, res *gopress.Response) error {`,
+		"godeMu.Lock()",
+		`req.Param("id")`,
+		`godeLookup(req.Query, "q")`,
+		"res.Status(200).JSONBytes(godeEncode1(",
+		`app.Use("/api", api)`,
+		"return app",
+	} {
+		if !strings.Contains(result.Go, want) {
+			t.Errorf("generated Go missing %q:\n%s", want, result.Go)
+		}
+	}
+}
+
+func TestGopressV2Diagnostics(t *testing.T) {
+	cases := map[string]struct{ src, want string }{
+		"listen": {`import gopress from "gopress"
+const app = gopress()
+app.listen(3000)`, "app.ts:3:1 GODE_SUBSET_001 error: gode starts the server"},
+		"error handler in route": {`import gopress, { Request, Response, NextFunction } from "gopress"
+const app = gopress()
+app.get("/", (err: Error, req: Request, res: Response, next: NextFunction) => {
+  res.send("x")
+})`, "error handlers (err, req, res, next) can only be passed to use()"},
+		"query may be missing": {`import gopress, { Request, Response } from "gopress"
+const app = gopress()
+app.get("/", (req: Request, res: Response) => {
+  res.send(req.query.q.toUpperCase())
+})`, "app.ts:4:12 GODE_TYPE_002 error: req.query.q may be null; check it first"},
+		"json of a function": {`import gopress, { Request, Response } from "gopress"
+const app = gopress()
+function f(): number {
+  return 1
+}
+app.get("/", (req: Request, res: Response) => {
+  res.json(f)
+})`, "res.json cannot send a"},
+		"unknown export": {`import gopress, { express } from "gopress"`, `gopress has no export "express"`},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			result := compileGopressV2(tc.src)
+			if !strings.Contains(result.Diagnostics.String(), tc.want) {
+				t.Fatalf("want %q in:\n%s", tc.want, result.Diagnostics.String())
+			}
+		})
+	}
+}

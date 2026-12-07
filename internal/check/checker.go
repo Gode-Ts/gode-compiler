@@ -50,6 +50,9 @@ type FuncInfo struct {
 	calls           []*FuncInfo
 	throwCalls      []*FuncInfo // calls outside try blocks
 	throwsDirectly  bool
+	path            string
+	checking        bool
+	checked         bool
 }
 
 // ArrowInfo describes an arrow function value.
@@ -248,7 +251,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 		c.path = f.Path
 		for _, fi := range c.Info.Funcs {
 			if fi.Decl.Body != nil && c.funcs[fi.Name] == fi && fileOf(f, fi.Decl) {
-				c.funcBody(fi)
+				c.ensureBody(fi)
 			}
 		}
 		for _, stmt := range f.Stmts {
@@ -475,7 +478,7 @@ func (c *Checker) declareFunc(fd *syntax.FuncDecl) {
 		c.errorf(fd.Pos, "GODE_BIND_001", "duplicate symbol %q", fd.Name)
 		return
 	}
-	fi := &FuncInfo{Decl: fd, Name: fd.Name, GoName: names.Exported(fd.Name), Declare: fd.Declare}
+	fi := &FuncInfo{Decl: fd, Name: fd.Name, GoName: names.Exported(fd.Name), Declare: fd.Declare, path: c.path}
 	fi.Type = c.signature(fd.Pos, fd.Name, fd.Params, fd.Result, fd.Async, fd.Declare)
 	for i, p := range fd.Params {
 		fi.Params = append(fi.Params, &Symbol{Name: p.Name, GoName: goLocal(p.Name), Kind: SymParam, Type: fi.Type.Params[i], Const: false})
@@ -502,9 +505,12 @@ func (c *Checker) signature(pos syntax.Pos, name string, params []*syntax.Param,
 		fn.Names = append(fn.Names, p.Name)
 	}
 	switch {
-	case result == nil:
+	case result == nil && declare:
 		c.errorf(pos, "GODE_TYPE_001", "function %q needs a return type annotation", name)
 		fn.Result = Invalid
+	case result == nil:
+		// Inferred from the return statements when the body is checked.
+		fn.Result = nil
 	case result.Kind == syntax.TypeName && result.Name == "Promise":
 		if declare {
 			// declare function f(): Promise<T> describes an async function.
@@ -527,19 +533,84 @@ func (c *Checker) signature(pos syntax.Pos, name string, params []*syntax.Param,
 	return fn
 }
 
+// ensureBody checks a function body once. A call to a function whose
+// return type is inferred checks the callee first.
+func (c *Checker) ensureBody(fi *FuncInfo) {
+	if fi.checked || fi.Decl.Body == nil {
+		return
+	}
+	if fi.checking {
+		if fi.Type.Result == nil {
+			c.errorf(fi.Decl.Pos, "GODE_TYPE_001", "recursive function %q needs a return type annotation", fi.Name)
+			fi.Type.Result = Invalid
+		}
+		return
+	}
+	fi.checking = true
+	savedScope, savedFn, savedPath := c.scope, c.fn, c.path
+	c.path = fi.path
+	c.funcBody(fi)
+	c.scope, c.fn, c.path = savedScope, savedFn, savedPath
+	fi.checking = false
+	fi.checked = true
+}
+
+// FuncResult returns a function's result type, inferring it if needed.
+func (c *Checker) funcResult(fi *FuncInfo) *Type {
+	c.ensureBody(fi)
+	if fi.Type.Result == nil {
+		fi.Type.Result = Invalid
+	}
+	return fi.Type.Result
+}
+
 func (c *Checker) funcBody(fi *FuncInfo) {
-	saved := c.scope
 	c.scope = &scope{parent: c.module, syms: map[string]*Symbol{}}
 	for _, p := range fi.Params {
 		c.scope.syms[p.Name] = p
 	}
 	c.fn = &funcCtx{result: fi.Type.Result, async: fi.Type.Async, canThrow: true, info: fi}
 	c.block(fi.Decl.Body, false)
+	if fi.Type.Result == nil {
+		fi.Type.Result = c.inferResult(fi.Decl.Pos, c.fn.inferred)
+	}
 	if fi.Type.Result.Kind != KVoid && fi.Type.Result.Kind != KInvalid && !alwaysExits(fi.Decl.Body.Stmts) {
 		c.errorf(fi.Decl.Pos, "GODE_TYPE_002", "function %q must return a %s on every path", fi.Name, fi.Type.Result)
 	}
-	c.fn = nil
-	c.scope = saved
+}
+
+// inferResult unifies the types of a function's return statements.
+func (c *Checker) inferResult(pos syntax.Pos, returns []*Type) *Type {
+	result := Void
+	for _, r := range returns {
+		switch {
+		case r.Kind == KVoid || r.Kind == KInvalid:
+		case result.Kind == KVoid:
+			result = r
+		case Identical(r, result):
+		case r.Kind == KNull:
+			result = NullableOf(result)
+		case result.Kind == KNull:
+			result = NullableOf(r)
+		case Assignable(r, result):
+		case Assignable(result, r):
+			result = r
+		default:
+			c.errorf(pos, "GODE_TYPE_002", "returns of different types (%s and %s); add a return type annotation", result, r)
+			return Invalid
+		}
+	}
+	if result.Kind == KNull {
+		c.errorf(pos, "GODE_TYPE_001", "cannot infer a return type from null; add a return type annotation")
+		return Invalid
+	}
+	for _, r := range returns {
+		if r.Kind == KVoid && result.Kind != KVoid {
+			c.errorf(pos, "GODE_TYPE_002", "some returns have no value; add a return type annotation")
+			return Invalid
+		}
+	}
+	return result
 }
 
 // propagate computes which functions throw and touch module state, through
@@ -612,19 +683,35 @@ func (c *Checker) moduleVar(v *syntax.VarStmt) {
 // libModuleVar lets the library claim `const app = gopress()`.
 func (c *Checker) libModuleVar(v *syntax.VarStmt) *Symbol {
 	call, ok := v.Value.(*syntax.CallExpr)
-	if !ok {
+	if !ok || !c.isLibCall(call) {
 		return nil
 	}
-	saved := len(c.diags)
 	t := c.expr(call, nil)
 	if t.Kind != KLib {
-		c.diags = c.diags[:saved]
-		delete(c.Info.Types, call)
-		return nil
+		c.errorf(v.Pos, "GODE_SUBSET_001", "unsupported library value")
 	}
 	sym := &Symbol{Name: v.Name, GoName: goLocal(v.Name), Kind: SymLib, Type: t, Const: true}
 	c.Info.Defs[v] = []*Symbol{sym}
 	return sym
+}
+
+// isLibCall reports whether call is lib() or lib.method() on a library
+// binding, such as gopress() or gopress.Router().
+func (c *Checker) isLibCall(call *syntax.CallExpr) bool {
+	fn := call.Fn
+	for {
+		switch f := fn.(type) {
+		case *syntax.Ident:
+			sym := c.scope.lookup(f.Name)
+			return sym != nil && sym.Kind == SymLib
+		case *syntax.MemberExpr:
+			fn = f.X
+		case *syntax.CallExpr:
+			fn = f.Fn
+		default:
+			return false
+		}
+	}
 }
 
 func (c *Checker) varType(v *syntax.VarStmt) *Type {
