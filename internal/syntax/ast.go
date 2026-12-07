@@ -167,6 +167,9 @@ const (
 	// TypeConditional is Elem extends Args[0] ? Members[0] : Members[1],
 	// read only in declaration files.
 	TypeConditional TypeKind = "conditional"
+	// TypePredicate is the result `x is T` of a type guard: Name is the
+	// parameter and Elem the type it has where the guard returns true.
+	TypePredicate TypeKind = "predicate"
 )
 
 // Field is a property in an object type.

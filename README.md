@@ -71,6 +71,11 @@ A `Record<string, T>` keeps JavaScript's key order: `Object.keys`,
 then the other keys as they were added; assigning an existing key keeps
 its place. In Go it is a `*godeRecord[T]`, a map with its keys in order.
 
+Type guards narrow where they return true: `function isText(v: unknown):
+v is string` makes `v` a string inside `if (isText(v))`, and a guard of a
+`T | null` makes it a `T` (`if (!isItem(x)) return` too). An `unknown` is
+narrowed only to `string`, `number` or `boolean`, which Go can assert.
+
 Not supported yet: classes (other than those of npm packages), generics,
 `any`, union types other than `T | null`, `return` inside `try`, and
 callbacks that await or throw.
@@ -148,6 +153,20 @@ matches by the properties that are not objects:
 find(users, { age: 27 })
 filter(users, { age: 31, active: false })
 ```
+
+`infer` in a conditional type binds what the type has there:
+`T extends (infer U)[] ? U : never` is the element of an array,
+`T extends { data: infer D } ? D : T` a property's type, and
+`T extends Box<infer U>` a generic interface's argument. As in TypeScript,
+a conditional type over `T = X | null` is taken for `X` and for `null`, so
+`T extends null | undefined ? never : T` is `X`.
+
+A package's type guards (lodash's `isString(value): value is string`,
+`isNil`) narrow as the program's do, and a callback typed
+`(x: T) => x is S` picks `S` from the guard the program passes, so
+`filter(values, (v): v is number => isNumber(v))` is a `number[]`. An
+assertion function (`asserts v is string`) returns nothing and does not
+narrow.
 
 A misspelled property name is an error (`"nmae" is not a
 property: expected "name" | "age"`), and so is a name in a string variable,
@@ -292,8 +311,11 @@ they have one, and the runtime provides `crypto.getRandomValues` and
 Not supported yet: lodash's `chain` (overloads over intersections of
 interfaces merged across modules), unions of different types
 that a package returns or a callback receives (only those the program sends
-are), lodash's `[key, value]` shorthand, `infer` in conditional types,
-literal types outside property names (`type Dir = "up" | "down"` is a string), type guards (`value is S`), classes as values
+are), lodash's `[key, value]` shorthand, tuples as results (lodash's
+`partition` returns `[T[], T[]]`), npm functions passed as values
+(`filter(xs, isString)`; wrap them in an arrow), the built-in
+`xs.filter` narrowing by a guard,
+literal types outside property names (`type Dir = "up" | "down"` is a string), classes as values
 (passing a class itself), packages that need Node built-in modules
 (`fs`, `crypto`, ...), and calling an npm function inside the callback of a
 built-in method such as `xs.map(...)`, because it can throw. Objects of type

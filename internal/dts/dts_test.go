@@ -43,6 +43,8 @@ func typeString(t *syntax.TypeExpr) string {
 	case syntax.TypeMapped:
 		opt := map[int]string{1: "?", -1: "-?"}[t.MapOptional]
 		return "{[" + t.Name + " in " + typeString(t.Elem) + "]" + opt + ": " + typeString(t.Result) + "}"
+	case syntax.TypePredicate:
+		return t.Name + " is " + typeString(t.Elem)
 	case syntax.TypeConditional:
 		return typeString(t.Elem) + " extends " + typeString(t.Args[0]) + " ? " + typeString(t.Members[0]) + " : " + typeString(t.Members[1])
 	case syntax.TypeFunc:
@@ -136,6 +138,13 @@ func TestLoad(t *testing.T) {
 				"Registry": {"open: (name: string) => Tally", "find: (name: string) => Tally | undefined", "size: number"},
 			},
 			classes: map[string]string{"Tally": "Tally", "default": "Registry"},
+		},
+		// Type guards keep their predicate; infer in a conditional type
+		// is a variable of its extends type.
+		"guardkit": {
+			funcs: []string{"isText(v: unknown): v is string", "isCount(value?: unknown): value is number", "assertText(v: unknown): void",
+				"keep(xs: T[], pred: (x: T, i: number) => x is S): S[]", "head(xs: T): T extends U[] ? U : never",
+				"peel(w: T): T extends Wrapped<U> ? U : T"},
 		},
 		// Generic interfaces and classes keep their type parameters, for
 		// the checker to instantiate by each use; a class merged with a

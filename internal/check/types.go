@@ -126,6 +126,15 @@ type Func struct {
 	// its null result is undefined in JavaScript, where otherwise it is
 	// null.
 	NilUndefined bool
+	// Guard is set for a type guard, returning x is T.
+	Guard *Guard
+}
+
+// Guard says that where a function returns true, its parameter Param has
+// type Type.
+type Guard struct {
+	Param int
+	Type  *Type
 }
 
 var (

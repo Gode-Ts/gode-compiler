@@ -13,8 +13,30 @@ import { render as fill, encode, sortWith, Formatter, join, list, defaults, prin
 import type { EncodeOptions, Heading } from "optkit"
 import { twice, count as countChars, flat } from "augkit"
 import { prop, column, pick as pickKeys, omit, has, keysOf, where, patch, describe, settled, indexBy } from "keykit"
+import { isText, isCount, isNil, keep, head, unwrap, wrapIt, peel, must } from "guardkit"
 import { box, unbox, zip, leaf, depth, List, listOf, Stack, Cache } from "boxkit"
 import type { Box as BoxOf } from "boxkit"
+
+function isPet(p: Pet | null): p is Pet {
+  return p !== null
+}
+
+function isWord(v: unknown): v is string {
+  return typeof v === "string" && v.length > 1
+}
+
+function describeValue(v: unknown): string {
+  if (isText(v)) {
+    return "text:" + v.toUpperCase()
+  }
+  if (isCount(v)) {
+    return "count:" + (v + 1)
+  }
+  if (isWord(v)) {
+    return "never"
+  }
+  return isNil(v) ? "nil" : "other"
+}
 import { first, map, groupBy, pair, identity, times as timesOf, maxBy, compact, wrap, Seq } from "gen"
 
 let seen = 0
@@ -251,4 +273,30 @@ export async function main(): Promise<void> {
   const b2 = lru.get("b")
   const aged = new Cache<number, boolean>({ ttl: 10 })
   console.log(lru.get("a") === undefined, b2 !== undefined ? b2 * 2 : 0, lru.limit, aged.set(1, true).get(1), aged.limit)
+
+  // Type guards: from npm and the program's own, as conditions and as
+  // callbacks that pick the elements' type.
+  console.log(describeValue("hi"), describeValue(41), describeValue(null), describeValue(true))
+  const maybe: Pet | null = pets.length > 0 ? pets[0] : null
+  if (isPet(maybe)) {
+    console.log(maybe.name)
+  }
+  const tagLabel: string | null = pets.length > 5 ? "many" : null
+  if (!isNil(tagLabel)) {
+    console.log(tagLabel.length)
+  } else {
+    console.log("no label")
+  }
+  const mixed: unknown[] = ["a", 1, "bb", 2, true]
+  const texts = keep(mixed, (v): v is string => isText(v))
+  const nums2 = keep(mixed, (v, i): v is number => typeof v === "number" && i > 0)
+  const big = keep([1, 5, 9], (n) => n > 4)
+  console.log(texts.map((t) => t.toUpperCase()).join(""), nums2.reduce((a, b) => a + b, 0), big.join(","), keep(mixed, isWord).length)
+
+  // infer: the element of an array, a property, a generic interface's
+  // argument; a nullable type distributed over null.
+  console.log(head(["x", "y"]).toUpperCase(), head([3, 4]) * 2, unwrap({ data: 5 }) + 1, unwrap("plain").length)
+  const lone: Pet = { name: "w", legs: 0, tags: [] }
+  const peeled = peel(wrapIt(lone))
+  console.log(peeled.name, peel(7) + 1, must(tagLabel === null ? "set" : tagLabel).toUpperCase())
 }

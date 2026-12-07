@@ -489,7 +489,25 @@ func (l *loader) lowerType(t *syntax.TypeExpr, s *fileScope, sub substs, m mode)
 		inner = data
 	}
 	switch t.Kind {
+	case syntax.TypePredicate:
+		// x is T: a boolean that narrows x where it is true. this is T,
+		// or a T gode cannot represent, is only a boolean.
+		if t.Name != "this" {
+			saved := l.funcField
+			l.funcField = noFunc
+			elem, err := l.lowerType(t.Elem, s, sub, data)
+			l.funcField = saved
+			if err == nil {
+				return &syntax.TypeExpr{Pos: t.Pos, Kind: syntax.TypePredicate, Name: t.Name, Elem: elem}, nil
+			}
+		}
+		return &syntax.TypeExpr{Pos: t.Pos, Kind: syntax.TypeName, Name: "boolean"}, nil
 	case syntax.TypeName:
+		if t.Name == "infer" && len(t.Args) == 1 {
+			// infer U in a conditional type's extends: bound by the
+			// checker as it matches the type.
+			return &syntax.TypeExpr{Pos: t.Pos, Kind: syntax.TypeName, Name: t.Args[0].Name, TypeVar: true}, nil
+		}
 		if b, ok := sub[t.Name]; ok && len(t.Args) == 0 {
 			if b.done != nil {
 				return b.done, nil
@@ -888,8 +906,12 @@ func (l *loader) deferredMapped(t *syntax.TypeExpr, s *fileScope, sub substs) (*
 // never: an error only where it is picked, and in a mapped type a property
 // left out.
 func (l *loader) conditional(t *syntax.TypeExpr, s *fileScope, sub substs, m mode) (*syntax.TypeExpr, error) {
-	if mentionsName(t.Args[0], "infer") {
-		return nil, errors.New("infer in conditional types is not supported")
+	// infer U in the extends type is a variable the consequence reads.
+	var infers []*syntax.TypeParam
+	thenSub := sub
+	for _, name := range inferNames(t.Args[0], nil) {
+		infers = append(infers, &syntax.TypeParam{Name: name})
+		thenSub = thenSub.with(name, lowered(&syntax.TypeExpr{Pos: t.Pos, Kind: syntax.TypeName, Name: name, TypeVar: true}))
 	}
 	check, err := l.lowerType(t.Elem, s, sub, data)
 	if err != nil {
@@ -903,7 +925,7 @@ func (l *loader) conditional(t *syntax.TypeExpr, s *fileScope, sub substs, m mod
 		}
 		ext = named(target.Name) // read by the checker
 	}
-	branch := func(b *syntax.TypeExpr) *syntax.TypeExpr {
+	branch := func(b *syntax.TypeExpr, sub substs) *syntax.TypeExpr {
 		lb, err := l.lowerType(b, s, sub, m)
 		if err != nil {
 			return named("never")
@@ -911,27 +933,30 @@ func (l *loader) conditional(t *syntax.TypeExpr, s *fileScope, sub substs, m mod
 		return lb
 	}
 	return &syntax.TypeExpr{Pos: t.Pos, Kind: syntax.TypeConditional, Elem: check, Args: []*syntax.TypeExpr{ext},
-		Members: []*syntax.TypeExpr{branch(t.Members[0]), branch(t.Members[1])}}, nil
+		Members: []*syntax.TypeExpr{branch(t.Members[0], thenSub), branch(t.Members[1], sub)}, TypeParams: infers}, nil
 }
 
-func mentionsName(t *syntax.TypeExpr, name string) bool {
+// inferNames lists the variables infer U declares in t, in order.
+func inferNames(t *syntax.TypeExpr, out []string) []string {
 	if t == nil {
-		return false
+		return out
 	}
-	if t.Kind == syntax.TypeName && t.Name == name {
-		return true
+	if t.Kind == syntax.TypeName && t.Name == "infer" && len(t.Args) == 1 {
+		if !slices.Contains(out, t.Args[0].Name) {
+			out = append(out, t.Args[0].Name)
+		}
+		return out
 	}
 	for _, x := range append(append([]*syntax.TypeExpr{t.Elem, t.Result}, t.Args...), t.Members...) {
-		if mentionsName(x, name) {
-			return true
-		}
+		out = inferNames(x, out)
+	}
+	for _, p := range t.Params {
+		out = inferNames(p.Type, out)
 	}
 	for _, f := range t.Fields {
-		if mentionsName(f.Type, name) {
-			return true
-		}
+		out = inferNames(f.Type, out)
 	}
-	return false
+	return out
 }
 
 // mentionsTypeVar reports whether t names a type parameter that sub binds

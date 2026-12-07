@@ -487,6 +487,11 @@ func (c *converter) params(n *tree_sitter.Node) []*Param {
 // ---- types ----
 
 func (c *converter) typeAnnotation(n *tree_sitter.Node) *TypeExpr {
+	if n.Kind() == "type_predicate_annotation" || n.Kind() == "asserts_annotation" {
+		if inner := namedChildren(n); len(inner) == 1 {
+			return c.typeExpr(inner[0])
+		}
+	}
 	if n.Kind() == "type_annotation" {
 		inner := namedChildren(n)
 		if len(inner) == 0 {
@@ -566,9 +571,23 @@ func (c *converter) typeExpr(n *tree_sitter.Node) *TypeExpr {
 		}
 	case "infer_type":
 		if c.decl {
-			// infer X is only read inside a conditional type, which then
-			// is not supported.
-			return &TypeExpr{Pos: pos, Kind: TypeName, Name: "infer"}
+			// infer X, read inside a conditional type: Args holds X.
+			t := &TypeExpr{Pos: pos, Kind: TypeName, Name: "infer"}
+			if inner := namedChildren(n); len(inner) > 0 {
+				t.Args = []*TypeExpr{{Pos: c.pos(inner[0]), Kind: TypeName, Name: c.text(inner[0])}}
+			}
+			return t
+		}
+	case "type_predicate":
+		// x is T, the result of a type guard.
+		name, typ := n.ChildByFieldName("name"), n.ChildByFieldName("type")
+		if name != nil && typ != nil {
+			return &TypeExpr{Pos: pos, Kind: TypePredicate, Name: c.text(name), Elem: c.typeExpr(typ)}
+		}
+	case "asserts":
+		// asserts x is T: an assertion function, which returns nothing.
+		if c.decl {
+			return &TypeExpr{Pos: pos, Kind: TypeName, Name: "void"}
 		}
 	case "readonly_type":
 		// readonly T[] reads like T[]: gode only passes arrays by value.

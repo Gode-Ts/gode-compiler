@@ -918,6 +918,7 @@ func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type
 	switch {
 	case e.Result != nil:
 		result = c.resolveType(e.Result)
+		fn.Guard = c.guard(fn.Names, e.Result)
 	case want != nil && want.Result != nil && want.Result.Kind != KInvalid:
 		result = want.Result
 	}

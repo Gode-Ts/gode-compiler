@@ -222,6 +222,8 @@ type Checker struct {
 	// inferDepth bounds inferring through its generic types.
 	inferIn    string
 	inferDepth int
+	// guardErrs are the guard calls already reported.
+	guardErrs map[*syntax.CallExpr]bool
 }
 
 type callbackCall struct {
@@ -256,10 +258,11 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 			Parallel: map[*syntax.VarStmt]bool{},
 			News:     map[*syntax.NewExpr]*FuncInfo{},
 		},
-		named:   map[string]*namedType{},
-		funcs:   map[string]*FuncInfo{},
-		libs:    libs,
-		modules: map[string]*npmModule{},
+		named:     map[string]*namedType{},
+		funcs:     map[string]*FuncInfo{},
+		guardErrs: map[*syntax.CallExpr]bool{},
+		libs:      libs,
+		modules:   map[string]*npmModule{},
 	}
 	c.module = &scope{parent: universe(), syms: map[string]*Symbol{}}
 	c.scope = c.module
@@ -550,6 +553,8 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 		return Invalid
 	}
 	switch te.Kind {
+	case syntax.TypePredicate:
+		return Bool // its guard is read with the function
 	case syntax.TypeName:
 		if c.typeModule != "" {
 			switch {
@@ -651,6 +656,7 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 			fn.Result = Invalid
 		}
 		fn.NilUndefined = nilUndefined(te.Result)
+		fn.Guard = c.guard(fn.Names, te.Result)
 		return &Type{Kind: KFunc, Func: fn}
 	}
 	return Invalid
@@ -780,8 +786,23 @@ func (c *Checker) signature(pos syntax.Pos, name string, params []*syntax.Param,
 			c.errorf(result.Pos, "GODE_TYPE_002", "async function %q must return Promise<T>", name)
 		}
 		fn.Result = c.resolveType(result)
+		fn.Guard = c.guard(fn.Names, result)
 	}
 	return fn
+}
+
+// guard reads the result x is T of a type guard with the given
+// parameters.
+func (c *Checker) guard(names []string, te *syntax.TypeExpr) *Guard {
+	if te == nil || te.Kind != syntax.TypePredicate {
+		return nil
+	}
+	i := slices.Index(names, te.Name)
+	if i < 0 {
+		c.errorf(te.Pos, "GODE_TYPE_001", "%q is not a parameter", te.Name)
+		return nil
+	}
+	return &Guard{Param: i, Type: c.resolveType(te.Elem)}
 }
 
 // ensureBody checks a function body once. A call to a function whose
@@ -1355,6 +1376,8 @@ func (c *Checker) narrowing(cond syntax.Expr, want bool) []*Symbol {
 		if want {
 			return c.narrowIdent(e)
 		}
+	case *syntax.CallExpr:
+		return c.narrowGuard(e, want)
 	case *syntax.BinaryExpr:
 		switch e.Op {
 		case "&&":
@@ -1423,6 +1446,56 @@ func (c *Checker) narrowTypeof(op, name syntax.Expr) *Symbol {
 		view.NarrowedFrom = sym.NarrowedFrom
 	}
 	return &view
+}
+
+// narrowGuard reads a call of a type guard, isString(x) for
+// isString(v: unknown): v is string: where it returns true, an unknown x
+// is a string, number or boolean, and a nullable x is not null; where
+// isNil(x) returns false, x is not null.
+func (c *Checker) narrowGuard(e *syntax.CallExpr, want bool) []*Symbol {
+	ci := c.Info.Calls[e]
+	if ci == nil || ci.Func == nil || ci.Func.Type == nil || ci.Func.Type.Guard == nil {
+		return nil
+	}
+	g := ci.Func.Type.Guard
+	if g.Param >= len(e.Args) {
+		return nil
+	}
+	id, ok := e.Args[g.Param].(*syntax.Ident)
+	if !ok {
+		return nil
+	}
+	sym := c.scope.lookup(id.Name)
+	if sym == nil {
+		return nil
+	}
+	view := func(t *Type) []*Symbol {
+		v := *sym
+		v.Type = t
+		v.NarrowedFrom = sym
+		if sym.NarrowedFrom != nil {
+			v.NarrowedFrom = sym.NarrowedFrom
+		}
+		return []*Symbol{&v}
+	}
+	gt, t := g.Type, sym.Type
+	switch {
+	case t.Kind == KUnknown && want && (sym.Kind == SymLocal || sym.Kind == SymParam):
+		// Go asserts the value's type: only the primitives, which an
+		// unknown always holds as string, float64 or bool.
+		if gt.Kind == KString || gt.Kind == KNumber || gt.Kind == KBool {
+			return view(gt)
+		}
+		if gt.Kind != KUnknown && gt.Kind != KInvalid && gt.Kind != KNull && !c.guardErrs[e] {
+			c.guardErrs[e] = true
+			c.errorf(e.Pos, "GODE_SUBSET_001", "a type guard narrows unknown only to string, number or boolean, not %s", gt)
+		}
+	case t.Kind == KNullable && want && gt.Kind != KNull && gt.Kind != KNullable && Assignable(gt, t.Elem):
+		return c.narrowIdent(id)
+	case t.Kind == KNullable && !want && gt.Kind == KNull:
+		return c.narrowIdent(id)
+	}
+	return nil
 }
 
 func (c *Checker) narrowIdent(id *syntax.Ident) []*Symbol {
@@ -1636,18 +1709,180 @@ func (c *Checker) conditionalType(te *syntax.TypeExpr) *Type {
 	case KInvalid:
 		return Invalid
 	}
-	branch := te.Members[1]
-	if c.extends(t, te.Args[0]) {
-		branch = te.Members[0]
+	if t.Kind == KNullable && te.Elem.TypeVar {
+		// T extends ... over T = X | null is distributed, as in
+		// TypeScript: the branch for X, and for null, joined when one
+		// of them is never or null.
+		x, xs := c.pickBranch(te, t.Elem)
+		n, ns := c.pickBranch(te, Null)
+		switch {
+		case isNever(n):
+			return c.resolveBranch(te, x, xs, t.Elem)
+		case isNever(x):
+			return c.resolveBranch(te, n, ns, Null)
+		}
+		xt, nt := c.resolveBranch(te, x, xs, t.Elem), c.resolveBranch(te, n, ns, Null)
+		switch {
+		case nt.Kind == KNull && xt.Kind != KInvalid:
+			return NullableOf(xt)
+		case Identical(xt, nt):
+			return xt
+		}
 	}
-	if branch.Kind == syntax.TypeName && branch.Name == "never" {
+	branch, bind := c.pickBranch(te, t)
+	return c.resolveBranch(te, branch, bind, t)
+}
+
+// pickBranch returns the branch of a conditional type that t takes, and
+// what its infer variables bind.
+func (c *Checker) pickBranch(te *syntax.TypeExpr, t *Type) (*syntax.TypeExpr, map[string]*Type) {
+	if len(te.TypeParams) == 0 {
+		if c.extends(t, te.Args[0]) {
+			return te.Members[0], nil
+		}
+		return te.Members[1], nil
+	}
+	vars := map[string]bool{}
+	for _, tp := range te.TypeParams {
+		vars[tp.Name] = true
+	}
+	bind := map[string]*Type{}
+	if c.match(t, te.Args[0], vars, bind) {
+		for v := range vars {
+			if bind[v] == nil {
+				bind[v] = Unknown
+			}
+		}
+		return te.Members[0], bind
+	}
+	return te.Members[1], nil
+}
+
+func isNever(b *syntax.TypeExpr) bool {
+	return b.Kind == syntax.TypeName && b.Name == "never" && len(b.Args) == 0
+}
+
+// resolveBranch resolves the branch of a conditional type that t took,
+// with its infer variables bound.
+func (c *Checker) resolveBranch(te, branch *syntax.TypeExpr, bind map[string]*Type, t *Type) *Type {
+	if isNever(branch) {
 		if c.inMapped > 0 {
 			return never
 		}
 		c.errorf(te.Pos, "GODE_TYPE_001", "this conditional type is %s here, which gode cannot represent", t)
 		return Invalid
 	}
+	if len(bind) == 0 {
+		return c.resolveType(branch)
+	}
+	saved := c.typeArgs
+	args := map[string]*Type{}
+	for k, v := range saved {
+		args[k] = v
+	}
+	for k, v := range bind {
+		args[k] = v
+	}
+	c.typeArgs = args
+	defer func() { c.typeArgs = saved }()
 	return c.resolveType(branch)
+}
+
+// match reports whether t has the shape of the written type p, binding
+// the infer variables vars in it: T extends (infer U)[] matches string[]
+// with U = string.
+func (c *Checker) match(t *Type, p *syntax.TypeExpr, vars map[string]bool, bind map[string]*Type) bool {
+	if !mentionsVar(p, vars) {
+		return c.extends(t, p)
+	}
+	switch p.Kind {
+	case syntax.TypeName:
+		switch {
+		case vars[p.Name] && len(p.Args) == 0:
+			if prev := bind[p.Name]; prev != nil && !Identical(prev, t) {
+				return false
+			}
+			bind[p.Name] = t
+			return true
+		case p.Name == "Array" && len(p.Args) == 1:
+			return t.Kind == KArray && c.match(t.Elem, p.Args[0], vars, bind)
+		case p.Name == "Record" && len(p.Args) == 2:
+			return t.Kind == KRecord && c.match(t.Elem, p.Args[1], vars, bind)
+		}
+		// Box<infer U> against an instance of Box.
+		nt := c.named[npmTypeKey(c.typeModule, p.Name)]
+		if nt == nil || len(nt.decl.TypeParams) == 0 {
+			return false
+		}
+		var of *namedType
+		var args []*Type
+		switch t.Kind {
+		case KStruct:
+			of, args = t.Struct.Of, t.Struct.Args
+		case KHandle:
+			of, args = t.Class.Of, t.Class.Args
+		}
+		if of != nt {
+			return false
+		}
+		for i, a := range p.Args {
+			if i >= len(args) || !c.match(args[i], a, vars, bind) {
+				return false
+			}
+		}
+		return true
+	case syntax.TypeArray:
+		return t.Kind == KArray && c.match(t.Elem, p.Elem, vars, bind)
+	case syntax.TypeObject:
+		if t.Kind != KStruct {
+			return false
+		}
+		for _, pf := range p.Fields {
+			var sf *Field
+			for _, f := range t.Struct.Fields {
+				if f.Name == pf.Name {
+					sf = f
+				}
+			}
+			if sf == nil {
+				if pf.Optional {
+					continue
+				}
+				return false
+			}
+			ft := sf.Type
+			if sf.Optional && !pf.Optional {
+				return false
+			}
+			if !c.match(ft, pf.Type, vars, bind) {
+				return false
+			}
+		}
+		return true
+	case syntax.TypeFunc:
+		if t.Kind != KFunc {
+			return false
+		}
+		for i, pp := range p.Params {
+			if i < len(t.Func.Params) && !c.match(t.Func.Params[i], pp.Type, vars, bind) {
+				return false
+			}
+		}
+		if p.Result != nil && t.Func.Result != nil {
+			return c.match(t.Func.Result, p.Result, vars, bind)
+		}
+		return true
+	case syntax.TypeUnion:
+		// infer U | null: U is what is left of t without null.
+		var rest []*syntax.TypeExpr
+		for _, m := range p.Members {
+			if !(m.Kind == syntax.TypeName && (m.Name == "null" || m.Name == "undefined")) {
+				rest = append(rest, m)
+			}
+		}
+		return len(rest) == 1 && c.match(NonNull(t), rest[0], vars, bind)
+	}
+	return false
 }
 
 // extends reports whether t extends the written type target, as a

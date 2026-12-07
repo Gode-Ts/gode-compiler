@@ -127,6 +127,17 @@ export function f(): string[] { return pluck([], 3) }`, `expected string | ((x: 
 export function f(): number[] { return rank([1, 2], (s: string) => 1) }`, `parameter "s" should be number`},
 		"fn or value generic member": {`import { rank } from "optkit"
 export function f(): number[] { return rank([1, 2], true) }`, `expected string | ((value: number) => unknown) | null, got boolean`},
+		"guard to an object from unknown": {`import { pick } from "keykit"
+function isRow(v: unknown): v is { id: number } { return true }
+export function f(v: unknown): number { if (isRow(v)) { return 1 } return 0 }`, `a type guard narrows unknown only to string, number or boolean, not { id: number }`},
+		"guard of no parameter": {`function isText(v: unknown): w is string { return true }
+export function f(): void {}`, `"w" is not a parameter`},
+		"guard keeps unknown outside": {`import { isText } from "guardkit"
+export function f(v: unknown): number { if (isText(v)) { return 1 } return v.length }`, `property "length" does not exist on unknown`},
+		"infer without a match": {`import { head } from "guardkit"
+export function f(): number { return head(5) }`, `this conditional type is number here, which gode cannot represent`},
+		"guard callback narrows": {`import { keep } from "guardkit"
+export function f(xs: unknown[]): number { return keep(xs, (v): v is string => typeof v === "string")[0].length }`, ""},
 		"generic without arguments": {`import type { Box } from "boxkit"
 export function f(b: Box): number { return 1 }`, `Box needs 1 type argument(s)`},
 		"generic too many arguments": {`import { Stack } from "boxkit"
@@ -166,7 +177,7 @@ export function f(): number { return describe("x").value }`, `property "value" d
 		"conditional never": {`import { odd } from "keykit"
 export function f(): number { return odd(1) + (odd("x") === null ? 0 : 1) }`, `this conditional type is string here, which gode cannot represent`},
 		"conditional infer": {`import { head } from "keykit"
-export function f(): number { return head([1]) }`, `infer in conditional types is not supported`},
+export function f(): number { return head([1]) + 1 }`, ""},
 		"inference conflict": {`import { same } from "gen"
 export function f(): boolean { return same(1, "a") }`, `cannot infer T: it is both number and string`},
 		"generic inferred": {`import { same, map } from "gen"

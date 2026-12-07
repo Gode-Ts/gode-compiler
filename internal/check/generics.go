@@ -368,6 +368,13 @@ func (c *Checker) infer(pos syntax.Pos, te *syntax.TypeExpr, t *Type, bind map[s
 			}
 		}
 	case syntax.TypeFunc:
+		if te.Result != nil && te.Result.Kind == syntax.TypePredicate {
+			// (x: T) => x is S: S is what the callback's own guard says.
+			if t.Kind == KFunc && t.Func.Guard != nil {
+				c.infer(pos, te.Result.Elem, t.Func.Guard.Type, bind, vars)
+			}
+			return
+		}
 		if t.Kind == KFunc && t.Func.Result != nil && t.Func.Result.Kind != KVoid {
 			c.infer(pos, te.Result, t.Func.Result, bind, vars)
 		}
