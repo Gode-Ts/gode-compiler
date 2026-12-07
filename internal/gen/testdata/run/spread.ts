@@ -42,4 +42,5 @@ export function main(): void {
   console.log([...words].sort().join(","), words.join(","))
   const maybe: (number | null)[] = [...a, null]
   console.log(maybe.length, maybe[3])
+  console.log(Array.from("ab").join("") + [..."cd"].join(""))
 }

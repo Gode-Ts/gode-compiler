@@ -271,16 +271,7 @@ func godeStrAt(s string, i float64) *string {
 	c := godeCharAt(s, float64(int64(i)))
 	return &c
 }`}
-	helperDefs["godeArrayFrom"] = helperDef{code: `
-// godeChars is Array.from(s): its characters, by code point.
-func godeChars(s string) []string {
-	out := []string{}
-	for _, r := range s {
-		out = append(out, string(r))
-	}
-	return out
-}
-
+	helperDefs["godeArrayFrom"] = helperDef{deps: []string{"godeChars"}, code: `
 // godeFromLen is Array.from({ length: n }, f).
 func godeFromLen[R any](n float64, f func(any, float64) R) []R {
 	out := make([]R, 0, max(0, int(n)))
