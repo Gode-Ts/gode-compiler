@@ -345,6 +345,7 @@ type (
 	IndexExpr struct {
 		Pos      Pos
 		X, Index Expr
+		Optional bool // a?.[i]
 	}
 	CallExpr struct {
 		Pos  Pos

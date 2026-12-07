@@ -166,19 +166,7 @@ func (g *gen) expr(e syntax.Expr) string {
 	case *syntax.MemberExpr:
 		return g.member(e)
 	case *syntax.IndexExpr:
-		x := g.expr(e.X)
-		switch g.typeOf(e.X).Kind {
-		case check.KRecord:
-			return fmt.Sprintf("%s.Get(%s)", x, g.expr(e.Index))
-		case check.KTuple:
-			return fmt.Sprintf("%s.V%d", x, int(e.Index.(*syntax.NumberLit).Value))
-		case check.KString:
-			g.helper("godeCharAt")
-			return fmt.Sprintf("godeCharAt(%s, %s)", x, g.expr(e.Index))
-		case check.KLib:
-			return g.libIndex(e, x)
-		}
-		return fmt.Sprintf("%s[int(%s)]", x, g.expr(e.Index))
+		return g.index(e)
 	case *syntax.CallExpr:
 		return g.call(e)
 	case *syntax.AwaitExpr:
@@ -957,4 +945,57 @@ func fieldNamed(st *check.Struct, name string) *check.Field {
 		}
 	}
 	panic("gen: unknown field " + name)
+}
+
+// index writes x[i], and a?.[i], which is undefined when a is not there.
+func (g *gen) index(e *syntax.IndexExpr) string {
+	xt := g.typeOf(e.X)
+	if !e.Optional && !(xt.Kind == check.KNullable && check.InOptChain(e.X)) {
+		return g.indexOn(g.expr(e.X), xt, e)
+	}
+	t := g.typeOf(e)
+	x := g.expr(e.X)
+	if !isSimple(x) {
+		tx := g.temp()
+		g.line("%s := %s", tx, x)
+		x = tx
+	}
+	recv := x
+	if xt.Kind == check.KNullable && !xt.Elem.IsReference() && xt.Elem.Kind != check.KStruct {
+		recv = "*" + x
+	}
+	inner := check.NonNull(xt)
+	var it *check.Type
+	switch inner.Kind {
+	case check.KArray, check.KRecord:
+		it = inner.Elem
+	case check.KTuple:
+		it = inner.Members[int(e.Index.(*syntax.NumberLit).Value)]
+	case check.KString:
+		it = check.String
+	default:
+		it = check.NonNull(t)
+	}
+	tmp := g.temp()
+	g.line("var %s %s", tmp, g.goType(t))
+	g.line("if %s != nil {", x)
+	g.line("%s = %s", tmp, g.convert(g.indexOn(recv, inner, e), it, t))
+	g.line("}")
+	return tmp
+}
+
+// indexOn writes x[i] on an x of type xt that is there.
+func (g *gen) indexOn(x string, xt *check.Type, e *syntax.IndexExpr) string {
+	switch check.NonNull(xt).Kind {
+	case check.KRecord:
+		return fmt.Sprintf("%s.Get(%s)", x, g.expr(e.Index))
+	case check.KTuple:
+		return fmt.Sprintf("%s.V%d", x, int(e.Index.(*syntax.NumberLit).Value))
+	case check.KString:
+		g.helper("godeCharAt")
+		return fmt.Sprintf("godeCharAt(%s, %s)", x, g.expr(e.Index))
+	case check.KLib:
+		return g.libIndex(e, x)
+	}
+	return fmt.Sprintf("%s[int(%s)]", x, g.expr(e.Index))
 }

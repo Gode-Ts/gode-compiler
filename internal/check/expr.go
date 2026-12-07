@@ -115,41 +115,23 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 		return c.member(e)
 	case *syntax.IndexExpr:
 		x := c.expr(e.X, nil)
-		switch x.Kind {
-		case KArray:
-			c.want(e.Index, c.expr(e.Index, Number), Number)
-			return x.Elem
-		case KTuple:
-			// t[1]: the index must be a literal, whose element has a type
-			// of its own.
-			n, ok := e.Index.(*syntax.NumberLit)
-			if !ok || n.Value != float64(int(n.Value)) || n.Value < 0 || int(n.Value) >= len(x.Members) {
-				c.expr(e.Index, nil)
-				c.errorf(e.Index.ExprPos(), "GODE_TYPE_002", "a tuple %s is indexed by a number literal from 0 to %d", x, len(x.Members)-1)
-				return Invalid
+		if e.Optional || x.Kind == KNullable && InOptChain(e.X) {
+			// a?.[i]: undefined when a is not there.
+			if x.Kind != KNullable && x.Kind != KInvalid && !x.IsReference() {
+				c.errorf(e.Pos, "GODE_TYPE_002", "?. on a %s that is never null", x)
 			}
-			c.Info.Types[e.Index] = Number
-			return x.Members[int(n.Value)]
-		case KRecord:
-			c.want(e.Index, c.expr(e.Index, String), String)
-			return x.Elem
-		case KString:
-			c.want(e.Index, c.expr(e.Index, Number), Number)
-			return String
-		case KInvalid:
-			c.expr(e.Index, nil)
-			return Invalid
-		case KLib:
-			if ix, ok := c.usedLib.(interface {
-				Index(*Checker, *syntax.IndexExpr, *Type) (*Type, bool)
-			}); ok {
-				if t, ok := ix.Index(c, e, x); ok {
-					return t
-				}
+			t := c.indexOf(e, NonNull(x))
+			if t.Kind == KInvalid {
+				return t
 			}
+			return UndefOf(t)
 		}
-		c.errorf(e.Pos, "GODE_TYPE_002", "cannot index a %s", x)
-		return Invalid
+		if x.Kind == KNullable {
+			c.expr(e.Index, nil)
+			c.errorf(e.Pos, "GODE_TYPE_002", "%s may be null; check it first or use ?.[]", describe(e.X))
+			return Invalid
+		}
+		return c.indexOf(e, x)
 	case *syntax.CallExpr:
 		return c.call(e, false)
 	case *syntax.NewExpr:
@@ -608,12 +590,56 @@ func (c *Checker) call0(e *syntax.CallExpr, awaited bool) *Type {
 	return Invalid
 }
 
+// indexOf types x[i] on an x that is not null.
+func (c *Checker) indexOf(e *syntax.IndexExpr, x *Type) *Type {
+	switch x.Kind {
+	case KArray:
+		c.want(e.Index, c.expr(e.Index, Number), Number)
+		return x.Elem
+	case KTuple:
+		// t[1]: the index must be a literal, whose element has a type
+		// of its own.
+		n, ok := e.Index.(*syntax.NumberLit)
+		if !ok || n.Value != float64(int(n.Value)) || n.Value < 0 || int(n.Value) >= len(x.Members) {
+			c.expr(e.Index, nil)
+			c.errorf(e.Index.ExprPos(), "GODE_TYPE_002", "a tuple %s is indexed by a number literal from 0 to %d", x, len(x.Members)-1)
+			return Invalid
+		}
+		c.Info.Types[e.Index] = Number
+		return x.Members[int(n.Value)]
+	case KRecord:
+		c.want(e.Index, c.expr(e.Index, String), String)
+		return x.Elem
+	case KString:
+		c.want(e.Index, c.expr(e.Index, Number), Number)
+		return String
+	case KInvalid:
+		c.expr(e.Index, nil)
+		return Invalid
+	case KLib:
+		if ix, ok := c.usedLib.(interface {
+			Index(*Checker, *syntax.IndexExpr, *Type) (*Type, bool)
+		}); ok {
+			if t, ok := ix.Index(c, e, x); ok {
+				return t
+			}
+		}
+	}
+	c.errorf(e.Pos, "GODE_TYPE_002", "cannot index a %s", x)
+	return Invalid
+}
+
 // inOptChain reports whether x ends a chain with ?. in it, as
 // a?.b().c, whose rest is skipped with it when a is not there.
 func InOptChain(x syntax.Expr) bool {
 	for {
 		switch e := x.(type) {
 		case *syntax.MemberExpr:
+			if e.Optional {
+				return true
+			}
+			x = e.X
+		case *syntax.IndexExpr:
 			if e.Optional {
 				return true
 			}

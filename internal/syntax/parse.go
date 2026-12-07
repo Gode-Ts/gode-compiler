@@ -1097,10 +1097,8 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 		}
 		return &MemberExpr{Pos: pos, X: c.expr(n.ChildByFieldName("object")), Name: c.text(property), Optional: n.ChildByFieldName("optional_chain") != nil}
 	case "subscript_expression":
-		if n.ChildByFieldName("optional_chain") != nil {
-			c.unsupported(n, "optional index access")
-		}
-		return &IndexExpr{Pos: pos, X: c.expr(n.ChildByFieldName("object")), Index: c.expr(n.ChildByFieldName("index"))}
+		return &IndexExpr{Pos: pos, X: c.expr(n.ChildByFieldName("object")), Index: c.expr(n.ChildByFieldName("index")),
+			Optional: n.ChildByFieldName("optional_chain") != nil}
 	case "call_expression":
 		if n.ChildByFieldName("optional_chain") != nil {
 			c.unsupported(n, "optional call")
