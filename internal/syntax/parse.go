@@ -956,18 +956,24 @@ func (c *converter) stmt(n *tree_sitter.Node) Stmt {
 		return &ThrowStmt{Pos: pos, Value: c.expr(namedChildren(n)[0])}
 	case "try_statement":
 		s := &TryStmt{Pos: pos, Body: c.block(n.ChildByFieldName("body"))}
-		if n.ChildByFieldName("finalizer") != nil {
-			c.unsupported(n, "finally block")
-		}
 		handler := n.ChildByFieldName("handler")
-		if handler == nil {
-			c.unsupported(n, "try without catch")
-			return s
+		if handler != nil {
+			if param := handler.ChildByFieldName("parameter"); param != nil {
+				s.CatchName = c.text(param)
+			}
+			s.Catch = c.block(handler.ChildByFieldName("body"))
 		}
-		if param := handler.ChildByFieldName("parameter"); param != nil {
-			s.CatchName = c.text(param)
+		if fin := n.ChildByFieldName("finalizer"); fin != nil {
+			body := fin.ChildByFieldName("body")
+			if body == nil {
+				body = namedChildren(fin)[0]
+			}
+			if s.Catch == nil {
+				s.Finally = c.block(body)
+				return s
+			}
+			return &TryStmt{Pos: pos, Body: &Block{Pos: pos, Stmts: []Stmt{s}}, Finally: c.block(body)}
 		}
-		s.Catch = c.block(handler.ChildByFieldName("body"))
 		return s
 	case "class_declaration", "abstract_class_declaration":
 		c.unsupported(n, "class")

@@ -271,7 +271,10 @@ type (
 		Pos       Pos
 		Body      *Block
 		CatchName string
-		Catch     *Block
+		// Catch or Finally: try { } catch { } finally { } is a try with a
+		// finally whose body is the try with the catch.
+		Catch   *Block
+		Finally *Block
 	}
 )
 

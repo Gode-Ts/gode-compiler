@@ -103,7 +103,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
 - `throw new Error(...)` and calls to functions that can throw become Go
   `error` results; `try`/`catch` catches them. The try block runs in a
   closure: `return`, `break` and `continue` inside it, through nested
-  try blocks, leave it as JavaScript does.
+  try blocks, leave it as JavaScript does. `finally` runs after the try
+  (and catch) block however it ends, and the error, if any, goes on
+  after it; a finally block cannot return, or break out of it.
 - `async` functions take a `context.Context` and return an error. Awaits run
   in order; `const [a, b] = await Promise.all([f(), g()])` runs the calls in
   an `errgroup`, unless they touch module state.
@@ -260,7 +262,7 @@ v is string` makes `v` a string inside `if (isText(v))`, and a guard of a
 narrowed only to `string`, `number` or `boolean`, which Go can assert.
 
 Not supported yet: generic functions and classes, `any`, union types
-other than `T | null`, `finally`, and callbacks that await or throw.
+other than `T | null`, and callbacks that await or throw.
 
 ## npm packages
 

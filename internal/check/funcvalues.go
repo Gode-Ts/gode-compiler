@@ -116,7 +116,12 @@ func (w *funcValues) stmt(s syntax.Stmt) {
 		w.expr(s.Value)
 	case *syntax.TryStmt:
 		w.block(s.Body)
-		w.block(s.Catch)
+		if s.Catch != nil {
+			w.block(s.Catch)
+		}
+		if s.Finally != nil {
+			w.block(s.Finally)
+		}
 	}
 }
 

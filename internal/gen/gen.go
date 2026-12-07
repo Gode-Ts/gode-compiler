@@ -952,10 +952,11 @@ func (g *gen) errorValue(e syntax.Expr) string {
 }
 
 // tryStmt runs the try block in a closure that returns the first error.
+// With a finally block, the error comes back after it.
 func (g *gen) tryStmt(s *syntax.TryStmt) {
 	fn := g.fn
+	how := g.tryEscapes(s)
 	exit, ownsRet := "", false
-	how := g.tryEscapes(s.Body)
 	if how.any() {
 		g.exits++
 		exit = fmt.Sprintf("godeExit%d", g.exits)
@@ -966,34 +967,51 @@ func (g *gen) tryStmt(s *syntax.TryStmt) {
 			g.line("var %s %s", fn.retVar, g.goType(fn.result))
 		}
 	}
-	g.line("if err := func() error {")
+	errVar := "err"
+	if s.Finally != nil {
+		g.exits++
+		errVar = fmt.Sprintf("godeErr%d", g.exits)
+		g.line("%s := func() error {", errVar)
+	} else {
+		g.line("if err := func() error {")
+	}
 	fn.tryDeep++
 	fn.tryExits = append(fn.tryExits, exit)
 	g.stmts(s.Body.Stmts)
 	fn.tryExits = fn.tryExits[:len(fn.tryExits)-1]
 	fn.tryDeep--
 	g.line("return nil")
-	g.line("}(); err != nil {")
-	if defs := g.info.Defs[s]; len(defs) == 1 {
-		sym := defs[0]
-		if g.reads[sym] > 0 {
-			g.line("%s := err", sym.GoName)
+	if s.Finally != nil {
+		g.line("}()")
+		g.stmts(s.Finally.Stmts)
+		if fn.tryDeep == 0 && !fn.hasErr && !fn.panics {
+			// Nothing in the body throws.
+			g.line("_ = %s", errVar)
+		} else {
+			g.line("if %s != nil {", errVar)
+			g.fail(errVar)
+			g.line("}")
 		}
+	} else {
+		g.line("}(); err != nil {")
+		if defs := g.info.Defs[s]; len(defs) == 1 {
+			sym := defs[0]
+			if g.reads[sym] > 0 {
+				g.line("%s := err", sym.GoName)
+			}
+		}
+		g.stmts(s.Catch.Stmts)
+		g.line("}")
 	}
-	g.stmts(s.Catch.Stmts)
-	g.line("}")
 	if exit != "" {
 		// Leave as the statement inside the try did.
 		g.line("if %s != 0 {", exit)
 		if how.returns {
 			g.line("if %s == 1 {", exit)
-		}
-		if !how.returns {
-		} else if fn.tryDeep > 0 {
-			g.line("%s = 1", fn.tryExits[len(fn.tryExits)-1])
-			g.line("return nil")
-		} else {
 			switch {
+			case fn.tryDeep > 0:
+				g.line("%s = 1", fn.tryExits[len(fn.tryExits)-1])
+				g.line("return nil")
 			case fn.result.Kind == check.KVoid && fn.hasErr:
 				g.line("return nil")
 			case fn.result.Kind == check.KVoid:
@@ -1003,8 +1021,6 @@ func (g *gen) tryStmt(s *syntax.TryStmt) {
 			default:
 				g.line("return %s", fn.retVar)
 			}
-		}
-		if how.returns {
 			g.line("}")
 		}
 		if how.further {
@@ -1025,7 +1041,7 @@ func (g *gen) tryStmt(s *syntax.TryStmt) {
 	if ownsRet {
 		fn.retVar = ""
 	}
-	if check.AlwaysExits(s.Body.Stmts) && check.AlwaysExits(s.Catch.Stmts) {
+	if check.AlwaysExits([]syntax.Stmt{s}) {
 		g.line(`panic("unreachable")`)
 	}
 }
@@ -1037,7 +1053,7 @@ type tryExit struct{ returns, breaks, continues, further bool }
 
 func (x tryExit) any() bool { return x.returns || x.breaks || x.continues || x.further }
 
-func (g *gen) tryEscapes(b *syntax.Block) tryExit {
+func (g *gen) tryEscapes(t *syntax.TryStmt) tryExit {
 	var x tryExit
 	var walk func(n any, depth int)
 	walk = func(n any, depth int) {
@@ -1047,7 +1063,12 @@ func (g *gen) tryEscapes(b *syntax.Block) tryExit {
 				return false
 			case *syntax.TryStmt:
 				walk(s.Body, depth+1)
-				walk(s.Catch, depth)
+				if s.Catch != nil {
+					walk(s.Catch, depth)
+				}
+				if s.Finally != nil {
+					walk(s.Finally, depth)
+				}
 				return false
 			}
 			s, ok := n.(syntax.Stmt)
@@ -1071,7 +1092,7 @@ func (g *gen) tryEscapes(b *syntax.Block) tryExit {
 			return true
 		})
 	}
-	walk(b, 1)
+	walk(t.Body, 1)
 	return x
 }
 

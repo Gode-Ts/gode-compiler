@@ -325,12 +325,19 @@ func jsonReadable(t *Type, seen map[*Struct]bool) bool {
 
 // funcCtx is the function whose body is being checked.
 type funcCtx struct {
-	result    *Type // expected result; nil while an arrow's result is inferred
-	inferred  []*Type
-	async     bool
-	canThrow  bool
-	tryDepth  int
-	loopDepth int
+	result   *Type // expected result; nil while an arrow's result is inferred
+	inferred []*Type
+	async    bool
+	canThrow bool
+	tryDepth int
+	// finallyDepth counts the try blocks with a finally around the code:
+	// closures too, that do not catch.
+	finallyDepth int
+	// inFinally counts the finally blocks around the code, which cannot
+	// return, and loopAtFinally the loop depth at each.
+	inFinally     int
+	loopAtFinally []int
+	loopDepth     int
 	// switchDepth counts the switches among loopDepth, which break may
 	// leave but continue may not.
 	switchDepth int
@@ -1535,6 +1542,8 @@ func (c *Checker) stmt(s syntax.Stmt) {
 		_, isContinue := s.(*syntax.ContinueStmt)
 		if c.fn == nil || c.fn.loopDepth == 0 || isContinue && c.fn.loopDepth == c.fn.switchDepth {
 			c.errorf(s.StmtPos(), "GODE_SUBSET_001", "break and continue must be inside a loop")
+		} else if n := len(c.fn.loopAtFinally); n > 0 && c.fn.loopAtFinally[n-1] == c.fn.loopDepth {
+			c.errorf(s.StmtPos(), "GODE_SUBSET_001", "break and continue cannot leave a finally block")
 		} else {
 			// The try blocks between the statement and its loop.
 			n := 0
@@ -1550,6 +1559,21 @@ func (c *Checker) stmt(s syntax.Stmt) {
 	case *syntax.ThrowStmt:
 		c.throwStmt(s)
 	case *syntax.TryStmt:
+		if s.Finally != nil {
+			// The body runs in a closure that does not catch; the finally
+			// block runs after it, however it ends.
+			c.fn.finallyDepth++
+			c.fn.loopAtTry = append(c.fn.loopAtTry, c.fn.loopDepth)
+			c.block(s.Body, true)
+			c.fn.loopAtTry = c.fn.loopAtTry[:len(c.fn.loopAtTry)-1]
+			c.fn.finallyDepth--
+			c.fn.loopAtFinally = append(c.fn.loopAtFinally, c.fn.loopDepth)
+			c.fn.inFinally++
+			c.block(s.Finally, true)
+			c.fn.inFinally--
+			c.fn.loopAtFinally = c.fn.loopAtFinally[:len(c.fn.loopAtFinally)-1]
+			return
+		}
 		c.fn.tryDepth++
 		c.fn.loopAtTry = append(c.fn.loopAtTry, c.fn.loopDepth)
 		c.block(s.Body, true)
@@ -1868,8 +1892,11 @@ func (c *Checker) assignStmt(s *syntax.AssignStmt) {
 
 func (c *Checker) returnStmt(s *syntax.ReturnStmt) {
 	fn := c.fn
-	if fn.tryDepth > 0 {
-		c.Info.Escapes[s] = fn.tryDepth
+	if fn.inFinally > 0 {
+		c.errorf(s.Pos, "GODE_SUBSET_001", "return inside finally is not supported")
+	}
+	if n := fn.tryDepth + fn.finallyDepth; n > 0 {
+		c.Info.Escapes[s] = n
 	}
 	if fn.result == nil { // inferring an arrow's result
 		if s.Value == nil {
@@ -1956,6 +1983,9 @@ func alwaysExits(stmts []syntax.Stmt) bool {
 			return alwaysExits([]syntax.Stmt{e})
 		}
 	case *syntax.TryStmt:
+		if s.Finally != nil {
+			return alwaysExits(s.Body.Stmts) || alwaysExits(s.Finally.Stmts)
+		}
 		return alwaysExits(s.Body.Stmts) && alwaysExits(s.Catch.Stmts)
 	case *syntax.SwitchStmt:
 		// With a default, every case returns or throws, falling through
@@ -2017,7 +2047,7 @@ func breaks(stmts []syntax.Stmt) bool {
 				return true
 			}
 		case *syntax.TryStmt:
-			if breaks(s.Body.Stmts) || breaks(s.Catch.Stmts) {
+			if breaks(s.Body.Stmts) || s.Catch != nil && breaks(s.Catch.Stmts) || s.Finally != nil && breaks(s.Finally.Stmts) {
 				return true
 			}
 		}
