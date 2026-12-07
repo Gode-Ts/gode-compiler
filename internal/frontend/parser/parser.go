@@ -48,8 +48,9 @@ func validateTreeSitter(filename string, src []byte) (diagnostics.Diagnostic, bo
 }
 
 func firstUnsupported(filename, src string) (diagnostics.Diagnostic, bool) {
+	code := maskCommentsAndStrings(src)
 	for _, keyword := range []string{"class", "decorator", "any", "unknown", "this", "throw", "try", "catch"} {
-		if line, col, ok := findWord(src, keyword); ok {
+		if line, col, ok := findWord(code, keyword); ok {
 			code := "GODE_SUBSET_001"
 			if keyword == "any" || keyword == "unknown" {
 				code = "GODE_TYPE_001"
@@ -58,6 +59,55 @@ func firstUnsupported(filename, src string) (diagnostics.Diagnostic, bool) {
 		}
 	}
 	return diagnostics.Diagnostic{}, false
+}
+
+// maskCommentsAndStrings returns src with the contents of comments and string
+// literals replaced by spaces. Newlines are kept and every byte keeps its
+// offset, so line and column positions found in the result match src.
+func maskCommentsAndStrings(src string) string {
+	out := []byte(src)
+	blank := func(from, to int) {
+		for k := from; k < to && k < len(out); k++ {
+			if out[k] != '\n' {
+				out[k] = ' '
+			}
+		}
+	}
+	for i := 0; i < len(src); {
+		switch {
+		case strings.HasPrefix(src[i:], "//"):
+			end := strings.IndexByte(src[i:], '\n')
+			if end < 0 {
+				end = len(src) - i
+			}
+			blank(i, i+end)
+			i += end
+		case strings.HasPrefix(src[i:], "/*"):
+			end := strings.Index(src[i+2:], "*/")
+			stop := len(src)
+			if end >= 0 {
+				stop = i + 2 + end + 2
+			}
+			blank(i, stop)
+			i = stop
+		case src[i] == '"' || src[i] == '\'' || src[i] == '`':
+			quote := src[i]
+			j := i + 1
+			for j < len(src) && src[j] != quote {
+				if src[j] == '\\' {
+					j++
+				} else if src[j] == '\n' && quote != '`' {
+					break
+				}
+				j++
+			}
+			blank(i+1, j)
+			i = j + 1
+		default:
+			i++
+		}
+	}
+	return string(out)
 }
 
 func findWord(src, word string) (int, int, bool) {
@@ -199,6 +249,20 @@ func (p *subsetParser) parseStatement() fast.Statement {
 		return fast.Statement{Kind: "return", Expr: expr}
 	}
 	if p.matchIdent("const") || p.matchIdent("let") {
+		if p.match("symbol", "[") {
+			var names []string
+			for !p.at("eof", "") && !p.at("symbol", "]") {
+				names = append(names, p.expectIdent().value)
+				if !p.match("symbol", ",") {
+					break
+				}
+			}
+			p.expect("symbol", "]")
+			p.expect("symbol", "=")
+			expr := p.parseExpression(0)
+			p.optionalTerminator()
+			return fast.Statement{Kind: "destructure", Names: names, Expr: expr}
+		}
 		name := p.expectIdent()
 		var typ *fast.Type
 		if p.match("symbol", ":") {
@@ -368,6 +432,17 @@ func (p *subsetParser) parsePrimaryExpr() *fast.Expr {
 	}
 	if p.match("symbol", "{") {
 		return p.parseObjectLiteral()
+	}
+	if p.match("symbol", "[") {
+		arr := &fast.Expr{Kind: "array"}
+		for !p.at("eof", "") && !p.at("symbol", "]") {
+			arr.Args = append(arr.Args, *p.parseExpression(0))
+			if !p.match("symbol", ",") {
+				break
+			}
+		}
+		p.expect("symbol", "]")
+		return arr
 	}
 	if p.match("symbol", "(") {
 		expr := p.parseExpression(0)

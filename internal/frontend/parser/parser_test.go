@@ -113,6 +113,33 @@ export function isAdult(user: User): boolean {
 	}
 }
 
+func TestParseIgnoresUnsupportedKeywordsInCommentsAndStrings(t *testing.T) {
+	src := []byte(`// this is the user check, any class is fine here
+/* try { throw } catch */
+export function label(age: number): string {
+  if (age >= 18) {
+    return "this class is any good"
+  }
+  return 'unknown'
+}
+`)
+	_, diags := parser.ParseFile("input.ts", src)
+	if diags.HasErrors() {
+		t.Fatalf("unexpected diagnostics:\n%s", diags.String())
+	}
+}
+
+func TestParseReportsUnsupportedKeywordPositionAfterComment(t *testing.T) {
+	src := []byte("// a \"quoted\" comment\nexport class User {}\n")
+	_, diags := parser.ParseFile("input.ts", src)
+	if !diags.HasErrors() {
+		t.Fatal("expected diagnostics")
+	}
+	if got := diags[0].Start; got.Line != 2 || got.Column != 8 {
+		t.Fatalf("expected position 2:8, got %d:%d", got.Line, got.Column)
+	}
+}
+
 func TestParseRejectsUnsupportedConstructsWithStableDiagnostics(t *testing.T) {
 	_, diags := parser.ParseFile("input.ts", []byte(`export class User {}`))
 	if !diags.HasErrors() {

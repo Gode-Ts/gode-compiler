@@ -15,7 +15,6 @@ declare function fetchUser(id: string): Promise<User>
 declare function fetchProfile(id: string): Promise<Profile>
 
 export async function loadBundle(id: string): Promise<UserBundle> {
-  const user = await fetchUser(id)
-  const profile = await fetchProfile(id)
+  const [user, profile] = await Promise.all([fetchUser(id), fetchProfile(id)])
   return { user, profile }
 }

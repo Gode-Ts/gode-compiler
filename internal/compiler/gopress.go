@@ -167,7 +167,7 @@ func isGopressSource(src []byte, cfg config.Config) bool {
 }
 
 func CompileGopress(path string, src []byte, cfg config.Config) Result {
-	app := parseGopress(path, string(src), cfg)
+	app := parseGopress(path, normalizeGopressSource(string(src)), cfg)
 	if app.diags.HasErrors() && !cfg.EmitOnError {
 		return Result{Diagnostics: app.diags}
 	}

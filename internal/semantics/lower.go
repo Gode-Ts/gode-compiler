@@ -121,9 +121,26 @@ func (l *lowerer) lowerFunction(decl fast.Declaration) ir.Declaration {
 }
 
 func (l *lowerer) lowerStatements(stmts []fast.Statement, inAsync bool) []fast.Statement {
+	return l.lowerStatementsInScope(stmts, inAsync, map[string]*fast.Type{})
+}
+
+func (l *lowerer) lowerStatementsInScope(stmts []fast.Statement, inAsync bool, parent map[string]*fast.Type) []fast.Statement {
 	out := make([]fast.Statement, 0, len(stmts))
-	scope := map[string]*fast.Type{}
+	scope := make(map[string]*fast.Type, len(parent))
+	for name, typ := range parent {
+		scope[name] = typ
+	}
 	for _, stmt := range stmts {
+		if stmt.Kind == "destructure" {
+			if lowered, ok := l.lowerPromiseAll(stmt, inAsync, scope); ok {
+				out = append(out, lowered)
+			}
+			continue
+		}
+		if stmt.Kind == "if" {
+			stmt.Then = l.lowerStatementsInScope(stmt.Then, inAsync, scope)
+			stmt.Else = l.lowerStatementsInScope(stmt.Else, inAsync, scope)
+		}
 		if stmt.Kind == "var" {
 			if stmt.Type == nil {
 				stmt.Type = l.inferStatementType(stmt)
@@ -137,6 +154,51 @@ func (l *lowerer) lowerStatements(stmts []fast.Statement, inAsync bool) []fast.S
 		out = append(out, stmt)
 	}
 	return out
+}
+
+// lowerPromiseAll lowers `const [a, b] = await Promise.all([f(x), g(y)])` into a
+// "parallel" statement whose body holds one awaited var per element. It is the
+// only construct that runs awaits concurrently: consecutive awaits stay
+// sequential, as in JavaScript.
+func (l *lowerer) lowerPromiseAll(stmt fast.Statement, inAsync bool, scope map[string]*fast.Type) (fast.Statement, bool) {
+	fail := func(format string, args ...any) (fast.Statement, bool) {
+		l.diags = append(l.diags, diagnostics.Errorf(l.file, diagnostics.Position{Line: 1, Column: 1}, "GODE_SUBSET_001", format, args...))
+		return fast.Statement{}, false
+	}
+	expr := stmt.Expr
+	if expr == nil || expr.Kind != "await" || expr.Expr == nil || expr.Expr.Kind != "call" || !isPromiseAll(expr.Expr.Callee) || len(expr.Expr.Args) != 1 || expr.Expr.Args[0].Kind != "array" {
+		return fail("array destructuring is only supported as const [a, b] = await Promise.all([f(), g()])")
+	}
+	if !inAsync {
+		return fail("await is only valid inside async functions")
+	}
+	elements := expr.Expr.Args[0].Args
+	if len(elements) != len(stmt.Names) {
+		return fail("Promise.all destructures %d names from %d calls", len(stmt.Names), len(elements))
+	}
+	body := make([]fast.Statement, 0, len(elements))
+	for i := range elements {
+		call := elements[i]
+		if call.Kind != "call" || call.Callee == nil || call.Callee.Kind != "identifier" {
+			return fail("Promise.all elements must be calls to async functions")
+		}
+		fn, ok := l.funcs[call.Callee.Name]
+		if !ok || fn.ReturnType == nil || fn.ReturnType.Kind != "promise" {
+			return fail("Promise.all element %q must call a function returning Promise<T>", call.Callee.Name)
+		}
+		for j := range call.Args {
+			l.validateExpr(&call.Args[j], scope, inAsync, false)
+		}
+		body = append(body, fast.Statement{Kind: "var", Name: stmt.Names[i], Type: fn.ReturnType.Inner, Expr: &fast.Expr{Kind: "await", Expr: &call}})
+	}
+	for _, inner := range body {
+		scope[inner.Name] = inner.Type
+	}
+	return fast.Statement{Kind: "parallel", Body: body}, true
+}
+
+func isPromiseAll(callee *fast.Expr) bool {
+	return callee != nil && callee.Kind == "member" && callee.Property == "all" && callee.Object != nil && callee.Object.Kind == "identifier" && callee.Object.Name == "Promise"
 }
 
 func (l *lowerer) inferStatementType(stmt fast.Statement) *fast.Type {
@@ -200,6 +262,8 @@ func (l *lowerer) validateExpr(expr *fast.Expr, scope map[string]*fast.Type, inA
 		for _, entry := range expr.Entries {
 			l.validateExpr(entry.Value, scope, inAsync, false)
 		}
+	case "array":
+		l.diags = append(l.diags, diagnostics.Errorf(l.file, diagnostics.Position{Line: 1, Column: 1}, "GODE_SUBSET_001", "array literals are only supported inside Promise.all([...]) for now"))
 	}
 }
 

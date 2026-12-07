@@ -128,52 +128,57 @@
       },
       "body": [
         {
-          "kind": "var",
-          "name": "user",
-          "type": {
-            "kind": "reference",
-            "name": "User"
-          },
-          "expr": {
-            "kind": "await",
-            "expr": {
-              "kind": "call",
-              "callee": {
-                "kind": "identifier",
-                "name": "fetchUser"
+          "kind": "parallel",
+          "body": [
+            {
+              "kind": "var",
+              "name": "user",
+              "type": {
+                "kind": "reference",
+                "name": "User"
               },
-              "args": [
-                {
-                  "kind": "identifier",
-                  "name": "id"
+              "expr": {
+                "kind": "await",
+                "expr": {
+                  "kind": "call",
+                  "callee": {
+                    "kind": "identifier",
+                    "name": "fetchUser"
+                  },
+                  "args": [
+                    {
+                      "kind": "identifier",
+                      "name": "id"
+                    }
+                  ]
                 }
-              ]
-            }
-          }
-        },
-        {
-          "kind": "var",
-          "name": "profile",
-          "type": {
-            "kind": "reference",
-            "name": "Profile"
-          },
-          "expr": {
-            "kind": "await",
-            "expr": {
-              "kind": "call",
-              "callee": {
-                "kind": "identifier",
-                "name": "fetchProfile"
+              }
+            },
+            {
+              "kind": "var",
+              "name": "profile",
+              "type": {
+                "kind": "reference",
+                "name": "Profile"
               },
-              "args": [
-                {
-                  "kind": "identifier",
-                  "name": "id"
+              "expr": {
+                "kind": "await",
+                "expr": {
+                  "kind": "call",
+                  "callee": {
+                    "kind": "identifier",
+                    "name": "fetchProfile"
+                  },
+                  "args": [
+                    {
+                      "kind": "identifier",
+                      "name": "id"
+                    }
+                  ]
                 }
-              ]
+              }
             }
-          }
+          ]
         },
         {
           "kind": "return",

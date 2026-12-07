@@ -22,17 +22,17 @@ type UserBundle struct {
 }
 
 func LoadBundle(ctx context.Context, id string) (UserBundle, error) {
-	g, ctx := errgroup.WithContext(ctx)
+	g, gctx := errgroup.WithContext(ctx)
 	var user User
 	g.Go(func() error {
 		var err error
-		user, err = FetchUser(ctx, id)
+		user, err = FetchUser(gctx, id)
 		return err
 	})
 	var profile Profile
 	g.Go(func() error {
 		var err error
-		profile, err = FetchProfile(ctx, id)
+		profile, err = FetchProfile(gctx, id)
 		return err
 	})
 	if err := g.Wait(); err != nil {

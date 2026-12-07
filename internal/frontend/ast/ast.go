@@ -43,13 +43,14 @@ type Type struct {
 }
 
 type Statement struct {
-	Kind string      `json:"kind"`
-	Name string      `json:"name,omitempty"`
-	Type *Type       `json:"type,omitempty"`
-	Expr *Expr       `json:"expr,omitempty"`
-	Then []Statement `json:"then,omitempty"`
-	Else []Statement `json:"else,omitempty"`
-	Body []Statement `json:"body,omitempty"`
+	Kind  string      `json:"kind"`
+	Name  string      `json:"name,omitempty"`
+	Names []string    `json:"names,omitempty"`
+	Type  *Type       `json:"type,omitempty"`
+	Expr  *Expr       `json:"expr,omitempty"`
+	Then  []Statement `json:"then,omitempty"`
+	Else  []Statement `json:"else,omitempty"`
+	Body  []Statement `json:"body,omitempty"`
 }
 
 type Expr struct {

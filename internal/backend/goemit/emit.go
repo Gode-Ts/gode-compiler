@@ -39,6 +39,8 @@ type emitter struct {
 	buf     bytes.Buffer
 	funcs   map[string]ir.Declaration
 	structs map[string]ir.Declaration
+	groups  int
+	used    map[string]bool
 }
 
 func (e *emitter) emitModule() string {
@@ -142,19 +144,47 @@ func (e *emitter) emitStatements(stmts []fast.Statement, fn ir.Declaration, rena
 	if fn.Async && returnType != nil && returnType.Kind == "promise" {
 		returnType = returnType.Inner
 	}
-	for i := 0; i < len(stmts); i++ {
-		if fn.Async && isAwaitVar(stmts[i]) {
-			j := i + 1
-			groupNames := map[string]bool{stmts[i].Name: true}
-			for j < len(stmts) && isAwaitVar(stmts[j]) && !exprUsesAny(stmts[j].Expr, groupNames) {
-				groupNames[stmts[j].Name] = true
-				j++
-			}
-			e.emitAwaitGroup(stmts[i:j], returnType, rename)
-			i = j - 1
-			continue
-		}
-		e.emitStatement(stmts[i], fn.Async, returnType, rename)
+	e.groups = 0
+	e.used = map[string]bool{}
+	collectUsedNames(stmts, e.used)
+	for _, stmt := range stmts {
+		e.emitStatement(stmt, fn.Async, returnType, rename)
+	}
+}
+
+// markUnused keeps Go from rejecting a local that TypeScript allows to go unread.
+func (e *emitter) markUnused(name string) {
+	if !e.used[name] {
+		e.line("_ = %s", name)
+	}
+}
+
+func collectUsedNames(stmts []fast.Statement, used map[string]bool) {
+	for _, stmt := range stmts {
+		collectExprNames(stmt.Expr, used)
+		collectUsedNames(stmt.Then, used)
+		collectUsedNames(stmt.Else, used)
+		collectUsedNames(stmt.Body, used)
+	}
+}
+
+func collectExprNames(expr *fast.Expr, used map[string]bool) {
+	if expr == nil {
+		return
+	}
+	if expr.Kind == "identifier" {
+		used[expr.Name] = true
+	}
+	collectExprNames(expr.Expr, used)
+	collectExprNames(expr.Left, used)
+	collectExprNames(expr.Right, used)
+	collectExprNames(expr.Object, used)
+	collectExprNames(expr.Callee, used)
+	for i := range expr.Args {
+		collectExprNames(&expr.Args[i], used)
+	}
+	for _, entry := range expr.Entries {
+		collectExprNames(entry.Value, used)
 	}
 }
 
@@ -167,7 +197,7 @@ func (e *emitter) emitStatement(stmt fast.Statement, async bool, returnType *fas
 				return
 			}
 			if stmt.Expr.Kind == "await" {
-				e.line("return %s", e.emitAsyncCall(stmt.Expr.Expr, rename))
+				e.line("return %s", e.emitAsyncCall(stmt.Expr.Expr, "ctx", rename))
 				return
 			}
 			e.line("return %s, nil", e.emitExprWithExpected(stmt.Expr, returnType, rename))
@@ -178,12 +208,19 @@ func (e *emitter) emitStatement(stmt fast.Statement, async bool, returnType *fas
 			return
 		}
 		e.line("return %s", e.emitExprWithExpected(stmt.Expr, returnType, rename))
+	case "parallel":
+		e.emitAwaitGroup(stmt.Body, returnType, rename)
 	case "var":
+		if async && isAwaitVar(stmt) {
+			e.emitAwaitGroup([]fast.Statement{stmt}, returnType, rename)
+			return
+		}
 		if stmt.Type != nil {
 			e.line("var %s %s = %s", stmt.Name, e.goType(stmt.Type), e.emitExpr(stmt.Expr, nil, rename))
 		} else {
 			e.line("%s := %s", stmt.Name, e.emitExpr(stmt.Expr, nil, rename))
 		}
+		e.markUnused(stmt.Name)
 	case "if":
 		e.line("if %s {", e.emitExpr(stmt.Expr, nil, rename))
 		for _, inner := range stmt.Then {
@@ -203,24 +240,36 @@ func (e *emitter) emitAwaitGroup(group []fast.Statement, returnType *fast.Type, 
 	if len(group) == 1 {
 		stmt := group[0]
 		call := stmt.Expr.Expr
-		e.line("%s, err := %s", stmt.Name, e.emitAsyncCall(call, rename))
+		e.line("%s, err := %s", stmt.Name, e.emitAsyncCall(call, "ctx", rename))
 		e.line("if err != nil {")
 		e.emitZeroReturn(returnType)
 		e.line("}")
+		e.markUnused(stmt.Name)
 		return
 	}
-	e.line("g, ctx := errgroup.WithContext(ctx)")
+	// Each group gets its own errgroup and derived context. The derived context
+	// is canceled when Wait returns, so it must not shadow ctx: later awaits in
+	// the function keep using the caller's context.
+	e.groups++
+	g, gctx := "g", "gctx"
+	if e.groups > 1 {
+		g, gctx = fmt.Sprintf("g%d", e.groups), fmt.Sprintf("gctx%d", e.groups)
+	}
+	e.line("%s, %s := errgroup.WithContext(ctx)", g, gctx)
 	for _, stmt := range group {
 		e.line("var %s %s", stmt.Name, e.goType(stmt.Type))
-		e.line("g.Go(func() error {")
+		e.line("%s.Go(func() error {", g)
 		e.line("var err error")
-		e.line("%s, err = %s", stmt.Name, e.emitAsyncCall(stmt.Expr.Expr, rename))
+		e.line("%s, err = %s", stmt.Name, e.emitAsyncCall(stmt.Expr.Expr, gctx, rename))
 		e.line("return err")
 		e.line("})")
 	}
-	e.line("if err := g.Wait(); err != nil {")
+	e.line("if err := %s.Wait(); err != nil {", g)
 	e.emitZeroReturn(returnType)
 	e.line("}")
+	for _, stmt := range group {
+		e.markUnused(stmt.Name)
+	}
 }
 
 func (e *emitter) emitZeroReturn(returnType *fast.Type) {
@@ -232,12 +281,12 @@ func (e *emitter) emitZeroReturn(returnType *fast.Type) {
 	e.line("return zero, err")
 }
 
-func (e *emitter) emitAsyncCall(expr *fast.Expr, rename map[string]string) string {
+func (e *emitter) emitAsyncCall(expr *fast.Expr, ctxName string, rename map[string]string) string {
 	if expr == nil || expr.Kind != "call" {
 		return e.emitExpr(expr, nil, rename)
 	}
 	args := make([]string, 0, len(expr.Args)+1)
-	args = append(args, "ctx")
+	args = append(args, ctxName)
 	for i := range expr.Args {
 		args = append(args, e.emitExpr(&expr.Args[i], nil, rename))
 	}
@@ -271,7 +320,22 @@ func (e *emitter) emitExpr(expr *fast.Expr, expected *fast.Type, rename map[stri
 	case "member":
 		return fmt.Sprintf("%s.%s", e.emitExpr(expr.Object, nil, rename), names.Exported(expr.Property))
 	case "binary":
-		return fmt.Sprintf("%s %s %s", e.emitExpr(expr.Left, nil, rename), goOp(expr.Op), e.emitExpr(expr.Right, nil, rename))
+		left := e.emitExpr(expr.Left, nil, rename)
+		right := e.emitExpr(expr.Right, nil, rename)
+		// The parser drops parentheses and Go's precedence levels differ from
+		// JavaScript's, so parenthesize operands Go would otherwise regroup.
+		prec := goPrecedence(expr.Op)
+		if expr.Op == "/" && isIntConstExpr(expr.Left) && isIntConstExpr(expr.Right) {
+			// TypeScript numbers are float64: 7 / 2 is 3.5. Go would fold two
+			// untyped integer constants with integer division, so type the left side.
+			left = fmt.Sprintf("float64(%s)", left)
+		} else if expr.Left != nil && expr.Left.Kind == "binary" && goPrecedence(expr.Left.Op) < prec {
+			left = "(" + left + ")"
+		}
+		if expr.Right != nil && expr.Right.Kind == "binary" && goPrecedence(expr.Right.Op) <= prec {
+			right = "(" + right + ")"
+		}
+		return fmt.Sprintf("%s %s %s", left, goOp(expr.Op), right)
 	case "unary":
 		return fmt.Sprintf("%s%s", expr.Op, e.emitExpr(expr.Expr, nil, rename))
 	case "call":
@@ -281,7 +345,7 @@ func (e *emitter) emitExpr(expr *fast.Expr, expected *fast.Type, rename map[stri
 		}
 		return fmt.Sprintf("%s(%s)", e.emitExpr(expr.Callee, nil, rename), strings.Join(args, ", "))
 	case "await":
-		return e.emitAsyncCall(expr.Expr, rename)
+		return e.emitAsyncCall(expr.Expr, "ctx", rename)
 	case "object":
 		return e.emitObjectLiteral(expr, expected, rename)
 	default:
@@ -353,22 +417,20 @@ func isAwaitVar(stmt fast.Statement) bool {
 
 func (e *emitter) needsErrgroup() bool {
 	for _, decl := range e.mod.Declarations {
-		if !decl.Async {
-			continue
+		if decl.Async && hasParallel(decl.Body) {
+			return true
 		}
-		for i := 0; i < len(decl.Body); i++ {
-			if !isAwaitVar(decl.Body[i]) {
-				continue
-			}
-			groupNames := map[string]bool{decl.Body[i].Name: true}
-			size := 1
-			for j := i + 1; j < len(decl.Body) && isAwaitVar(decl.Body[j]) && !exprUsesAny(decl.Body[j].Expr, groupNames); j++ {
-				groupNames[decl.Body[j].Name] = true
-				size++
-			}
-			if size > 1 {
-				return true
-			}
+	}
+	return false
+}
+
+func hasParallel(stmts []fast.Statement) bool {
+	for _, stmt := range stmts {
+		if stmt.Kind == "parallel" && len(stmt.Body) > 1 {
+			return true
+		}
+		if hasParallel(stmt.Then) || hasParallel(stmt.Else) {
+			return true
 		}
 	}
 	return false
@@ -395,6 +457,43 @@ func exprUsesAny(expr *fast.Expr, names map[string]bool) bool {
 		}
 	}
 	return false
+}
+
+// isIntConstExpr reports whether Go would treat expr as an untyped integer
+// constant: integer literals combined with unary minus and + - *.
+func isIntConstExpr(expr *fast.Expr) bool {
+	if expr == nil {
+		return false
+	}
+	switch expr.Kind {
+	case "number":
+		return !strings.ContainsAny(expr.Value, ".eE")
+	case "unary":
+		return expr.Op == "-" && isIntConstExpr(expr.Expr)
+	case "binary":
+		switch expr.Op {
+		case "+", "-", "*":
+			return isIntConstExpr(expr.Left) && isIntConstExpr(expr.Right)
+		}
+	}
+	return false
+}
+
+// goPrecedence returns Go's binary operator precedence (higher binds tighter).
+func goPrecedence(op string) int {
+	switch op {
+	case "*", "/", "%":
+		return 5
+	case "+", "-":
+		return 4
+	case "==", "!=", "===", "!==", "<", "<=", ">", ">=":
+		return 3
+	case "&&":
+		return 2
+	case "||":
+		return 1
+	}
+	return 0
 }
 
 func goOp(op string) string {
