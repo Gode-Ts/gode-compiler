@@ -356,6 +356,13 @@ func (g *gen) constructor(fi *check.FuncInfo) {
 		g.line("")
 		g.line("func (this *%s) GodeSelf() any { return this.godeSelf }", ci.GoName)
 	}
+	if ci.ErrorBase {
+		// It is a Go error, of its message.
+		g.line("")
+		g.line("func (this *%s) Error() string { return this.Message }", ci.GoName)
+		g.line("")
+		g.line("func (this *%s) GodeErrName() string { return this.Name }", ci.GoName)
+	}
 	for a := ci.Parent; a != nil; a = a.Parent {
 		// An instance used as one of a class it extends.
 		g.line("")
@@ -904,6 +911,10 @@ func (g *gen) fail(err string) {
 }
 
 func (g *gen) errorValue(e syntax.Expr) string {
+	if ci := check.ClassOf(g.typeOf(e)); ci != nil {
+		// throw new HttpError(...)
+		return g.convert(g.expr(e), g.typeOf(e), check.ErrorT)
+	}
 	if ne, ok := e.(*syntax.NewExpr); ok {
 		g.use("errors")
 		return fmt.Sprintf("errors.New(%s)", g.expr(ne.Args[0]))

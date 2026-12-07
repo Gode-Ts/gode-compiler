@@ -9,6 +9,21 @@ import (
 )
 
 func (g *gen) call(e *syntax.CallExpr) string {
+	if g.info.ErrorSupers[e] {
+		// super(message) of a class that extends Error.
+		msg := `""`
+		if len(e.Args) == 1 {
+			if t := g.typeOf(e.Args[0]); t.Kind == check.KNullable {
+				g.helper("godeDeref")
+				msg = "godeDeref(" + g.expr(e.Args[0]) + ")"
+			} else {
+				msg = g.str(e.Args[0])
+			}
+		}
+		g.line("this.Message = %s", msg)
+		g.line(`this.Name = "Error"`)
+		return ""
+	}
 	if p := g.info.Supers[e]; p != nil {
 		// super(...): the parent's constructor, on this instance.
 		args := g.args(e.Args, p.Type.Params)

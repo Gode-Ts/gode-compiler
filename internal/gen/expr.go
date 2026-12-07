@@ -279,6 +279,10 @@ func (g *gen) ident(e *syntax.Ident) string {
 		return fmt.Sprintf("godeBuilderString(&%s, &%s)", sym.GoName, g.builderHint[sym])
 	}
 	if from := sym.NarrowedFrom; from != nil {
+		if to := check.ClassOf(sym.Type); to != nil && check.NonNull(from.Type).Kind == check.KError {
+			// catch (e) { if (e instanceof HttpError) ... }
+			return sym.GoName + ".(godeIs" + to.GoName + ").godeAs" + to.GoName + "()"
+		}
 		if fc, to := check.ClassOf(from.Type), check.ClassOf(sym.Type); fc != nil && to != nil && fc != to && to.IsA(fc) {
 			// x instanceof C: the instance's C.
 			return sym.GoName + ".godeSelf.(godeIs" + to.GoName + ").godeAs" + to.GoName + "()"
@@ -388,6 +392,9 @@ func (g *gen) str(e syntax.Expr) string {
 }
 
 func (g *gen) strOf(x string, t *check.Type) string {
+	if ci := check.ClassOf(t); ci != nil && t.Kind == check.KStruct && ci.IsError() {
+		return g.strOf(g.convert(x, t, check.ErrorT), check.ErrorT)
+	}
 	switch t.Kind {
 	case check.KString:
 		return x
@@ -398,7 +405,8 @@ func (g *gen) strOf(x string, t *check.Type) string {
 		g.use("strconv")
 		return "strconv.FormatBool(" + x + ")"
 	case check.KError:
-		return `"Error: " + ` + x + ".Error()"
+		g.helper("godeErrString")
+		return "godeErrString(" + x + ")"
 	case check.KDate, check.KRegExp:
 		return paren(x) + ".String()"
 	case check.KMap, check.KSet:
@@ -540,7 +548,7 @@ func (g *gen) binary(e *syntax.BinaryExpr) string {
 		x := g.expr(e.X)
 		xt := g.typeOf(e.X)
 		nullable := xt.Kind == check.KNullable
-		if check.ClassOf(xt).IsA(ci) {
+		if ci == nil || check.ClassOf(xt) != nil && check.ClassOf(xt).IsA(ci) {
 			// Always one, unless null.
 			if nullable {
 				return paren(x) + " != nil"
@@ -554,7 +562,11 @@ func (g *gen) binary(e *syntax.BinaryExpr) string {
 			x = tmp
 		}
 		g.helper("godeInstOf")
-		test := "godeInstOf[godeIs" + ci.GoName + "](" + x + ".godeSelf)"
+		self := x + ".godeSelf"
+		if check.NonNull(xt).Kind == check.KError {
+			self = x
+		}
+		test := "godeInstOf[godeIs" + ci.GoName + "](" + self + ")"
 		if nullable {
 			return "(" + x + " != nil && " + test + ")"
 		}
@@ -838,7 +850,7 @@ func (g *gen) memberType(e *syntax.MemberExpr) *check.Type {
 		return info.Field.Type
 	case info.Builtin == "string.length", info.Builtin == "array.length":
 		return check.Number
-	case info.Builtin == "error.message":
+	case info.Builtin == "error.message", info.Builtin == "error.name":
 		return check.String
 	case info.Builtin == "match.groups":
 		return check.UndefOf(check.MatchGroups)
@@ -873,6 +885,9 @@ func (g *gen) memberOn(x string, e *syntax.MemberExpr) string {
 		return "float64(" + g.tupleLen(x, g.typeOf(e.X)) + ")"
 	case "error.message":
 		return x + ".Error()"
+	case "error.name":
+		g.helper("godeErrName")
+		return "godeErrName(" + x + ")"
 	case "record.key":
 		return fmt.Sprintf("%s.Get(%q)", x, e.Name)
 	case "collection.size":

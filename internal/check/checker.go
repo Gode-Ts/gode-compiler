@@ -190,6 +190,8 @@ type Info struct {
 	Supers map[*syntax.CallExpr]*FuncInfo
 	// InstanceOf maps x instanceof C to C.
 	InstanceOf map[*syntax.BinaryExpr]*ClassInfo
+	// ErrorSupers marks super(message) in a class that extends Error.
+	ErrorSupers map[*syntax.CallExpr]bool
 }
 
 // ModuleVar is a top-level variable.
@@ -406,17 +408,18 @@ type namedType struct {
 func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 	c := &Checker{
 		Info: &Info{
-			Types:      map[syntax.Expr]*Type{},
-			Uses:       map[*syntax.Ident]*Symbol{},
-			Defs:       map[syntax.Stmt][]*Symbol{},
-			Calls:      map[*syntax.CallExpr]*CallInfo{},
-			Members:    map[*syntax.MemberExpr]*MemberInfo{},
-			Asserts:    map[*syntax.AssertExpr]string{},
-			Arrows:     map[*syntax.ArrowFunc]*ArrowInfo{},
-			Parallel:   map[*syntax.VarStmt]bool{},
-			News:       map[*syntax.NewExpr]*FuncInfo{},
-			Supers:     map[*syntax.CallExpr]*FuncInfo{},
-			InstanceOf: map[*syntax.BinaryExpr]*ClassInfo{},
+			Types:       map[syntax.Expr]*Type{},
+			Uses:        map[*syntax.Ident]*Symbol{},
+			Defs:        map[syntax.Stmt][]*Symbol{},
+			Calls:       map[*syntax.CallExpr]*CallInfo{},
+			Members:     map[*syntax.MemberExpr]*MemberInfo{},
+			Asserts:     map[*syntax.AssertExpr]string{},
+			Arrows:      map[*syntax.ArrowFunc]*ArrowInfo{},
+			Parallel:    map[*syntax.VarStmt]bool{},
+			News:        map[*syntax.NewExpr]*FuncInfo{},
+			Supers:      map[*syntax.CallExpr]*FuncInfo{},
+			InstanceOf:  map[*syntax.BinaryExpr]*ClassInfo{},
+			ErrorSupers: map[*syntax.CallExpr]bool{},
 		},
 		named:     map[string]*namedType{},
 		classes:   map[string]*ClassInfo{},
@@ -1883,6 +1886,9 @@ func (c *Checker) returnStmt(s *syntax.ReturnStmt) {
 
 func (c *Checker) throwStmt(s *syntax.ThrowStmt) {
 	t := c.expr(s.Value, nil)
+	if ci := classOf(t); ci != nil && ci.IsError() {
+		t = ErrorT
+	}
 	if t.Kind != KError && t.Kind != KInvalid {
 		c.errorf(s.Pos, "GODE_TYPE_002", "only Error values can be thrown, as in throw new Error(\"message\")")
 	}

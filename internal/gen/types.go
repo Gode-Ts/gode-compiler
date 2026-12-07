@@ -157,6 +157,11 @@ func (g *gen) convert(expr string, from, to *check.Type) string {
 		// Numbers are float64 in an any too, not Go's int constants.
 		return g.typedConst(expr, from)
 	}
+	if fc := check.ClassOf(from); fc != nil && check.NonNull(to).Kind == check.KError {
+		// An instance of a class extending Error, as the error it was
+		// made as.
+		return paren(expr) + ".godeSelf.(error)"
+	}
 	if fc, tc := check.ClassOf(from), check.ClassOf(to); fc != nil && tc != nil && fc != tc {
 		// An instance used as one of a class it extends.
 		return paren(expr) + ".godeTo" + tc.GoName + "()"

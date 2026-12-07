@@ -28,6 +28,9 @@ type ClassInfo struct {
 	Parent   *ClassInfo
 	Children []*ClassInfo
 	Abstract bool
+	// ErrorBase marks a class that extends Error: its instances have a
+	// message and a name and can be thrown.
+	ErrorBase bool
 	// below holds the members ("method m", "get m", "set m") a class
 	// under this one declares: a call through this class runs the
 	// instance's own.
@@ -60,7 +63,12 @@ func (ci *ClassInfo) Root() *ClassInfo {
 // then know their own class.
 func (ci *ClassInfo) Hierarchy() bool {
 	r := ci.Root()
-	return len(r.Children) > 0
+	return len(r.Children) > 0 || r.ErrorBase
+}
+
+// IsError reports whether ci extends Error.
+func (ci *ClassInfo) IsError() bool {
+	return ci.Root().ErrorBase
 }
 
 // Dispatches reports whether a call of the member key ("method m",
@@ -201,6 +209,10 @@ func (c *Checker) declareClasses(files []*syntax.File) {
 		}
 		c.path = ci.path
 		p := c.classes[cd.Extends]
+		if p == nil && cd.Extends == "Error" {
+			ci.ErrorBase = true
+			continue
+		}
 		if p == nil {
 			c.errorf(cd.ExtendsPos, "GODE_SUBSET_001", "class %s can only extend a class of the program", cd.Name)
 			continue
@@ -248,6 +260,12 @@ func (c *Checker) programClassMembers(ci *ClassInfo, cd *syntax.ClassDecl) {
 		c.path = saved
 		// The instance has the parent's properties first.
 		ci.Struct.Fields = append(ci.Struct.Fields, p.Struct.Fields...)
+	}
+	if ci.ErrorBase {
+		// Error's: written by neither console.log nor JSON.stringify here.
+		ci.Struct.Fields = append(ci.Struct.Fields,
+			&Field{Name: "message", GoName: "Message", Type: String, Private: true},
+			&Field{Name: "name", GoName: "Name", Type: String, Private: true})
 	}
 	seen := map[string]bool{}
 	inherited := map[string]*Field{}
@@ -358,11 +376,18 @@ func (c *Checker) programClassMembers(ci *ClassInfo, cd *syntax.ClassDecl) {
 	// before runs ahead of the properties: in a class that extends
 	// another, the statements up to super(...).
 	var before []syntax.Stmt
-	if p := ci.Parent; p != nil && p.Ctor != nil {
+	if p := ci.Parent; p != nil && p.Ctor != nil || ci.ErrorBase {
+		var parentParams []*syntax.Param
+		if p != nil {
+			parentParams = p.Ctor.Decl.Params
+		} else {
+			// Error(message?: string)
+			parentParams = []*syntax.Param{{Pos: cd.Pos, Name: "message", Optional: true, Type: &syntax.TypeExpr{Pos: cd.Pos, Kind: syntax.TypeName, Name: "string"}}}
+		}
 		if cd.Ctor == nil {
 			// constructor(...args) { super(...args) }
 			call := &syntax.CallExpr{Pos: cd.Pos, Fn: &syntax.Ident{Pos: cd.Pos, Name: "super"}}
-			for _, pp := range p.Ctor.Decl.Params {
+			for _, pp := range parentParams {
 				q := *pp
 				q.Property, q.Readonly = false, false
 				ctor.Params = append(ctor.Params, &q)
@@ -493,6 +518,17 @@ func (c *Checker) superCall(e *syntax.CallExpr) *Type {
 	if c.fn != nil && c.fn.arrow == nil {
 		fi = c.fn.info
 	}
+	if fi != nil && fi.Ctor && fi.Recv.ErrorBase {
+		// super(message): Error's constructor.
+		c.Info.ErrorSupers[e] = true
+		if len(e.Args) > 1 {
+			c.errorf(e.Pos, "GODE_SUBSET_001", "super(...) of Error takes only the message")
+		}
+		for _, a := range e.Args {
+			c.want(a, c.expr(a, String), UndefOf(String))
+		}
+		return Void
+	}
 	if fi == nil || !fi.Ctor || fi.Recv.Parent == nil || fi.Recv.Parent.Ctor == nil {
 		c.errorf(e.Pos, "GODE_TYPE_002", "super(...) can only be called in the constructor of a class that extends another")
 		c.args(e.Args)
@@ -509,6 +545,14 @@ func (c *Checker) superCall(e *syntax.CallExpr) *Type {
 func (c *Checker) instanceOf(e *syntax.BinaryExpr) *Type {
 	x := c.expr(e.X, nil)
 	id, ok := e.Y.(*syntax.Ident)
+	if ok && id.Name == "Error" && c.classes["Error"] == nil {
+		// Any error is an Error: InstanceOf maps e to nil.
+		if from := classOf(NonNull(x)); x.Kind != KError && x.Kind != KInvalid && (from == nil || !from.IsError()) {
+			c.errorf(e.Pos, "GODE_SUBSET_001", "instanceof Error needs an error on the left, not %s", x)
+		}
+		c.Info.InstanceOf[e] = nil
+		return Bool
+	}
 	var ci *ClassInfo
 	if ok {
 		ci = c.classes[id.Name]
@@ -523,6 +567,9 @@ func (c *Checker) instanceOf(e *syntax.BinaryExpr) *Type {
 	from := classOf(NonNull(x))
 	switch {
 	case x.Kind == KInvalid:
+	case x.Kind == KError && ci.IsError():
+		// catch (e) { if (e instanceof HttpError) ... }
+		c.Info.InstanceOf[e] = ci
 	case from == nil:
 		c.errorf(e.Pos, "GODE_SUBSET_001", "instanceof needs an instance of a class of the program on the left, not %s", x)
 	case !ci.IsA(from) && !from.IsA(ci):

@@ -568,6 +568,39 @@ func godeJSDecode(v goja.Value, out any, what string, nullable bool) error {
 	"godePtr": {code: `
 func godePtr[T any](v T) *T { return &v }`},
 
+	"godeDeref": {code: `
+// godeDeref is the string a pointer holds, "" for undefined.
+func godeDeref(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}`},
+
+	"godeErrName": {code: `
+// godeErrName is the name of an error: that of a class extending
+// Error, or "Error".
+func godeErrName(err error) string {
+	if n, ok := err.(interface{ GodeErrName() string }); ok {
+		return n.GodeErrName()
+	}
+	return "Error"
+}`},
+
+	"godeErrString": {deps: []string{"godeErrName"}, code: `
+// godeErrString is String(err): "Name: message", or the one that is
+// not empty.
+func godeErrString(err error) string {
+	name, msg := godeErrName(err), err.Error()
+	switch {
+	case msg == "":
+		return name
+	case name == "":
+		return msg
+	}
+	return name + ": " + msg
+}`},
+
 	"godeInstOf": {code: `
 // godeInstOf reports whether an instance, as the class it was made of,
 // is an I: x instanceof C.

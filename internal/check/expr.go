@@ -219,10 +219,11 @@ func (c *Checker) want(e syntax.Expr, got, want *Type) {
 
 func isPrintable(t *Type) bool {
 	switch t.Kind {
-	case KNumber, KString, KBool, KInvalid, KRegExp:
+	case KNumber, KString, KBool, KInvalid, KRegExp, KError:
 		return true
 	}
-	return false
+	// An instance of a class extending Error: "Name: message".
+	return classOf(t) != nil && classOf(t).IsError()
 }
 
 // truthy checks a condition.
@@ -486,7 +487,11 @@ func (c *Checker) memberOf(e *syntax.MemberExpr, x *Type) *Type {
 			c.Info.Members[e] = &MemberInfo{Builtin: "error.message"}
 			return String
 		}
-		c.errorf(e.Pos, "GODE_SUBSET_001", "only .message is supported on errors")
+		if e.Name == "name" {
+			c.Info.Members[e] = &MemberInfo{Builtin: "error.name"}
+			return String
+		}
+		c.errorf(e.Pos, "GODE_SUBSET_001", "only .message and .name are supported on errors")
 	case KLib:
 		if c.usedLib != nil {
 			if t, ok := c.usedLib.Member(c, e, x); ok {

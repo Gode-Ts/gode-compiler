@@ -63,7 +63,7 @@ Generated Go keeps TypeScript semantics where the languages differ:
   instance as the class it was made of. An override must keep the type
   of the member it overrides, and a class may declare an inherited
   property again only to give it another initializer. Classes can only
-  extend classes of the program (not `Error` yet), and a property read
+  extend classes of the program and `Error`, and a property read
   by A's constructor before B's initializer sets it is Go's zero value,
   not `undefined`.
 - Default parameter values (`greeting = "Hello"`, `end = start + 5`,
@@ -72,6 +72,13 @@ Generated Go keeps TypeScript semantics where the languages differ:
   which may read earlier parameters, is evaluated on each call. The type
   comes from the annotation or a literal default. Arrow functions and
   parameters that may be null cannot have defaults yet.
+- Error classes: `class HttpError extends Error` can be thrown, caught
+  and told apart with `catch (e) { if (e instanceof HttpError) ... }`,
+  which narrows `e` to read its own properties and methods. Errors have
+  `.message` and `.name` (`"Error"` until the class sets it), and
+  `String(e)` and templates write `Name: message`. An instance is a Go
+  `error`. `JSON.stringify` and `console.log` leave `message` and `name`
+  out; Node would write a stack trace for `console.log`.
 - Checks narrow properties too: after `if (this.parent !== null)` or in
   `user.address ? user.address.city : ""`, `a.b` is not null until
   something assigns `a.b` or `a`.
