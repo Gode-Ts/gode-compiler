@@ -16,7 +16,7 @@ func (g *gen) goType(t *check.Type) string {
 		return "string"
 	case check.KBool:
 		return "bool"
-	case check.KUnknown, check.KNull, check.KInvalid:
+	case check.KUnknown, check.KNull, check.KInvalid, check.KOneOf:
 		return "any"
 	case check.KError:
 		return "error"
@@ -81,7 +81,7 @@ func (g *gen) fieldType(st *check.Struct, f *check.Field) string {
 }
 
 func jsonTag(f *check.Field) string {
-	if check.NonNull(f.Type).Kind == check.KFunc {
+	if k := check.NonNull(f.Type).Kind; k == check.KFunc || k == check.KOneOf {
 		// A callback for an npm package; JSON has no functions.
 		return "-"
 	}
@@ -120,6 +120,13 @@ func (g *gen) convert(expr string, from, to *check.Type) string {
 			return g.zero(to)
 		}
 		return "nil"
+	}
+	if o := check.NonNull(to); o.Kind == check.KOneOf {
+		// Go holds the member the value is set as.
+		if m := check.OneOfMember(from, o); m != nil {
+			return g.typedConst(g.convert(expr, from, m), m)
+		}
+		return expr
 	}
 	if f := check.NonNull(to); f.Kind == check.KFunc && f.Func.NPMCallback {
 		if src := check.NonNull(from); src.Kind == check.KFunc && !src.Func.NPMCallback {

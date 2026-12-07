@@ -82,8 +82,14 @@ left out, a rest parameter takes up to four arguments, and in parameters a
 union keeps the members of its first kind (`options?: Options | string`
 takes `Options`). `Exclude`/`Extract` over literal unions, `X[keyof X]`,
 `X["k"]`, interfaces that extend others, intersections (`A & B`),
-`Omit`/`Pick`/`Partial`/`Required` and generic types instantiated with
-their defaults are expanded. Declarations spread over files as in
+`Omit`/`Pick`/`Partial`/`Required`, mapped types (`{ [K in keyof X]?: ... }`),
+`Parameters<F>`/`ReturnType<F>`, tuples as rest parameters and generic types
+instantiated with their defaults are expanded.
+
+An object type with a required property gode cannot represent (such as
+marked's `tokens: Token[]`, a union of different objects) is read without
+it: the program reads values of it that the package sends, but cannot build
+them or pass them back. Declarations spread over files as in
 `@types/lodash` are followed: `/// <reference path>`, module augmentation
 (`declare module "../index" { ... }`), merged interfaces and namespaces, and
 the methods of an `export =` const as named imports. Only the exports a
@@ -167,7 +173,8 @@ emitter.on("sale", (p) => { total += p.price })
 
 JavaScript's arguments are converted to the callback's parameter types
 (it may take fewer than it is given, and an argument the package leaves out
-is the zero value), and its result back. A callback may
+is the zero value), and its result back; a result of type `unknown` that is
+`null` or `undefined` is `undefined`. A callback may
 throw: the error crosses the package as a JavaScript exception, which the
 package can catch, and otherwise comes back as an error that `try/catch`
 catches. A callback may call npm code again. Objects a callback receives
@@ -185,6 +192,17 @@ qs.stringify(order, { encoder: shout, sort: (a, b) => (a < b ? 1 : -1) })
 new Formatter({ digits: 1, format: (n, d) => n + "!" + d })
 ```
 
+A property may also take a function or another value, as js-yaml's
+`sortKeys?: boolean | ((a, b) => number)`: the program sets either.
+
+```ts
+new Marked({
+  hooks: { preprocess: (md) => md.replace("{name}", "gode") },
+  renderer: { heading: (h) => "<h" + h.depth + ">" + h.text + "</h" + h.depth + ">\n" },
+})
+dump(cfg, { sortKeys: true })
+```
+
 Such an object is built in JavaScript property by property, leaving out
 those not set. The program can set these properties but not read them back,
 and an optional property holding functions directly in an array or a
@@ -194,7 +212,9 @@ without timers or I/O. Packages are bundled from their browser builds when
 they have one, and the runtime provides `crypto.getRandomValues` and
 `crypto.randomUUID` (from Go's crypto/rand).
 
-Not supported yet: generic interfaces and classes instantiated per call (`Box<T>`,
+Not supported yet: callbacks that return a union, such as marked's
+renderer methods that may return `false` (they return the string), generic
+interfaces and classes instantiated per call (`Box<T>`,
 `new Seq<T>()`), explicit type arguments (`f<string>(...)`), unions of different types in results, classes as values
 (passing a class itself), packages that need Node built-in modules
 (`fs`, `crypto`, ...), and calling an npm function inside the callback of a

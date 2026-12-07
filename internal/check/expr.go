@@ -380,7 +380,7 @@ func (c *Checker) memberOf(e *syntax.MemberExpr, x *Type) *Type {
 		for _, f := range x.Struct.Fields {
 			if f.Name == e.Name {
 				c.Info.Members[e] = &MemberInfo{Field: f}
-				if fn := NonNull(f.Type); fn.Kind == KFunc && fn.Func.NPMCallback {
+				if SetOnly(f.Type) {
 					c.errorf(e.Pos, "GODE_SUBSET_001", "property %q is a callback for an npm package: it can be set, not read", e.Name)
 				}
 				// Optional fields of external (Go-defined) types are plain
@@ -582,6 +582,7 @@ func (c *Checker) userCall(e *syntax.CallExpr, fi *FuncInfo, awaited bool) *Type
 			c.errorf(e.Pos, "GODE_TYPE_002", "await target %q must return Promise<T>", inst.Name)
 		}
 		c.noteCall(e.Pos, inst)
+		c.sendable(e.Args, inst)
 		return t
 	}
 	c.Info.Calls[e] = &CallInfo{Kind: CallUser, Func: fi}
@@ -593,7 +594,9 @@ func (c *Checker) userCall(e *syntax.CallExpr, fi *FuncInfo, awaited bool) *Type
 		c.errorf(e.Pos, "GODE_TYPE_002", "await target %q must return Promise<T>", fi.Name)
 	}
 	c.noteCall(e.Pos, fi)
-	return c.callArgs(e, fi.Type)
+	t := c.callArgs(e, fi.Type)
+	c.sendable(e.Args, fi)
+	return t
 }
 
 // noteCall records a call of fi in the call graph, which tells which
@@ -617,6 +620,27 @@ func (c *Checker) noteCall(pos syntax.Pos, fi *FuncInfo) {
 		}
 	} else if fi.Type.Async {
 		c.errorf(pos, "GODE_SUBSET_001", "async functions cannot be called at the top level")
+	}
+}
+
+// oneOf checks a value set as a union of a function and another type,
+// typing it as the member its shape asks for.
+func (c *Checker) oneOf(e syntax.Expr, t *Type) {
+	o := NonNull(t)
+	var expected *Type
+	for _, m := range o.Members {
+		_, arrow := e.(*syntax.ArrowFunc)
+		if arrow == (m.Kind == KFunc) {
+			expected = m
+			break
+		}
+	}
+	src := c.expr(e, expected)
+	if src.Kind == KNull && t.Kind == KNullable {
+		return
+	}
+	if OneOfMember(src, o) == nil {
+		c.errorf(e.ExprPos(), "GODE_TYPE_002", "%s cannot be set as %s", src, o)
 	}
 }
 
@@ -712,6 +736,9 @@ func (c *Checker) object(e *syntax.ObjectLit, expected *Type) *Type {
 }
 
 func (c *Checker) structLiteral(e *syntax.ObjectLit, target *Type) *Type {
+	if target.Struct.Incomplete {
+		c.errorf(e.Pos, "GODE_SUBSET_001", "%s has properties gode cannot represent: its values come from the package, and cannot be built", target)
+	}
 	set := map[string]bool{}
 	spread := false
 	for _, p := range e.Props {
@@ -741,6 +768,10 @@ func (c *Checker) structLiteral(e *syntax.ObjectLit, target *Type) *Type {
 			if !callbackFits(t, ft) {
 				c.errorf(p.Value.ExprPos(), "GODE_TYPE_002", "%s cannot be set as a callback of type %s", t, f)
 			}
+			continue
+		}
+		if f := NonNull(ft); f.Kind == KOneOf {
+			c.oneOf(p.Value, ft)
 			continue
 		}
 		c.want(p.Value, c.expr(p.Value, ft), ft)

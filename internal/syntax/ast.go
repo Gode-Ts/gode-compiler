@@ -132,6 +132,11 @@ type TypeExpr struct {
 	// TypeVar marks a TypeName that refers to a type parameter of the
 	// function it is in, set by the declaration reader.
 	TypeVar bool
+	// MapOptional is the ? modifier of a TypeMapped: 1 for ?, -1 for -?.
+	MapOptional int
+	// Incomplete marks a lowered TypeObject that left out required
+	// properties gode cannot represent: it can be received, not built.
+	Incomplete bool
 }
 
 type TypeKind string
@@ -153,6 +158,12 @@ const (
 	// TypeIntersection is A & B, read only in declaration files, with the
 	// parts in Members.
 	TypeIntersection TypeKind = "intersection"
+	// TypeMapped is { [Name in Elem]: Result }, read only in declaration
+	// files.
+	TypeMapped TypeKind = "mapped"
+	// TypeTuple is [a: A, b?: B], with the elements in Params, read only
+	// in declaration files.
+	TypeTuple TypeKind = "tuple"
 )
 
 // Field is a property in an object type.

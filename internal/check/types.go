@@ -29,6 +29,10 @@ const (
 	KError                // an Error object (Go error)
 	KLib                  // an opaque library object, such as a gopress Response
 	KHandle               // a JavaScript object from an npm package, used through its methods
+	// KOneOf is a union of types of different kinds, Members, as a property
+	// of an options object may take a function or another value. Go holds
+	// it as any; the program can set it, not read it.
+	KOneOf
 )
 
 // Type is a TypeScript type the compiler understands.
@@ -39,6 +43,8 @@ type Type struct {
 	Func   *Func
 	Lib    string
 	Class  *JSClass // KHandle
+	// Members are the types of a KOneOf.
+	Members []*Type
 }
 
 // JSClass is a class or interface of an npm package whose values the
@@ -68,6 +74,10 @@ type Struct struct {
 	// the runtime. They keep Go value semantics; program structs are pointers,
 	// which gives them JavaScript reference semantics.
 	External bool
+	// Incomplete structs, of npm packages, leave out required properties
+	// gode cannot represent: values of them come from the package, and the
+	// program can read them but not build them or send them back.
+	Incomplete bool
 }
 
 // Field is a struct property.
@@ -128,7 +138,7 @@ func NonNull(t *Type) *Type {
 // itself, so t | null needs no extra pointer.
 func (t *Type) IsReference() bool {
 	switch t.Kind {
-	case KArray, KRecord, KFunc, KUnknown, KError, KLib, KHandle:
+	case KArray, KRecord, KFunc, KUnknown, KError, KLib, KHandle, KOneOf:
 		return true
 	case KStruct:
 		return !t.Struct.External
@@ -194,6 +204,15 @@ func (t *Type) String() string {
 		return t.Lib
 	case KHandle:
 		return t.Class.Name
+	case KOneOf:
+		parts := make([]string, len(t.Members))
+		for i, m := range t.Members {
+			parts[i] = m.String()
+			if m.Kind == KFunc {
+				parts[i] = "(" + parts[i] + ")"
+			}
+		}
+		return strings.Join(parts, " | ")
 	}
 	return "?"
 }
@@ -237,6 +256,15 @@ func Identical(a, b *Type) bool {
 		return a.Lib == b.Lib
 	case KHandle:
 		return a.Class == b.Class
+	case KOneOf:
+		if len(a.Members) != len(b.Members) {
+			return false
+		}
+		for i := range a.Members {
+			if !Identical(a.Members[i], b.Members[i]) {
+				return false
+			}
+		}
 	}
 	return true
 }
@@ -253,5 +281,25 @@ func Assignable(src, dst *Type) bool {
 	if dst.Kind == KNullable {
 		return src.Kind == KNull || Assignable(NonNull(src), dst.Elem)
 	}
+	if dst.Kind == KOneOf && src.Kind != KOneOf {
+		return OneOfMember(src, dst) != nil
+	}
 	return Identical(src, dst)
+}
+
+// OneOfMember returns the member of a KOneOf that src is set as: the
+// first it is assignable to, or for a function the callback it fits.
+func OneOfMember(src, dst *Type) *Type {
+	for _, m := range dst.Members {
+		if m.Kind == KFunc && m.Func.NPMCallback {
+			if src.Kind == KInvalid || NonNull(src).Kind == KFunc && callbackFits(src, m) {
+				return m
+			}
+			continue
+		}
+		if Assignable(src, m) {
+			return m
+		}
+	}
+	return nil
 }

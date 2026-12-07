@@ -380,6 +380,20 @@ func (c *Checker) npmBoundary(pos syntax.Pos, t *Type, result bool) {
 			}
 			seen[t.Struct] = true
 			for _, f := range t.Struct.Fields {
+				if oneOf := NonNull(f.Type); oneOf.Kind == KOneOf {
+					// A function or another value; read back, it is left
+					// out.
+					for _, m := range oneOf.Members {
+						if m.Kind == KFunc {
+							if !result {
+								c.npmBoundary(pos, m, false)
+							}
+						} else if !ok(m, seen) {
+							return false
+						}
+					}
+					continue
+				}
 				if fn := NonNull(f.Type); fn.Kind == KFunc && fn.Func.NPMCallback {
 					// A callback in an options object; read back, it is
 					// left out.
@@ -567,6 +581,7 @@ func (c *Checker) newHandle(e *syntax.NewExpr, sym *Symbol) *Type {
 	c.Info.News[e] = fi
 	c.noteCall(e.Pos, fi)
 	c.argsFor(e.Pos, e.Args, fi.Type)
+	c.sendable(e.Args, fi)
 	return sym.Type
 }
 
@@ -605,6 +620,10 @@ func markCallbacks(t *Type, seen map[*Struct]bool) {
 		t.Func.NPMCallback = true
 	case KArray:
 		markCallbacks(t.Elem, seen)
+	case KOneOf:
+		for _, m := range t.Members {
+			markCallbacks(m, seen)
+		}
 	case KStruct:
 		if seen[t.Struct] {
 			return
@@ -612,6 +631,55 @@ func markCallbacks(t *Type, seen map[*Struct]bool) {
 		seen[t.Struct] = true
 		for _, f := range t.Struct.Fields {
 			markCallbacks(f.Type, seen)
+		}
+	}
+}
+
+// SetOnly reports whether a property of type t can be set but not read:
+// a callback for a package, or a union with one.
+func SetOnly(t *Type) bool {
+	t = NonNull(t)
+	return t.Kind == KFunc && t.Func.NPMCallback || t.Kind == KOneOf
+}
+
+// incomplete reports whether values of t hold an incomplete struct.
+func incomplete(t *Type, seen map[*Struct]bool) bool {
+	t = NonNull(t)
+	switch t.Kind {
+	case KArray, KRecord:
+		return incomplete(t.Elem, seen)
+	case KStruct:
+		if t.Struct.Incomplete {
+			return true
+		}
+		if seen[t.Struct] {
+			return false
+		}
+		seen[t.Struct] = true
+		for _, f := range t.Struct.Fields {
+			if incomplete(f.Type, seen) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// sendable reports values of incomplete types passed back to a package:
+// they lack properties the package set.
+func (c *Checker) sendable(args []syntax.Expr, fi *FuncInfo) {
+	if fi.NPM == nil {
+		return
+	}
+	for i, a := range args {
+		if i >= len(fi.Type.Params) {
+			break
+		}
+		if _, lit := a.(*syntax.ObjectLit); lit {
+			continue // checked as it is built
+		}
+		if p := fi.Type.Params[i]; incomplete(p, map[*Struct]bool{}) {
+			c.errorf(a.ExprPos(), "GODE_SUBSET_001", "%s came from the package without properties gode cannot represent, so it cannot be passed back", p)
 		}
 	}
 }
@@ -625,6 +693,9 @@ func HasCallbacks(t *Type) bool {
 func hasCallbacks(t *Type, seen map[*Struct]bool) bool {
 	if t.Kind == KArray {
 		return hasCallbacks(NonNull(t.Elem), seen)
+	}
+	if t.Kind == KOneOf {
+		return true
 	}
 	if t.Kind != KStruct || seen[t.Struct] {
 		return false

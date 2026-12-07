@@ -407,7 +407,7 @@ func (l *loader) signature(fd *syntax.FuncDecl, s *fileScope, sub substs) (*synt
 			err = fmt.Errorf("parameter %s has no type", p.Name)
 		} else {
 			// A parameter, like a property, may be a callback.
-			t, err = l.fieldType(p.Type, s, sub, param)
+			t, err = l.lowerAt(paramFunc, p.Type, s, sub, param)
 		}
 		if err == nil && isNullish(t) {
 			err = fmt.Errorf("parameter %s is always undefined", p.Name)
@@ -490,7 +490,9 @@ func (l *loader) lowerType(t *syntax.TypeExpr, s *fileScope, sub substs, m mode)
 		// expanded in place, and its arguments keep the position.
 		args := func(mode mode, alias bool) ([]*syntax.TypeExpr, error) {
 			saved := l.funcField
-			l.funcField = l.funcField && alias
+			if !alias {
+				l.funcField = noFunc
+			}
 			defer func() { l.funcField = saved }()
 			out := make([]*syntax.TypeExpr, len(t.Args))
 			for i, a := range t.Args {
@@ -539,6 +541,17 @@ func (l *loader) lowerType(t *syntax.TypeExpr, s *fileScope, sub substs, m mode)
 		case "Exclude", "Extract":
 			if len(t.Args) == 2 {
 				return l.filterLiterals(t, s, sub)
+			}
+		case "ReturnType":
+			if len(t.Args) == 1 {
+				fn, fs, fsub, err := l.rawFunc(t.Args[0], s, sub, 0)
+				if err != nil {
+					return nil, err
+				}
+				if fn.Result == nil {
+					return nil, errors.New("function without a return type")
+				}
+				return l.lowerType(fn.Result, fs, fsub, m)
 			}
 		case "Omit", "Pick", "Partial", "Required":
 			fields, err := l.rawFields(t, s, sub)
@@ -614,7 +627,7 @@ func (l *loader) lowerType(t *syntax.TypeExpr, s *fileScope, sub substs, m mode)
 		return named(name), nil
 	case syntax.TypeArray:
 		saved := l.funcField
-		l.funcField = false // an array of functions is not a callback
+		l.funcField = noFunc // an array of functions is not a callback
 		elem, err := l.lowerType(t.Elem, s, sub, inner)
 		l.funcField = saved
 		if err == nil && l.holdsHandle(elem) {
@@ -629,25 +642,25 @@ func (l *loader) lowerType(t *syntax.TypeExpr, s *fileScope, sub substs, m mode)
 	case syntax.TypeIndex:
 		// X["key"] is the type of that property; X[keyof X] the union of
 		// all of them.
-		fields, err := l.rawFields(t.Elem, s, sub)
+		fields, err := l.indexFields(t, s, sub)
 		if err != nil {
 			return nil, err
 		}
-		index := t.Args[0]
+		if len(fields) == 1 {
+			f := fields[0]
+			return l.lowerType(f.f.Type, f.scope, f.substs, m)
+		}
 		var members []*syntax.TypeExpr
-		var scope *fileScope
-		var fsub substs
 		for _, f := range fields {
-			keyed := index.Kind == syntax.TypeLiteral && index.Name == fmt.Sprintf("%q", f.f.Name)
-			if keyed || index.Kind == syntax.TypeName && index.Name == "keyof" {
-				members = append(members, f.f.Type)
-				scope, fsub = f.scope, f.substs
-			}
+			members = append(members, f.f.Type)
 		}
-		if len(members) == 0 {
-			return nil, errors.New("indexed access type is not supported")
+		return l.lowerType(union(members), fields[0].scope, fields[0].substs, m)
+	case syntax.TypeMapped:
+		fields, err := l.rawFields(t, s, sub)
+		if err != nil {
+			return nil, err
 		}
-		return l.lowerType(union(members), scope, fsub, m)
+		return l.objectOf(t.Pos, fields, inner)
 	case syntax.TypeIntersection:
 		fields, err := l.rawFields(t, s, sub)
 		if err != nil {
@@ -692,11 +705,22 @@ func (l *loader) lowerType(t *syntax.TypeExpr, s *fileScope, sub substs, m mode)
 		// of members of different kinds, those of the first kind are kept.
 		// Elsewhere every member must be kept.
 		var kept, nullish []*syntax.TypeExpr
+		var fn *syntax.TypeExpr
 		var first error
 		for _, member := range t.Members {
 			lm, err := l.lowerType(member, s, sub, m)
+			if err == nil && lm.Kind == syntax.TypeFunc && l.funcField == propertyFunc {
+				// In a property, a function may stand beside the other
+				// types: the program sets one or the other.
+				if fn == nil {
+					fn = lm
+				}
+				continue
+			}
 			if err != nil {
-				if m != param {
+				// In a property, another member that a function stands
+				// beside may be left out.
+				if m != param && l.funcField != propertyFunc {
 					return nil, err
 				}
 				if first == nil {
@@ -715,6 +739,12 @@ func (l *loader) lowerType(t *syntax.TypeExpr, s *fileScope, sub substs, m mode)
 				return nil, errors.New("a union of different types is not supported")
 			}
 		}
+		if fn != nil {
+			return union(dedupe(append(append(kept, fn), nullish...))), nil
+		}
+		if first != nil && m != param {
+			return nil, first
+		}
 		if len(kept) == 0 {
 			if len(nullish) > 0 && first == nil {
 				return nullish[0], nil
@@ -726,7 +756,7 @@ func (l *loader) lowerType(t *syntax.TypeExpr, s *fileScope, sub substs, m mode)
 		}
 		return union(dedupe(append(kept, nullish...))), nil
 	case syntax.TypeFunc:
-		if !l.funcField || l.inCallback {
+		if l.funcField == noFunc || l.inCallback {
 			return nil, errors.New("functions here are not supported yet; only callbacks passed as arguments or in options are")
 		}
 		return l.callback(t, s, sub)
@@ -798,11 +828,112 @@ func (l *loader) objectOf(pos syntax.Pos, fields []rawField, m mode) (*syntax.Ty
 				// The program cannot set or read this field.
 				continue
 			}
+			if m != param {
+				// Values JavaScript sends can be read without it; the
+				// program cannot build or send them.
+				out.Incomplete = true
+				continue
+			}
 			return nil, fmt.Errorf("property %s: %v", f.Name, err)
 		}
 		out.Fields = append(out.Fields, &syntax.Field{Pos: f.Pos, Name: f.Name, Optional: f.Optional, Type: ft})
 	}
 	return out, nil
+}
+
+// indexFields returns the properties X[K] selects: one for a literal key,
+// all of them for keyof X.
+func (l *loader) indexFields(t *syntax.TypeExpr, s *fileScope, sub substs) ([]rawField, error) {
+	fields, err := l.rawFields(t.Elem, s, sub)
+	if err != nil {
+		return nil, err
+	}
+	index := t.Args[0]
+	all := index.Kind == syntax.TypeName && index.Name == "keyof"
+	var keys map[string]bool
+	if !all {
+		if keys, err = l.literalKeys(index, s, sub); err != nil {
+			return nil, err
+		}
+	}
+	var out []rawField
+	for _, f := range fields {
+		if all || keys[f.f.Name] {
+			out = append(out, f)
+		}
+	}
+	if len(out) == 0 {
+		return nil, errors.New("indexed access type is not supported")
+	}
+	return out, nil
+}
+
+// rawFunc finds the function type t names, unlowered, with the scope its
+// types are read in: through aliases, type parameters and X["method"].
+func (l *loader) rawFunc(t *syntax.TypeExpr, s *fileScope, sub substs, depth int) (*syntax.TypeExpr, *fileScope, substs, error) {
+	if depth > 16 {
+		return nil, nil, nil, errors.New("function type nests too deeply")
+	}
+	switch t.Kind {
+	case syntax.TypeFunc:
+		return t, s, sub, nil
+	case syntax.TypeIndex:
+		fields, err := l.indexFields(t, s, sub)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		f := fields[0]
+		return l.rawFunc(f.f.Type, f.scope, f.substs, depth+1)
+	case syntax.TypeObject:
+		if sigs := callSignatures(t); len(sigs) > 0 {
+			return sigs[0], s, sub, nil
+		}
+	case syntax.TypeName:
+		if b, ok := sub[t.Name]; ok && len(t.Args) == 0 {
+			if b.raw != nil {
+				return l.rawFunc(b.raw, b.scope, nil, depth+1)
+			}
+			break
+		}
+		e := l.member(s, t.Name)
+		if e == nil || e.typ == nil || e.typ.TypeDecl == nil || e.typ.TypeDecl.Type == nil {
+			break
+		}
+		var args []*syntax.TypeExpr
+		for _, a := range t.Args {
+			la, err := l.lowerType(a, s, sub, data)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			args = append(args, la)
+		}
+		tsub, err := typeSubsts(e.typ.TypeDecl, e.scope, args)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		return l.rawFunc(e.typ.TypeDecl.Type, e.scope, tsub, depth+1)
+	}
+	return nil, nil, nil, errors.New("not a function type")
+}
+
+// restParams returns the parameters a rest parameter's type lists:
+// Parameters<F> or a tuple.
+func (l *loader) restParams(t *syntax.TypeExpr, s *fileScope, sub substs) ([]*syntax.Param, *fileScope, substs, error) {
+	switch {
+	case t.Kind == syntax.TypeTuple:
+		return t.Params, s, sub, nil
+	case t.Kind == syntax.TypeName && t.Name == "Parameters" && len(t.Args) == 1:
+		fn, fs, fsub, err := l.rawFunc(t.Args[0], s, sub, 0)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		return fn.Params, fs, fsub, nil
+	case t.Kind == syntax.TypeName:
+		if b, ok := sub[t.Name]; ok && b.raw != nil && len(t.Args) == 0 {
+			return l.restParams(b.raw, b.scope, nil)
+		}
+	}
+	return nil, nil, nil, errors.New("rest parameter is not supported")
 }
 
 // literalKeys reads a union of string literals, as the keys of Omit<T, K>.
@@ -830,8 +961,23 @@ func (l *loader) literalKeys(t *syntax.TypeExpr, s *fileScope, sub substs) (map[
 // where a function is a callback the program gives the package, as in
 // options objects. Read back from JavaScript, such a property is left out.
 func (l *loader) fieldType(t *syntax.TypeExpr, s *fileScope, sub substs, m mode) (*syntax.TypeExpr, error) {
+	return l.lowerAt(propertyFunc, t, s, sub, m)
+}
+
+// funcPos says whether the type being lowered is where a function is a
+// callback: a parameter, or a property, where it may also be one member of
+// a union with other types.
+type funcPos int
+
+const (
+	noFunc funcPos = iota
+	paramFunc
+	propertyFunc
+)
+
+func (l *loader) lowerAt(pos funcPos, t *syntax.TypeExpr, s *fileScope, sub substs, m mode) (*syntax.TypeExpr, error) {
 	saved := l.funcField
-	l.funcField = true
+	l.funcField = pos
 	defer func() { l.funcField = saved }()
 	return l.lowerType(t, s, sub, m)
 }
@@ -844,21 +990,35 @@ func (l *loader) fieldType(t *syntax.TypeExpr, s *fileScope, sub substs, m mode)
 func (l *loader) callback(t *syntax.TypeExpr, s *fileScope, sub substs) (*syntax.TypeExpr, error) {
 	l.inCallback = true
 	savedField := l.funcField
-	l.funcField = false
+	l.funcField = noFunc
 	defer func() { l.inCallback, l.funcField = false, savedField }()
 	out := &syntax.TypeExpr{Pos: t.Pos, Kind: syntax.TypeFunc}
-	for _, p := range t.Params {
+	params, ps, psub := t.Params, s, sub
+	if n := len(params); n > 0 && params[n-1].Rest && params[n-1].Type != nil {
+		// ...args: Parameters<F> or a tuple are the parameters they list.
+		if rest, rs, rsub, err := l.restParams(params[n-1].Type, s, sub); err == nil {
+			// Only when nothing but this comes before it.
+			if n == 1 || n == 2 && params[0].Name == "this" {
+				params, ps, psub = rest, rs, rsub
+			}
+		}
+	}
+	for i, p := range params {
 		if p.Name == "this" {
 			continue // the type of this, not a parameter
 		}
 		if p.Rest || p.Type == nil {
 			break
 		}
-		pt, err := l.lowerType(p.Type, s, sub, data)
+		pt, err := l.lowerType(p.Type, ps, psub, data)
 		if err != nil {
 			break
 		}
-		out.Params = append(out.Params, &syntax.Param{Pos: p.Pos, Name: p.Name, Type: pt, Optional: p.Optional})
+		name := p.Name
+		if name == "" {
+			name = fmt.Sprintf("arg%d", i)
+		}
+		out.Params = append(out.Params, &syntax.Param{Pos: p.Pos, Name: name, Type: pt, Optional: p.Optional})
 	}
 	if t.Result == nil {
 		return nil, errors.New("callback has no return type")
@@ -990,6 +1150,41 @@ func (l *loader) rawFields(t *syntax.TypeExpr, s *fileScope, sub substs) ([]rawF
 		}
 	}
 	switch t.Kind {
+	case syntax.TypeMapped:
+		// { [K in keyof X]?: T }: a property per key of X, or of a union
+		// of literals, with K bound to the key.
+		var keys []string
+		optional := map[string]bool{}
+		homomorphic := t.Elem.Kind == syntax.TypeName && t.Elem.Name == "keyof" && len(t.Elem.Args) == 1
+		if homomorphic {
+			base, err := l.rawFields(t.Elem.Args[0], s, sub)
+			if err != nil {
+				return nil, err
+			}
+			for _, f := range base {
+				if _, ok := optional[f.f.Name]; ok || f.f.Name == "()" || f.f.Name == "new()" {
+					continue
+				}
+				optional[f.f.Name] = f.f.Optional
+				keys = append(keys, f.f.Name)
+			}
+		} else {
+			ks, err := l.literalKeys(t.Elem, s, sub)
+			if err != nil {
+				return nil, err
+			}
+			for k := range ks {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+		}
+		var out []rawField
+		for _, k := range keys {
+			opt := t.MapOptional == 1 || t.MapOptional == 0 && optional[k]
+			key := &syntax.TypeExpr{Pos: t.Pos, Kind: syntax.TypeLiteral, Name: strconv.Quote(k)}
+			out = append(out, rawField{&syntax.Field{Pos: t.Pos, Name: k, Optional: opt, Type: t.Result}, s, sub.with(t.Name, lowered(key))})
+		}
+		return out, nil
 	case syntax.TypeIntersection:
 		// The properties of every part gode can read.
 		var out []rawField
@@ -1246,7 +1441,7 @@ func (l *loader) typeName(d *syntax.Decl, s *fileScope, want string, args []*syn
 	l.added = append(l.added, key)
 	l.instantiating[d]++
 	savedField := l.funcField
-	l.funcField = false
+	l.funcField = noFunc
 	out, err := l.lowerDecl(td, s, sub, name)
 	l.funcField = savedField
 	l.instantiating[d]--
@@ -1284,24 +1479,9 @@ func (l *loader) lowerDecl(td *syntax.TypeDecl, s *fileScope, sub substs, name s
 	if !td.Class && !hasRequiredMethods(fields) {
 		// Data: an interface whose methods are all optional is an options
 		// object, whose methods are callbacks the program may set.
-		obj := &syntax.TypeExpr{Pos: td.Pos, Kind: syntax.TypeObject}
-		seen := map[string]bool{}
-		for _, rf := range fields {
-			if rf.f.Type == nil || seen[rf.f.Name] {
-				continue
-			}
-			seen[rf.f.Name] = true
-			ft, err := l.fieldType(rf.f.Type, rf.scope, rf.substs, data)
-			if err == nil && l.holdsHandle(ft) {
-				err = errors.New("JavaScript objects inside plain objects are not supported")
-			}
-			if err != nil {
-				if rf.f.Optional {
-					continue
-				}
-				return nil, fmt.Errorf("property %s: %v", rf.f.Name, err)
-			}
-			obj.Fields = append(obj.Fields, &syntax.Field{Pos: rf.f.Pos, Name: rf.f.Name, Optional: rf.f.Optional, Type: ft})
+		obj, err := l.objectOf(td.Pos, fields, data)
+		if err != nil {
+			return nil, err
 		}
 		out.Type = obj
 		return out, nil

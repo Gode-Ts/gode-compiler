@@ -103,6 +103,18 @@ export function f(): string { return render("x", { escape: (s: number) => "" }) 
 export function f(): string { return render("x", { escape: async (s) => s }) }`, `cannot be set as a callback of type`},
 		"omitted option": {`import { list } from "optkit"
 export function f(): string { return list([], { secret: "x" }) }`, `property "secret" does not exist`},
+		"incomplete built": {`import type { Heading } from "optkit"
+export function f(): number { const h: Heading = { depth: 1, text: "x" }; return h.depth }`, `Heading has properties gode cannot represent`},
+		"incomplete passed back": {`import { headings, reprint } from "optkit"
+export function f(): string { return reprint(headings("# a")) }`, `cannot be passed back`},
+		"incomplete property": {`import { headings } from "optkit"
+export function f(): number { return headings("# a")[0].children.length }`, `property "children" does not exist`},
+		"one of read": {`import type { KeysOptions } from "optkit"
+export function f(o: KeysOptions): boolean { return o.sortKeys === true }`, `property "sortKeys" is a callback`},
+		"one of wrong member": {`import { keys } from "optkit"
+export function f(): string { return keys({}, { sortKeys: "yes" }) }`, `string cannot be set as boolean | ((a: string, b: string) => number)`},
+		"one of wrong callback": {`import { keys } from "optkit"
+export function f(): string { return keys({}, { sortKeys: (a: number) => 1 }) }`, `cannot be set as boolean |`},
 		"inference conflict": {`import { same } from "gen"
 export function f(): boolean { return same(1, "a") }`, `cannot infer T: it is both number and string`},
 		"generic inferred": {`import { same, map } from "gen"

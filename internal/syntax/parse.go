@@ -1,6 +1,7 @@
 package syntax
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -455,11 +456,19 @@ func (c *converter) params(n *tree_sitter.Node) []*Param {
 				out = append(out, param)
 				continue
 			}
-			if pattern == nil || pattern.Kind() != "identifier" {
+			name := ""
+			switch {
+			case pattern != nil && pattern.Kind() == "identifier":
+				name = c.text(pattern)
+			case c.decl && pattern != nil && (pattern.Kind() == "object_pattern" || pattern.Kind() == "array_pattern"):
+				// A destructured parameter only names its parts; its type
+				// is what matters in a declaration.
+				name = fmt.Sprintf("arg%d", len(out))
+			default:
 				c.unsupported(p, "parameter pattern")
 				continue
 			}
-			param := &Param{Pos: c.pos(p), Name: c.text(pattern), Optional: p.Kind() == "optional_parameter"}
+			param := &Param{Pos: c.pos(p), Name: name, Optional: p.Kind() == "optional_parameter"}
 			if t := p.ChildByFieldName("type"); t != nil {
 				param.Type = c.typeAnnotation(t)
 			}
@@ -518,6 +527,34 @@ func (c *converter) typeExpr(n *tree_sitter.Node) *TypeExpr {
 				}
 			}
 			return out
+		}
+	case "tuple_type":
+		if c.decl {
+			t := &TypeExpr{Pos: pos, Kind: TypeTuple}
+			for _, el := range namedChildren(n) {
+				switch el.Kind() {
+				case "required_parameter", "optional_parameter":
+					p := &Param{Pos: c.pos(el), Optional: el.Kind() == "optional_parameter"}
+					if name := el.ChildByFieldName("name"); name != nil {
+						p.Name = c.text(name)
+					}
+					if ty := el.ChildByFieldName("type"); ty != nil {
+						p.Type = c.typeAnnotation(ty)
+					}
+					t.Params = append(t.Params, p)
+				case "optional_type":
+					if inner := namedChildren(el); len(inner) == 1 {
+						t.Params = append(t.Params, &Param{Pos: c.pos(el), Optional: true, Type: c.typeExpr(inner[0])})
+					}
+				case "rest_type", "comment":
+					if el.Kind() == "rest_type" {
+						c.unsupported(el, "rest element in a tuple")
+					}
+				default:
+					t.Params = append(t.Params, &Param{Pos: c.pos(el), Type: c.typeExpr(el)})
+				}
+			}
+			return t
 		}
 	case "readonly_type":
 		// readonly T[] reads like T[]: gode only passes arrays by value.
@@ -596,6 +633,35 @@ func (c *converter) typeExpr(n *tree_sitter.Node) *TypeExpr {
 func (c *converter) objectType(n *tree_sitter.Node) *TypeExpr {
 	// { [key: string]: T } is Record<string, T>.
 	members := namedChildren(n)
+	if len(members) == 1 && members[0].Kind() == "index_signature" && c.decl {
+		// { [K in keyof X]?: T } is a mapped type.
+		sig := members[0]
+		for _, part := range namedChildren(sig) {
+			if part.Kind() != "mapped_type_clause" {
+				continue
+			}
+			t := &TypeExpr{Pos: c.pos(n), Kind: TypeMapped}
+			if name := part.ChildByFieldName("name"); name != nil {
+				t.Name = c.text(name)
+			}
+			t.Elem = c.typeExpr(part.ChildByFieldName("type"))
+			if value := sig.ChildByFieldName("type"); value != nil {
+				switch value.Kind() {
+				case "opting_type_annotation":
+					t.MapOptional = 1
+				case "omitting_type_annotation":
+					t.MapOptional = -1
+				}
+				if inner := namedChildren(value); len(inner) > 0 {
+					t.Result = c.typeExpr(inner[0])
+				}
+			}
+			if t.Elem == nil || t.Result == nil || t.Name == "" {
+				c.unsupported(n, "mapped type")
+			}
+			return t
+		}
+	}
 	if len(members) == 1 && members[0].Kind() == "index_signature" {
 		sig := members[0]
 		key := sig.ChildByFieldName("index_type")

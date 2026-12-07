@@ -164,7 +164,7 @@ func (g *gen) npmResult(r string, t *check.Type, what string) {
 // toJS returns the generated function that converts a Go value of type t
 // to JavaScript: func(x T) (goja.Value, error).
 func (g *gen) toJS(t *check.Type) string {
-	key := "to " + nullMark(t) + g.goType(t)
+	key := "to " + nullMark(t) + g.convKey(t)
 	if name, ok := g.encoders[key]; ok {
 		return name
 	}
@@ -192,8 +192,24 @@ func (g *gen) toJSBody(x string, t *check.Type) {
 	case check.KFunc:
 		g.callbackToJS(x, t.Func)
 		return
+	case check.KOneOf:
+		// x holds one of the members' Go types.
+		g.line("switch v := %s.(type) {", x)
+		g.line("case nil:\nreturn goja.Undefined(), nil")
+		seen := map[string]bool{}
+		for _, m := range t.Members {
+			gt := g.goType(m)
+			if seen[gt] {
+				continue
+			}
+			seen[gt] = true
+			g.line("case %s:\nreturn %s(v)", gt, g.toJS(m))
+		}
+		g.line("}")
+		g.line("return goja.Undefined(), nil")
+		return
 	case check.KNullable:
-		if t.Elem.Kind == check.KHandle || t.Elem.Kind == check.KFunc {
+		if k := t.Elem.Kind; k == check.KHandle || k == check.KFunc || k == check.KOneOf {
 			g.toJSBody(x, t.Elem)
 			return
 		}
@@ -225,6 +241,34 @@ func (g *gen) toJSBody(x string, t *check.Type) {
 	// unknown values have no static shape.
 	g.helper("godeJSON")
 	g.line("return godeJSEncode([]byte(godeJSON(%s)))", x)
+}
+
+// convKey spells t for caching converters: its Go type, except that a
+// KOneOf, which Go holds as any, is told apart by its members.
+func (g *gen) convKey(t *check.Type) string {
+	switch t.Kind {
+	case check.KOneOf:
+		parts := make([]string, len(t.Members))
+		for i, m := range t.Members {
+			parts[i] = g.convKey(m)
+		}
+		return "oneof{" + strings.Join(parts, "|") + "}"
+	case check.KNullable:
+		return "?" + g.convKey(t.Elem)
+	case check.KArray:
+		return "[]" + g.convKey(t.Elem)
+	case check.KStruct:
+		if t.Struct.Name == "" {
+			var b strings.Builder
+			b.WriteString("struct{")
+			for _, f := range t.Struct.Fields {
+				fmt.Fprintf(&b, "%s:%s;", f.Name, g.convKey(f.Type))
+			}
+			b.WriteString("}")
+			return b.String()
+		}
+	}
+	return g.goType(t)
 }
 
 // objectToJS writes the return of a JavaScript object built from the
@@ -278,6 +322,11 @@ func (g *gen) callbackToJS(f string, fn *check.Func) {
 	}
 	g.line("r, err := %s", call)
 	g.line("if err != nil {\npanic(godeJSThrow(err))\n}")
+	if fn.Result.Kind == check.KUnknown {
+		// A callback that returns nothing, null or undefined: JavaScript
+		// callbacks return undefined for "no value".
+		g.line("if r == nil {\nreturn goja.Undefined()\n}")
+	}
 	g.line("v, err := %s(r)", g.toJS(fn.Result))
 	g.line("if err != nil {\npanic(godeJSThrow(err))\n}")
 	g.line("return v")

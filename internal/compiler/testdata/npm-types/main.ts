@@ -9,7 +9,7 @@ import Registry, { Tally } from "tally"
 import { sumBy, times, each, find, retry, attempt, apply, mapValues, filter, Emitter } from "iter"
 import type { Item } from "iter"
 import fmtkit, { render } from "fmtkit"
-import { render as fill, encode, sortWith, Formatter, join, list, defaults } from "optkit"
+import { render as fill, encode, sortWith, Formatter, join, list, defaults, print, headings, keys, style, tag } from "optkit"
 import type { EncodeOptions } from "optkit"
 import { twice, count as countChars, flat } from "augkit"
 import { first, map, groupBy, pair, identity, times as timesOf, maxBy, compact, wrap, Seq } from "gen"
@@ -140,4 +140,13 @@ export async function main(): Promise<void> {
   const fmt = new Formatter({ digits: 1, format: (n, d) => Math.round(n * 10) / 10 + "!" + d })
   console.log(fmt.format(3.14159), fmt.describe(), new Formatter({}).format(2))
   console.log(join(["a", "b"], { sep: "+", end: ".", map: (s) => s + s }), list(["x", "y", "z"], { limit: 2, end: "!", map: (s) => "<" + s + ">" }), defaults({ map: (s) => s.toUpperCase() }))
+  const doc = "# Hola\nmundo\n## Chau"
+  console.log(print(doc), print(doc, { renderer: null }))
+  console.log(print(doc, { renderer: { heading: (h) => "[" + h.depth + ":" + h.text + "]", text: (t, last) => (last ? t : t.toUpperCase()) } }))
+  const hs = headings(doc)
+  console.log(hs.length, hs[1].depth, hs[1].text)
+  const counts: Record<string, number> = { a: 1, b: 2, c: 3 }
+  console.log(keys(counts), keys(counts, { sortKeys: true }), keys(counts, { sortKeys: (x, y) => (x < y ? 1 : -1), format: (k, v) => k + "=" + v }))
+  console.log(style("hi", { bold: true }), style("yo", { italic: true, bold: false }))
+  console.log(tag(1), tag(2, { label: "n" }), tag(3, { label: (n) => "<" + n * 2 + ">" }), tag(4, { label: null }))
 }

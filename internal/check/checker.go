@@ -366,7 +366,7 @@ func (c *Checker) resolveNamed(name string, pos syntax.Pos) *Type {
 		return nt.resolved
 	}
 	if nt.decl.Type != nil && nt.decl.Type.Kind == syntax.TypeObject {
-		st := &Struct{Name: name, GoName: names.Exported(name), External: nt.decl.Declare}
+		st := &Struct{Name: name, GoName: names.Exported(name), External: nt.decl.Declare, Incomplete: nt.decl.Type.Incomplete}
 		if nt.goName != "" {
 			st.Name, st.GoName = nt.display, nt.goName
 		}
@@ -414,7 +414,7 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 	case syntax.TypeArray:
 		return ArrayOf(c.resolveType(te.Elem))
 	case syntax.TypeObject:
-		return &Type{Kind: KStruct, Struct: &Struct{Fields: c.fields(te)}}
+		return &Type{Kind: KStruct, Struct: &Struct{Fields: c.fields(te), Incomplete: te.Incomplete}}
 	case syntax.TypeLiteral:
 		switch {
 		case te.Name == "true" || te.Name == "false":
@@ -426,13 +426,37 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 		}
 	case syntax.TypeUnion:
 		var rest []*Type
+		var fn *Type
 		nullable := false
 		for _, m := range te.Members {
 			if m.Kind == syntax.TypeName && (m.Name == "null" || m.Name == "undefined") {
 				nullable = true
 				continue
 			}
+			if m.Kind == syntax.TypeFunc && fn == nil && c.typeModule != "" {
+				fn = c.resolveType(m)
+				continue
+			}
 			rest = append(rest, c.resolveType(m))
+		}
+		if fn != nil && len(rest) > 0 {
+			// A function beside other types, in the declarations of a
+			// package: a property set to one or the other.
+			base := rest[0]
+			for _, t := range rest[1:] {
+				if !Identical(t, base) {
+					c.errorf(te.Pos, "GODE_TYPE_001", "union types are only supported as T | null, or unions of literals of one type")
+					return Invalid
+				}
+			}
+			t := &Type{Kind: KOneOf, Members: []*Type{base, fn}}
+			if nullable {
+				return NullableOf(t)
+			}
+			return t
+		}
+		if fn != nil {
+			rest = append(rest, fn)
 		}
 		if len(rest) == 0 {
 			return Null

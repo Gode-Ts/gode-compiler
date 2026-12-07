@@ -106,7 +106,7 @@ func (g *gen) markOptionCallbacks(e syntax.Expr, t *check.Type) {
 			if f.Name != p.Key || p.Spread {
 				continue
 			}
-			if ft := check.NonNull(f.Type); ft.Kind == check.KFunc && ft.Func.NPMCallback {
+			if check.SetOnly(f.Type) {
 				if arrow, ok := p.Value.(*syntax.ArrowFunc); ok {
 					g.npmCallbacks[arrow] = true
 				}
