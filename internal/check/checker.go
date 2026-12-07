@@ -166,6 +166,43 @@ type Library interface {
 type scope struct {
 	parent *scope
 	syms   map[string]*Symbol
+	// later holds the names a block declares further down: using one
+	// before its declaration throws in JavaScript (the temporal dead
+	// zone).
+	later map[string]bool
+	// fn marks a function's own scope: its body runs later, so a name
+	// declared after the function is set by then.
+	fn bool
+}
+
+// tdz reports a use of name before its declaration in an enclosing block
+// of the same function, and whether it did.
+func (c *Checker) tdz(pos syntax.Pos, name string) bool {
+	for s := c.scope; s != nil; s = s.parent {
+		if _, ok := s.syms[name]; ok {
+			return false
+		}
+		if s.later[name] {
+			c.errorf(pos, "GODE_BIND_005", "%q is used before its declaration, which JavaScript rejects; rename one of them or move the declaration up", name)
+			return true
+		}
+		if s.fn {
+			break
+		}
+	}
+	return false
+}
+
+// unknownName reports a name that is not declared where it is used: a
+// function that uses a variable declared after it is not supported yet.
+func (c *Checker) unknownName(pos syntax.Pos, what, name string) {
+	for s := c.scope; s != nil; s = s.parent {
+		if s.later[name] {
+			c.errorf(pos, "GODE_SUBSET_001", "%q is declared after this function; gode needs it declared before the function that uses it", name)
+			return
+		}
+	}
+	c.errorf(pos, "GODE_BIND_002", "unknown %s %q", what, name)
 }
 
 func (s *scope) lookup(name string) *Symbol {
@@ -851,7 +888,7 @@ func (c *Checker) funcResult(fi *FuncInfo) *Type {
 }
 
 func (c *Checker) funcBody(fi *FuncInfo) {
-	c.scope = &scope{parent: c.module, syms: map[string]*Symbol{}}
+	c.scope = &scope{parent: c.module, syms: map[string]*Symbol{}, fn: true}
 	for _, p := range fi.Params {
 		c.scope.syms[p.Name] = p
 	}
@@ -1045,9 +1082,25 @@ func (c *Checker) block(b *syntax.Block, newScope bool) {
 		c.push()
 		defer c.pop()
 	}
+	own := c.scope
+	for _, stmt := range b.Stmts {
+		if v, ok := stmt.(*syntax.VarStmt); ok {
+			if own.later == nil {
+				own.later = map[string]bool{}
+			}
+			for _, name := range declNames(v) {
+				own.later[name] = true
+			}
+		}
+	}
 	for i := 0; i < len(b.Stmts); i++ {
 		stmt := b.Stmts[i]
 		c.stmt(stmt)
+		if v, ok := stmt.(*syntax.VarStmt); ok {
+			for _, name := range declNames(v) {
+				delete(own.later, name)
+			}
+		}
 		// `if (x === null) return ...` narrows x for the rest of the block.
 		if ifs, ok := stmt.(*syntax.IfStmt); ok && ifs.Else == nil && alwaysExits(ifs.Then.Stmts) {
 			if narrowed := c.narrowing(ifs.Cond, false); len(narrowed) > 0 {
@@ -1059,6 +1112,20 @@ func (c *Checker) block(b *syntax.Block, newScope bool) {
 			}
 		}
 	}
+}
+
+// declNames lists the names a variable statement declares.
+func declNames(v *syntax.VarStmt) []string {
+	if v.Names == nil {
+		return []string{v.Name}
+	}
+	var names []string
+	for _, n := range v.Names {
+		if n != "" {
+			names = append(names, n)
+		}
+	}
+	return names
 }
 
 func (c *Checker) push() { c.scope = &scope{parent: c.scope, syms: map[string]*Symbol{}} }
@@ -1307,9 +1374,15 @@ func (c *Checker) assignStmt(s *syntax.AssignStmt) {
 	var target *Type
 	switch t := s.Target.(type) {
 	case *syntax.Ident:
+		if c.tdz(t.Pos, t.Name) {
+			if s.Value != nil {
+				c.expr(s.Value, nil)
+			}
+			return
+		}
 		sym := c.scope.lookup(t.Name)
 		if sym == nil {
-			c.errorf(t.Pos, "GODE_BIND_002", "unknown name %q", t.Name)
+			c.unknownName(t.Pos, "name", t.Name)
 			return
 		}
 		c.useSymbol(t, sym)

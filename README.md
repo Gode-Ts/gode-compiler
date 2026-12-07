@@ -51,6 +51,13 @@ Generated Go keeps TypeScript semantics where the languages differ:
   reference like arrays; a trailing optional element left out is not in
   their `length` or JSON. Destructuring needs a tuple: an array (`number[]`)
   is not destructured.
+- Using a `const` or `let` before its declaration in the same function
+  (`const n = words.length; const words = 3`, `const x = x + 1`, or from an
+  inner block) is an error (`GODE_BIND_005`), since JavaScript throws there
+  (the temporal dead zone). A loop variable or an inner block's variable
+  that reuses a name declared later is fine. An arrow that uses a local
+  declared after it is not supported yet, although JavaScript allows it
+  when the arrow runs later: declare the variable first.
 - Functions that read or write mutable module variables run under one lock,
   because requests run concurrently in Go but never in JavaScript.
 

@@ -24,9 +24,12 @@ func (c *Checker) expr(e syntax.Expr, expected *Type) *Type {
 func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 	switch e := e.(type) {
 	case *syntax.Ident:
+		if c.tdz(e.Pos, e.Name) {
+			return Invalid
+		}
 		sym := c.scope.lookup(e.Name)
 		if sym == nil {
-			c.errorf(e.Pos, "GODE_BIND_002", "unknown name %q", e.Name)
+			c.unknownName(e.Pos, "name", e.Name)
 			return Invalid
 		}
 		c.useSymbol(e, sym)
@@ -495,9 +498,13 @@ func (c *Checker) call(e *syntax.CallExpr, awaited bool) *Type {
 func (c *Checker) call0(e *syntax.CallExpr, awaited bool) *Type {
 	switch fn := e.Fn.(type) {
 	case *syntax.Ident:
+		if c.tdz(fn.Pos, fn.Name) {
+			c.args(e.Args)
+			return Invalid
+		}
 		sym := c.scope.lookup(fn.Name)
 		if sym == nil {
-			c.errorf(fn.Pos, "GODE_BIND_002", "unknown function %q", fn.Name)
+			c.unknownName(fn.Pos, "function", fn.Name)
 			c.args(e.Args)
 			return Invalid
 		}
@@ -930,7 +937,7 @@ func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type
 	canThrow := handler || want != nil && want.NPMCallback
 	c.Info.Arrows[e] = info
 	saved := c.scope
-	c.scope = &scope{parent: c.scope, syms: map[string]*Symbol{}}
+	c.scope = &scope{parent: c.scope, syms: map[string]*Symbol{}, fn: true}
 	defer func() { c.scope = saved }()
 	for i, p := range e.Params {
 		var t *Type
