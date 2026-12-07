@@ -111,7 +111,7 @@ func (c *Checker) arrayCall(e *syntax.CallExpr, recv *Type, method string) *Type
 			c.expr(e.Args[i], nil)
 			return Invalid
 		}
-		t := c.arrow(arrow, callback(result, true), false)
+		t := c.inlineArrow(arrow, callback(result, true))
 		c.Info.Types[arrow] = t
 		if result != nil && result.Kind != KInvalid {
 			c.want(arrow, t.Func.Result, result)
@@ -220,7 +220,7 @@ func (c *Checker) arrayCall(e *syntax.CallExpr, recv *Type, method string) *Type
 			c.errorf(e.Args[0].ExprPos(), "GODE_SUBSET_001", "reduce needs an inline arrow function")
 			return Invalid
 		}
-		t := c.arrow(arrow, &Type{Kind: KFunc, Func: &Func{Params: []*Type{init, elem, Number}, Result: init}}, false)
+		t := c.inlineArrow(arrow, &Type{Kind: KFunc, Func: &Func{Params: []*Type{init, elem, Number}, Result: init}})
 		c.Info.Types[arrow] = t
 		c.want(arrow, t.Func.Result, init)
 		return init

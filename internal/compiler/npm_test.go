@@ -81,7 +81,7 @@ export function f(): string { return obj.version }`, "obj.version: only methods 
 		"object as value": {`import { obj } from "lib"
 export function f(): void { const o = obj }`, "obj can only be used to call its methods"},
 		"unawaited throw in callback": {`import slug from "lib"
-export function f(xs: string[]): string[] { return xs.map((x) => slug(x)) }`, "slug"},
+export function f(): string { const h = (x: string): string => slug(x); return h("a") }`, "slug can raise an error, which a callback cannot pass on"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

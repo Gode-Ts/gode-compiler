@@ -61,6 +61,9 @@ type fnState struct {
 	// which runs while the JavaScript runtime is held: its npm calls use
 	// the wrappers that do not take it.
 	npmHeld bool
+	// panics is set in the callback of a built-in method, which carries an
+	// error out as a panic.
+	panics bool
 }
 
 // Generate writes the Go file for a checked program.
@@ -706,6 +709,8 @@ func (g *gen) fail(err string) {
 	switch {
 	case fn == nil:
 		g.line("panic(%s)", err)
+	case fn.panics && fn.tryDeep == 0:
+		g.line("panic(godeThrown{%s})", err)
 	case fn.tryDeep > 0 || fn.result.Kind == check.KVoid:
 		g.line("return %s", err)
 	default:

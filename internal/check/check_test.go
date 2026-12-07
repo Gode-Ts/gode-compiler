@@ -83,7 +83,7 @@ func TestCheckReportsErrorsWithPositions(t *testing.T) {
 		"missing property":          {"type U = { a: string, b: number }\nfunction f(): U {\n  return { a: \"x\" }\n}", `property "b" is missing in U`},
 		"npm import":                {"import { v4 } from \"uuid\"", `cannot import "uuid": declare the package's types`},
 		"push to param":             {"function f(xs: string[]): number {\n  return xs.push(\"a\")\n}", `cannot push to or pop from parameter "xs"`},
-		"callback throws":           {"function g(n: number): number {\n  if (n > 1) {\n    throw new Error(\"x\")\n  }\n  return n\n}\nfunction f(xs: number[]): number[] {\n  return xs.map((x) => g(x))\n}", "g can raise an error, which a callback cannot pass on"},
+		"callback throws":           {"function g(n: number): number {\n  if (n > 1) {\n    throw new Error(\"x\")\n  }\n  return n\n}\nfunction f(xs: number[]): number[] {\n  const h = (x: number): number => g(x)\n  return xs.map((x) => h(x))\n}", "g can raise an error, which a callback cannot pass on"},
 		"const assign":              {"function f(): number {\n  const a = 1\n  a = 2\n  return a\n}", `cannot assign to "a" because it is a constant`},
 		"missing return":            {"function f(n: number): number {\n  if (n > 1) {\n    return 1\n  }\n}", `function "f" must return a number on every path`},
 		"empty array":               {"function f(): number {\n  const xs = []\n  return 1\n}", "cannot infer the element type of []"},

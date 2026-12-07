@@ -664,7 +664,21 @@ func (c *Checker) noteCall(pos syntax.Pos, fi *FuncInfo) {
 				c.fn.arrow.throwCalls = append(c.fn.arrow.throwCalls, fi)
 			}
 		}
-		if !c.fn.canThrow {
+		f := c.fn
+		for f.outer != nil && f.tryDepth == 0 {
+			// The callback of a built-in method: the call it is in
+			// throws what it throws.
+			f = f.outer
+			if f.tryDepth == 0 {
+				if f.info != nil {
+					f.info.throwCalls = append(f.info.throwCalls, fi)
+				}
+				if f.arrow != nil {
+					f.arrow.throwCalls = append(f.arrow.throwCalls, fi)
+				}
+			}
+		}
+		if f.tryDepth == 0 && !f.canThrow {
 			c.callbackCalls = append(c.callbackCalls, callbackCall{path: c.path, pos: pos, fn: fi})
 		}
 	} else if fi.Type.Async {
@@ -925,7 +939,16 @@ func (c *Checker) array(e *syntax.ArrayLit, expected *Type) *Type {
 
 // arrow types an arrow function. Callback arrows (handler false) cannot
 // await or throw. The expected type, when known, supplies parameter types.
+// inlineArrow types the callback of a built-in method, which runs within
+// the call.
+func (c *Checker) inlineArrow(e *syntax.ArrowFunc, expected *Type) *Type {
+	c.inline = true
+	return c.arrow(e, expected, false)
+}
+
 func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type {
+	inline := c.inline
+	c.inline = false
 	var want *Func
 	if expected != nil && NonNull(expected).Kind == KFunc {
 		want = NonNull(expected).Func
@@ -991,6 +1014,10 @@ func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type
 	}
 	savedFn := c.fn
 	c.fn = &funcCtx{result: result, async: e.Async, canThrow: canThrow, arrow: info}
+	if inline && savedFn != nil {
+		info.Inline = true
+		c.fn.outer = savedFn
+	}
 	if e.Expr != nil {
 		t := c.expr(e.Expr, result)
 		if result == nil {

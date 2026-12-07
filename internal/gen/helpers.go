@@ -1299,6 +1299,25 @@ func godeFind[T any](xs []T, f func(T, float64) bool) T {
 	return zero
 }`},
 
+	"godeCatch": {code: `
+// godeThrown carries an error out of the callback of a built-in method.
+type godeThrown struct{ err error }
+
+// godeCatch runs f, returning the error a callback in it threw.
+func godeCatch(f func()) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			t, ok := r.(godeThrown)
+			if !ok {
+				panic(r)
+			}
+			err = t.err
+		}
+	}()
+	f()
+	return nil
+}`},
+
 	"godeAssertAll": {code: `
 // godeAssertAll converts values a type guard has checked to their type.
 func godeAssertAll[T any](xs []any) []T {

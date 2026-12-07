@@ -58,6 +58,11 @@ Generated Go keeps TypeScript semantics where the languages differ:
   that reuses a name declared later is fine. An arrow that uses a local
   declared after it is not supported yet, although JavaScript allows it
   when the arrow runs later: declare the variable first.
+- The callbacks of built-in methods (`xs.map(...)`, `filter`, `reduce`,
+  ...) run within the call, so a call in them that can throw, as any npm
+  function can, throws out of the method's call: `xs.map((s) => parse(s))`
+  stops at the first error, which `try`/`catch` around it catches. Go
+  carries the error out of the callback as a panic the call recovers.
 - Functions that read or write mutable module variables run under one lock,
   because requests run concurrently in Go but never in JavaScript.
 
@@ -349,8 +354,8 @@ a generic npm function stored without a type (`const up = toUpper`; give
 it one),
 literal types outside property names (`type Dir = "up" | "down"` is a string), classes as values
 (passing a class itself), packages that need Node built-in modules
-(`fs`, `crypto`, ...), and calling an npm function inside the callback of a
-built-in method such as `xs.map(...)`, because it can throw. Objects of type
+(`fs`, `crypto`, ...), and calls that can throw (npm functions among them)
+inside an arrow stored as a value (`const h = (x) => slug(x)`). Objects of type
 `unknown` that come back from a package keep their keys' order, and so do
 records of a package's types; an `unknown` property or array element of a
 declared type is a Go map, whose keys are listed sorted.

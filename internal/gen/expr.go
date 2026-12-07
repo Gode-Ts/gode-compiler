@@ -840,7 +840,10 @@ func (g *gen) arrow(e *syntax.ArrowFunc, want *check.Func) string {
 	}
 	sig := fmt.Sprintf("func(%s)%s", strings.Join(params, ", "), g.results(fn))
 	saved := g.fn
-	g.fn = &fnState{result: fn.Result, hasErr: fn.Throws || fn.Async, npmHeld: g.npmCallbacks[e]}
+	g.fn = &fnState{result: fn.Result, hasErr: fn.Throws || fn.Async, npmHeld: g.npmCallbacks[e], panics: info.Panics}
+	if info.Inline && saved != nil && saved.npmHeld {
+		g.fn.npmHeld = true // runs within the call, as the code around it
+	}
 	if fn.Async && saved != nil {
 		g.fn.ctx = saved.ctx
 	}

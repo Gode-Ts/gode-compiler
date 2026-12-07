@@ -135,6 +135,18 @@ func (g *gen) args(args []syntax.Expr, params []*check.Type) []string {
 	})
 }
 
+// panics reports whether a callback of the built-in call e can throw.
+func panics(info *check.Info, e *syntax.CallExpr) bool {
+	for _, a := range e.Args {
+		if arrow, ok := a.(*syntax.ArrowFunc); ok {
+			if ai := info.Arrows[arrow]; ai != nil && ai.Panics {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // checkErr writes the error check of a call to a function that can fail
 // and returns the expression for its result.
 func (g *gen) checkErr(call string, fn *check.Func) string {
@@ -183,6 +195,26 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 	case strings.HasPrefix(name, "string."):
 		return g.stringMethod(e, strings.TrimPrefix(name, "string."))
 	case strings.HasPrefix(name, "array."):
+		if panics(g.info, e) {
+			// A call in the callback can throw: it panics with the
+			// error, which the method's call recovers.
+			var x string
+			t := g.typeOf(e)
+			g.helper("godeCatch")
+			if t.Kind == check.KVoid {
+				g.line("if err := godeCatch(func() {")
+				g.line("%s", g.arrayMethod(e, ci.Recv, strings.TrimPrefix(name, "array.")))
+			} else {
+				x = g.temp()
+				g.line("var %s %s", x, g.goType(t))
+				g.line("if err := godeCatch(func() {")
+				g.line("%s = %s", x, g.arrayMethod(e, ci.Recv, strings.TrimPrefix(name, "array.")))
+			}
+			g.line("}); err != nil {")
+			g.fail("err")
+			g.line("}")
+			return x
+		}
 		return g.arrayMethod(e, ci.Recv, strings.TrimPrefix(name, "array."))
 	}
 	arg := func(i int) string { return g.expr(e.Args[i]) }

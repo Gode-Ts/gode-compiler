@@ -83,7 +83,12 @@ type ArrowInfo struct {
 	Params []*Symbol
 	// Handler arrows (gopress route handlers) are full functions: they can be
 	// async, await and throw. Other arrows are callbacks and can do neither.
-	Handler         bool
+	Handler bool
+	// Inline is set on the callback of a built-in method, as xs.map(...),
+	// which runs within the call; Panics when a call in it can throw: Go
+	// carries the error out of the callback as a panic the method's call
+	// recovers.
+	Inline, Panics  bool
 	UsesModuleState bool
 	calls           []*FuncInfo
 	throwCalls      []*FuncInfo
@@ -226,6 +231,9 @@ type funcCtx struct {
 	info       *FuncInfo
 	arrow      *ArrowInfo
 	returnsSet bool
+	// outer is set for the callback of a built-in method, which runs
+	// within the call: what it throws, the function around it throws.
+	outer *funcCtx
 }
 
 // Checker type-checks a program.
@@ -240,6 +248,9 @@ type Checker struct {
 	libs    []Library
 	usedLib Library
 	funcs   map[string]*FuncInfo
+	// inline asks the next arrow checked to be a built-in method's
+	// callback.
+	inline bool
 	// callbackCalls are calls made inside callbacks, which cannot propagate
 	// errors; they are validated once throwing functions are known.
 	callbackCalls []callbackCall
@@ -969,7 +980,11 @@ func (c *Checker) propagate() {
 		}
 		for _, callee := range arrow.throwCalls {
 			if callee.Type.Throws {
-				arrow.Type.Throws = true
+				if arrow.Inline {
+					arrow.Panics = true
+				} else {
+					arrow.Type.Throws = true
+				}
 			}
 		}
 	}

@@ -330,4 +330,8 @@ export async function main(): Promise<void> {
   const [texts2, rest2] = partition(mixed, isText)
   const counted = keep(mixed, isCount)
   console.log(texts2.length, rest2.length, counted.join("+"), mapAll(["ana", "bo"], initial).join(""), mapAll(["ana", "bo"], nth).join(","), blank(5))
+  // npm calls inside built-in callbacks, also within an npm callback.
+  const inits = ["ana", "bo"].map(initial)
+  const nested2 = mapAll([["x", "yz"]], (row) => row.map((w) => nth(w, 0)).join(""))
+  console.log(inits.join(""), ["ana", "bo"].filter(isText).length, nested2.join(","), mixed.filter(isText).map((t) => t.length).join(""))
 }
