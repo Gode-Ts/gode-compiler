@@ -8,6 +8,7 @@ import (
 
 	"github.com/Gode-Ts/gode-compiler/internal/check"
 	"github.com/Gode-Ts/gode-compiler/internal/syntax"
+	"github.com/Gode-Ts/gode-compiler/internal/v8math"
 )
 
 // seq evaluates n operands left to right. When a later operand needs
@@ -265,7 +266,7 @@ func constNumber(e syntax.Expr) (float64, bool) {
 		case "%":
 			return math.Mod(x, y), true
 		case "**":
-			return math.Pow(x, y), true
+			return v8math.Pow(x, y), true
 		}
 	}
 	return 0, false
@@ -470,9 +471,9 @@ func (g *gen) binary(e *syntax.BinaryExpr) string {
 		v := g.seq(2, func(i int) string { return g.expr([]syntax.Expr{e.X, e.Y}[i]) })
 		return fmt.Sprintf("math.Mod(%s, %s)", v[0], v[1])
 	case "**":
-		g.use("math")
+		g.helper(mathHelper("Pow"))
 		v := g.seq(2, func(i int) string { return g.expr([]syntax.Expr{e.X, e.Y}[i]) })
-		return fmt.Sprintf("math.Pow(%s, %s)", v[0], v[1])
+		return fmt.Sprintf("%s(%s, %s)", mathHelper("Pow"), v[0], v[1])
 	case "+":
 		if t.Kind == check.KString {
 			v := g.seq(2, func(i int) string { return g.strOperand([]syntax.Expr{e.X, e.Y}[i]) })

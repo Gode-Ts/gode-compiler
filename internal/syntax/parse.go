@@ -1023,7 +1023,7 @@ func (c *converter) exprStmt(n *tree_sitter.Node) Stmt {
 	case "augmented_assignment_expression":
 		op := c.text(n.ChildByFieldName("operator"))
 		switch op {
-		case "+=", "-=", "*=", "/=", "%=":
+		case "+=", "-=", "*=", "/=", "%=", "**=":
 		default:
 			c.unsupported(n, "assignment operator "+op)
 		}

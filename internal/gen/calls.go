@@ -241,6 +241,11 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 		g.use("math")
 		return fmt.Sprintf("math.%s(%s)", fn, numbers())
 	}
+	v8Call := func(fn string) string {
+		// V8's own Math function, bit for bit.
+		g.helper(mathHelper(fn))
+		return fmt.Sprintf("%s(%s)", mathHelper(fn), numbers())
+	}
 	helperCall := func(fn string) string {
 		g.helper(fn)
 		if hasSpread(e.Args) {
@@ -276,7 +281,7 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 	case "Math.cbrt", "Math.log2", "Math.log10", "Math.log1p", "Math.expm1", "Math.sin", "Math.cos", "Math.tan",
 		"Math.asin", "Math.acos", "Math.atan", "Math.sinh", "Math.cosh", "Math.tanh", "Math.asinh", "Math.acosh", "Math.atanh":
 		m := strings.TrimPrefix(name, "Math.")
-		return mathCall(strings.ToUpper(m[:1]) + m[1:])
+		return v8Call(strings.ToUpper(m[:1]) + m[1:])
 	case "Math.ceil":
 		return mathCall("Ceil")
 	case "Math.trunc":
@@ -286,11 +291,11 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 	case "Math.sqrt":
 		return mathCall("Sqrt")
 	case "Math.log":
-		return mathCall("Log")
+		return v8Call("Log")
 	case "Math.exp":
-		return mathCall("Exp")
+		return v8Call("Exp")
 	case "Math.pow":
-		return mathCall("Pow")
+		return v8Call("Pow")
 	case "Math.round":
 		return helperCall("godeRound")
 	case "Math.sign":
@@ -327,7 +332,7 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 	case "Math.hypot":
 		return helperCall("godeHypot")
 	case "Math.atan2":
-		return mathCall("Atan2")
+		return v8Call("Atan2")
 	case "Number.isInteger", "Number.isSafeInteger":
 		g.helper("godeNumChecks")
 		return "godeIs" + strings.TrimPrefix(name, "Number.is") + "(" + arg(0) + ")"

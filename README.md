@@ -116,6 +116,14 @@ guard narrow their elements as TypeScript does: `raw.filter(isText)` on an
 `unknown[]` is `string[]` (to a primitive), and
 `pets.filter((p): p is Pet => p !== null)` drops the `null`.
 
+The Math functions and `**` compute what Node computes, bit for bit: Go's
+`math` package rounds the last digit differently for hundreds of inputs out
+of thousands. `internal/v8math` is a port of V8's fdlibm code
+(`src/base/ieee754.cc`) for the transcendental functions and of the pow of
+Arm's optimized-routines, which V8 gets from glibc, with the fused
+multiply-adds glibc uses on x86-64 CPUs with FMA (most current ones). A
+program carries only the functions it calls.
+
 `sort` and `reverse` change the array in place and return it, and
 `toSorted` and `toReversed` return a copy. Sorting is stable, as in V8;
 with a compare function (`(a, b) => a.age - b.age`, a function by name or

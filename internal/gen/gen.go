@@ -526,8 +526,8 @@ func (g *gen) assign(s *syntax.AssignStmt) {
 		g.use("math")
 		g.line("%s = math.Mod(%s, %s)", target, target, g.expr(s.Value))
 	case "**=":
-		g.use("math")
-		g.line("%s = math.Pow(%s, %s)", target, target, g.expr(s.Value))
+		g.helper(mathHelper("Pow"))
+		g.line("%s = %s(%s, %s)", target, mathHelper("Pow"), target, g.expr(s.Value))
 	default:
 		g.line("%s %s %s", target, s.Op, g.expr(s.Value))
 	}
