@@ -903,6 +903,9 @@ func (r *godeRecord[T]) Get(k string) T {
 	return v
 }
 
+// GetAny is Get for console.log, which reads records of every type.
+func (r *godeRecord[T]) GetAny(k string) any { return r.Get(k) }
+
 func (r *godeRecord[T]) Lookup(k string) (T, bool) {
 	if r != nil {
 		if p := r.vals[k]; p != nil {

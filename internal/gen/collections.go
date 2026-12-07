@@ -186,7 +186,7 @@ func (g *gen) forOfCollection(s *syntax.ForOfStmt, iter string, it *check.Type) 
 }
 
 func init() {
-	helperDefs["godeOrdMap"] = helperDef{imports: []string{"math", "sort"}, deps: []string{"godeInspect"}, code: `
+	helperDefs["godeOrdMap"] = helperDef{imports: []string{"math", "sort"}, code: `
 // godeOrdMap is a JavaScript Map: entries in insertion order, in a table
 // whose deleted entries stay as holes. When holes are most of the table,
 // a new table replaces it; the old one links to the new and records the
@@ -414,16 +414,16 @@ func (m *godeOrdMap[K, V]) Keys() []K {
 // MarshalJSON writes {}, as JSON.stringify does with a Map.
 func (m *godeOrdMap[K, V]) MarshalJSON() ([]byte, error) { return []byte("{}"), nil }
 
-// String writes the Map as console.log does.
-func (m *godeOrdMap[K, V]) String() string {
-	parts := make([]string, 0, m.n)
+// godeEntries gives the entries to console.log.
+func (m *godeOrdMap[K, V]) godeEntries() (string, []any, []any) {
+	keys, vals := make([]any, 0, m.n), make([]any, 0, m.n)
 	for it := m.Iter(); it.Next(); {
-		parts = append(parts, godeInspect(it.K)+" => "+godeInspect(it.V))
+		keys, vals = append(keys, it.K), append(vals, it.V)
 	}
-	return godeInspectList("Map("+godeInspect(float64(m.n))+") {", "}", parts)
+	return "Map", keys, vals
 }
 `}
-	helperDefs["godeOrdSet"] = helperDef{deps: []string{"godeOrdMap", "godeInspect"}, code: `
+	helperDefs["godeOrdSet"] = helperDef{deps: []string{"godeOrdMap"}, code: `
 // godeOrdSet is a JavaScript Set: values in insertion order.
 type godeOrdSet[T comparable] struct{ m *godeOrdMap[T, struct{}] }
 
@@ -471,13 +471,10 @@ func godeSetForEachR[T comparable, R any](s *godeOrdSet[T], f func(T) R) {
 // MarshalJSON writes {}, as JSON.stringify does with a Set.
 func (s *godeOrdSet[T]) MarshalJSON() ([]byte, error) { return []byte("{}"), nil }
 
-// String writes the Set as console.log does.
-func (s *godeOrdSet[T]) String() string {
-	parts := make([]string, 0, s.m.n)
-	for it := s.Iter(); it.Next(); {
-		parts = append(parts, godeInspect(it.K))
-	}
-	return godeInspectList("Set("+godeInspect(float64(s.m.n))+") {", "}", parts)
+// godeEntries gives the values to console.log.
+func (s *godeOrdSet[T]) godeEntries() (string, []any, []any) {
+	_, keys, _ := s.m.godeEntries()
+	return "Set", keys, nil
 }
 `}
 	helperDefs["godeCollect"] = helperDef{code: `
@@ -492,58 +489,4 @@ func godeCollect[T any](next func() (T, bool)) []T {
 	}
 	return out
 }`}
-	helperDefs["godeInspect"] = helperDef{imports: []string{"fmt", "strings"}, deps: []string{"godeLogNum", "godeJSON"}, code: `
-// godeInspect writes a value inside a Map or Set as console.log does:
-// strings quoted, numbers as JavaScript writes them.
-func godeInspect(v any) string {
-	switch v := v.(type) {
-	case string:
-		q := "'"
-		switch {
-		case !strings.Contains(v, "'"):
-		case !strings.Contains(v, "\""):
-			q = "\""
-		case !strings.Contains(v, "` + "`" + `"):
-			q = "` + "`" + `"
-		}
-		r := strings.NewReplacer("\\", "\\\\", "\n", "\\n", "\t", "\\t", "\r", "\\r", "\b", "\\b", "\f", "\\f", "\v", "\\v", q, "\\"+q)
-		return q + r.Replace(v) + q
-	case float64:
-		return godeLogNum(v)
-	case bool:
-		if v {
-			return "true"
-		}
-		return "false"
-	case fmt.Stringer:
-		return v.String()
-	}
-	return godeJSON(v)
-}
-
-// godeInspectList joins the parts within open and close on one line when
-// it is short enough, else one part a line, as console.log does.
-func godeInspectList(open, close string, parts []string) string {
-	if len(parts) == 0 {
-		return open + close
-	}
-	if len(parts) > 100 {
-		more := len(parts) - 100
-		parts = append(parts[:100:100], fmt.Sprintf("... %d more item%s", more, map[bool]string{true: "", false: "s"}[more == 1]))
-	}
-	total := len(parts) + len(parts) + len(open)
-	multiline := false
-	for _, p := range parts {
-		total += len(p)
-		multiline = multiline || strings.Contains(p, "\n")
-	}
-	if total+10 <= 80 && !multiline {
-		return open + " " + strings.Join(parts, ", ") + " " + close
-	}
-	for i, p := range parts {
-		parts[i] = strings.ReplaceAll(p, "\n", "\n  ")
-	}
-	return open + "\n  " + strings.Join(parts, ",\n  ") + "\n" + close
-}
-`}
 }

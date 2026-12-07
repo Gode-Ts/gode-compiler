@@ -404,15 +404,25 @@ func (g *gen) logStr(e syntax.Expr) string {
 		// console.log shows -0, which String() writes as 0.
 		g.helper("godeLogNum")
 		return "godeLogNum(" + g.expr(e) + ")"
-	case check.KString, check.KBool, check.KNullable:
+	case check.KString, check.KBool:
 		return g.str(e)
+	case check.KNullable:
+		switch t.Elem.Kind {
+		case check.KString, check.KBool, check.KNumber:
+			return g.str(e)
+		}
+		missing := `"null"`
+		if t.Undef {
+			missing = `"undefined"`
+		}
+		g.helper("godeInspect")
+		return "godeInspectNil(" + g.expr(e) + ", " + missing + ")"
 	case check.KError:
 		return g.expr(e) + ".Error()"
-	case check.KDate, check.KMap, check.KSet:
-		return paren(g.expr(e)) + ".String()"
 	}
-	g.helper("godeJSON")
-	return "godeJSON(" + g.expr(e) + ")"
+	// Objects, arrays, Maps, Dates ...: as Node's util.inspect writes them.
+	g.helper("godeInspect")
+	return "godeInspect(" + g.expr(e) + ")"
 }
 
 func (g *gen) stringMethod(e *syntax.CallExpr, method string) string {

@@ -116,6 +116,16 @@ guard narrow their elements as TypeScript does: `raw.filter(isText)` on an
 `unknown[]` is `string[]` (to a primitive), and
 `pets.filter((p): p is Pet => p !== null)` drops the `null`.
 
+`console.log` writes values as Node's `util.inspect` does:
+`{ name: 'a', tags: [ 'x', 'y' ], parent: null }`, strings quoted inside
+values, objects nested past depth 2 as `[Object]`, one entry a line past 80
+columns, long arrays of short entries in columns (numbers aligned right),
+more than 100 elements as `... n more items`, and an optional property
+that is not there left out. Its rules are ported from Node's
+`lib/internal/util/inspect.js` and applied to program objects, arrays,
+tuples, `Record`s, `Map`s, `Set`s, `Date`s and `unknown` values from
+packages; an Error prints its message, not a stack.
+
 The Math functions and `**` compute what Node computes, bit for bit: Go's
 `math` package rounds the last digit differently for hundreds of inputs out
 of thousands. `internal/v8math` is a port of V8's fdlibm code
