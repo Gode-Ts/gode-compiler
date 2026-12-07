@@ -23,7 +23,7 @@ app.get("/users/:id", async (req: Request, res: Response) => {
 export default app
 `)
 
-	result := compiler.CompileFile("app.ts", src, config.Default().WithFramework("gopress").WithPackage("main"))
+	result := compiler.CompileFile("app.ts", src, config.Default().WithFramework("gopress").WithCompiler("legacy").WithPackage("main"))
 	if result.Diagnostics.HasErrors() {
 		t.Fatalf("unexpected diagnostics:\n%s", result.Diagnostics.String())
 	}
@@ -78,7 +78,7 @@ app.get("/users/:userId/notes/:noteId", async (req: Request, res: Response) => {
 export default app
 `)
 
-	result := compiler.CompileFile("app.ts", src, config.Default().WithFramework("gopress").WithPackage("main"))
+	result := compiler.CompileFile("app.ts", src, config.Default().WithFramework("gopress").WithCompiler("legacy").WithPackage("main"))
 	if result.Diagnostics.HasErrors() {
 		t.Fatalf("unexpected diagnostics:\n%s", result.Diagnostics.String())
 	}
@@ -118,7 +118,7 @@ app.get("/users/:userId/notes/:noteId", async (req: Request, res: Response) => {
 export default app
 `)
 
-	result := compiler.CompileFile("app.ts", src, config.Default().WithFramework("gopress").WithPackage("main"))
+	result := compiler.CompileFile("app.ts", src, config.Default().WithFramework("gopress").WithCompiler("legacy").WithPackage("main"))
 	if result.Diagnostics.HasErrors() {
 		t.Fatalf("unexpected diagnostics:\n%s", result.Diagnostics.String())
 	}
@@ -160,7 +160,7 @@ app.get("/ok", async (req: Request, res: Response) => {
 export default app
 `)
 
-	result := compiler.CompileFile("app.ts", src, config.Default().WithFramework("gopress").WithPackage("main"))
+	result := compiler.CompileFile("app.ts", src, config.Default().WithFramework("gopress").WithCompiler("legacy").WithPackage("main"))
 	if result.Diagnostics.HasErrors() {
 		t.Fatalf("unexpected diagnostics:\n%s", result.Diagnostics.String())
 	}
@@ -192,7 +192,7 @@ export async function secondUser(req: Request, res: Response): Promise<void> {
 export default app
 `)
 
-	result := compiler.CompileFile("app.ts", src, config.Default().WithFramework("gopress").WithPackage("main"))
+	result := compiler.CompileFile("app.ts", src, config.Default().WithFramework("gopress").WithCompiler("legacy").WithPackage("main"))
 	if result.Diagnostics.HasErrors() {
 		t.Fatalf("unexpected diagnostics:\n%s", result.Diagnostics.String())
 	}
@@ -224,7 +224,7 @@ app.get("/search", async (req: Request, res: Response) => {
 export default app
 `)
 
-	result := compiler.CompileFile("app.ts", src, config.Default().WithFramework("gopress").WithPackage("main"))
+	result := compiler.CompileFile("app.ts", src, config.Default().WithFramework("gopress").WithCompiler("legacy").WithPackage("main"))
 	if result.Diagnostics.HasErrors() {
 		t.Fatalf("unexpected diagnostics:\n%s", result.Diagnostics.String())
 	}
@@ -260,7 +260,7 @@ app.engine("html", viewEngine)
 export default app
 `)
 
-	result := compiler.CompileFile("app.ts", src, config.Default().WithFramework("gopress").WithPackage("main"))
+	result := compiler.CompileFile("app.ts", src, config.Default().WithFramework("gopress").WithCompiler("legacy").WithPackage("main"))
 	if !result.Diagnostics.HasErrors() {
 		t.Fatalf("expected unsupported API diagnostic, got Go:\n%s", result.Go)
 	}
@@ -291,7 +291,7 @@ app.get("/go", async (req: Request, res: Response) => {
 export default app
 `)
 
-	result := compiler.CompileFile("app.ts", src, config.Default().WithFramework("gopress").WithPackage("main"))
+	result := compiler.CompileFile("app.ts", src, config.Default().WithFramework("gopress").WithCompiler("legacy").WithPackage("main"))
 	if result.Diagnostics.HasErrors() {
 		t.Fatalf("unexpected diagnostics:\n%s", result.Diagnostics.String())
 	}
@@ -353,7 +353,7 @@ app.get("/bench", async (req: Request, res: Response) => {
 export default app
 `)
 
-	result := compiler.CompileFile("app.ts", src, config.Default().WithFramework("gopress").WithPackage("main"))
+	result := compiler.CompileFile("app.ts", src, config.Default().WithFramework("gopress").WithCompiler("legacy").WithPackage("main"))
 	if result.Diagnostics.HasErrors() {
 		t.Fatalf("unexpected diagnostics:\n%s", result.Diagnostics.String())
 	}
@@ -416,7 +416,7 @@ app.get("/metrics", async (req: Request, res: Response) => {
 export default app
 `)
 
-	result := compiler.CompileFile("app.ts", src, config.Default().WithFramework("gopress").WithPackage("main"))
+	result := compiler.CompileFile("app.ts", src, config.Default().WithFramework("gopress").WithCompiler("legacy").WithPackage("main"))
 	if result.Diagnostics.HasErrors() {
 		t.Fatalf("unexpected diagnostics:\n%s", result.Diagnostics.String())
 	}
@@ -457,7 +457,7 @@ app.get("/bad", async (req: Request, res: Response) => {
 export default app
 `)
 
-	result := compiler.CompileFile("app.ts", src, config.Default().WithFramework("gopress").WithPackage("main"))
+	result := compiler.CompileFile("app.ts", src, config.Default().WithFramework("gopress").WithCompiler("legacy").WithPackage("main"))
 	if !result.Diagnostics.HasErrors() {
 		t.Fatalf("expected unsupported statement diagnostic, got Go:\n%s", result.Go)
 	}
@@ -489,7 +489,7 @@ app.get("/json", async (req: Request, res: Response) => {
 export default app
 `)
 
-	result := compiler.CompileFile("app.ts", src, config.Default().WithFramework("gopress").WithPackage("main"))
+	result := compiler.CompileFile("app.ts", src, config.Default().WithFramework("gopress").WithCompiler("legacy").WithPackage("main"))
 	if result.Diagnostics.HasErrors() {
 		t.Fatalf("unexpected diagnostics:\n%s", result.Diagnostics.String())
 	}
@@ -535,7 +535,7 @@ app.get("/json", async (req: Request, res: Response) => {
 export default app
 `)
 
-	result := compiler.CompileFile("app.ts", src, config.Default().WithFramework("gopress").WithPackage("main"))
+	result := compiler.CompileFile("app.ts", src, config.Default().WithFramework("gopress").WithCompiler("legacy").WithPackage("main"))
 	if result.Diagnostics.HasErrors() {
 		t.Fatalf("unexpected diagnostics:\n%s", result.Diagnostics.String())
 	}
@@ -570,7 +570,7 @@ app.post("/json", async (req: Request, res: Response) => {
 export default app
 `)
 
-	result := compiler.CompileFile("app.ts", src, config.Default().WithFramework("gopress").WithPackage("main"))
+	result := compiler.CompileFile("app.ts", src, config.Default().WithFramework("gopress").WithCompiler("legacy").WithPackage("main"))
 	if result.Diagnostics.HasErrors() {
 		t.Fatalf("unexpected diagnostics:\n%s", result.Diagnostics.String())
 	}
@@ -606,7 +606,7 @@ app.get("/old", async (req: Request, res: Response) => {
 export default app
 `)
 
-	result := compiler.CompileFile("app.ts", src, config.Default().WithFramework("gopress").WithPackage("main"))
+	result := compiler.CompileFile("app.ts", src, config.Default().WithFramework("gopress").WithCompiler("legacy").WithPackage("main"))
 	if result.Diagnostics.HasErrors() {
 		t.Fatalf("unexpected diagnostics:\n%s", result.Diagnostics.String())
 	}
@@ -642,7 +642,7 @@ app.get("/gone", async (req: Request, res: Response) => {
 export default app
 `)
 
-	result := compiler.CompileFile("app.ts", src, config.Default().WithFramework("gopress").WithPackage("main"))
+	result := compiler.CompileFile("app.ts", src, config.Default().WithFramework("gopress").WithCompiler("legacy").WithPackage("main"))
 	if result.Diagnostics.HasErrors() {
 		t.Fatalf("unexpected diagnostics:\n%s", result.Diagnostics.String())
 	}
@@ -677,7 +677,7 @@ app.get("/info", async (req: Request, res: Response) => {
 export default app
 `)
 
-	result := compiler.CompileFile("app.ts", src, config.Default().WithFramework("gopress").WithPackage("main"))
+	result := compiler.CompileFile("app.ts", src, config.Default().WithFramework("gopress").WithCompiler("legacy").WithPackage("main"))
 	if result.Diagnostics.HasErrors() {
 		t.Fatalf("unexpected diagnostics:\n%s", result.Diagnostics.String())
 	}
@@ -714,7 +714,7 @@ app.get("/status", async (req: Request, res: Response) => {
 export default app
 `)
 
-	result := compiler.CompileFile("app.ts", src, config.Default().WithFramework("gopress").WithPackage("main"))
+	result := compiler.CompileFile("app.ts", src, config.Default().WithFramework("gopress").WithCompiler("legacy").WithPackage("main"))
 	if result.Diagnostics.HasErrors() {
 		t.Fatalf("unexpected diagnostics:\n%s", result.Diagnostics.String())
 	}
@@ -753,7 +753,7 @@ app.get("/info", async (req: Request, res: Response) => {
 export default app
 `)
 
-	result := compiler.CompileFile("app.ts", src, config.Default().WithFramework("gopress").WithPackage("main"))
+	result := compiler.CompileFile("app.ts", src, config.Default().WithFramework("gopress").WithCompiler("legacy").WithPackage("main"))
 	if result.Diagnostics.HasErrors() {
 		t.Fatalf("unexpected diagnostics:\n%s", result.Diagnostics.String())
 	}
@@ -794,7 +794,7 @@ app.get("/json", async (req: Request, res: Response) => {
 export default app
 `)
 
-	result := compiler.CompileFile("app.ts", src, config.Default().WithFramework("gopress").WithPackage("main"))
+	result := compiler.CompileFile("app.ts", src, config.Default().WithFramework("gopress").WithCompiler("legacy").WithPackage("main"))
 	if result.Diagnostics.HasErrors() {
 		t.Fatalf("unexpected diagnostics:\n%s", result.Diagnostics.String())
 	}
@@ -810,7 +810,7 @@ export default app
 }
 
 func TestGopressCompilerAvoidsRegexAllocationChurn(t *testing.T) {
-	cfg := config.Default().WithFramework("gopress").WithPackage("main")
+	cfg := config.Default().WithFramework("gopress").WithCompiler("legacy").WithPackage("main")
 	allocs := testing.AllocsPerRun(10, func() {
 		result := compiler.CompileFile("app.ts", gopressBenchmarkSource, cfg)
 		if result.Diagnostics.HasErrors() {

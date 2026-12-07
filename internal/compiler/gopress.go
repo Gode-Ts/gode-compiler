@@ -803,6 +803,11 @@ func (a *gopressApp) routeMetadata() string {
 			routes = append(routes, gopressRouteMetadataRow{Receiver: call.Receiver, Method: gopressHTTPMethod(strings.TrimPrefix(method, "route.")), Path: metadataPath(call.Args[0])})
 		}
 	}
+	return formatRouteMetadata(routes, mounts)
+}
+
+// formatRouteMetadata writes gode_routes.json, sorted so it is stable.
+func formatRouteMetadata(routes []gopressRouteMetadataRow, mounts []gopressMountMetadataRow) string {
 	sort.SliceStable(routes, func(i, j int) bool {
 		if routes[i].Receiver != routes[j].Receiver {
 			return routes[i].Receiver < routes[j].Receiver

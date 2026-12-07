@@ -10,8 +10,7 @@ import (
 
 func compileGopressV2(src string) compiler.Result {
 	cfg := config.Default().WithPackage("app")
-	cfg.Framework = "gopress"
-	cfg.Compiler = "v2"
+	cfg.Framework = "gopress" // the typed pipeline is the default
 	return compiler.CompileFile("app.ts", []byte(src), cfg)
 }
 
@@ -85,5 +84,36 @@ app.get("/", (req: Request, res: Response) => {
 				t.Fatalf("want %q in:\n%s", tc.want, result.Diagnostics.String())
 			}
 		})
+	}
+}
+
+func TestGopressV2RouteMetadata(t *testing.T) {
+	result := compileGopressV2(`
+import gopress, { Router } from "gopress"
+const app = gopress()
+const api = Router()
+api.get("/users/:id", (req, res) => {
+  res.send(req.params.id)
+})
+app.route("/thing").get((req, res) => {
+  res.send("a")
+}).post((req, res) => {
+  res.sendStatus(204)
+})
+app.use("/api", api)
+export default app
+`)
+	if result.Diagnostics.HasErrors() {
+		t.Fatalf("unexpected diagnostics:\n%s", result.Diagnostics.String())
+	}
+	for _, want := range []string{
+		`"receiver": "api",` + "\n" + `      "method": "GET",` + "\n" + `      "path": "/users/:id"`,
+		`"method": "POST",` + "\n" + `      "path": "/thing"`,
+		`"method": "GET",` + "\n" + `      "path": "/thing"`,
+		`"target": "api"`,
+	} {
+		if !strings.Contains(result.Metadata, want) {
+			t.Errorf("metadata missing %q:\n%s", want, result.Metadata)
+		}
 	}
 }

@@ -15,8 +15,9 @@ type Config struct {
 	Strict      bool   `json:"strict"`
 	EmitOnError bool   `json:"emitOnError"`
 	Framework   string `json:"framework"`
-	// Compiler selects the gopress compiler: "v2" uses the typed pipeline,
-	// anything else the original one.
+	// Compiler selects the gopress compiler: "legacy" uses the original
+	// single-pass compiler; anything else ("v2", or empty) the typed
+	// pipeline.
 	Compiler string `json:"compiler"`
 }
 
@@ -57,6 +58,13 @@ func (c Config) WithPackage(name string) Config {
 func (c Config) WithOut(out string) Config {
 	if out != "" {
 		c.Out = out
+	}
+	return c
+}
+
+func (c Config) WithCompiler(compiler string) Config {
+	if compiler != "" {
+		c.Compiler = compiler
 	}
 	return c
 }

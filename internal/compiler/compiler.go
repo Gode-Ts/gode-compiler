@@ -21,7 +21,7 @@ type Result struct {
 }
 
 func CompileFile(path string, src []byte, cfg config.Config) Result {
-	if isGopressSource(src, cfg) && cfg.Compiler != "v2" {
+	if isGopressSource(src, cfg) && cfg.Compiler == "legacy" {
 		return CompileGopress(path, src, cfg)
 	}
 	return compileTyped([]sourceFile{{path, src}}, cfg)
@@ -40,7 +40,7 @@ func CompileDir(path string, cfg config.Config) Result {
 		}
 		sources = append(sources, sourceFile{file, src})
 	}
-	if cfg.Framework == "gopress" && cfg.Compiler != "v2" {
+	if cfg.Framework == "gopress" && cfg.Compiler == "legacy" {
 		var combined []byte
 		for _, f := range sources {
 			combined = append(combined, f.src...)
@@ -92,6 +92,9 @@ func compileTyped(sources []sourceFile, cfg config.Config) (result Result) {
 		return result
 	}
 	result.Go = goSrc
+	if _, ok := info.Lib.(*check.GopressLib); ok {
+		result.Metadata = typedRouteMetadata(files, info)
+	}
 	return result
 }
 

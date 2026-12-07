@@ -45,7 +45,7 @@ export default app
 `)
 
 func BenchmarkCompileGopressBenchmarkApp(b *testing.B) {
-	cfg := config.Default().WithFramework("gopress").WithPackage("main")
+	cfg := config.Default().WithFramework("gopress").WithCompiler("legacy").WithPackage("main")
 
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
