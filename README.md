@@ -107,7 +107,7 @@ functions and the constants), `toFixed`, `toPrecision` and
 `toString(radix)` on numbers, written digit for digit as V8 writes them,
 `at` on strings and arrays, `Array.isArray`, `Array.from` (of an array, a
 string or `{ length: n }` with a function), `Object.entries` on
-`Record<string, T>`, `JSON.stringify`, `console.*`,
+`Record<string, T>`, `JSON.stringify`, `JSON.parse` (below), `console.*`,
 `Date` (above), `Object.keys`/`values` on `Record<string, T>`, the common string
 methods, and the common array methods (`map`, `filter`, `find`, `reduce`, ...)
 with inline arrow callbacks or functions passed by name (`xs.map(double)`,
@@ -115,6 +115,14 @@ called with the arguments they take). `filter` and `find` with a type
 guard narrow their elements as TypeScript does: `raw.filter(isText)` on an
 `unknown[]` is `string[]` (to a primitive), and
 `pets.filter((p): p is Pet => p !== null)` drops the `null`.
+
+`JSON.parse(text)` gives the type expected of it (`const conf: Conf =
+JSON.parse(text)`, a parameter, a return value), decoded from the JSON, or
+`unknown` with objects in key order. Text that is not JSON throws V8's
+SyntaxError message, with the same position, line, column and quoted
+context (`Unexpected token '}', "{"a":}" is not valid JSON`); a reviver is
+not supported. `JSON.stringify` of `unknown` values writes `NaN` and
+`Infinity` as `null` and `-0` as `0`, as JavaScript does.
 
 `console.log` writes values as Node's `util.inspect` does:
 `{ name: 'a', tags: [ 'x', 'y' ], parent: null }`, strings quoted inside

@@ -856,16 +856,133 @@ func godePerfNow() float64 { return float64(time.Since(godeStart).Nanoseconds())
 	"godeNow": {imports: []string{"time"}, code: `
 func godeNow() float64 { return float64(time.Now().UnixMilli()) }`},
 
-	"godeJSON": {imports: []string{"bytes", "encoding/json", "strings"}, code: `
-// godeJSON encodes v as JSON.stringify does: no HTML escaping, no newline.
+	"godeJSON": {imports: []string{"encoding/json", "reflect", "strings"}, deps: []string{"godeAppendNum", "godeAppendStr"}, code: `
+// godeJSON encodes v as JSON.stringify does: no HTML escaping, NaN and
+// Infinity as null, -0 as 0, object keys in order, optional properties
+// that are not there and functions left out.
 func godeJSON(v any) string {
-	var b bytes.Buffer
-	enc := json.NewEncoder(&b)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(v); err != nil {
-		return "null"
+	return string(godeJSONValue(nil, reflect.ValueOf(v)))
+}
+
+type godeJSONKeyed interface {
+	Keys() []string
+	GetAny(string) any
+}
+
+func godeJSONValue(b []byte, v reflect.Value) []byte {
+	for v.IsValid() && v.Kind() == reflect.Interface {
+		if v.IsNil() {
+			return append(b, "null"...)
+		}
+		v = v.Elem()
 	}
-	return strings.TrimSuffix(b.String(), "\n")
+	if !v.IsValid() {
+		return append(b, "null"...)
+	}
+	switch v.Kind() {
+	case reflect.Float64:
+		return godeAppendNum(b, v.Float())
+	case reflect.String:
+		return godeAppendStr(b, v.String())
+	case reflect.Bool:
+		if v.Bool() {
+			return append(b, "true"...)
+		}
+		return append(b, "false"...)
+	case reflect.Pointer, reflect.Slice, reflect.Func:
+		if v.IsNil() {
+			return append(b, "null"...)
+		}
+	}
+	if v.CanInterface() {
+		switch x := v.Interface().(type) {
+		case godeJSONKeyed:
+			b = append(b, '{')
+			for i, k := range x.Keys() {
+				if i > 0 {
+					b = append(b, ',')
+				}
+				b = godeAppendStr(b, k)
+				b = append(b, ':')
+				b = godeJSONValue(b, reflect.ValueOf(x.GetAny(k)))
+			}
+			return append(b, '}')
+		case error:
+			return append(b, "{}"...)
+		}
+	}
+	switch v.Kind() {
+	case reflect.Slice:
+		b = append(b, '[')
+		for i := 0; i < v.Len(); i++ {
+			if i > 0 {
+				b = append(b, ',')
+			}
+			b = godeJSONValue(b, v.Index(i))
+		}
+		return append(b, ']')
+	case reflect.Pointer:
+		e := v.Elem()
+		if e.Kind() == reflect.Struct && strings.HasPrefix(e.Type().Name(), "godeTuple") {
+			b = append(b, '[')
+			for i := 0; i < e.NumField(); i++ {
+				if i > 0 {
+					b = append(b, ',')
+				}
+				b = godeJSONValue(b, e.Field(i))
+			}
+			return append(b, ']')
+		}
+		if e.Kind() == reflect.Struct && !v.Type().Implements(reflect.TypeFor[json.Marshaler]()) {
+			return godeJSONStruct(b, e)
+		}
+		if e.Kind() != reflect.Struct {
+			return godeJSONValue(b, e)
+		}
+	case reflect.Struct:
+		if !v.Type().Implements(reflect.TypeFor[json.Marshaler]()) {
+			return godeJSONStruct(b, v)
+		}
+	case reflect.Func:
+		return append(b, "null"...)
+	}
+	if v.CanInterface() {
+		if out, err := json.Marshal(v.Interface()); err == nil {
+			return append(b, out...)
+		}
+	}
+	return append(b, "null"...)
+}
+
+func godeJSONStruct(b []byte, s reflect.Value) []byte {
+	b = append(b, '{')
+	first := true
+	t := s.Type()
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		if !f.IsExported() {
+			continue
+		}
+		name, opts, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if name == "-" {
+			continue
+		}
+		if name == "" {
+			name = f.Name
+		}
+		fv := s.Field(i)
+		if fv.Kind() == reflect.Func || strings.Contains(opts, "omitempty") && (fv.Kind() == reflect.Pointer || fv.Kind() == reflect.Interface || fv.Kind() == reflect.Slice) && fv.IsNil() {
+			continue
+		}
+		if !first {
+			b = append(b, ',')
+		}
+		first = false
+		b = godeAppendStr(b, name)
+		b = append(b, ':')
+		b = godeJSONValue(b, fv)
+	}
+	return append(b, '}')
 }`},
 
 	"godeLog": {imports: []string{"os", "strings"}, code: `

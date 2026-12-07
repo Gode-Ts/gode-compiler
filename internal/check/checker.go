@@ -228,6 +228,58 @@ func (s *scope) lookup(name string) *Symbol {
 	return nil
 }
 
+// JSONParse stands for JSON.parse, which throws a SyntaxError on text that
+// is not JSON.
+var JSONParse = &FuncInfo{Name: "JSON.parse", GoName: "JSON.parse", Type: &Func{Result: Unknown, Throws: true}}
+
+// jsonParse checks JSON.parse(text): its value is unknown, or the type
+// expected of it, which it is decoded as.
+func (c *Checker) jsonParse(e *syntax.CallExpr) *Type {
+	expected := c.callExpected
+	c.callExpected = nil
+	c.Info.Calls[e] = &CallInfo{Kind: CallBuiltin, Builtin: "JSON.parse"}
+	if len(e.Args) != 1 {
+		c.errorf(e.Pos, "GODE_SUBSET_001", "JSON.parse takes one string; a reviver is not supported")
+		c.args(e.Args)
+		return Invalid
+	}
+	c.want(e.Args[0], c.expr(e.Args[0], String), String)
+	c.noteCall(e.Pos, JSONParse)
+	if expected != nil && jsonReadable(expected, map[*Struct]bool{}) {
+		return expected
+	}
+	return Unknown
+}
+
+// jsonReadable reports whether JSON can be decoded as t.
+func jsonReadable(t *Type, seen map[*Struct]bool) bool {
+	switch t.Kind {
+	case KNumber, KString, KBool, KUnknown, KDate:
+		return true
+	case KArray, KRecord, KNullable:
+		return jsonReadable(t.Elem, seen)
+	case KTuple:
+		for _, m := range t.Members {
+			if !jsonReadable(m, seen) {
+				return false
+			}
+		}
+		return true
+	case KStruct:
+		if seen[t.Struct] {
+			return true
+		}
+		seen[t.Struct] = true
+		for _, f := range t.Struct.Fields {
+			if !jsonReadable(f.Type, seen) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
 // funcCtx is the function whose body is being checked.
 type funcCtx struct {
 	result    *Type // expected result; nil while an arrow's result is inferred
@@ -250,16 +302,18 @@ type funcCtx struct {
 
 // Checker type-checks a program.
 type Checker struct {
-	Info    *Info
-	diags   diagnostics.List
-	path    string
-	named   map[string]*namedType
-	module  *scope
-	scope   *scope
-	fn      *funcCtx
-	libs    []Library
-	usedLib Library
-	funcs   map[string]*FuncInfo
+	// callExpected is the type expected of the call being checked.
+	callExpected *Type
+	Info         *Info
+	diags        diagnostics.List
+	path         string
+	named        map[string]*namedType
+	module       *scope
+	scope        *scope
+	fn           *funcCtx
+	libs         []Library
+	usedLib      Library
+	funcs        map[string]*FuncInfo
 	// inDistribute counts the distributed conditional types being
 	// resolved, in which a never drops a member.
 	inDistribute int

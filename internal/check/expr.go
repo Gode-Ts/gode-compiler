@@ -133,6 +133,8 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 		}
 		return c.indexOf(e, x)
 	case *syntax.CallExpr:
+		// JSON.parse reads its result as the type expected of it.
+		c.callExpected = expected
 		return c.call(e, false)
 	case *syntax.NewExpr:
 		if sym := c.scope.lookup(e.Name); sym != nil && sym.Kind == SymNPMClass {
@@ -560,6 +562,9 @@ func (c *Checker) call0(e *syntax.CallExpr, awaited bool) *Type {
 			if sym := c.scope.lookup(id.Name); isNamespace(sym, id.Name) {
 				c.Info.Uses[id] = sym
 				c.noAwait(e, awaited)
+				if id.Name == "JSON" && fn.Name == "parse" {
+					return c.jsonParse(e)
+				}
 				return c.namespaceCall(e, id.Name, fn.Name)
 			}
 			if sym := c.scope.lookup(id.Name); sym != nil && sym.Type.Kind == KInvalid && sym.Kind == SymModuleVar {

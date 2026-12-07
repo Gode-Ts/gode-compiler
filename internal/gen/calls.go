@@ -321,6 +321,10 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 		return "godeDate" + strings.TrimPrefix(name, "Date.") + "(" + numbers() + ")"
 	case "performance.now":
 		return helperCall("godePerfNow")
+	case "JSON.parse":
+		g.helper("godeJSONParse")
+		t := g.typeOf(e)
+		return g.checkErr("godeJSONParse["+g.goType(t)+"]("+arg(0)+")", &check.Func{Result: t, Throws: true})
 	case "JSON.stringify":
 		v := arg(0)
 		if enc := g.jsonBytes(v, g.typeOf(e.Args[0]), 64); enc != "" {
