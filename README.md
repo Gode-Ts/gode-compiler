@@ -39,6 +39,12 @@ Generated Go keeps TypeScript semantics where the languages differ:
 - Optional fields and `T | null` are pointers (or nil-able Go types), with
   `json:",omitempty"` on optional fields. Checks such as `x !== null`,
   `if (!x) return` and `x ?? fallback` narrow them.
+- `x?.method()` calls the method when `x` is there and is `undefined`
+  otherwise, and the rest of the chain is skipped with it, as in
+  JavaScript: `p.tags?.filter(...).map(...).join(",")` and
+  `a.tags?.slice(1).length`. A missing value prints as `undefined` when it
+  comes from `T | undefined`, an optional field or parameter, `?.`, `find`
+  or `pop`, and as `null` otherwise.
 - `throw new Error(...)` and calls to functions that can throw become Go
   `error` results; `try`/`catch` catches them.
 - `async` functions take a `context.Context` and return an error. Awaits run

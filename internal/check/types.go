@@ -54,6 +54,18 @@ type Type struct {
 	// Keys are the strings a KString may be, for a literal ("name") or
 	// keyof X in the declarations of a package; nil for any string.
 	Keys []string
+	// Undef marks a KNullable whose missing value is undefined rather than
+	// null: T | undefined, an optional field or parameter, x?.y, find().
+	// console.log prints it so.
+	Undef bool
+}
+
+// UndefOf is t | undefined.
+func UndefOf(t *Type) *Type {
+	if t.Kind == KNullable || t.Kind == KInvalid || t.Kind == KUnknown || t.Kind == KNull {
+		return t
+	}
+	return &Type{Kind: KNullable, Elem: t, Undef: true}
 }
 
 // KeysOf is the type of a string that is one of keys.

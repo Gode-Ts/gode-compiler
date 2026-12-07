@@ -590,9 +590,9 @@ func godeNumStr(v float64) string {
 }`},
 
 	"godeNullStr": {code: `
-func godeNullStr(ok bool, f func() string) string {
+func godeNullStr(ok bool, missing string, f func() string) string {
 	if !ok {
-		return "null"
+		return missing
 	}
 	return f()
 }`},

@@ -23,6 +23,7 @@ type Options struct {
 }
 
 type gen struct {
+	subst   map[syntax.Expr]substitute
 	info    *check.Info
 	out     *strings.Builder
 	indent  int

@@ -54,10 +54,59 @@ func isStable(x string) bool {
 }
 
 func (g *gen) typeOf(e syntax.Expr) *check.Type {
+	if s, ok := g.subst[e]; ok {
+		return s.t
+	}
 	if t := g.info.Types[e]; t != nil {
 		return t
 	}
 	return check.Invalid
+}
+
+// substitute stands for an expression already evaluated: the receiver of
+// x?.method(), once it is known to be there. With no code, it changes only
+// the type: the call's own, before it may be undefined.
+type substitute struct {
+	code string
+	t    *check.Type
+}
+
+// optionalCall writes x?.method(...): the call when x is there.
+func (g *gen) optionalCall(e *syntax.CallExpr, ci *check.CallInfo) string {
+	m := e.Fn.(*syntax.MemberExpr)
+	nt := ci.OptRecv
+	tmp := g.temp()
+	g.line("%s := %s", tmp, g.expr(m.X))
+	inner := tmp
+	if !nt.Elem.IsReference() && nt.Elem.Kind != check.KStruct {
+		inner = "*" + tmp
+	}
+	t := g.typeOf(e)
+	res := ""
+	if t.Kind != check.KVoid {
+		res = g.temp()
+		g.line("var %s %s", res, g.goType(t))
+	}
+	g.line("if %s != nil {", tmp)
+	if g.subst == nil {
+		g.subst = map[syntax.Expr]substitute{}
+	}
+	g.subst[m.X] = substitute{inner, nt.Elem}
+	g.subst[e] = substitute{"", ci.Inner}
+	saved := ci.OptRecv
+	ci.OptRecv = nil
+	v := g.call(e)
+	ci.OptRecv = saved
+	delete(g.subst, m.X)
+	delete(g.subst, e)
+	switch {
+	case res != "":
+		g.line("%s = %s", res, g.convert(v, ci.Inner, t))
+	case v != "":
+		g.line("%s", v)
+	}
+	g.line("}")
+	return res
 }
 
 // valueAs evaluates e for a slot of type t.
@@ -69,6 +118,9 @@ func (g *gen) valueAs(e syntax.Expr, t *check.Type) string {
 // such as checking the error of a call, is written as statements before the
 // statement being built.
 func (g *gen) expr(e syntax.Expr) string {
+	if s, ok := g.subst[e]; ok && s.code != "" {
+		return s.code
+	}
 	if v, ok := constNumber(e); ok {
 		return g.number(v)
 	}
@@ -298,7 +350,11 @@ func (g *gen) strOf(x string, t *check.Type) string {
 		if t.Elem.IsReference() {
 			elem = tmp
 		}
-		return fmt.Sprintf("godeNullStr(%s != nil, func() string { return %s })", tmp, g.strOf(elem, t.Elem))
+		missing := `"null"`
+		if t.Undef {
+			missing = `"undefined"`
+		}
+		return fmt.Sprintf("godeNullStr(%s != nil, %s, func() string { return %s })", tmp, missing, g.strOf(elem, t.Elem))
 	}
 	g.helper("godeJSON")
 	return "godeJSON(" + x + ")"
@@ -647,7 +703,7 @@ func typeofName(t *check.Type) string {
 // ---- members ----
 
 func (g *gen) member(e *syntax.MemberExpr) string {
-	if !e.Optional {
+	if !e.Optional && !(g.typeOf(e.X).Kind == check.KNullable && check.InOptChain(e.X)) {
 		return g.memberOn(g.expr(e.X), e)
 	}
 	t := g.typeOf(e)

@@ -13,6 +13,9 @@ func (g *gen) call(e *syntax.CallExpr) string {
 	if ci == nil {
 		panic(fmt.Sprintf("gen: unresolved call at %v", e.Pos))
 	}
+	if ci.OptRecv != nil {
+		return g.optionalCall(e, ci)
+	}
 	switch ci.Kind {
 	case check.CallUser:
 		fn, args := g.callParts(e)

@@ -137,7 +137,7 @@ func (c *Checker) arrayCall(e *syntax.CallExpr, recv *Type, method string) *Type
 	case "pop":
 		extra(0)
 		c.checkPushTarget(e)
-		return NullableOf(elem)
+		return UndefOf(elem)
 	case "includes", "indexOf":
 		extra(1)
 		if len(e.Args) == 0 {
@@ -194,9 +194,9 @@ func (c *Checker) arrayCall(e *syntax.CallExpr, recv *Type, method string) *Type
 		extra(1)
 		cb(0, Bool)
 		if t := c.guardedElem(e, elem); t != nil {
-			return NullableOf(t)
+			return UndefOf(t)
 		}
-		return NullableOf(elem)
+		return UndefOf(elem)
 	case "findIndex":
 		extra(1)
 		cb(0, Bool)

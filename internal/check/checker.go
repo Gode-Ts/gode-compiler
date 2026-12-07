@@ -112,6 +112,11 @@ type CallInfo struct {
 	Func    *FuncInfo
 	Builtin string // "Math.floor", "string.trim", "array.map", ...
 	Recv    *Type  // receiver type for methods
+	// OptRecv is the receiver's type, which may be null, of x?.method():
+	// the call is made when x is there, and Inner is the type of the call
+	// made.
+	OptRecv *Type
+	Inner   *Type
 }
 
 // MemberInfo is the resolution of a member access that is not a call.
@@ -721,6 +726,9 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 			c.errorf(te.Pos, "GODE_TYPE_001", "union types are only supported as T | null, or unions of literals of one type")
 			return Invalid
 		}
+		if nullable && undefOnly(te) {
+			return UndefOf(rest[0])
+		}
 		if nullable {
 			return NullableOf(rest[0])
 		}
@@ -838,7 +846,7 @@ func (c *Checker) signature(pos syntax.Pos, name string, params []*syntax.Param,
 			t = c.resolveType(p.Type)
 		}
 		if p.Optional {
-			t = NullableOf(t)
+			t = UndefOf(t)
 		}
 		fn.Params = append(fn.Params, t)
 		fn.Names = append(fn.Names, p.Name)
@@ -2001,6 +2009,18 @@ func (c *Checker) distribute(te *syntax.TypeExpr, t *Type) *Type {
 	}
 	c.errorf(te.Pos, "GODE_TYPE_001", "this conditional type is %s | %s here, which gode cannot represent", out[0], out[1])
 	return Invalid
+}
+
+// undefOnly reports whether a union names undefined and not null.
+func undefOnly(te *syntax.TypeExpr) bool {
+	undef := false
+	for _, m := range te.Members {
+		if m.Kind == syntax.TypeName && m.Name == "null" {
+			return false
+		}
+		undef = undef || m.Kind == syntax.TypeName && m.Name == "undefined"
+	}
+	return undef
 }
 
 func named0(name string) *syntax.TypeExpr { return &syntax.TypeExpr{Kind: syntax.TypeName, Name: name} }

@@ -393,7 +393,7 @@ func (c *Checker) member(e *syntax.MemberExpr) *Type {
 		}
 	}
 	x := c.expr(e.X, nil)
-	if e.Optional {
+	if e.Optional || x.Kind == KNullable && InOptChain(e.X) {
 		if x.Kind != KNullable {
 			if x.Kind != KInvalid && !x.IsReference() {
 				c.errorf(e.Pos, "GODE_TYPE_002", "?. on a %s that is never null", x)
@@ -403,7 +403,7 @@ func (c *Checker) member(e *syntax.MemberExpr) *Type {
 		if t.Kind == KInvalid {
 			return t
 		}
-		return NullableOf(t)
+		return UndefOf(t)
 	}
 	if x.Kind == KNullable {
 		c.errorf(e.Pos, "GODE_TYPE_002", "%s may be null; check it first or use ?.", describe(e.X))
@@ -426,7 +426,7 @@ func (c *Checker) memberOf(e *syntax.MemberExpr, x *Type) *Type {
 				// Optional fields of external (Go-defined) types are plain
 				// values that default to their zero value.
 				if f.Optional && !x.Struct.External {
-					return NullableOf(f.Type)
+					return UndefOf(f.Type)
 				}
 				return f.Type
 			}
@@ -574,11 +574,55 @@ func (c *Checker) call0(e *syntax.CallExpr, awaited bool) *Type {
 			}
 		}
 		recv := c.expr(fn.X, nil)
+		if recv.Kind == KNullable && (fn.Optional || InOptChain(fn.X)) {
+			// x?.method(): called when x is there; otherwise undefined.
+			if recv.Elem.Kind == KArray && (fn.Name == "push" || fn.Name == "pop") {
+				c.errorf(fn.Pos, "GODE_SUBSET_001", "%s?.%s() is not supported; check %s first", describe(fn.X), fn.Name, describe(fn.X))
+				c.args(e.Args)
+				return Invalid
+			}
+			t := c.methodCall(e, fn, recv.Elem, awaited)
+			if ci := c.Info.Calls[e]; ci != nil {
+				ci.OptRecv, ci.Inner = recv, t
+			}
+			if t.Kind == KVoid || t.Kind == KInvalid {
+				return t
+			}
+			return UndefOf(t)
+		}
 		if recv.Kind == KNullable {
-			c.errorf(fn.Pos, "GODE_TYPE_002", "%s may be null; check it first", describe(fn.X))
+			c.errorf(fn.Pos, "GODE_TYPE_002", "%s may be null; check it first or use ?.", describe(fn.X))
 			c.args(e.Args)
 			return Invalid
 		}
+		return c.methodCall(e, fn, recv, awaited)
+	}
+	c.errorf(e.Pos, "GODE_SUBSET_001", "only named functions and methods can be called")
+	c.args(e.Args)
+	return Invalid
+}
+
+// inOptChain reports whether x ends a chain with ?. in it, as
+// a?.b().c, whose rest is skipped with it when a is not there.
+func InOptChain(x syntax.Expr) bool {
+	for {
+		switch e := x.(type) {
+		case *syntax.MemberExpr:
+			if e.Optional {
+				return true
+			}
+			x = e.X
+		case *syntax.CallExpr:
+			x = e.Fn
+		default:
+			return false
+		}
+	}
+}
+
+// methodCall checks recv.method(...) on a receiver that is not null.
+func (c *Checker) methodCall(e *syntax.CallExpr, fn *syntax.MemberExpr, recv *Type, awaited bool) *Type {
+	{
 		switch recv.Kind {
 		case KString:
 			c.noAwait(e, awaited)
@@ -605,9 +649,6 @@ func (c *Checker) call0(e *syntax.CallExpr, awaited bool) *Type {
 		c.args(e.Args)
 		return Invalid
 	}
-	c.errorf(e.Pos, "GODE_SUBSET_001", "only named functions and methods can be called")
-	c.args(e.Args)
-	return Invalid
 }
 
 func (c *Checker) args(args []syntax.Expr) {
