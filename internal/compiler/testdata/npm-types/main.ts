@@ -13,6 +13,7 @@ import { render as fill, encode, sortWith, Formatter, join, list, defaults, prin
 import type { EncodeOptions, Heading } from "optkit"
 import { twice, count as countChars, flat } from "augkit"
 import { prop, column, pick as pickKeys, omit, has, keysOf, where, patch, describe, settled, indexBy } from "keykit"
+import { partition, toPairs, fromPairs, zip as zipPairs, stats, span, findBy } from "pairkit"
 import { isText, isCount, isNil, keep, head, unwrap, wrapIt, peel, must } from "guardkit"
 import { box, unbox, zip, leaf, depth, List, listOf, Stack, Cache } from "boxkit"
 import type { Box as BoxOf } from "boxkit"
@@ -299,4 +300,27 @@ export async function main(): Promise<void> {
   const lone: Pet = { name: "w", legs: 0, tags: [] }
   const peeled = peel(wrapIt(lone))
   console.log(peeled.name, peel(7) + 1, must(tagLabel === null ? "set" : tagLabel).toUpperCase())
+
+  // Tuples from and to packages: destructured, indexed, in arrays.
+  const [adults, kids] = partition(members, (m) => m.age >= 18)
+  console.log(adults.length, kids.length, JSON.stringify(partition([1, 2, 3, 4], (n) => n % 2 === 0)))
+  const [wordList, others] = partition(mixed, (v): v is string => isText(v))
+  console.log(wordList.map((w) => w.toUpperCase()).join("-"), others.length)
+  const weights: Record<string, number> = { b: 2, a: 1 }
+  const pairs = toPairs(weights)
+  const ks: string[] = []
+  for (const [k, v] of pairs) {
+    ks.push(k + "=" + v * 10)
+  }
+  console.log(ks.join("&"), JSON.stringify(fromPairs([["x", true], ["y", false]])), pairs[0][1] + 1)
+  const zipped2 = zipPairs(["a", "b", "c"], [1, 2])
+  const tail = zipped2[2][1]
+  console.log(zipped2.length, zipped2[1][0], tail === undefined ? -1 : tail)
+  const [mn, mx, avg] = stats([3, 9, 6])
+  const sp = span("a-b-c", "-")
+  const sp2 = span("abc", "b")
+  console.log(mn, mx, avg, sp[0], sp[1] !== undefined ? sp[1] : -1, sp2.length, JSON.stringify(sp2))
+  const byKey = findBy(members, ["age", 31])
+  const byFn = findBy(members, (m) => m.name === "bo")
+  console.log(byKey !== undefined ? byKey.name : "none", byFn !== undefined ? byFn.age : -1, findBy(members, ["name", "zed"]) === undefined)
 }

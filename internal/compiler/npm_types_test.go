@@ -126,7 +126,7 @@ export function f(): string[] { return pluck([], 3) }`, `expected string | ((x: 
 		"fn or value wrong callback": {`import { rank } from "optkit"
 export function f(): number[] { return rank([1, 2], (s: string) => 1) }`, `parameter "s" should be number`},
 		"fn or value generic member": {`import { rank } from "optkit"
-export function f(): number[] { return rank([1, 2], true) }`, `expected string | ((value: number) => unknown) | null, got boolean`},
+export function f(): number[] { return rank([1, 2], true) }`, `expected string | [string, unknown] | ((value: number) => unknown) | null, got boolean`},
 		"guard to an object from unknown": {`import { pick } from "keykit"
 function isRow(v: unknown): v is { id: number } { return true }
 export function f(v: unknown): number { if (isRow(v)) { return 1 } return 0 }`, `a type guard narrows unknown only to string, number or boolean, not { id: number }`},
@@ -138,6 +138,16 @@ export function f(v: unknown): number { if (isText(v)) { return 1 } return v.len
 export function f(): number { return head(5) }`, `this conditional type is number here, which gode cannot represent`},
 		"guard callback narrows": {`import { keep } from "guardkit"
 export function f(xs: unknown[]): number { return keep(xs, (v): v is string => typeof v === "string")[0].length }`, ""},
+		"tuple index not literal": {`import { stats } from "pairkit"
+export function f(i: number): number { return stats([1])[i] }`, `a tuple [number, number, number] is indexed by a number literal from 0 to 2`},
+		"tuple index out of range": {`import { stats } from "pairkit"
+export function f(): number { return stats([1])[3] }`, `indexed by a number literal from 0 to 2`},
+		"destructure too many": {`import { stats } from "pairkit"
+export function f(): number { const [a, b, c, d] = stats([1]); return a }`, `[number, number, number] has 3 element(s), not 4`},
+		"destructure an array": {`export function f(xs: number[]): number { const [a, b] = xs; return a }`, `array destructuring needs a tuple, as [A, B], or await Promise.all([...]); got number[]`},
+		"tuple literal length": {`export function f(): [string, number] { return ["a"] }`, `expected [string, number], got 1 element(s)`},
+		"tuple element type": {`import { fromPairs } from "pairkit"
+export function f(): void { const p: [string, number][] = [["a", "b"]] }`, `expected number, got string`},
 		"generic without arguments": {`import type { Box } from "boxkit"
 export function f(b: Box): number { return 1 }`, `Box needs 1 type argument(s)`},
 		"generic too many arguments": {`import { Stack } from "boxkit"

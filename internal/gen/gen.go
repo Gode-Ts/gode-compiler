@@ -309,6 +309,14 @@ func (g *gen) stmt(s syntax.Stmt) {
 			g.parallel(s)
 			return
 		}
+		if s.Names != nil {
+			// const [a, b] = t
+			tmp := g.temp()
+			g.line("%s := %s", tmp, g.valueAs(s.Value, g.tupleOf(s)))
+			g.line("_ = %s", tmp)
+			g.destructure(g.info.Defs[s], tmp)
+			return
+		}
 		g.localVar(s, false)
 	case *syntax.ExprStmt:
 		g.exprStmt(s.X)
@@ -320,6 +328,15 @@ func (g *gen) stmt(s syntax.Stmt) {
 		g.forStmt(s)
 	case *syntax.ForOfStmt:
 		iter := g.expr(s.Iter)
+		if s.Names != nil {
+			tmp := g.temp()
+			g.line("for _, %s := range %s {", tmp, iter)
+			g.line("_ = %s", tmp)
+			g.destructure(g.info.Defs[s], tmp)
+			g.stmts(s.Body.Stmts)
+			g.line("}")
+			return
+		}
 		sym := g.info.Defs[s][0]
 		name := sym.GoName
 		if g.reads[sym] == 0 {
@@ -398,6 +415,12 @@ func (g *gen) localVar(v *syntax.VarStmt, simple bool) {
 	if !simple {
 		g.markUnused(sym)
 	}
+}
+
+// tupleOf is the type a destructured value is read as: the declared one,
+// or the value's.
+func (g *gen) tupleOf(v *syntax.VarStmt) *check.Type {
+	return g.info.Types[v.Value]
 }
 
 func (g *gen) markUnused(sym *check.Symbol) {
@@ -501,6 +524,9 @@ func (g *gen) lvalue(e syntax.Expr) string {
 		x := g.expr(e.X)
 		if t := g.info.Types[e.X]; t != nil && t.Kind == check.KRecord {
 			return fmt.Sprintf("(*%s.Slot(%s))", x, g.expr(e.Index))
+		}
+		if t := g.info.Types[e.X]; t != nil && t.Kind == check.KTuple {
+			return fmt.Sprintf("%s.V%d", x, int(e.Index.(*syntax.NumberLit).Value))
 		}
 		return fmt.Sprintf("%s[int(%s)]", x, g.expr(e.Index))
 	}

@@ -35,6 +35,9 @@ const (
 	// of an options object may take a function or another value. Go holds
 	// it as any; the program can set it, not read it.
 	KOneOf
+	// KTuple is a fixed-length array [A, B] whose elements, Members, have
+	// types of their own. Go holds it as a *godeTupleN.
+	KTuple
 )
 
 // Type is a TypeScript type the compiler understands.
@@ -150,7 +153,22 @@ var (
 
 func ArrayOf(elem *Type) *Type  { return &Type{Kind: KArray, Elem: elem} }
 func RecordOf(elem *Type) *Type { return &Type{Kind: KRecord, Elem: elem} }
-func LibType(name string) *Type { return &Type{Kind: KLib, Lib: name} }
+
+// NonNullIf is NonNull(t) when strip is set: an optional tuple element
+// read as its type.
+func NonNullIf(t *Type, strip bool) *Type {
+	if strip {
+		return NonNull(t)
+	}
+	return t
+}
+
+// MaxTuple is the most elements a tuple may have.
+const MaxTuple = 8
+
+// TupleOf is the tuple [members...].
+func TupleOf(members ...*Type) *Type { return &Type{Kind: KTuple, Members: members} }
+func LibType(name string) *Type      { return &Type{Kind: KLib, Lib: name} }
 
 // NullableOf returns t | null. Nullable types do not nest.
 func NullableOf(t *Type) *Type {
@@ -172,7 +190,7 @@ func NonNull(t *Type) *Type {
 // itself, so t | null needs no extra pointer.
 func (t *Type) IsReference() bool {
 	switch t.Kind {
-	case KArray, KRecord, KFunc, KUnknown, KError, KLib, KHandle, KOneOf:
+	case KArray, KRecord, KFunc, KUnknown, KError, KLib, KHandle, KOneOf, KTuple:
 		return true
 	case KStruct:
 		return !t.Struct.External
@@ -182,6 +200,12 @@ func (t *Type) IsReference() bool {
 
 func (t *Type) String() string {
 	switch t.Kind {
+	case KTuple:
+		parts := make([]string, len(t.Members))
+		for i, m := range t.Members {
+			parts[i] = m.String()
+		}
+		return "[" + strings.Join(parts, ", ") + "]"
 	case KInvalid:
 		return "<invalid>"
 	case KNumber:
@@ -297,7 +321,7 @@ func Identical(a, b *Type) bool {
 		return a.Lib == b.Lib
 	case KHandle:
 		return a.Class == b.Class
-	case KOneOf:
+	case KOneOf, KTuple:
 		if len(a.Members) != len(b.Members) {
 			return false
 		}

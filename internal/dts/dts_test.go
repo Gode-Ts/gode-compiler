@@ -43,6 +43,15 @@ func typeString(t *syntax.TypeExpr) string {
 	case syntax.TypeMapped:
 		opt := map[int]string{1: "?", -1: "-?"}[t.MapOptional]
 		return "{[" + t.Name + " in " + typeString(t.Elem) + "]" + opt + ": " + typeString(t.Result) + "}"
+	case syntax.TypeTuple:
+		parts := make([]string, len(t.Params))
+		for i, p := range t.Params {
+			parts[i] = typeString(p.Type)
+			if p.Optional {
+				parts[i] += "?"
+			}
+		}
+		return "[" + strings.Join(parts, ", ") + "]"
 	case syntax.TypePredicate:
 		return t.Name + " is " + typeString(t.Elem)
 	case syntax.TypeConditional:
@@ -141,6 +150,12 @@ func TestLoad(t *testing.T) {
 		},
 		// Type guards keep their predicate; infer in a conditional type
 		// is a variable of its extends type.
+		// Tuples as results, parameters and elements; Exclude over type
+		// parameters is read as its first argument.
+		"pairkit": {
+			funcs: []string{"partition(xs: T[], pred: (x: T) => x is S): [S[], T[]]", "toPairs(obj: Record<string, T>): [string, T][]",
+				"fromPairs(pairs: [string, T][]): Record<string, T>", "stats(xs: number[]): [number, number, number]", "span(s: string, c: string): [number, number?]"},
+		},
 		"guardkit": {
 			funcs: []string{"isText(v: unknown): v is string", "isCount(value?: unknown): value is number", "assertText(v: unknown): void",
 				"keep(xs: T[], pred: (x: T, i: number) => x is S): S[]", "head(xs: T): T extends U[] ? U : never",

@@ -118,10 +118,10 @@ func (c *Checker) genericCall(pos syntax.Pos, args []syntax.Expr, tmpl *FuncInfo
 			if step == 2 || !unbound(p.Type, vars, bind) {
 				expected = c.expectedParam(g, p, bind, vars)
 			}
-			if expected == nil && step == 1 && c.isGenericRef(g, p.Type) && !hasArrow(a) {
+			if expected == nil && step == 1 && (c.isGenericRef(g, p.Type) || mentionsTuple(p.Type)) && !hasArrow(a) {
 				retype[i] = true
 				mark := len(c.diags)
-				types[i] = c.expr(a, nil)
+				types[i] = c.literalShape(a, p.Type)
 				c.diags = c.diags[:mark]
 			} else {
 				types[i] = c.expr(a, expected)
@@ -176,6 +176,61 @@ func (c *Checker) isGenericRef(g *npmGeneric, te *syntax.TypeExpr) bool {
 	}
 	nt := c.named[npmTypeKey(g.module.decl.Name, te.Name)]
 	return nt != nil && len(nt.decl.TypeParams) > 0
+}
+
+// mentionsTuple reports whether t has a tuple type in it.
+func mentionsTuple(t *syntax.TypeExpr) bool {
+	if t == nil {
+		return false
+	}
+	if t.Kind == syntax.TypeTuple {
+		return true
+	}
+	return mentionsTuple(t.Elem) || slices.ContainsFunc(t.Args, mentionsTuple) || slices.ContainsFunc(t.Members, mentionsTuple)
+}
+
+// literalShape types a literal argument as the parameter's written type
+// shapes it, to infer type parameters from: [["x", true]] for
+// [string, T][] is [string, boolean][].
+func (c *Checker) literalShape(e syntax.Expr, te *syntax.TypeExpr) *Type {
+	if te.Kind == syntax.TypeUnion {
+		var rest []*syntax.TypeExpr
+		for _, m := range te.Members {
+			if !(m.Kind == syntax.TypeName && (m.Name == "null" || m.Name == "undefined")) {
+				rest = append(rest, m)
+			}
+		}
+		if len(rest) == 1 {
+			te = rest[0]
+		}
+	}
+	arr, ok := e.(*syntax.ArrayLit)
+	if !ok {
+		return c.expr(e, nil)
+	}
+	switch {
+	case te.Kind == syntax.TypeTuple:
+		var members []*Type
+		for i, x := range arr.Elems {
+			if i < len(te.Params) {
+				members = append(members, c.literalShape(x, te.Params[i].Type))
+			}
+		}
+		if len(members) == 0 {
+			return Invalid
+		}
+		return TupleOf(members...)
+	case te.Kind == syntax.TypeArray, te.Kind == syntax.TypeName && te.Name == "Array" && len(te.Args) == 1:
+		elem := te.Elem
+		if elem == nil {
+			elem = te.Args[0]
+		}
+		if len(arr.Elems) == 0 {
+			return Invalid
+		}
+		return ArrayOf(c.literalShape(arr.Elems[0], elem))
+	}
+	return c.expr(e, nil)
 }
 
 // hasArrow reports whether a literal holds a function, which typing it
@@ -345,6 +400,14 @@ func (c *Checker) infer(pos syntax.Pos, te *syntax.TypeExpr, t *Type, bind map[s
 		if t.Kind == KArray {
 			c.infer(pos, te.Elem, t.Elem, bind, vars)
 		}
+	case syntax.TypeTuple:
+		if t.Kind == KTuple {
+			for i, p := range te.Params {
+				if i < len(t.Members) {
+					c.infer(pos, p.Type, NonNullIf(t.Members[i], p.Optional), bind, vars)
+				}
+			}
+		}
 	case syntax.TypeUnion:
 		t = NonNull(t)
 		var candidates []*syntax.TypeExpr
@@ -475,7 +538,7 @@ func substList(ts []*syntax.TypeExpr, sub map[string]*syntax.TypeExpr) []*syntax
 
 func shapeOf(te *syntax.TypeExpr) string {
 	switch {
-	case te.Kind == syntax.TypeArray, te.Kind == syntax.TypeName && te.Name == "Array":
+	case te.Kind == syntax.TypeArray, te.Kind == syntax.TypeName && te.Name == "Array", te.Kind == syntax.TypeTuple:
 		return "array"
 	case te.Kind == syntax.TypeFunc:
 		return "func"
@@ -487,7 +550,7 @@ func shapeOf(te *syntax.TypeExpr) string {
 
 func kindShape(t *Type) string {
 	switch t.Kind {
-	case KArray:
+	case KArray, KTuple:
 		return "array"
 	case KFunc:
 		return "func"
@@ -535,6 +598,12 @@ func typeID(t *Type) string {
 		return "func(" + strings.Join(p, ",") + ")" + r
 	case KHandle:
 		return fmt.Sprintf("handle%p", t.Class)
+	case KTuple:
+		var m []string
+		for _, x := range t.Members {
+			m = append(m, typeID(x))
+		}
+		return "tuple(" + strings.Join(m, ",") + ")"
 	}
 	return t.String()
 }

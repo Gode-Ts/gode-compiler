@@ -579,6 +579,20 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 		return Invalid
 	case syntax.TypeArray:
 		return ArrayOf(c.resolveType(te.Elem))
+	case syntax.TypeTuple:
+		if len(te.Params) == 0 || len(te.Params) > MaxTuple {
+			c.errorf(te.Pos, "GODE_TYPE_001", "tuples of 1 to %d elements are supported", MaxTuple)
+			return Invalid
+		}
+		var members []*Type
+		for _, p := range te.Params {
+			t := c.resolveType(p.Type)
+			if p.Optional {
+				t = NullableOf(t)
+			}
+			members = append(members, t)
+		}
+		return TupleOf(members...)
 	case syntax.TypeObject:
 		return &Type{Kind: KStruct, Struct: &Struct{Fields: c.fields(te), Incomplete: te.Incomplete}}
 	case syntax.TypeLiteral:
@@ -1113,9 +1127,20 @@ func (c *Checker) stmt(s syntax.Stmt) {
 			c.errorf(s.Iter.ExprPos(), "GODE_TYPE_002", "for...of needs an array, got %s", iter)
 		}
 		c.push()
-		sym := &Symbol{Name: s.Name, GoName: goLocal(s.Name), Kind: SymLocal, Type: elem, Const: true}
-		c.define(s.Pos, sym)
-		c.Info.Defs[s] = []*Symbol{sym}
+		if s.Names != nil {
+			// for (const [k, v] of pairs)
+			syms := c.destructure(s.Pos, s.Names, elem, true)
+			for _, sym := range syms {
+				if sym != nil {
+					c.define(s.Pos, sym)
+				}
+			}
+			c.Info.Defs[s] = syms
+		} else {
+			sym := &Symbol{Name: s.Name, GoName: goLocal(s.Name), Kind: SymLocal, Type: elem, Const: true}
+			c.define(s.Pos, sym)
+			c.Info.Defs[s] = []*Symbol{sym}
+		}
 		c.loop(s.Body)
 		c.pop()
 	case *syntax.WhileStmt:
@@ -1158,7 +1183,13 @@ func (c *Checker) loop(body *syntax.Block) {
 
 func (c *Checker) localVar(v *syntax.VarStmt) {
 	if v.Names != nil {
-		c.parallelVar(v)
+		if aw, ok := v.Value.(*syntax.AwaitExpr); ok {
+			if call, ok := aw.X.(*syntax.CallExpr); ok && isPromiseAll(call.Fn) {
+				c.parallelVar(v)
+				return
+			}
+		}
+		c.tupleVar(v)
 		return
 	}
 	typ := c.varType(v)
@@ -1168,6 +1199,57 @@ func (c *Checker) localVar(v *syntax.VarStmt) {
 	}
 	c.define(v.Pos, sym)
 	c.Info.Defs[v] = []*Symbol{sym}
+}
+
+// tupleVar checks const [a, , b] = t for a tuple t: each name is its
+// element at that position.
+func (c *Checker) tupleVar(v *syntax.VarStmt) {
+	var t *Type
+	if v.Value == nil {
+		c.errorf(v.Pos, "GODE_SUBSET_001", "a destructured variable needs a value")
+		t = Invalid
+	} else {
+		var want *Type
+		if v.Type != nil {
+			want = c.resolveType(v.Type)
+		}
+		t = c.expr(v.Value, want)
+		if want != nil {
+			c.want(v.Value, t, want)
+			t = want
+		}
+	}
+	syms := c.destructure(v.Pos, v.Names, t, v.Const)
+	for _, sym := range syms {
+		if sym != nil {
+			c.define(v.Pos, sym)
+		}
+	}
+	c.Info.Defs[v] = syms
+}
+
+// destructure returns the variables [a, , b] names in a value of type t,
+// nil for a hole.
+func (c *Checker) destructure(pos syntax.Pos, names []string, t *Type, isConst bool) []*Symbol {
+	if t.Kind != KTuple && t.Kind != KInvalid {
+		c.errorf(pos, "GODE_SUBSET_001", "array destructuring needs a tuple, as [A, B], or await Promise.all([...]); got %s", t)
+		t = Invalid
+	}
+	if t.Kind == KTuple && len(names) > len(t.Members) {
+		c.errorf(pos, "GODE_TYPE_002", "%s has %d element(s), not %d", t, len(t.Members), len(names))
+	}
+	syms := make([]*Symbol, len(names))
+	for i, name := range names {
+		if name == "" {
+			continue
+		}
+		et := Invalid
+		if t.Kind == KTuple && i < len(t.Members) {
+			et = t.Members[i]
+		}
+		syms[i] = &Symbol{Name: name, GoName: goLocal(name), Kind: SymLocal, Type: et, Const: isConst}
+	}
+	return syms
 }
 
 // parallelVar checks `const [a, b] = await Promise.all([f(x), g(y)])`, the
@@ -1833,6 +1915,16 @@ func (c *Checker) match(t *Type, p *syntax.TypeExpr, vars map[string]bool, bind 
 		return true
 	case syntax.TypeArray:
 		return t.Kind == KArray && c.match(t.Elem, p.Elem, vars, bind)
+	case syntax.TypeTuple:
+		if t.Kind != KTuple || len(t.Members) != len(p.Params) {
+			return false
+		}
+		for i, pp := range p.Params {
+			if !c.match(NonNullIf(t.Members[i], pp.Optional), pp.Type, vars, bind) {
+				return false
+			}
+		}
+		return true
 	case syntax.TypeObject:
 		if t.Kind != KStruct {
 			return false

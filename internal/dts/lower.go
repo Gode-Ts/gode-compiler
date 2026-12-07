@@ -688,6 +688,26 @@ func (l *loader) lowerType(t *syntax.TypeExpr, s *fileScope, sub substs, m mode)
 			return nil, err
 		}
 		return &syntax.TypeExpr{Pos: t.Pos, Kind: syntax.TypeArray, Elem: elem}, nil
+	case syntax.TypeTuple:
+		// [A, B?]: elements in Params, as the checker reads them.
+		if len(t.Params) == 0 || len(t.Params) > 8 {
+			return nil, errors.New("tuples of 1 to 8 elements are supported")
+		}
+		saved := l.funcField
+		l.funcField = noFunc
+		defer func() { l.funcField = saved }()
+		out := &syntax.TypeExpr{Pos: t.Pos, Kind: syntax.TypeTuple}
+		for _, p := range t.Params {
+			et, err := l.lowerType(p.Type, s, sub, inner)
+			if err == nil && l.holdsHandle(et) {
+				err = errors.New("JavaScript objects inside tuples are not supported")
+			}
+			if err != nil {
+				return nil, err
+			}
+			out.Params = append(out.Params, &syntax.Param{Pos: p.Pos, Name: p.Name, Optional: p.Optional, Type: et})
+		}
+		return out, nil
 	case syntax.TypeLiteral:
 		return t, nil
 	case syntax.TypeIndex:
@@ -1288,6 +1308,11 @@ func (l *loader) filterLiterals(t *syntax.TypeExpr, s *fileScope, sub substs) (*
 	if err != nil {
 		return nil, err
 	}
+	if t.Name == "Exclude" && from.TypeVar {
+		// Exclude<T, U> over a type parameter a call infers is part of
+		// T: read as T, which it is at most.
+		return from, nil
+	}
 	all, ok1 := l.literals(from, 0)
 	drop, ok2 := l.literals(by, 0)
 	if !ok1 || !ok2 {
@@ -1527,6 +1552,12 @@ func (l *loader) holdsHandle(t *syntax.TypeExpr) bool {
 				return true
 			}
 		}
+	case syntax.TypeTuple:
+		for _, p := range t.Params {
+			if l.holdsHandle(p.Type) {
+				return true
+			}
+		}
 	}
 	return false
 }
@@ -1610,6 +1641,16 @@ func typeKey(t *syntax.TypeExpr) string {
 	switch t.Kind {
 	case syntax.TypeArray:
 		return typeKey(t.Elem) + "[]"
+	case syntax.TypeTuple:
+		var m []string
+		for _, p := range t.Params {
+			k := typeKey(p.Type)
+			if p.Optional {
+				k += "?"
+			}
+			m = append(m, k)
+		}
+		return "[" + strings.Join(m, ",") + "]"
 	case syntax.TypeName:
 		if t.Name == "Array" && len(t.Args) == 1 {
 			return typeKey(t.Args[0]) + "[]" // the same type as T[]

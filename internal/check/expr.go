@@ -114,6 +114,17 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 		case KArray:
 			c.want(e.Index, c.expr(e.Index, Number), Number)
 			return x.Elem
+		case KTuple:
+			// t[1]: the index must be a literal, whose element has a type
+			// of its own.
+			n, ok := e.Index.(*syntax.NumberLit)
+			if !ok || n.Value != float64(int(n.Value)) || n.Value < 0 || int(n.Value) >= len(x.Members) {
+				c.expr(e.Index, nil)
+				c.errorf(e.Index.ExprPos(), "GODE_TYPE_002", "a tuple %s is indexed by a number literal from 0 to %d", x, len(x.Members)-1)
+				return Invalid
+			}
+			c.Info.Types[e.Index] = Number
+			return x.Members[int(n.Value)]
 		case KRecord:
 			c.want(e.Index, c.expr(e.Index, String), String)
 			return x.Elem
@@ -427,6 +438,11 @@ func (c *Checker) memberOf(e *syntax.MemberExpr, x *Type) *Type {
 			return Number
 		}
 		c.notCalled(e, arrayMethods[e.Name])
+	case KTuple:
+		if e.Name == "length" {
+			c.Info.Members[e] = &MemberInfo{Builtin: "tuple.length"}
+			return Number
+		}
 	case KRecord:
 		c.Info.Members[e] = &MemberInfo{Builtin: "record.key"}
 		return x.Elem
@@ -666,6 +682,12 @@ func oneOfExpected(e syntax.Expr, t *Type) *Type {
 	switch e := e.(type) {
 	case *syntax.ArrowFunc:
 		return want(KFunc)
+	case *syntax.ArrayLit:
+		// ["age", 27] as a tuple member, else an array one.
+		if m := want(KTuple); m != t {
+			return m
+		}
+		return want(KArray)
 	case *syntax.ObjectLit:
 		// Of several object types, the one with the literal's
 		// properties, all it requires among them.
@@ -850,6 +872,25 @@ func (c *Checker) structLiteral(e *syntax.ObjectLit, target *Type) *Type {
 }
 
 func (c *Checker) array(e *syntax.ArrayLit, expected *Type) *Type {
+	if expected != nil && NonNull(expected).Kind == KTuple {
+		// ["a", 1] where [string, number] is expected.
+		target := NonNull(expected)
+		required := len(target.Members)
+		for required > 0 && target.Members[required-1].Kind == KNullable {
+			required--
+		}
+		if len(e.Elems) < required || len(e.Elems) > len(target.Members) {
+			c.errorf(e.Pos, "GODE_TYPE_002", "expected %s, got %d element(s)", target, len(e.Elems))
+		}
+		for i, x := range e.Elems {
+			if i < len(target.Members) {
+				c.want(x, c.expr(x, target.Members[i]), target.Members[i])
+			} else {
+				c.expr(x, nil)
+			}
+		}
+		return target
+	}
 	if expected != nil && NonNull(expected).Kind == KArray {
 		target := NonNull(expected)
 		for _, x := range e.Elems {

@@ -390,6 +390,13 @@ func (c *Checker) npmBoundary(pos syntax.Pos, t *Type, result bool) {
 			return result
 		case KNullable, KArray, KRecord:
 			return ok(t.Elem, seen)
+		case KTuple:
+			for _, m := range t.Members {
+				if !ok(m, seen) {
+					return false
+				}
+			}
+			return true
 		case KOneOf:
 			// One of several types, which the program sends: JavaScript's
 			// value could not be told apart.

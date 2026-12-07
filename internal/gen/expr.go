@@ -118,6 +118,8 @@ func (g *gen) expr(e syntax.Expr) string {
 		switch g.typeOf(e.X).Kind {
 		case check.KRecord:
 			return fmt.Sprintf("%s.Get(%s)", x, g.expr(e.Index))
+		case check.KTuple:
+			return fmt.Sprintf("%s.V%d", x, int(e.Index.(*syntax.NumberLit).Value))
 		case check.KString:
 			g.helper("godeCharAt")
 			return fmt.Sprintf("godeCharAt(%s, %s)", x, g.expr(e.Index))
@@ -139,6 +141,10 @@ func (g *gen) expr(e syntax.Expr) string {
 		return g.object(e)
 	case *syntax.ArrayLit:
 		t := g.typeOf(e)
+		if t.Kind == check.KTuple {
+			elems := g.seq(len(e.Elems), func(i int) string { return g.valueAs(e.Elems[i], t.Members[i]) })
+			return g.tupleLit(elems, t)
+		}
 		elems := g.seq(len(e.Elems), func(i int) string { return g.valueAs(e.Elems[i], t.Elem) })
 		return g.goType(t) + "{" + strings.Join(elems, ", ") + "}"
 	case *syntax.ArrowFunc:
@@ -675,6 +681,13 @@ func (g *gen) memberOn(x string, e *syntax.MemberExpr) string {
 		return "godeStrLen(" + x + ")"
 	case "array.length":
 		return "float64(len(" + x + "))"
+	case "tuple.length":
+		if !isSimple(x) {
+			tmp := g.temp()
+			g.line("%s := %s", tmp, x)
+			x = tmp
+		}
+		return "float64(" + g.tupleLen(x, g.typeOf(e.X)) + ")"
 	case "error.message":
 		return x + ".Error()"
 	case "record.key":

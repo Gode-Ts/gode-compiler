@@ -41,6 +41,13 @@ func jsonStatic(t *check.Type, seen map[*check.Struct]bool) bool {
 		return true
 	case check.KArray, check.KRecord, check.KNullable:
 		return jsonStatic(t.Elem, seen)
+	case check.KTuple:
+		for _, m := range t.Members {
+			if !jsonStatic(m, seen) {
+				return false
+			}
+		}
+		return true
 	case check.KStruct:
 		if seen[t.Struct] {
 			return true
@@ -81,6 +88,27 @@ func (g *gen) encodeValue(x string, t *check.Type, top bool) {
 		g.line("} else {")
 		g.encodeValue("*"+x, t.Elem, false)
 		g.line("}")
+	case check.KTuple:
+		if !top {
+			g.line("b = %s(b, %s)", g.jsonEncoder(t), x)
+			return
+		}
+		g.line("if %s == nil {\nreturn append(b, \"null\"...)\n}", x)
+		n := g.tupleLen(x, t)
+		g.line("b = append(b, '[')")
+		for i, m := range t.Members {
+			if i >= requiredElems(t) {
+				g.line("if %s > %d {", n, i)
+			}
+			if i > 0 {
+				g.line("b = append(b, ',')")
+			}
+			g.encodeElem(fmt.Sprintf("%s.V%d", x, i), m)
+			if i >= requiredElems(t) {
+				g.line("}")
+			}
+		}
+		g.line("b = append(b, ']')")
 	case check.KArray:
 		if !top {
 			g.line("b = %s(b, %s)", g.jsonEncoder(t), x)

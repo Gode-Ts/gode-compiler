@@ -197,7 +197,7 @@ type (
 		Const    bool
 		Exported bool
 		Name     string
-		Names    []string
+		Names    []string // const [a, , b] = ...: by position, "" for a hole
 		Type     *TypeExpr
 		Value    Expr
 	}
@@ -229,8 +229,11 @@ type (
 	ForOfStmt struct {
 		Pos  Pos
 		Name string
-		Iter Expr
-		Body *Block
+		// Names is set for for (const [a, b] of xs): the names by
+		// position, "" for a hole.
+		Names []string
+		Iter  Expr
+		Body  *Block
 	}
 	WhileStmt struct {
 		Pos  Pos

@@ -534,7 +534,7 @@ func (c *converter) typeExpr(n *tree_sitter.Node) *TypeExpr {
 			return out
 		}
 	case "tuple_type":
-		if c.decl {
+		{
 			t := &TypeExpr{Pos: pos, Kind: TypeTuple}
 			for _, el := range namedChildren(n) {
 				switch el.Kind() {
@@ -879,11 +879,22 @@ func (c *converter) stmt(n *tree_sitter.Node) Stmt {
 			return nil
 		}
 		left := n.ChildByFieldName("left")
-		if left.Kind() != "identifier" {
+		s := &ForOfStmt{Pos: pos}
+		switch left.Kind() {
+		case "identifier":
+			s.Name = c.text(left)
+		case "array_pattern":
+			names, ok := c.arrayPattern(left)
+			if !ok {
+				return nil
+			}
+			s.Names = names
+		default:
 			c.unsupported(left, "for...of pattern")
 			return nil
 		}
-		return &ForOfStmt{Pos: pos, Name: c.text(left), Iter: c.expr(n.ChildByFieldName("right")), Body: c.block(n.ChildByFieldName("body"))}
+		s.Iter, s.Body = c.expr(n.ChildByFieldName("right")), c.block(n.ChildByFieldName("body"))
+		return s
 	case "while_statement":
 		return &WhileStmt{Pos: pos, Cond: c.expr(n.ChildByFieldName("condition")), Body: c.block(n.ChildByFieldName("body"))}
 	case "return_statement":
@@ -930,6 +941,28 @@ func (c *converter) stmt(n *tree_sitter.Node) Stmt {
 	return nil
 }
 
+// arrayPattern reads [a, , b]: the names by position, "" for a hole.
+func (c *converter) arrayPattern(n *tree_sitter.Node) ([]string, bool) {
+	names := []string{""}
+	for i := uint(0); i < n.ChildCount(); i++ {
+		child := n.Child(i)
+		switch child.Kind() {
+		case "[", "]", "comment":
+		case ",":
+			names = append(names, "")
+		case "identifier":
+			names[len(names)-1] = c.text(child)
+		default:
+			c.unsupported(child, "destructuring element")
+			return nil, false
+		}
+	}
+	if names[len(names)-1] == "" {
+		names = names[:len(names)-1] // [a, b,] or []
+	}
+	return names, true
+}
+
 func (c *converter) varDeclarator(n *tree_sitter.Node, isConst bool) Stmt {
 	s := &VarStmt{Pos: c.pos(n), Const: isConst}
 	name := n.ChildByFieldName("name")
@@ -937,13 +970,11 @@ func (c *converter) varDeclarator(n *tree_sitter.Node, isConst bool) Stmt {
 	case "identifier":
 		s.Name = c.text(name)
 	case "array_pattern":
-		for _, elem := range namedChildren(name) {
-			if elem.Kind() != "identifier" {
-				c.unsupported(elem, "destructuring element")
-				return nil
-			}
-			s.Names = append(s.Names, c.text(elem))
+		names, ok := c.arrayPattern(name)
+		if !ok {
+			return nil
 		}
+		s.Names = names
 	default:
 		c.unsupported(name, "destructuring pattern")
 		return nil

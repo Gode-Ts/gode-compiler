@@ -22,6 +22,8 @@ func (g *gen) goType(t *check.Type) string {
 		return "error"
 	case check.KArray:
 		return "[]" + g.goType(t.Elem)
+	case check.KTuple:
+		return "*" + g.tupleType(t)
 	case check.KRecord:
 		g.helper("godeRecord")
 		return "*godeRecord[" + g.goType(t.Elem) + "]"

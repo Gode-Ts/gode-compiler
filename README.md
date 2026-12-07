@@ -44,6 +44,13 @@ Generated Go keeps TypeScript semantics where the languages differ:
 - `async` functions take a `context.Context` and return an error. Awaits run
   in order; `const [a, b] = await Promise.all([f(), g()])` runs the calls in
   an `errgroup`, unless they touch module state.
+- Tuples (`[number, number]`, `[string, T][]`, `[string, number?]`, up to 8
+  elements) are Go structs with a field per element, written and read as
+  JSON arrays. They are indexed by number literals (`r[0]`), destructured
+  (`const [lo, , hi] = t`, `for (const [k, v] of pairs)`) and shared by
+  reference like arrays; a trailing optional element left out is not in
+  their `length` or JSON. Destructuring needs a tuple: an array (`number[]`)
+  is not destructured.
 - Functions that read or write mutable module variables run under one lock,
   because requests run concurrently in Go but never in JavaScript.
 
@@ -103,7 +110,12 @@ takes `Options`), and a function beside them. `Exclude`/`Extract` over literal u
 `X["k"]`, interfaces that extend others, intersections (`A & B`),
 `Omit`/`Pick`/`Partial`/`Required`, mapped types (`{ [K in keyof X]?: ... }`),
 `Parameters<F>`/`ReturnType<F>`, tuples as rest parameters and generic types
-instantiated with their defaults are expanded.
+instantiated with their defaults are expanded. Tuples are kept as results,
+parameters and elements (lodash's `partition` returns `[T[], T[]]`,
+`toPairs` `[string, T][]`, `zip` `[A | undefined, B | undefined][]`), so
+`const [adults, minors] = partition(users, (u) => u.age >= 18)` and the
+`[key, value]` shorthand (`find(users, ["age", 27])`) work; `Exclude<T, U>`
+over a type parameter is read as `T`.
 
 An object type with a required property gode cannot represent (such as
 marked's `tokens: Token[]`, a union of different objects) is read without
@@ -311,8 +323,8 @@ they have one, and the runtime provides `crypto.getRandomValues` and
 Not supported yet: lodash's `chain` (overloads over intersections of
 interfaces merged across modules), unions of different types
 that a package returns or a callback receives (only those the program sends
-are), lodash's `[key, value]` shorthand, tuples as results (lodash's
-`partition` returns `[T[], T[]]`), npm functions passed as values
+are), tuples with rest elements (`[string, ...number[]]`) or JavaScript
+objects in them, npm functions passed as values
 (`filter(xs, isString)`; wrap them in an arrow), the built-in
 `xs.filter` narrowing by a guard,
 literal types outside property names (`type Dir = "up" | "down"` is a string), classes as values
