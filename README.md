@@ -66,9 +66,10 @@ function describe(v: unknown): string {
 }
 ```
 
-Known difference: `Record<string, T>` is a Go map, so `Object.keys`,
-`Object.values` and JSON list its keys sorted rather than in insertion
-order.
+A `Record<string, T>` keeps JavaScript's key order: `Object.keys`,
+`Object.values` and JSON list array indexes (`"2"`, `"10"`) ascending and
+then the other keys as they were added; assigning an existing key keeps
+its place. In Go it is a `*godeRecord[T]`, a map with its keys in order.
 
 Not supported yet: classes (other than those of npm packages), generics,
 `any`, union types other than `T | null`, `return` inside `try`, and
@@ -295,7 +296,9 @@ are), lodash's `[key, value]` shorthand, `infer` in conditional types,
 literal types outside property names (`type Dir = "up" | "down"` is a string), type guards (`value is S`), classes as values
 (passing a class itself), packages that need Node built-in modules
 (`fs`, `crypto`, ...), and calling an npm function inside the callback of a
-built-in method such as `xs.map(...)`, because it can throw. Values of type `unknown` that come back
-from a package are Go maps, so their keys are listed sorted.
+built-in method such as `xs.map(...)`, because it can throw. Objects of type
+`unknown` that come back from a package keep their keys' order, and so do
+records of a package's types; an `unknown` property or array element of a
+declared type is a Go map, whose keys are listed sorted.
 
 npm code runs in one JavaScript runtime, one call at a time, as in Node.

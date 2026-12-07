@@ -133,6 +133,8 @@ export async function main(): Promise<void> {
   const labelled = map(items, (it) => ({ label: it.name.toUpperCase(), double: it.price * 2 }))
   console.log(labelled[1].label, labelled[1].double)
   const groups = groupBy(items, (it) => it.price > 1 ? "big" : "small")
+  // The package's key order: "z", then the index "7" moves first.
+  console.log(Object.keys(groupBy(["a", "dd", "bbb", "c"], (w) => (w.length === 1 ? "z" : w.length === 2 ? "m" : "7"))).join(","), JSON.stringify(groupBy(["x", "yy"], (w) => (w === "x" ? "q" : "b"))))
   console.log(groups["big"].length, groups["small"][0].name)
   const pr = pair("k", 7)
   console.log(pr.first + pr.second, identity(true), identity("s").length)

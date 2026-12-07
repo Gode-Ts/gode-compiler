@@ -97,15 +97,13 @@ func (g *gen) encodeValue(x string, t *check.Type, top bool) {
 			g.line("b = %s(b, %s)", g.jsonEncoder(t), x)
 			return
 		}
-		// Go maps have no order; keys are sorted, as encoding/json does.
-		g.helper("godeKeys")
 		g.line("b = append(b, '{')")
-		g.line("for i, k := range godeKeys(%s) {", x)
+		g.line("for i, k := range %s.Keys() {", x)
 		g.line("if i > 0 {\nb = append(b, ',')\n}")
 		g.helper("godeAppendStr")
 		g.line("b = godeAppendStr(b, k)")
 		g.line("b = append(b, ':')")
-		g.encodeElem(x+"[k]", t.Elem)
+		g.encodeElem(x+".Get(k)", t.Elem)
 		g.line("}")
 		g.line("b = append(b, '}')")
 	case check.KStruct:

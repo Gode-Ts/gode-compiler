@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"go/format"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/Gode-Ts/gode-compiler/internal/check"
@@ -459,6 +460,12 @@ func (g *gen) assign(s *syntax.AssignStmt) {
 		g.line("%s.WriteString(%s)", name, val)
 		return
 	}
+	if recv, key, ok := g.recordTarget(s.Target); ok && s.Op == "=" {
+		// The value is computed before the key is added, as in
+		// JavaScript.
+		g.line("%s.Set(%s, %s)", recv, key, g.valueAs(s.Value, targetType))
+		return
+	}
 	target := g.lvalue(s.Target)
 	switch s.Op {
 	case "=":
@@ -487,17 +494,33 @@ func (g *gen) lvalue(e syntax.Expr) string {
 		return g.info.Uses[e].GoName
 	case *syntax.MemberExpr:
 		if info := g.info.Members[e]; info != nil && info.Builtin == "record.key" {
-			return fmt.Sprintf("%s[%q]", g.expr(e.X), e.Name)
+			return fmt.Sprintf("(*%s.Slot(%q))", g.expr(e.X), e.Name)
 		}
 		return g.expr(e.X) + "." + g.info.Members[e].Field.GoName
 	case *syntax.IndexExpr:
 		x := g.expr(e.X)
 		if t := g.info.Types[e.X]; t != nil && t.Kind == check.KRecord {
-			return fmt.Sprintf("%s[%s]", x, g.expr(e.Index))
+			return fmt.Sprintf("(*%s.Slot(%s))", x, g.expr(e.Index))
 		}
 		return fmt.Sprintf("%s[int(%s)]", x, g.expr(e.Index))
 	}
 	panic(fmt.Sprintf("gen: unexpected assignment target %T", e))
+}
+
+// recordTarget returns the record and key of an assignment to r[k] or
+// r.k, a Record<string, T>.
+func (g *gen) recordTarget(e syntax.Expr) (recv, key string, ok bool) {
+	switch e := e.(type) {
+	case *syntax.MemberExpr:
+		if info := g.info.Members[e]; info != nil && info.Builtin == "record.key" {
+			return g.expr(e.X), strconv.Quote(e.Name), true
+		}
+	case *syntax.IndexExpr:
+		if t := g.info.Types[e.X]; t != nil && t.Kind == check.KRecord {
+			return g.expr(e.X), g.expr(e.Index), true
+		}
+	}
+	return "", "", false
 }
 
 func (g *gen) externalRecv(m *syntax.MemberExpr) bool {

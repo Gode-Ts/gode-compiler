@@ -266,11 +266,9 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 		parts = append(parts, g.seq(len(e.Args), func(i int) string { return g.logStr(e.Args[i]) })...)
 		return "godeLog(" + strings.Join(parts, ", ") + ")"
 	case "Object.keys":
-		g.helper("godeKeys")
-		return "godeKeys(" + arg(0) + ")"
+		return arg(0) + ".Keys()"
 	case "Object.values":
-		g.helper("godeValues")
-		return "godeValues(" + arg(0) + ")"
+		return arg(0) + ".Values()"
 	}
 	panic("gen: unsupported builtin " + name)
 }

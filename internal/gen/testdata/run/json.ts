@@ -15,8 +15,7 @@ export function main(): void {
     score: 0.1 + 0.2,
     draft: false,
     tags: [{ label: "a" }, { label: "b", weight: 2.5 }],
-    // Record keys come out sorted in Go, in insertion order in JavaScript.
-    meta: { a: [], z: [1, 2] },
+    meta: { z: [1, 2], a: [] },
     parent: null,
   }
   const doc: Doc = {

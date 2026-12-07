@@ -117,7 +117,7 @@ func (g *gen) expr(e syntax.Expr) string {
 		x := g.expr(e.X)
 		switch g.typeOf(e.X).Kind {
 		case check.KRecord:
-			return fmt.Sprintf("%s[%s]", x, g.expr(e.Index))
+			return fmt.Sprintf("%s.Get(%s)", x, g.expr(e.Index))
 		case check.KString:
 			g.helper("godeCharAt")
 			return fmt.Sprintf("godeCharAt(%s, %s)", x, g.expr(e.Index))
@@ -545,7 +545,7 @@ func (g *gen) coalesce(e *syntax.BinaryExpr, t *check.Type) string {
 		}
 		elem := g.typeOf(e.X)
 		g.line("var %s %s", tmp, g.goType(t))
-		g.line("if v, ok := %s[%s]; ok {", m, key)
+		g.line("if v, ok := %s.Lookup(%s); ok {", m, key)
 		g.line("%s = %s", tmp, g.convert("v", elem, t))
 		g.line("} else {")
 		g.line("%s = %s", tmp, g.valueAs(e.Y, t))
@@ -678,7 +678,7 @@ func (g *gen) memberOn(x string, e *syntax.MemberExpr) string {
 	case "error.message":
 		return x + ".Error()"
 	case "record.key":
-		return fmt.Sprintf("%s[%q]", x, e.Name)
+		return fmt.Sprintf("%s.Get(%q)", x, e.Name)
 	case "Math.PI":
 		g.use("math")
 		return "math.Pi"
@@ -710,22 +710,29 @@ func (g *gen) object(e *syntax.ObjectLit) string {
 		spread = spread || p.Spread
 	}
 	if t.Kind == check.KRecord {
+		g.goType(t) // the helper
+		elem := g.goType(t.Elem)
 		if !spread {
-			vals := g.seq(len(e.Props), func(i int) string { return g.valueAs(e.Props[i].Value, t.Elem) })
-			parts := make([]string, len(e.Props))
-			for i, p := range e.Props {
-				parts[i] = fmt.Sprintf("%q: %s", p.Key, vals[i])
+			if len(e.Props) == 0 {
+				return "godeNewRecord[" + elem + "]()"
 			}
-			return g.goType(t) + "{" + strings.Join(parts, ", ") + "}"
+			vals := g.seq(len(e.Props), func(i int) string { return g.valueAs(e.Props[i].Value, t.Elem) })
+			keys := make([]string, len(e.Props))
+			for i, p := range e.Props {
+				keys[i] = strconv.Quote(p.Key)
+			}
+			return fmt.Sprintf("godeRecordFrom([]string{%s}, []%s{%s})", strings.Join(keys, ", "), elem, strings.Join(vals, ", "))
 		}
 		tmp := g.temp()
-		g.line("%s := %s{}", tmp, g.goType(t))
+		g.line("%s := godeNewRecord[%s]()", tmp, elem)
 		for _, p := range e.Props {
 			if p.Spread {
-				g.line("for k, v := range %s {\n%s[k] = v\n}", g.expr(p.Value), tmp)
+				src := g.temp()
+				g.line("%s := %s", src, g.expr(p.Value))
+				g.line("for _, k := range %s.Keys() {\n%s.Set(k, %s.Get(k))\n}", src, tmp, src)
 				continue
 			}
-			g.line("%s[%q] = %s", tmp, p.Key, g.valueAs(p.Value, t.Elem))
+			g.line("%s.Set(%q, %s)", tmp, p.Key, g.valueAs(p.Value, t.Elem))
 		}
 		return tmp
 	}

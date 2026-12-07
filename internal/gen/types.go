@@ -23,7 +23,8 @@ func (g *gen) goType(t *check.Type) string {
 	case check.KArray:
 		return "[]" + g.goType(t.Elem)
 	case check.KRecord:
-		return "map[string]" + g.goType(t.Elem)
+		g.helper("godeRecord")
+		return "*godeRecord[" + g.goType(t.Elem) + "]"
 	case check.KStruct:
 		st := t.Struct
 		if st.External {

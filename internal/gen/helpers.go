@@ -158,7 +158,7 @@ func godeBuilderString(b *strings.Builder, hint *atomic.Int64) string {
 	return b.String()
 }`},
 
-	"godeJS": {imports: []string{"crypto/rand", "embed", "encoding/json", "errors", "fmt", "os", "runtime", "strings", "sync", "sync/atomic", "github.com/dop251/goja"}, code: `
+	"godeJS": {deps: []string{"godeRecord"}, imports: []string{"crypto/rand", "embed", "encoding/json", "errors", "fmt", "os", "runtime", "strings", "sync", "sync/atomic", "github.com/dop251/goja"}, code: `
 //go:embed gode_npm_bundle.js
 var godeJSFiles embed.FS
 
@@ -549,6 +549,12 @@ func godeJSDecode(v goja.Value, out any, what string, nullable bool) error {
 		}
 		return err
 	}
+	if p, ok := out.(*any); ok {
+		// unknown: objects keep their keys' order.
+		v, err := godeParseAny([]byte(s.String()))
+		*p = v
+		return err
+	}
 	if err := json.Unmarshal([]byte(s.String()), out); err != nil {
 		return fmt.Errorf("%s returned a value that does not match its declaration: %v", what, err)
 	}
@@ -859,23 +865,209 @@ func godeLog(stderr bool, parts ...string) {
 	out.WriteString(strings.Join(parts, " ") + "\n")
 }`},
 
-	"godeKeys": {imports: []string{"sort"}, code: `
-func godeKeys[T any](m map[string]T) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
-}`},
+	"godeRecord": {imports: []string{"bytes", "encoding/json", "sort", "strconv"}, code: `
+// godeRecord is a JavaScript object used as a map, Record<string, T>: its
+// keys keep JavaScript's order, array indexes ascending and then the
+// others as they were added.
+type godeRecord[T any] struct {
+	keys    []string
+	vals    map[string]*T
+	indexes bool // some key is an array index
+}
 
-	"godeValues": {deps: []string{"godeKeys"}, code: `
-func godeValues[T any](m map[string]T) []T {
-	out := make([]T, 0, len(m))
-	for _, k := range godeKeys(m) {
-		out = append(out, m[k])
+func godeNewRecord[T any]() *godeRecord[T] { return &godeRecord[T]{vals: map[string]*T{}} }
+
+func godeRecordFrom[T any](keys []string, vals []T) *godeRecord[T] {
+	r := godeNewRecord[T]()
+	for i, k := range keys {
+		r.Set(k, vals[i])
+	}
+	return r
+}
+
+// Get reads a key; a missing one is the zero value.
+func (r *godeRecord[T]) Get(k string) T {
+	v, _ := r.Lookup(k)
+	return v
+}
+
+func (r *godeRecord[T]) Lookup(k string) (T, bool) {
+	if r != nil {
+		if p := r.vals[k]; p != nil {
+			return *p, true
+		}
+	}
+	var zero T
+	return zero, false
+}
+
+// Set writes a key, adding it last when it is new.
+func (r *godeRecord[T]) Set(k string, v T) {
+	if p := r.vals[k]; p != nil {
+		*p = v
+		return
+	}
+	if r.vals == nil {
+		r.vals = map[string]*T{}
+	}
+	r.keys = append(r.keys, k)
+	r.vals[k] = &v
+	r.indexes = r.indexes || godeIndexKey(k)
+}
+
+// Slot returns where a key's value is, adding the key when it is new.
+func (r *godeRecord[T]) Slot(k string) *T {
+	if p := r.vals[k]; p != nil {
+		return p
+	}
+	var zero T
+	r.Set(k, zero)
+	return r.vals[k]
+}
+
+func (r *godeRecord[T]) Keys() []string {
+	if r == nil {
+		return []string{}
+	}
+	out := make([]string, len(r.keys))
+	copy(out, r.keys)
+	if r.indexes {
+		sort.SliceStable(out, func(i, j int) bool {
+			a, b := godeIndexKey(out[i]), godeIndexKey(out[j])
+			if a && b {
+				x, _ := strconv.ParseUint(out[i], 10, 32)
+				y, _ := strconv.ParseUint(out[j], 10, 32)
+				return x < y
+			}
+			return a && !b
+		})
 	}
 	return out
+}
+
+func (r *godeRecord[T]) Values() []T {
+	keys := r.Keys()
+	out := make([]T, len(keys))
+	for i, k := range keys {
+		out[i] = *r.vals[k]
+	}
+	return out
+}
+
+func (r *godeRecord[T]) MarshalJSON() ([]byte, error) {
+	b := []byte{'{'}
+	for i, k := range r.Keys() {
+		if i > 0 {
+			b = append(b, ',')
+		}
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(k); err != nil {
+			return nil, err
+		}
+		b = append(b, bytes.TrimSuffix(buf.Bytes(), []byte("\n"))...)
+		b = append(b, ':')
+		buf.Reset()
+		if err := enc.Encode(*r.vals[k]); err != nil {
+			return nil, err
+		}
+		b = append(b, bytes.TrimSuffix(buf.Bytes(), []byte("\n"))...)
+	}
+	return append(b, '}'), nil
+}
+
+// UnmarshalJSON reads an object keeping the order of its keys.
+func (r *godeRecord[T]) UnmarshalJSON(data []byte) error {
+	r.keys, r.vals, r.indexes = nil, map[string]*T{}, false
+	dec := json.NewDecoder(bytes.NewReader(data))
+	tok, err := dec.Token()
+	if err != nil || tok == nil {
+		return err
+	}
+	if d, ok := tok.(json.Delim); !ok || d != '{' {
+		return &json.UnmarshalTypeError{Value: "non-object", Type: nil}
+	}
+	for dec.More() {
+		kt, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil {
+			return err
+		}
+		var v T
+		if p, ok := any(&v).(*any); ok {
+			*p, err = godeParseAny(raw)
+		} else {
+			err = json.Unmarshal(raw, &v)
+		}
+		if err != nil {
+			return err
+		}
+		r.Set(kt.(string), v)
+	}
+	_, err = dec.Token()
+	return err
+}
+
+// godeIndexKey reports whether k is an array index, which JavaScript
+// lists first.
+func godeIndexKey(k string) bool {
+	if k == "" || len(k) > 10 || len(k) > 1 && k[0] == '0' {
+		return false
+	}
+	for i := 0; i < len(k); i++ {
+		if k[i] < '0' || k[i] > '9' {
+			return false
+		}
+	}
+	n, err := strconv.ParseUint(k, 10, 64)
+	return err == nil && n < 1<<32-1
+}
+
+// godeParseAny reads JSON as an unknown value: objects keep the order of
+// their keys.
+func godeParseAny(data []byte) (any, error) {
+	return godeReadAny(json.NewDecoder(bytes.NewReader(data)))
+}
+
+func godeReadAny(dec *json.Decoder) (any, error) {
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, err
+	}
+	d, ok := tok.(json.Delim)
+	if !ok {
+		return tok, nil
+	}
+	if d == '[' {
+		out := []any{}
+		for dec.More() {
+			v, err := godeReadAny(dec)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, v)
+		}
+		_, err := dec.Token()
+		return out, err
+	}
+	r := godeNewRecord[any]()
+	for dec.More() {
+		kt, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		v, err := godeReadAny(dec)
+		if err != nil {
+			return nil, err
+		}
+		r.Set(kt.(string), v)
+	}
+	_, err = dec.Token()
+	return r, err
 }`},
 
 	// Strings index by UTF-16 code units, as JavaScript does.
