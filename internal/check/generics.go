@@ -155,6 +155,7 @@ func (c *Checker) expectedParam(g *npmGeneric, p *syntax.Param, bind map[string]
 				fn.Names = append(fn.Names, fp.Name)
 			}
 			fn.Result = Invalid // inferred from the callback
+			fn.NilUndefined = nilUndefined(te.Result)
 			if !unbound(te.Result, vars, bind) {
 				fn.Result = c.resolveType(te.Result)
 			}

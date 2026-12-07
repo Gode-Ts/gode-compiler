@@ -115,6 +115,12 @@ export function f(o: KeysOptions): boolean { return o.sortKeys === true }`, `pro
 export function f(): string { return keys({}, { sortKeys: "yes" }) }`, `string cannot be set as boolean | ((a: string, b: string) => number)`},
 		"one of wrong callback": {`import { keys } from "optkit"
 export function f(): string { return keys({}, { sortKeys: (a: number) => 1 }) }`, `cannot be set as boolean |`},
+		"callback result not a member": {`import { print } from "optkit"
+export function f(): string { return print("# a", { renderer: { heading: (h) => 1 } }) }`, `expected string | boolean, got number`},
+		"callback result branch not a member": {`import { print } from "optkit"
+export function f(): string { return print("# a", { renderer: { heading: (h) => (h.depth > 1 ? 2 : false) } }) }`, `expected string | boolean, got number`},
+		"callback result literals": {`import { choose } from "optkit"
+export function f(): string { return choose(["a"], (s) => (s === "a" ? "keep" : 2)) }`, ""},
 		"inference conflict": {`import { same } from "gen"
 export function f(): boolean { return same(1, "a") }`, `cannot infer T: it is both number and string`},
 		"generic inferred": {`import { same, map } from "gen"

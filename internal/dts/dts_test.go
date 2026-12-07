@@ -103,7 +103,10 @@ func TestLoad(t *testing.T) {
 		},
 		// Functions in options objects are callbacks the program sets.
 		"optkit": {
-			funcs: []string{"render(tpl: string, opts?: {escape,upper}): string", "sortWith(xs: T[], opts: {compare}): T[]", "encode(obj: Record<string, number>, opts?: EncodeOptions): string"},
+			funcs: []string{"render(tpl: string, opts?: {escape,upper}): string", "sortWith(xs: T[], opts: {compare}): T[]", "encode(obj: Record<string, number>, opts?: EncodeOptions): string",
+				// A callback returns one of the members, but not a promise
+				// beside void.
+				`choose(xs: string[], fn: (s: string, i: number) => "skip" | "keep" | number | null): string`, "each(xs: string[], fn: (s: string) => void): number"},
 			types: []string{"EncodeOptions", "Hooks", "FormatOptions", "Formatter"},
 		},
 		// ESM classes, one the default export.

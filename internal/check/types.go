@@ -101,6 +101,10 @@ type Func struct {
 	// an npm package. Such a function may throw, so in Go it always
 	// returns an error, and it may take fewer parameters than Params.
 	NPMCallback bool
+	// NilUndefined is set for a callback declared to return T | undefined:
+	// its null result is undefined in JavaScript, where otherwise it is
+	// null.
+	NilUndefined bool
 }
 
 var (

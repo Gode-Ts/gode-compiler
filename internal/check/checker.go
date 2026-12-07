@@ -4,6 +4,7 @@ import (
 	"github.com/Gode-Ts/gode-compiler/internal/diagnostics"
 	"github.com/Gode-Ts/gode-compiler/internal/names"
 	"github.com/Gode-Ts/gode-compiler/internal/syntax"
+	"slices"
 )
 
 // SymKind says what a name refers to.
@@ -437,19 +438,19 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 				fn = c.resolveType(m)
 				continue
 			}
-			rest = append(rest, c.resolveType(m))
-		}
-		if fn != nil && len(rest) > 0 {
-			// A function beside other types, in the declarations of a
-			// package: a property set to one or the other.
-			base := rest[0]
-			for _, t := range rest[1:] {
-				if !Identical(t, base) {
-					c.errorf(te.Pos, "GODE_TYPE_001", "union types are only supported as T | null, or unions of literals of one type")
-					return Invalid
-				}
+			t := c.resolveType(m)
+			if !slices.ContainsFunc(rest, func(r *Type) bool { return Identical(r, t) }) {
+				rest = append(rest, t)
 			}
-			t := &Type{Kind: KOneOf, Members: []*Type{base, fn}}
+		}
+		if c.typeModule != "" && (fn != nil && len(rest) > 0 || len(rest) > 1) {
+			// Types of different kinds, in the declarations of a package:
+			// a property set to a function or another value, or the
+			// result of a callback, which returns one of them.
+			if fn != nil {
+				rest = append(rest, fn)
+			}
+			t := &Type{Kind: KOneOf, Members: rest}
 			if nullable {
 				return NullableOf(t)
 			}
@@ -461,17 +462,14 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 		if len(rest) == 0 {
 			return Null
 		}
-		base := rest[0]
-		for _, t := range rest[1:] {
-			if !Identical(t, base) {
-				c.errorf(te.Pos, "GODE_TYPE_001", "union types are only supported as T | null, or unions of literals of one type")
-				return Invalid
-			}
+		if len(rest) > 1 {
+			c.errorf(te.Pos, "GODE_TYPE_001", "union types are only supported as T | null, or unions of literals of one type")
+			return Invalid
 		}
 		if nullable {
-			return NullableOf(base)
+			return NullableOf(rest[0])
 		}
-		return base
+		return rest[0]
 	case syntax.TypeFunc:
 		fn := &Func{}
 		for _, p := range te.Params {
@@ -482,6 +480,7 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 		if fn.Result.Kind == KStruct && fn.Result.Struct == nil {
 			fn.Result = Invalid
 		}
+		fn.NilUndefined = nilUndefined(te.Result)
 		return &Type{Kind: KFunc, Func: fn}
 	}
 	return Invalid
@@ -1269,3 +1268,19 @@ func goLocal(name string) string {
 }
 
 func goModuleVar(name string) string { return "mod" + names.Exported(goLocal(name)) }
+
+// nilUndefined reports whether a written result type is T | undefined,
+// without null.
+func nilUndefined(te *syntax.TypeExpr) bool {
+	if te == nil || te.Kind != syntax.TypeUnion {
+		return false
+	}
+	undefined := false
+	for _, m := range te.Members {
+		if m.Kind == syntax.TypeName && m.Name == "null" {
+			return false
+		}
+		undefined = undefined || m.Kind == syntax.TypeName && m.Name == "undefined"
+	}
+	return undefined
+}

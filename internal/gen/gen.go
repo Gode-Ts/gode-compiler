@@ -607,6 +607,26 @@ func (g *gen) returnStmt(s *syntax.ReturnStmt) {
 		}
 		return
 	}
+	if fn.npmHeld && g.goType(fn.result) == "any" {
+		// A callback passed to a package keeps undefined apart from null,
+		// as JavaScript does: return undefined, or c ? undefined : x.
+		if isUndefined(s.Value) {
+			g.helper("godeJS")
+			if fn.hasErr {
+				g.line("return godeJSUndefined, nil")
+			} else {
+				g.line("return godeJSUndefined")
+			}
+			return
+		}
+		if c, ok := s.Value.(*syntax.CondExpr); ok && (isUndefined(c.Then) || isUndefined(c.Else)) {
+			g.line("if %s {", g.cond(c.Cond))
+			g.returnStmt(&syntax.ReturnStmt{Pos: s.Pos, Value: c.Then})
+			g.line("}")
+			g.returnStmt(&syntax.ReturnStmt{Pos: s.Pos, Value: c.Else})
+			return
+		}
+	}
 	if fn.result.Kind == check.KVoid {
 		// `return voidCall()` returns nothing
 		g.exprStmt(s.Value)
@@ -749,4 +769,9 @@ func (g *gen) directCall(e syntax.Expr, want *check.Type) string {
 	pre := g.capture(func() { fn, args = g.callParts(call) })
 	g.out.WriteString(pre)
 	return fn + "(" + args + ")"
+}
+
+func isUndefined(e syntax.Expr) bool {
+	n, ok := e.(*syntax.NullLit)
+	return ok && n.Undefined
 }

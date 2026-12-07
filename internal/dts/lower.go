@@ -702,8 +702,9 @@ func (l *loader) lowerType(t *syntax.TypeExpr, s *fileScope, sub substs, m mode)
 			}
 		}
 		// In a parameter, members gode cannot represent are dropped and,
-		// of members of different kinds, those of the first kind are kept.
-		// Elsewhere every member must be kept.
+		// of members of different kinds, those of the first kind are kept;
+		// in a callback's result, all of them. Elsewhere every member must
+		// be kept.
 		var kept, nullish []*syntax.TypeExpr
 		var fn *syntax.TypeExpr
 		var first error
@@ -735,6 +736,13 @@ func (l *loader) lowerType(t *syntax.TypeExpr, s *fileScope, sub substs, m mode)
 			switch {
 			case len(kept) == 0 || l.sameKind(kept[0], lm):
 				kept = append(kept, lm)
+			case l.funcField == resultPos && returnable(kept[0]) && returnable(lm):
+				// A callback returns one or the other.
+				if lm.Kind == syntax.TypeUnion {
+					kept = append(kept, lm.Members...)
+				} else {
+					kept = append(kept, lm)
+				}
 			case m != param:
 				return nil, errors.New("a union of different types is not supported")
 			}
@@ -764,6 +772,12 @@ func (l *loader) lowerType(t *syntax.TypeExpr, s *fileScope, sub substs, m mode)
 		return nil, fmt.Errorf("typeof %s is not supported", t.Name)
 	}
 	return nil, fmt.Errorf("type %s is not supported", t.Name)
+}
+
+// returnable reports whether a callback may return a lowered type as one
+// member of a union of different kinds: not void, nor a promise.
+func returnable(t *syntax.TypeExpr) bool {
+	return !(t.Kind == syntax.TypeName && (t.Name == "void" || t.Name == "Promise"))
 }
 
 func dedupe(members []*syntax.TypeExpr) []*syntax.TypeExpr {
@@ -966,13 +980,16 @@ func (l *loader) fieldType(t *syntax.TypeExpr, s *fileScope, sub substs, m mode)
 
 // funcPos says whether the type being lowered is where a function is a
 // callback: a parameter, or a property, where it may also be one member of
-// a union with other types.
+// a union with other types. resultPos is the result of a callback: no
+// function, but a union of members of different kinds, one of which the
+// callback returns, as marked's string | false.
 type funcPos int
 
 const (
 	noFunc funcPos = iota
 	paramFunc
 	propertyFunc
+	resultPos
 )
 
 func (l *loader) lowerAt(pos funcPos, t *syntax.TypeExpr, s *fileScope, sub substs, m mode) (*syntax.TypeExpr, error) {
@@ -1023,7 +1040,7 @@ func (l *loader) callback(t *syntax.TypeExpr, s *fileScope, sub substs) (*syntax
 	if t.Result == nil {
 		return nil, errors.New("callback has no return type")
 	}
-	res, err := l.lowerType(t.Result, s, sub, param)
+	res, err := l.lowerAt(resultPos, t.Result, s, sub, param)
 	if err != nil {
 		return nil, fmt.Errorf("callback result: %v", err)
 	}

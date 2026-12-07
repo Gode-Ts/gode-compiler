@@ -173,8 +173,22 @@ emitter.on("sale", (p) => { total += p.price })
 
 JavaScript's arguments are converted to the callback's parameter types
 (it may take fewer than it is given, and an argument the package leaves out
-is the zero value), and its result back; a result of type `unknown` that is
-`null` or `undefined` is `undefined`. A callback may
+is the zero value), and its result back. A callback may return one of
+several types where its declaration says so, as marked's renderer methods
+that return `string | false` (`false` falls back to marked's own output):
+
+```ts
+new Marked({
+  renderer: { heading: (h) => (h.depth > 1 ? false : "<h1 class=\"top\">" + h.text + "</h1>\n") },
+})
+```
+
+Go holds `null` and `undefined` as `nil`; a callback's `nil` result is
+`undefined` when it is declared to return `T | undefined`, and otherwise
+`null`. A callback that returns `unknown` or one of several types keeps the
+two apart as written: `return undefined` and `c ? undefined : x` are
+`undefined`, as qs's `filter` and lodash's `cloneDeepWith` expect, and
+`null` is `null`, as json5's replacer expects. A callback may
 throw: the error crosses the package as a JavaScript exception, which the
 package can catch, and otherwise comes back as an error that `try/catch`
 catches. A callback may call npm code again. Objects a callback receives
@@ -212,10 +226,12 @@ without timers or I/O. Packages are bundled from their browser builds when
 they have one, and the runtime provides `crypto.getRandomValues` and
 `crypto.randomUUID` (from Go's crypto/rand).
 
-Not supported yet: callbacks that return a union, such as marked's
-renderer methods that may return `false` (they return the string), generic
+Not supported yet: generic
 interfaces and classes instantiated per call (`Box<T>`,
-`new Seq<T>()`), explicit type arguments (`f<string>(...)`), unions of different types in results, classes as values
+`new Seq<T>()`), explicit type arguments (`f<string>(...)`), unions of different types
+that a package returns or a callback receives (only those the program sends
+are), parameters that take a function or another value (`iteratee:
+Function | string`, which take the function), classes as values
 (passing a class itself), packages that need Node built-in modules
 (`fs`, `crypto`, ...), and calling an npm function inside the callback of a
 built-in method such as `xs.map(...)`, because it can throw. Values of type `unknown` that come back

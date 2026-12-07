@@ -222,6 +222,14 @@ func (c *Checker) unify(pos syntax.Pos, a, b, expected *Type) *Type {
 		return b
 	case expected != nil && Assignable(a, expected) && Assignable(b, expected):
 		return expected
+	case expected != nil && NonNull(expected).Kind == KOneOf:
+		// Each branch may be a different member; one is none.
+		bad := a
+		if Assignable(a, expected) {
+			bad = b
+		}
+		c.errorf(pos, "GODE_TYPE_002", "expected %s, got %s", expected, bad)
+		return Invalid
 	}
 	c.errorf(pos, "GODE_TYPE_002", "both branches must have the same type, got %s and %s", a, b)
 	return Invalid

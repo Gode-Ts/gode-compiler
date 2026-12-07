@@ -9,8 +9,8 @@ import Registry, { Tally } from "tally"
 import { sumBy, times, each, find, retry, attempt, apply, mapValues, filter, Emitter } from "iter"
 import type { Item } from "iter"
 import fmtkit, { render } from "fmtkit"
-import { render as fill, encode, sortWith, Formatter, join, list, defaults, print, headings, keys, style, tag } from "optkit"
-import type { EncodeOptions } from "optkit"
+import { render as fill, encode, sortWith, Formatter, join, list, defaults, print, headings, keys, style, tag, choose, each as eachOf, lookup, revive } from "optkit"
+import type { EncodeOptions, Heading } from "optkit"
 import { twice, count as countChars, flat } from "augkit"
 import { first, map, groupBy, pair, identity, times as timesOf, maxBy, compact, wrap, Seq } from "gen"
 
@@ -18,6 +18,10 @@ let seen = 0
 
 function label(i: number): string {
   return "#" + i
+}
+
+function shout(h: Heading): string {
+  return h.text.toUpperCase() + "!"
 }
 
 function flaky(n: number): number {
@@ -143,10 +147,39 @@ export async function main(): Promise<void> {
   const doc = "# Hola\nmundo\n## Chau"
   console.log(print(doc), print(doc, { renderer: null }))
   console.log(print(doc, { renderer: { heading: (h) => "[" + h.depth + ":" + h.text + "]", text: (t, last) => (last ? t : t.toUpperCase()) } }))
+  console.log(print(doc, { renderer: { heading: (h) => (h.depth > 1 ? false : "[" + h.text + "]"), text: (t) => false } }))
+  console.log(print(doc, {
+    renderer: {
+      heading: (h) => {
+        if (h.depth === 1) {
+          return false
+        }
+        return "{" + h.text + "}"
+      },
+    },
+  }), print(doc, { renderer: { heading: shout } }))
   const hs = headings(doc)
   console.log(hs.length, hs[1].depth, hs[1].text)
   const counts: Record<string, number> = { a: 1, b: 2, c: 3 }
   console.log(keys(counts), keys(counts, { sortKeys: true }), keys(counts, { sortKeys: (x, y) => (x < y ? 1 : -1), format: (k, v) => k + "=" + v }))
   console.log(style("hi", { bold: true }), style("yo", { italic: true, bold: false }))
+  const picked = choose(["a", "b", "c", "d"], (s, i) => {
+    if (i === 0) {
+      return "skip"
+    }
+    if (s === "c") {
+      return null
+    }
+    return i === 1 ? 3 : "keep"
+  })
+  console.log(picked, eachOf(["x", "y"], (s) => {}))
+  console.log(lookup(["a", "b"], (k) => (k === "a" ? "A" : undefined)), lookup(["c"], (k) => undefined))
+  const abc: Record<string, number> = { a: 1, b: 2, c: 3 }
+  console.log(revive(abc, (k, v) => {
+    if (k === "a") {
+      return null
+    }
+    return k === "b" ? undefined : v
+  }))
   console.log(tag(1), tag(2, { label: "n" }), tag(3, { label: (n) => "<" + n * 2 + ">" }), tag(4, { label: null }))
 }

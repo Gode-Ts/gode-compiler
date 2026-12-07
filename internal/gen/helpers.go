@@ -207,6 +207,12 @@ func godeJSEnterCallback() {
 
 func godeJSLeaveCallback() { godeJS.callbacks.Add(-1) }
 
+// godeJSUndefined is what a callback returns for undefined, where Go's
+// nil is null.
+var godeJSUndefined any = godeJSUndefinedValue{}
+
+type godeJSUndefinedValue struct{}
+
 // godeGoroutine returns the current goroutine's id, from its stack header
 // "goroutine 12 [running]:".
 func godeGoroutine() int64 {

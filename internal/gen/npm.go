@@ -253,6 +253,10 @@ func (g *gen) convKey(t *check.Type) string {
 			parts[i] = g.convKey(m)
 		}
 		return "oneof{" + strings.Join(parts, "|") + "}"
+	case check.KFunc:
+		if t.Func.NilUndefined {
+			return g.goType(t) + " undefined"
+		}
 	case check.KNullable:
 		return "?" + g.convKey(t.Elem)
 	case check.KArray:
@@ -322,10 +326,18 @@ func (g *gen) callbackToJS(f string, fn *check.Func) {
 	}
 	g.line("r, err := %s", call)
 	g.line("if err != nil {\npanic(godeJSThrow(err))\n}")
-	if fn.Result.Kind == check.KUnknown {
-		// A callback that returns nothing, null or undefined: JavaScript
-		// callbacks return undefined for "no value".
-		g.line("if r == nil {\nreturn goja.Undefined()\n}")
+	if g.goType(fn.Result) == "any" {
+		// undefined, as the callback wrote it.
+		g.line("if r == godeJSUndefined {\nreturn goja.Undefined()\n}")
+	}
+	if k := fn.Result.Kind; k == check.KUnknown || k == check.KNullable {
+		// null is null, unless the callback is declared to return
+		// undefined.
+		missing := "goja.Null()"
+		if fn.NilUndefined {
+			missing = "goja.Undefined()"
+		}
+		g.line("if r == nil {\nreturn %s\n}", missing)
 	}
 	g.line("v, err := %s(r)", g.toJS(fn.Result))
 	g.line("if err != nil {\npanic(godeJSThrow(err))\n}")
