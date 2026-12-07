@@ -446,6 +446,15 @@ func (c *converter) params(n *tree_sitter.Node) []*Param {
 					continue
 				}
 			}
+			if c.decl && pattern != nil && pattern.Kind() == "this" {
+				// this: T types this; the declaration reader drops it.
+				param := &Param{Pos: c.pos(p), Name: "this"}
+				if t := p.ChildByFieldName("type"); t != nil {
+					param.Type = c.typeAnnotation(t)
+				}
+				out = append(out, param)
+				continue
+			}
 			if pattern == nil || pattern.Kind() != "identifier" {
 				c.unsupported(p, "parameter pattern")
 				continue
@@ -499,6 +508,11 @@ func (c *converter) typeExpr(n *tree_sitter.Node) *TypeExpr {
 					}
 				}
 			}
+		}
+	case "readonly_type":
+		// readonly T[] reads like T[]: gode only passes arrays by value.
+		if parts := namedChildren(n); c.decl && len(parts) == 1 {
+			return c.typeExpr(parts[0])
 		}
 	case "this_type":
 		if c.decl {

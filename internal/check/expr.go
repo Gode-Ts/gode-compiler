@@ -467,7 +467,7 @@ func (c *Checker) call0(e *syntax.CallExpr, awaited bool) *Type {
 		switch sym.Kind {
 		case SymFunc:
 			if len(sym.Overloads) > 1 {
-				fi := c.pickOverload(e.Pos, sym.Name, len(e.Args), sym.Overloads)
+				fi := c.pickOverload(e.Pos, sym.Name, e.Args, sym.Overloads)
 				if fi == nil {
 					c.args(e.Args)
 					return Invalid
@@ -628,6 +628,13 @@ func (c *Checker) argsFor(pos syntax.Pos, args []syntax.Expr, fn *Func) *Type {
 			c.expr(a, nil)
 			continue
 		}
+		if f := NonNull(fn.Params[i]); f.Kind == KFunc && f.Func.NPMCallback {
+			t := c.expr(a, fn.Params[i])
+			if !callbackFits(t, fn.Params[i]) {
+				c.errorf(a.ExprPos(), "GODE_TYPE_002", "%s cannot be passed as a callback of type %s", t, f)
+			}
+			continue
+		}
 		c.want(a, c.expr(a, fn.Params[i]), fn.Params[i])
 	}
 	return fn.Result
@@ -753,11 +760,14 @@ func (c *Checker) array(e *syntax.ArrayLit, expected *Type) *Type {
 // await or throw. The expected type, when known, supplies parameter types.
 func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type {
 	var want *Func
-	if expected != nil && expected.Kind == KFunc {
-		want = expected.Func
+	if expected != nil && NonNull(expected).Kind == KFunc {
+		want = NonNull(expected).Func
 	}
 	fn := &Func{Async: e.Async}
 	info := &ArrowInfo{Type: fn, Handler: handler}
+	// A callback given to an npm package may throw: the error crosses
+	// JavaScript as an exception.
+	canThrow := handler || want != nil && want.NPMCallback
 	c.Info.Arrows[e] = info
 	saved := c.scope
 	c.scope = &scope{parent: c.scope, syms: map[string]*Symbol{}}
@@ -796,7 +806,7 @@ func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type
 		c.errorf(e.Pos, "GODE_SUBSET_001", "async callbacks are not supported; use a for...of loop with await")
 	}
 	savedFn := c.fn
-	c.fn = &funcCtx{result: result, async: e.Async, canThrow: handler, arrow: info}
+	c.fn = &funcCtx{result: result, async: e.Async, canThrow: canThrow, arrow: info}
 	if e.Expr != nil {
 		t := c.expr(e.Expr, result)
 		if result == nil {

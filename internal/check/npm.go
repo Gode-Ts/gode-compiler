@@ -51,7 +51,7 @@ type npmObject struct {
 	module  *npmModule
 	path    []string
 	fields  []*syntax.Field
-	methods map[string]*FuncInfo
+	methods map[string][]*FuncInfo // overloads, in order
 }
 
 func npmTypeKey(module, name string) string { return "npm:" + module + ":" + name }
@@ -267,6 +267,9 @@ func (c *Checker) npmCallable(m *npmModule, ref *NPMRef, goName string, pos synt
 			c.errorf(p.Pos, "GODE_SUBSET_001", "npm function parameters must be plain names")
 		}
 		pt := fi.Type.Params[i]
+		if f := NonNull(pt); f.Kind == KFunc {
+			f.Func.NPMCallback = true
+		}
 		c.npmBoundary(p.Pos, pt, false)
 		fi.Params = append(fi.Params, &Symbol{Name: p.Name, GoName: goLocal(p.Name), Kind: SymParam, Type: pt})
 	}
@@ -287,13 +290,14 @@ func (c *Checker) npmObjectOf(m *npmModule, v *syntax.VarStmt, path []string) *n
 		c.errorf(v.Pos, "GODE_SUBSET_001", "npm export %q must have an object type with methods; plain values are not supported yet", v.Name)
 		return nil
 	}
-	return &npmObject{module: m, path: path, fields: te.Fields, methods: map[string]*FuncInfo{}}
+	return &npmObject{module: m, path: path, fields: te.Fields, methods: map[string][]*FuncInfo{}}
 }
 
 // npmMethod types obj.name(...).
 func (c *Checker) npmMethod(e *syntax.CallExpr, obj *npmObject, name string, awaited bool) *Type {
-	fi, ok := obj.methods[name]
+	overloads, ok := obj.methods[name]
 	if !ok {
+		path := append(append([]string{}, obj.path...), name)
 		for _, f := range obj.fields {
 			if f.Name != name {
 				continue
@@ -303,14 +307,18 @@ func (c *Checker) npmMethod(e *syntax.CallExpr, obj *npmObject, name string, awa
 				c.args(e.Args)
 				return Invalid
 			}
-			path := append(append([]string{}, obj.path...), name)
-			fi = c.npmCallable(obj.module, &NPMRef{Module: obj.module.decl.Name, Path: path}, npmGoName(obj.module, path, 0), f.Pos, name, f.Type.Params, f.Type.Result, false)
-			break
+			i := len(overloads)
+			overloads = append(overloads, c.npmCallable(obj.module, &NPMRef{Module: obj.module.decl.Name, Path: path}, npmGoName(obj.module, path, i), f.Pos, name, f.Type.Params, f.Type.Result, false))
 		}
-		obj.methods[name] = fi
+		obj.methods[name] = overloads
 	}
-	if fi == nil {
+	if len(overloads) == 0 {
 		c.errorf(e.Pos, "GODE_TYPE_002", "module %q declares no method %s", obj.module.decl.Name, name)
+		c.args(e.Args)
+		return Invalid
+	}
+	fi := c.pickOverload(e.Pos, name, e.Args, overloads)
+	if fi == nil {
 		c.args(e.Args)
 		return Invalid
 	}
@@ -327,6 +335,29 @@ func (c *Checker) npmBoundary(pos syntax.Pos, t *Type, result bool) {
 			t = t.Elem
 		}
 		return t.Kind == KHandle
+	}
+	if f := NonNull(t); f.Kind == KFunc && !result {
+		// A callback: JavaScript sends its arguments and gets its result.
+		fn := f.Func
+		if fn.Async {
+			c.errorf(pos, "GODE_SUBSET_001", "async callbacks cannot be passed to npm packages yet")
+			return
+		}
+		for _, p := range fn.Params {
+			if NonNull(p).Kind == KFunc {
+				c.errorf(pos, "GODE_SUBSET_001", "callbacks that take functions cannot be passed to npm packages yet")
+				return
+			}
+			c.npmBoundary(pos, p, true)
+		}
+		if fn.Result.Kind != KVoid {
+			if NonNull(fn.Result).Kind == KFunc {
+				c.errorf(pos, "GODE_SUBSET_001", "callbacks that return functions cannot be passed to npm packages yet")
+				return
+			}
+			c.npmBoundary(pos, fn.Result, false)
+		}
+		return
 	}
 	ok = func(t *Type, seen map[*Struct]bool) bool {
 		switch t.Kind {
@@ -356,12 +387,28 @@ func (c *Checker) npmBoundary(pos syntax.Pos, t *Type, result bool) {
 }
 
 // pickOverload chooses, of an npm function's overloads, the first that
-// takes n arguments.
-func (c *Checker) pickOverload(pos syntax.Pos, name string, n int, overloads []*FuncInfo) *FuncInfo {
+// takes the arguments: their number, and the shape of literals, arrows and
+// names among them. Failing that, the first that takes their number.
+func (c *Checker) pickOverload(pos syntax.Pos, name string, args []syntax.Expr, overloads []*FuncInfo) *FuncInfo {
+	n := len(args)
+	var byCount *FuncInfo
 	for _, fi := range overloads {
-		if requiredArgs(fi.Type) <= n && n <= len(fi.Type.Params) {
+		if requiredArgs(fi.Type) > n || n > len(fi.Type.Params) {
+			continue
+		}
+		if byCount == nil {
+			byCount = fi
+		}
+		fits := true
+		for i, a := range args {
+			fits = fits && c.shapeFits(a, fi.Type.Params[i])
+		}
+		if fits {
 			return fi
 		}
+	}
+	if byCount != nil {
+		return byCount
 	}
 	var counts []string
 	for _, fi := range overloads {
@@ -369,6 +416,40 @@ func (c *Checker) pickOverload(pos syntax.Pos, name string, n int, overloads []*
 	}
 	c.errorf(pos, "GODE_TYPE_002", "no overload of %s takes %d argument(s) (they take %s)", name, n, strings.Join(counts, ", "))
 	return nil
+}
+
+// shapeFits reports whether argument a may have type t, judging by what it
+// is without checking it: a literal, an arrow or a typed name.
+func (c *Checker) shapeFits(a syntax.Expr, t *Type) bool {
+	if t.Kind == KUnknown || t.Kind == KInvalid {
+		return true
+	}
+	if _, ok := a.(*syntax.NullLit); ok {
+		return t.Kind == KNullable
+	}
+	t = NonNull(t)
+	switch a := a.(type) {
+	case *syntax.ArrowFunc:
+		return t.Kind == KFunc && len(a.Params) <= len(t.Func.Params)
+	case *syntax.ArrayLit:
+		return t.Kind == KArray
+	case *syntax.ObjectLit:
+		return t.Kind == KStruct || t.Kind == KRecord
+	case *syntax.StringLit, *syntax.TemplateLit:
+		return t.Kind == KString
+	case *syntax.NumberLit:
+		return t.Kind == KNumber
+	case *syntax.BoolLit:
+		return t.Kind == KBool
+	case *syntax.Ident:
+		if sym := c.scope.lookup(a.Name); sym != nil && sym.Type != nil && sym.Kind != SymFunc {
+			return Assignable(sym.Type, t) || sym.Type.Kind == KInvalid
+		}
+		if sym := c.scope.lookup(a.Name); sym != nil && sym.Kind == SymFunc {
+			return t.Kind == KFunc
+		}
+	}
+	return true
 }
 
 // classMembers builds the methods, property reads and constructors of a
@@ -408,7 +489,7 @@ func (c *Checker) handleMethod(e *syntax.CallExpr, cls *JSClass, name string, aw
 		c.args(e.Args)
 		return Invalid
 	}
-	fi := c.pickOverload(e.Pos, cls.Name+"."+name, len(e.Args), overloads)
+	fi := c.pickOverload(e.Pos, cls.Name+"."+name, e.Args, overloads)
 	if fi == nil {
 		c.args(e.Args)
 		return Invalid
@@ -463,7 +544,7 @@ func (c *Checker) newHandle(e *syntax.NewExpr, sym *Symbol) *Type {
 		c.args(e.Args)
 		return Invalid
 	}
-	fi := c.pickOverload(e.Pos, "new "+cls.Name, len(e.Args), cls.ctors)
+	fi := c.pickOverload(e.Pos, "new "+cls.Name, e.Args, cls.ctors)
 	if fi == nil {
 		c.args(e.Args)
 		return Invalid
@@ -472,4 +553,30 @@ func (c *Checker) newHandle(e *syntax.NewExpr, sym *Symbol) *Type {
 	c.noteCall(e.Pos, fi)
 	c.argsFor(e.Pos, e.Args, fi.Type)
 	return sym.Type
+}
+
+// callbackFits reports whether a value of type src can be passed where an
+// npm package expects the callback dst: it may take fewer parameters, and
+// its result is ignored when dst returns nothing.
+func callbackFits(src, dst *Type) bool {
+	if src.Kind == KInvalid {
+		return true
+	}
+	if src.Kind == KNull {
+		return dst.Kind == KNullable
+	}
+	want := NonNull(dst).Func
+	src = NonNull(src)
+	if src.Kind != KFunc || src.Func.Async || len(src.Func.Params) > len(want.Params) {
+		return false
+	}
+	for i, p := range src.Func.Params {
+		if !Identical(p, want.Params[i]) {
+			return false
+		}
+	}
+	if want.Result.Kind == KVoid {
+		return true
+	}
+	return src.Func.Result != nil && Assignable(src.Func.Result, want.Result)
 }

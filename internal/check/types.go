@@ -87,6 +87,10 @@ type Func struct {
 	// Throws is set for functions that can raise an error; in Go they return
 	// an extra error value. Async functions always return one.
 	Throws bool
+	// NPMCallback is set for the type of a function the program passes to
+	// an npm package. Such a function may throw, so in Go it always
+	// returns an error, and it may take fewer parameters than Params.
+	NPMCallback bool
 }
 
 var (

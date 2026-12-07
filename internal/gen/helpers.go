@@ -158,7 +158,7 @@ func godeBuilderString(b *strings.Builder, hint *atomic.Int64) string {
 	return b.String()
 }`},
 
-	"godeJS": {imports: []string{"crypto/rand", "embed", "encoding/json", "errors", "fmt", "os", "strings", "sync", "github.com/dop251/goja"}, code: `
+	"godeJS": {imports: []string{"crypto/rand", "embed", "encoding/json", "errors", "fmt", "os", "runtime", "strings", "sync", "sync/atomic", "github.com/dop251/goja"}, code: `
 //go:embed gode_npm_bundle.js
 var godeJSFiles embed.FS
 
@@ -174,6 +174,62 @@ var godeJS struct {
 	parse     goja.Callable
 	stringify goja.Callable
 	funcs     map[string]godeJSFunc
+	// callbacks counts the Go callbacks running inside JavaScript, all on
+	// the goroutine owner, which holds the runtime. ownerSet tells whether
+	// owner was found during the current hold: finding it costs a stack
+	// trace, so only holds that run callbacks do.
+	callbacks atomic.Int32
+	owner     atomic.Int64
+	ownerSet  bool
+}
+
+// godeJSLock takes the runtime and reports whether it did: a Go callback
+// called by JavaScript already holds it, on the same goroutine.
+func godeJSLock() bool {
+	if godeJS.callbacks.Load() > 0 && godeJS.owner.Load() == godeGoroutine() {
+		return false
+	}
+	godeJS.Lock()
+	godeJS.ownerSet = false
+	return true
+}
+
+// godeJSEnterCallback marks a Go callback running inside JavaScript. Only
+// the goroutine holding the runtime calls it; owner is stored before the
+// count, so a goroutine that sees the count sees its owner.
+func godeJSEnterCallback() {
+	if !godeJS.ownerSet {
+		godeJS.owner.Store(godeGoroutine())
+		godeJS.ownerSet = true
+	}
+	godeJS.callbacks.Add(1)
+}
+
+func godeJSLeaveCallback() { godeJS.callbacks.Add(-1) }
+
+// godeGoroutine returns the current goroutine's id, from its stack header
+// "goroutine 12 [running]:".
+func godeGoroutine() int64 {
+	var buf [32]byte
+	n := runtime.Stack(buf[:], false)
+	var id int64
+	for _, c := range buf[len("goroutine "):n] {
+		if c < '0' || c > '9' {
+			break
+		}
+		id = id*10 + int64(c-'0')
+	}
+	return id
+}
+
+// godeJSThrow is the JavaScript exception for an error a Go callback
+// returned, thrown into the package by panicking with it.
+func godeJSThrow(err error) goja.Value {
+	obj, e := godeJS.vm.New(godeJS.vm.Get("Error"), godeJS.vm.ToValue(err.Error()))
+	if e != nil {
+		return godeJS.vm.ToValue(err.Error())
+	}
+	return obj
 }
 
 type godeJSFunc struct {
@@ -268,7 +324,7 @@ func godeJSLookup(what, m string, path ...string) (godeJSFunc, error) {
 		return f, nil
 	}
 	var this goja.Value = goja.Undefined()
-	v := godeJS.modules.Get(m)
+	v := godeJSModule(m, path)
 	for i, p := range path {
 		if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
 			break
@@ -344,7 +400,7 @@ func godeJSNew(what, m string, path []string, args ...goja.Value) (goja.Value, e
 	if err := godeJSStart(); err != nil {
 		return nil, err
 	}
-	v := godeJS.modules.Get(m)
+	v := godeJSModule(m, path)
 	for _, p := range path {
 		if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
 			break
@@ -367,6 +423,21 @@ func godeJSNew(what, m string, path []string, args ...goja.Value) (goja.Value, e
 		return nil, err
 	}
 	return obj, nil
+}
+
+// godeJSModule returns the namespace of module m to look path up in. A
+// package without a default export is its own default, as a CommonJS
+// package is in Node.
+func godeJSModule(m string, path []string) goja.Value {
+	ns := godeJS.modules.Get(m)
+	if len(path) > 1 && path[0] == "default" {
+		if obj, ok := ns.(*goja.Object); ok {
+			if d := obj.Get("default"); d == nil || goja.IsUndefined(d) {
+				return godeJS.vm.ToValue(map[string]goja.Value{"default": obj})
+			}
+		}
+	}
+	return ns
 }
 
 // godeJSCall calls f and waits for the promise it may return. npm code

@@ -36,6 +36,8 @@ type gen struct {
 	// impl maps functions that take the module lock to the name of their
 	// unlocked body, which internal calls use.
 	impl map[*check.FuncInfo]string
+	// npmCallbacks are the arrows passed as callbacks to npm functions.
+	npmCallbacks map[*syntax.ArrowFunc]bool
 	// builders are local strings grown with +=, declared as strings.Builder.
 	builders map[*check.Symbol]bool
 	// builderHint names the capacity hint of each builder; hintVars lists
@@ -54,16 +56,21 @@ type fnState struct {
 	hasErr  bool   // the Go function returns an error
 	ctx     string // name of the context.Context in scope, "" if none
 	tryDeep int    // inside try closures, which return only an error
+	// npmHeld is set in the body of a callback passed to an npm package,
+	// which runs while the JavaScript runtime is held: its npm calls use
+	// the wrappers that do not take it.
+	npmHeld bool
 }
 
 // Generate writes the Go file for a checked program.
 func Generate(files []*syntax.File, info *check.Info, opts Options) (string, error) {
 	g := &gen{
-		info:    info,
-		imports: map[string]bool{},
-		helpers: map[string]bool{},
-		reads:   map[*check.Symbol]int{},
-		impl:    map[*check.FuncInfo]string{},
+		info:         info,
+		imports:      map[string]bool{},
+		helpers:      map[string]bool{},
+		npmCallbacks: map[*syntax.ArrowFunc]bool{},
+		reads:        map[*check.Symbol]int{},
+		impl:         map[*check.FuncInfo]string{},
 
 		builders: map[*check.Symbol]bool{},
 		encoders: map[string]string{},

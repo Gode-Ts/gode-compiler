@@ -51,7 +51,42 @@ func Load(module string, dirs ...string) (*syntax.ModuleDecl, error) {
 			out.Skipped[name] = err.Error()
 		}
 	}
+	if _, ok := exports["default"]; !ok && commonJS(module, dirs) {
+		// Node gives a CommonJS package a default export, module.exports,
+		// whose functions are the named exports.
+		if v, err := l.value("default", &entity{module: root}, 0); err == nil {
+			if obj, ok := v.(*syntax.VarStmt); ok {
+				obj.Name, obj.Exported = "default", true
+				out.Consts = append(out.Consts, obj)
+				out.ExportedConsts["default"] = true
+				out.Default = "default"
+			}
+		}
+	}
 	return out, nil
+}
+
+// commonJS reports whether the installed package is a CommonJS package.
+func commonJS(module string, dirs []string) bool {
+	pkg, _ := splitModule(module)
+	for _, dir := range dirs {
+		for d := dir; ; {
+			data, err := os.ReadFile(filepath.Join(d, "node_modules", pkg, "package.json"))
+			if err == nil {
+				var p struct {
+					Type string `json:"type"`
+				}
+				json.Unmarshal(data, &p)
+				return p.Type != "module"
+			}
+			parent := filepath.Dir(d)
+			if parent == d {
+				break
+			}
+			d = parent
+		}
+	}
+	return false
 }
 
 // ---- finding files ----
@@ -218,6 +253,9 @@ type loader struct {
 	// failed type can take back the ones added while lowering it.
 	added []string
 	depth int
+	// inCallback is set while lowering a callback type: a callback that
+	// takes or returns functions is not supported.
+	inCallback bool
 	// handles are the type names lowered as handles.
 	handles map[string]bool
 }
@@ -297,6 +335,12 @@ func (l *loader) local(s *fileScope, name string) *entity {
 				target, err := l.resolve(s, d.Source)
 				if err != nil {
 					return e
+				}
+				if spec.Name == "=" {
+					if imported := l.exports(target, map[*fileScope]bool{})["default"]; imported != nil {
+						return imported
+					}
+					return &entity{module: target}
 				}
 				if spec.Name == "*" {
 					return &entity{module: target}

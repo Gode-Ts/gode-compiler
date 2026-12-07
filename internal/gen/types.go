@@ -44,7 +44,12 @@ func (g *gen) goType(t *check.Type) string {
 			params[i] = g.goType(p)
 		}
 		result := ""
-		if t.Func.Result.Kind != check.KVoid {
+		switch {
+		case t.Func.NPMCallback && t.Func.Result.Kind == check.KVoid:
+			result = " error"
+		case t.Func.NPMCallback:
+			result = " (" + g.goType(t.Func.Result) + ", error)"
+		case t.Func.Result.Kind != check.KVoid:
 			result = " " + g.goType(t.Func.Result)
 		}
 		return "func(" + strings.Join(params, ", ") + ")" + result
@@ -112,6 +117,12 @@ func (g *gen) convert(expr string, from, to *check.Type) string {
 		}
 		return "nil"
 	}
+	if f := check.NonNull(to); f.Kind == check.KFunc && f.Func.NPMCallback {
+		if src := check.NonNull(from); src.Kind == check.KFunc && !src.Func.NPMCallback {
+			return g.adaptCallback(expr, from.Kind == check.KNullable, src.Func, f.Func, g.goType(f))
+		}
+		return expr
+	}
 	if to.Kind == check.KNullable && from.Kind != check.KNullable && !to.Elem.IsReference() {
 		g.helper("godePtr")
 		return "godePtr(" + g.typedConst(expr, to.Elem) + ")"
@@ -139,4 +150,51 @@ func isNumericConst(s string) bool {
 		}
 	}
 	return true
+}
+
+// adaptCallback wraps a function of type src as an npm callback of type
+// want: it takes all of want's parameters, passes on those src takes, and
+// returns an error, nil when src cannot fail.
+func (g *gen) adaptCallback(expr string, nullable bool, src, want *check.Func, goType string) string {
+	f := g.temp()
+	g.line("%s := %s", f, expr)
+	params := make([]string, len(want.Params))
+	args := make([]string, len(src.Params))
+	for i, p := range want.Params {
+		params[i] = fmt.Sprintf("p%d %s", i, g.goType(p))
+		if i < len(args) {
+			args[i] = fmt.Sprintf("p%d", i)
+		}
+	}
+	call := f + "(" + strings.Join(args, ", ") + ")"
+	var body string
+	throws := src.Throws || src.Async
+	switch {
+	case want.Result.Kind == check.KVoid && !throws:
+		body = call + "\nreturn nil"
+	case want.Result.Kind == check.KVoid && src.Result.Kind == check.KVoid:
+		body = "return " + call
+	case want.Result.Kind == check.KVoid:
+		body = "_, err := " + call + "\nreturn err"
+	case !throws:
+		body = "return " + g.convert(call, src.Result, want.Result) + ", nil"
+	default:
+		body = "r, err := " + call + "\nreturn " + g.convert("r", src.Result, want.Result) + ", err"
+	}
+	wrapper := fmt.Sprintf("func(%s)%s {\n%s\n}", strings.Join(params, ", "), strings.TrimPrefix(goType, "func("+strings.Join(paramTypes(g, want), ", ")+")"), body)
+	if !nullable {
+		return wrapper
+	}
+	w := g.temp()
+	g.line("var %s %s", w, goType)
+	g.line("if %s != nil {\n%s = %s\n}", f, w, wrapper)
+	return w
+}
+
+func paramTypes(g *gen, fn *check.Func) []string {
+	out := make([]string, len(fn.Params))
+	for i, p := range fn.Params {
+		out[i] = g.goType(p)
+	}
+	return out
 }

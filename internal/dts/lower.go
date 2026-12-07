@@ -258,6 +258,9 @@ func (l *loader) function(fd *syntax.FuncDecl, s *fileScope, outer substs) (*syn
 	}
 	out := &syntax.FuncDecl{Pos: fd.Pos, Name: fd.Name, Declare: true}
 	params := fd.Params
+	if len(params) > 0 && params[0].Name == "this" {
+		params = params[1:] // the type of this, not a parameter
+	}
 	if n := len(params); n > 0 && params[n-1].Rest {
 		// ...items: T[] takes up to restArgs arguments of type T.
 		rest := params[n-1]
@@ -565,7 +568,10 @@ func (l *loader) lowerType(t *syntax.TypeExpr, s *fileScope, sub substs, m mode)
 		}
 		return union(dedupe(append(kept, nullish...))), nil
 	case syntax.TypeFunc:
-		return nil, errors.New("callbacks are not supported yet")
+		if m != param || l.inCallback {
+			return nil, errors.New("functions here are not supported yet; only callbacks passed as arguments are")
+		}
+		return l.callback(t, s, sub)
 	case syntax.TypeQuery:
 		return nil, fmt.Errorf("typeof %s is not supported", t.Name)
 	}
@@ -612,6 +618,42 @@ func callSignatures(t *syntax.TypeExpr) []*syntax.TypeExpr {
 		out = append(out, f.Type)
 	}
 	return out
+}
+
+// callback lowers the type of a function the program passes to the
+// package. Its parameters are values JavaScript sends, so they cannot be
+// narrowed; those from the first one gode cannot represent on are left
+// out, since a callback may take fewer parameters than it is given. Its
+// result is a value the program sends.
+func (l *loader) callback(t *syntax.TypeExpr, s *fileScope, sub substs) (*syntax.TypeExpr, error) {
+	l.inCallback = true
+	defer func() { l.inCallback = false }()
+	out := &syntax.TypeExpr{Pos: t.Pos, Kind: syntax.TypeFunc}
+	for _, p := range t.Params {
+		if p.Name == "this" {
+			continue // the type of this, not a parameter
+		}
+		if p.Rest || p.Type == nil {
+			break
+		}
+		pt, err := l.lowerType(p.Type, s, sub, data)
+		if err != nil {
+			break
+		}
+		out.Params = append(out.Params, &syntax.Param{Pos: p.Pos, Name: p.Name, Type: pt, Optional: p.Optional})
+	}
+	if t.Result == nil {
+		return nil, errors.New("callback has no return type")
+	}
+	res, err := l.lowerType(t.Result, s, sub, param)
+	if err != nil {
+		return nil, fmt.Errorf("callback result: %v", err)
+	}
+	if res.Kind == syntax.TypeName && res.Name == "undefined" {
+		res = named("void")
+	}
+	out.Result = res
+	return out, nil
 }
 
 func union(members []*syntax.TypeExpr) *syntax.TypeExpr {

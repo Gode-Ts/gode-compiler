@@ -41,6 +41,10 @@ func (g *gen) callParts(e *syntax.CallExpr) (string, string) {
 	if impl, ok := g.impl[fi]; ok {
 		name = impl
 	}
+	if fi.NPM != nil {
+		name = g.npmName(fi)
+		g.markNPMCallbacks(e.Args, fi)
+	}
 	var recv string
 	if fi.NPM != nil && fi.NPM.Class != nil {
 		// A method of a JavaScript object takes the object first.
@@ -54,6 +58,28 @@ func (g *gen) callParts(e *syntax.CallExpr) (string, string) {
 		args = append([]string{g.ctx()}, args...)
 	}
 	return name, strings.Join(args, ", ")
+}
+
+// npmName is the wrapper to call for the npm function fi here.
+func (g *gen) npmName(fi *check.FuncInfo) string {
+	if g.fn != nil && g.fn.npmHeld {
+		return fi.GoName + "Held"
+	}
+	return fi.GoName
+}
+
+// markNPMCallbacks records the arrows among args that fi takes as
+// callbacks.
+func (g *gen) markNPMCallbacks(args []syntax.Expr, fi *check.FuncInfo) {
+	for i, a := range args {
+		arrow, ok := a.(*syntax.ArrowFunc)
+		if !ok || i >= len(fi.Type.Params) {
+			continue
+		}
+		if f := check.NonNull(fi.Type.Params[i]); f.Kind == check.KFunc && f.Func.NPMCallback {
+			g.npmCallbacks[arrow] = true
+		}
+	}
 }
 
 func (g *gen) ctx() string {

@@ -76,7 +76,8 @@ godec reads each package's own declarations (`types`, `typings` or
 re-exports, `export =`, namespaces and `typeof` across files, and keeps what
 gode can call: type parameters become their defaults or constraints, every
 overload gode can represent is kept (a call picks the first that takes its
-number of arguments), trailing optional parameters of unsupported types are
+arguments, judging by their number and by the shape of literals, arrows
+and names among them), trailing optional parameters of unsupported types are
 left out, a rest parameter takes up to four arguments, and in parameters a
 union keeps the members of its first kind (`options?: Options | string`
 takes `Options`). `Exclude`/`Extract` over literal unions, `X[keyof X]`,
@@ -133,15 +134,36 @@ reports why). A `declare module` block can declare classes too. Objects
 cross as themselves only directly, as a parameter, result or property, not
 inside arrays or plain objects, and `===` compares Go wrappers, not
 JavaScript identity.
+
+Functions can be passed as callbacks, arrows or named functions alike:
+
+```ts
+import JSON5 from "json5"
+
+const config = JSON5.parse(text, (key, value) => key === "port" ? 8080 : value)
+emitter.on("sale", (p) => { total += p.price })
+```
+
+JavaScript's arguments are converted to the callback's parameter types
+(it may take fewer than it is given), and its result back. A callback may
+throw: the error crosses the package as a JavaScript exception, which the
+package can catch, and otherwise comes back as an error that `try/catch`
+catches. A callback may call npm code again. Objects a callback receives
+are copies, except JavaScript objects (classes), so changing them does not
+change the package's values. Callbacks cannot be async, nor take or return
+functions.
 Functions returning `Promise<T>` are awaited; their promise must settle
 without timers or I/O. Packages are bundled from their browser builds when
 they have one, and the runtime provides `crypto.getRandomValues` and
 `crypto.randomUUID` (from Go's crypto/rand).
 
-Not supported yet: callbacks (functions as arguments), generic types
-without defaults, unions of different types in results, classes as values
+Not supported yet: callbacks in object properties (options with
+functions), generics inferred from arguments (a type parameter without a
+default or constraint is `unknown`), interface merging and module
+augmentation (as in `@types/lodash`), generic types without defaults, unions of different types in results, classes as values
 (passing a class itself), packages that need Node built-in modules
-(`fs`, `crypto`, ...), and calling an npm function inside a callback such as
-`xs.map(...)`, because it can throw.
+(`fs`, `crypto`, ...), and calling an npm function inside the callback of a
+built-in method such as `xs.map(...)`, because it can throw. Values of type `unknown` that come back
+from a package are Go maps, so their keys are listed sorted.
 
 npm code runs in one JavaScript runtime, one call at a time, as in Node.

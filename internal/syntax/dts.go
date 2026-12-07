@@ -110,6 +110,16 @@ func (c *converter) declStmt(n *tree_sitter.Node, exported bool) (out []*Decl) {
 			d.Source = c.stringValue(source)
 		}
 		for _, clause := range namedChildren(n) {
+			if clause.Kind() == "import_require_clause" {
+				// import x = require("y"): x is y's export = value, or its
+				// namespace.
+				parts := namedChildren(clause)
+				if len(parts) == 2 && parts[0].Kind() == "identifier" {
+					d.Source = c.stringValue(parts[1])
+					d.Specs = append(d.Specs, Spec{Name: "=", Local: c.text(parts[0])})
+				}
+				continue
+			}
 			if clause.Kind() != "import_clause" {
 				continue
 			}

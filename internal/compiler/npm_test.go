@@ -14,6 +14,8 @@ const npmTypes = `declare module "lib" {
   export type Opts = { lower?: boolean }
   export default function slug(s: string, o?: Opts): string
   export function each(xs: string[], f: (s: string) => void): void
+  export function nest(f: (g: () => void) => void): void
+  export function later(f: () => Promise<void>): void
   export function maker(): () => string
   export const obj: { run(n: number): number, version: string }
   function hidden(): string
@@ -41,9 +43,9 @@ export function run(s: string): string {
 		t.Fatalf("unexpected diagnostics:\n%s", result.Diagnostics.String())
 	}
 	for _, want := range []string{
-		"func npmLib(s string, o *NpmLibOpts) (string, error) {",
+		"func npmLib(x0 string, x1 *NpmLibOpts) (string, error) {",
 		`godeJSLookup("lib()", "m0", "default")`,
-		"func npmLibObjRun(n float64) (float64, error) {",
+		"func npmLibObjRun(x0 float64) (float64, error) {",
 		`godeJSLookup("obj.run()", "m0", "obj", "run")`,
 		"//go:embed gode_npm_bundle.js",
 	} {
@@ -60,8 +62,16 @@ func TestNPMDiagnostics(t *testing.T) {
 	cases := map[string]struct{ src, want string }{
 		"undeclared package": {`import x from "other"
 export function f(): void {}`, `cannot import "other": declare the package's types in a .d.ts file with declare module "other"`},
-		"callback parameter": {`import { each } from "lib"
-export function f(): void { each([], (s: string) => {}) }`, "(s: string) => void cannot be passed to or from an npm package yet"},
+		"callback": {`import { each } from "lib"
+export function f(): void { each([], (s: string) => {}); each([], () => {}) }`, ""},
+		"callback parameter type": {`import { each } from "lib"
+export function f(): void { each([], (n: number) => {}) }`, "cannot be passed as a callback of type (s: string) => void"},
+		"callback too many parameters": {`import { each } from "lib"
+export function f(): void { each([], (s, t) => {}) }`, "the callback takes at most 1 parameter(s)"},
+		"callback taking a function": {`import { nest } from "lib"
+export function f(): void { nest((g) => {}) }`, "callbacks that take functions cannot be passed to npm packages yet"},
+		"async callback": {`import { later } from "lib"
+export function f(): void {}`, "Promise<T> is only supported as the return type of an async function"},
 		"callback result": {`import { maker } from "lib"
 export function f(): void {}`, "() => string cannot be passed to or from an npm package yet"},
 		"not exported": {`import { hidden } from "lib"
