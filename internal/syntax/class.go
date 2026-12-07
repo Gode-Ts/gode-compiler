@@ -28,6 +28,8 @@ type ClassField struct {
 	Readonly bool
 	// Private is set for #name, which console.log and JSON leave out.
 	Private bool
+	// Default is the default value of a parameter property.
+	Default Expr
 }
 
 // ClassMethod is a method, getter, setter or the constructor.
@@ -104,7 +106,7 @@ func (c *converter) programClass(n *tree_sitter.Node, exported bool) *ClassDecl 
 		var props []*ClassField
 		for _, p := range cd.Ctor.Params {
 			if p.Property {
-				props = append(props, &ClassField{Pos: p.Pos, Name: p.Name, Type: p.Type, Optional: p.Optional, Readonly: p.Readonly})
+				props = append(props, &ClassField{Pos: p.Pos, Name: p.Name, Type: p.Type, Optional: p.Optional, Readonly: p.Readonly, Default: p.Default})
 			}
 		}
 		cd.Fields = append(props, cd.Fields...)

@@ -118,6 +118,8 @@ type Param struct {
 	// constructor(public x: number), private, protected or readonly.
 	Property bool
 	Readonly bool
+	// Default is the value of x = v when the caller leaves x out.
+	Default Expr
 }
 
 // TypeExpr is a written type.

@@ -1193,6 +1193,9 @@ func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type
 	c.scope = &scope{parent: c.scope, syms: map[string]*Symbol{}, fn: true}
 	defer func() { c.scope = saved }()
 	for i, p := range e.Params {
+		if p.Default != nil {
+			c.errorf(p.Pos, "GODE_SUBSET_001", "default parameter values of arrow functions are not supported yet")
+		}
 		var t *Type
 		switch {
 		case p.Type != nil:

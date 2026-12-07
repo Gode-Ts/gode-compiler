@@ -35,6 +35,14 @@ const (
 )
 
 // Symbol is a declared name.
+// ParamDefault is a parameter x = v: Param, the Go parameter, is nil
+// when the caller leaves it out; Local, the name the body reads, holds
+// Value then.
+type ParamDefault struct {
+	Param, Local *Symbol
+	Value        syntax.Expr
+}
+
 type Symbol struct {
 	Name   string
 	GoName string
@@ -63,7 +71,9 @@ type Symbol struct {
 type FuncInfo struct {
 	// Recv is the class of a method, getter, setter or constructor;
 	// Ctor marks the constructor. This is the receiver in the body.
-	Recv *ClassInfo
+	// Defaults are the parameters with a default value.
+	Defaults []*ParamDefault
+	Recv     *ClassInfo
 	// Owner is the class of any member, static ones too.
 	Owner   *ClassInfo
 	Ctor    bool
@@ -940,25 +950,48 @@ func (c *Checker) declareFunc(fd *syntax.FuncDecl) {
 	}
 	fi := &FuncInfo{Decl: fd, Name: fd.Name, GoName: names.Exported(fd.Name), Declare: fd.Declare, path: c.path}
 	fi.Type = c.signature(fd.Pos, fd.Name, fd.Params, fd.Result, fd.Async, fd.Declare)
-	for i, p := range fd.Params {
-		fi.Params = append(fi.Params, &Symbol{Name: p.Name, GoName: goLocal(p.Name), Kind: SymParam, Type: fi.Type.Params[i], Const: false})
-	}
+	c.params(fi, fd.Params)
 	c.funcs[fd.Name] = fi
 	c.Info.Funcs = append(c.Info.Funcs, fi)
 	c.module.syms[fd.Name] = &Symbol{Name: fd.Name, GoName: fi.GoName, Kind: SymFunc, Type: &Type{Kind: KFunc, Func: fi.Type}, Const: true, Func: fi}
+}
+
+// params makes the symbols of fi's parameters. A parameter with a
+// default value is two: the Go parameter, undefined when left out, and
+// the name the body reads, set to the value or the default.
+func (c *Checker) params(fi *FuncInfo, params []*syntax.Param) {
+	for i, p := range params {
+		sym := &Symbol{Name: p.Name, GoName: goLocal(p.Name), Kind: SymParam, Type: fi.Type.Params[i]}
+		fi.Params = append(fi.Params, sym)
+		if p.Default != nil {
+			sym.GoName += "_"
+			local := &Symbol{Name: p.Name, GoName: goLocal(p.Name), Kind: SymParam, Type: NonNull(sym.Type)}
+			fi.Defaults = append(fi.Defaults, &ParamDefault{Param: sym, Local: local, Value: p.Default})
+		}
+	}
 }
 
 func (c *Checker) signature(pos syntax.Pos, name string, params []*syntax.Param, result *syntax.TypeExpr, async, declare bool) *Func {
 	fn := &Func{Async: async}
 	for _, p := range params {
 		var t *Type
-		if p.Type == nil {
+		switch {
+		case p.Type != nil:
+			t = c.resolveType(p.Type)
+		case p.Default != nil && !declare:
+			// x = 1: the type of the value
+			if t = c.literalType(p.Default); t == nil {
+				c.errorf(p.Pos, "GODE_TYPE_001", "parameter %q needs a type annotation", p.Name)
+				t = Invalid
+			}
+		default:
 			c.errorf(p.Pos, "GODE_TYPE_001", "parameter %q needs a type annotation", p.Name)
 			t = Invalid
-		} else {
-			t = c.resolveType(p.Type)
 		}
-		if p.Optional {
+		if p.Default != nil && t.Kind == KNullable {
+			c.errorf(p.Pos, "GODE_SUBSET_001", "a default value for parameter %q, which may be null, is not supported", p.Name)
+		}
+		if p.Optional || p.Default != nil {
 			t = UndefOf(t)
 		}
 		fn.Params = append(fn.Params, t)
@@ -1044,10 +1077,17 @@ func (c *Checker) funcBody(fi *FuncInfo) {
 	if fi.This != nil {
 		c.scope.syms["this"] = fi.This
 	}
+	c.fn = &funcCtx{result: fi.Type.Result, async: fi.Type.Async, canThrow: true, info: fi}
 	for _, p := range fi.Params {
 		c.scope.syms[p.Name] = p
+		for _, d := range fi.Defaults {
+			if d.Param == p {
+				// The default sees the parameters before it.
+				c.want(d.Value, c.expr(d.Value, d.Local.Type), d.Local.Type)
+				c.scope.syms[p.Name] = d.Local
+			}
+		}
 	}
-	c.fn = &funcCtx{result: fi.Type.Result, async: fi.Type.Async, canThrow: true, info: fi}
 	c.block(fi.Decl.Body, false)
 	if fi.Type.Result == nil {
 		fi.Type.Result = c.inferResult(fi.Decl.Pos, c.fn.inferred)

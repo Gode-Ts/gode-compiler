@@ -486,8 +486,8 @@ func (c *converter) params(n *tree_sitter.Node) []*Param {
 			if t := p.ChildByFieldName("type"); t != nil {
 				param.Type = c.typeAnnotation(t)
 			}
-			if p.ChildByFieldName("value") != nil {
-				c.unsupported(p, "default parameter value")
+			if v := p.ChildByFieldName("value"); v != nil {
+				param.Default = c.expr(v)
 			}
 			out = append(out, param)
 		case "comment":

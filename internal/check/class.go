@@ -131,6 +131,8 @@ func (c *Checker) programClassMembers(ci *ClassInfo, cd *syntax.ClassDecl) {
 			t = c.resolveType(fd.Type)
 		case fd.Value != nil:
 			t = c.literalType(fd.Value)
+		case fd.Default != nil:
+			t = c.literalType(fd.Default)
 		}
 		if t == nil {
 			c.errorf(fd.Pos, "GODE_TYPE_001", "property %q needs a type annotation", fd.Name)
@@ -142,9 +144,7 @@ func (c *Checker) programClassMembers(ci *ClassInfo, cd *syntax.ClassDecl) {
 		decl := &syntax.FuncDecl{Pos: m.Pos, Name: name, Async: m.Async, Params: m.Params, Result: m.Result, Body: m.Body}
 		fi := &FuncInfo{Decl: decl, Name: name, GoName: goName, path: c.path, Owner: ci}
 		fi.Type = c.signature(m.Pos, name, m.Params, m.Result, m.Async, false)
-		for i, p := range m.Params {
-			fi.Params = append(fi.Params, &Symbol{Name: p.Name, GoName: goLocal(p.Name), Kind: SymParam, Type: fi.Type.Params[i]})
-		}
+		c.params(fi, m.Params)
 		if !m.Static {
 			fi.Recv, fi.This = ci, this
 		}

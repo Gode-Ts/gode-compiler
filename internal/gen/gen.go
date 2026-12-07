@@ -262,12 +262,31 @@ func (g *gen) function(fi *check.FuncInfo) {
 	if fi.Recv != nil {
 		g.line("_ = this")
 	}
+	g.defaults(fi)
 	g.stmts(fi.Decl.Body.Stmts)
 	if g.fn.hasErr && fi.Type.Result.Kind == check.KVoid && !endsInExit(fi.Decl.Body.Stmts) {
 		g.line("return nil")
 	}
 	g.line("}")
 	g.fn = nil
+}
+
+// defaults sets the parameters x = v: to the argument, or to v when it
+// was left out.
+func (g *gen) defaults(fi *check.FuncInfo) {
+	for _, d := range fi.Defaults {
+		local, arg := d.Local.GoName, d.Param.GoName
+		if d.Local.Type.IsReference() {
+			g.line("%s := %s", local, arg)
+			g.line("if %s == nil {", local)
+		} else {
+			g.line("var %s %s", local, g.goType(d.Local.Type))
+			g.line("if %s != nil {\n%s = *%s\n} else {", arg, local, arg)
+		}
+		g.line("%s = %s", local, g.valueAs(d.Value, d.Local.Type))
+		g.line("}")
+		g.line("_ = %s", local)
+	}
 }
 
 // constructor writes the function that makes an instance of a class: its
@@ -286,6 +305,7 @@ func (g *gen) constructor(fi *check.FuncInfo) {
 	g.line("func %s(%s)%s {", fi.GoName, strings.Join(params, ", "), result)
 	g.line("this := &%s{}", ci.GoName)
 	body := g.capture(func() {
+		g.defaults(fi)
 		g.stmts(fi.Decl.Body.Stmts)
 		if fi.Type.Throws && !endsInExit(fi.Decl.Body.Stmts) {
 			g.line("return nil")

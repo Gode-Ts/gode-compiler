@@ -54,6 +54,12 @@ Generated Go keeps TypeScript semantics where the languages differ:
   with declared optional properties as `undefined`, and `JSON.stringify`
   leaves `#private` fields out. Inheritance (`extends`), abstract and
   generic classes and `instanceof` are not supported yet.
+- Default parameter values (`greeting = "Hello"`, `end = start + 5`,
+  `opts: Options = { ... }`) in functions, methods and constructors:
+  callers may leave the parameter out or pass `undefined`; the default,
+  which may read earlier parameters, is evaluated on each call. The type
+  comes from the annotation or a literal default. Arrow functions and
+  parameters that may be null cannot have defaults yet.
 - Checks narrow properties too: after `if (this.parent !== null)` or in
   `user.address ? user.address.city : ""`, `a.b` is not null until
   something assigns `a.b` or `a`.
