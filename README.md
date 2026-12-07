@@ -44,6 +44,21 @@ Generated Go keeps TypeScript semantics where the languages differ:
   { ...; node = node.next }`, where an assignment makes the name nullable
   again until the next check. `xs[i]` read as `T | undefined` is
   `undefined` past the end, as in JavaScript.
+- Classes: fields (typed, or inferred from a literal initializer),
+  parameter properties (`constructor(public x: number)`), `#private`
+  fields, methods, getters and setters, static fields and methods,
+  `readonly`, and `this`, which arrows inside methods capture. An
+  instance is a Go struct pointer and its methods Go methods; the
+  constructor runs the parameter properties, then the field initializers,
+  then its body, and may throw. `console.log` writes `Point { x: 1 }`,
+  with declared optional properties as `undefined`, and `JSON.stringify`
+  leaves `#private` fields out. Inheritance (`extends`), abstract and
+  generic classes and `instanceof` are not supported yet.
+- Checks narrow properties too: after `if (this.parent !== null)` or in
+  `user.address ? user.address.city : ""`, `a.b` is not null until
+  something assigns `a.b` or `a`.
+- `console.log` evaluates all its arguments before it writes any, so an
+  object a later argument changes is written as it is then.
 - Type assertions: `x!` strips `null` and `undefined`; `x as T` is a
   conversion when `x` is a `T` (`[] as string[]`, `JSON.parse(text) as
   Conf`, which decodes a `Conf`), drops `null` from a `T | null`, and

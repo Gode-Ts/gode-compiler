@@ -70,7 +70,7 @@ func TestProgramsMatchNode(t *testing.T) {
 				call = "\nawait main()\n"
 			}
 			os.WriteFile(script, append(src, []byte(call)...), 0o644)
-			want, err := exec.Command(node, "--no-warnings", script).CombinedOutput()
+			want, err := exec.Command(node, "--no-warnings", "--experimental-transform-types", script).CombinedOutput()
 			if err != nil {
 				t.Fatalf("node: %v\n%s", err, want)
 			}

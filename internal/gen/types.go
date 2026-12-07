@@ -80,7 +80,16 @@ func (g *gen) structBody(st *check.Struct) string {
 	var b strings.Builder
 	b.WriteString("struct {\n")
 	for _, f := range st.Fields {
-		fmt.Fprintf(&b, "%s %s `json:%q`\n", f.GoName, g.fieldType(st, f), jsonTag(f))
+		tag := fmt.Sprintf("json:%q", jsonTag(f))
+		switch {
+		case f.Private:
+			tag = `json:"-"`
+		case st.Class != nil && f.Optional:
+			// A property declared in a class is there, undefined, until
+			// it is set: console.log shows it.
+			tag += ` gode:"undef"`
+		}
+		fmt.Fprintf(&b, "%s %s `%s`\n", f.GoName, g.fieldType(st, f), tag)
 	}
 	b.WriteString("}")
 	return b.String()

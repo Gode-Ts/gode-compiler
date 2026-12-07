@@ -166,12 +166,26 @@ func (c *godeInspector) object(v, s reflect.Value, depth int) string {
 			name = f.Name
 		}
 		fv := s.Field(i)
-		if strings.Contains(opts, "omitempty") && (fv.Kind() == reflect.Pointer || fv.Kind() == reflect.Interface || fv.Kind() == reflect.Slice || fv.Kind() == reflect.Func) && fv.IsNil() {
+		nilable := fv.Kind() == reflect.Pointer || fv.Kind() == reflect.Interface || fv.Kind() == reflect.Slice || fv.Kind() == reflect.Func
+		if f.Tag.Get("gode") == "undef" && nilable && fv.IsNil() {
+			fields = append(fields, field{name, reflect.Value{}})
+			continue
+		}
+		if strings.Contains(opts, "omitempty") && nilable && fv.IsNil() {
 			continue
 		}
 		fields = append(fields, field{name, fv})
 	}
-	return c.composite(v, depth, "Object", "{", "}", len(fields), false, func(i int) string {
+	name, open := "Object", "{"
+	if cl, ok := v.Interface().(interface{ GodeClass() string }); ok {
+		// An instance of a class: Point { x: 1 }.
+		name = cl.GodeClass()
+		open = name + " {"
+	}
+	return c.composite(v, depth, name, open, "}", len(fields), false, func(i int) string {
+		if !fields[i].v.IsValid() {
+			return godeInspectKey(fields[i].name) + ": undefined"
+		}
 		return godeInspectKey(fields[i].name) + ": " + c.value(fields[i].v, depth+1)
 	})
 }

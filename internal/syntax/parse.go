@@ -93,6 +93,8 @@ func (c *converter) topLevel(file *File, n *tree_sitter.Node, exported bool) {
 		file.Types = append(file.Types, &TypeDecl{Pos: c.pos(n), Name: c.text(n.ChildByFieldName("name")), Exported: exported, Type: c.objectType(body)})
 	case "function_declaration":
 		file.Funcs = append(file.Funcs, c.funcDecl(n, exported, false))
+	case "class_declaration", "abstract_class_declaration":
+		file.Classes = append(file.Classes, c.programClass(n, exported))
 	case "ambient_declaration":
 		for _, inner := range namedChildren(n) {
 			switch inner.Kind() {
@@ -469,6 +471,18 @@ func (c *converter) params(n *tree_sitter.Node) []*Param {
 				continue
 			}
 			param := &Param{Pos: c.pos(p), Name: name, Optional: p.Kind() == "optional_parameter"}
+			for _, x := range namedChildren(p) {
+				switch x.Kind() {
+				case "accessibility_modifier":
+					param.Property = true
+				case "readonly", "override_modifier":
+					param.Property = true
+					param.Readonly = param.Readonly || x.Kind() == "readonly"
+				}
+			}
+			if hasToken(p, "readonly") {
+				param.Property, param.Readonly = true, true
+			}
 			if t := p.ChildByFieldName("type"); t != nil {
 				param.Type = c.typeAnnotation(t)
 			}
@@ -1101,9 +1115,6 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 		return &CondExpr{Pos: pos, Cond: c.expr(n.ChildByFieldName("condition")), Then: c.expr(n.ChildByFieldName("consequence")), Else: c.expr(n.ChildByFieldName("alternative"))}
 	case "member_expression":
 		property := n.ChildByFieldName("property")
-		if property.Kind() == "private_property_identifier" {
-			c.unsupported(property, "private member")
-		}
 		return &MemberExpr{Pos: pos, X: c.expr(n.ChildByFieldName("object")), Name: c.text(property), Optional: n.ChildByFieldName("optional_chain") != nil}
 	case "subscript_expression":
 		return &IndexExpr{Pos: pos, X: c.expr(n.ChildByFieldName("object")), Index: c.expr(n.ChildByFieldName("index")),
@@ -1202,8 +1213,9 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 	case "non_null_expression":
 		return &AssertExpr{Pos: pos, X: c.expr(namedChildren(n)[0]), Op: "!"}
 	case "this":
-		c.unsupported(n, "this")
-		return &NullLit{Pos: pos}
+		return &Ident{Pos: pos, Name: "this"}
+	case "super":
+		return &Ident{Pos: pos, Name: "super"}
 	case "function_expression":
 		c.unsupported(n, "function expression (use an arrow function)")
 		return &NullLit{Pos: pos}

@@ -1,0 +1,172 @@
+package syntax
+
+import tree_sitter "github.com/tree-sitter/go-tree-sitter"
+
+// ClassDecl is a class of the program.
+type ClassDecl struct {
+	Pos      Pos
+	Name     string
+	Exported bool
+	Abstract bool
+	// Extends names the base class, if any.
+	Extends    string
+	ExtendsPos Pos
+	Fields     []*ClassField
+	Ctor       *ClassMethod
+	Methods    []*ClassMethod
+}
+
+// ClassField is a property declared in a class body, or by a parameter
+// property of the constructor (Param.Property).
+type ClassField struct {
+	Pos      Pos
+	Name     string
+	Type     *TypeExpr
+	Value    Expr
+	Static   bool
+	Optional bool
+	Readonly bool
+	// Private is set for #name, which console.log and JSON leave out.
+	Private bool
+}
+
+// ClassMethod is a method, getter, setter or the constructor.
+type ClassMethod struct {
+	Pos      Pos
+	Name     string
+	Kind     string // "method", "get", "set", "constructor"
+	Static   bool
+	Async    bool
+	Abstract bool
+	Params   []*Param
+	Result   *TypeExpr
+	Body     *Block
+}
+
+// programClass reads a class declared by the program.
+func (c *converter) programClass(n *tree_sitter.Node, exported bool) *ClassDecl {
+	cd := &ClassDecl{Pos: c.pos(n), Exported: exported, Abstract: n.Kind() == "abstract_class_declaration"}
+	if name := n.ChildByFieldName("name"); name != nil {
+		cd.Name = c.text(name)
+	}
+	if n.ChildByFieldName("type_parameters") != nil {
+		c.unsupported(n, "generic class")
+	}
+	for _, child := range namedChildren(n) {
+		if child.Kind() != "class_heritage" {
+			continue
+		}
+		for _, clause := range namedChildren(child) {
+			switch clause.Kind() {
+			case "extends_clause":
+				if v := clause.ChildByFieldName("value"); v != nil {
+					if v.Kind() != "identifier" {
+						c.unsupported(v, "base class (name a class of the program)")
+						continue
+					}
+					cd.Extends, cd.ExtendsPos = c.text(v), c.pos(v)
+				}
+			case "implements_clause":
+				// Checked by TypeScript; gode compares shapes where values
+				// are used.
+			}
+		}
+	}
+	body := n.ChildByFieldName("body")
+	if body == nil {
+		return cd
+	}
+	for _, m := range namedChildren(body) {
+		switch m.Kind() {
+		case "comment", ";":
+		case "public_field_definition":
+			cd.Fields = append(cd.Fields, c.classField(m))
+		case "method_definition", "abstract_method_signature":
+			cm := c.classMethod(m)
+			if cm == nil {
+				continue
+			}
+			if cm.Kind == "constructor" {
+				cd.Ctor = cm
+				continue
+			}
+			cd.Methods = append(cd.Methods, cm)
+		case "class_static_block":
+			c.unsupported(m, "static block")
+		case "index_signature":
+			c.unsupported(m, "index signature in a class")
+		default:
+			c.unsupported(m, "class member")
+		}
+	}
+	if cd.Ctor != nil {
+		// Parameter properties come first, as TypeScript declares them.
+		var props []*ClassField
+		for _, p := range cd.Ctor.Params {
+			if p.Property {
+				props = append(props, &ClassField{Pos: p.Pos, Name: p.Name, Type: p.Type, Optional: p.Optional, Readonly: p.Readonly})
+			}
+		}
+		cd.Fields = append(props, cd.Fields...)
+	}
+	return cd
+}
+
+func (c *converter) classField(m *tree_sitter.Node) *ClassField {
+	f := &ClassField{Pos: c.pos(m), Static: hasToken(m, "static"), Optional: hasToken(m, "?"), Readonly: hasToken(m, "readonly")}
+	if name := m.ChildByFieldName("name"); name != nil {
+		if name.Kind() == "private_property_identifier" {
+			f.Private = true
+		}
+		f.Name = c.text(name)
+		if name.Kind() != "private_property_identifier" {
+			f.Name = c.propertyName(name)
+		}
+	}
+	if t := m.ChildByFieldName("type"); t != nil {
+		f.Type = c.typeAnnotation(t)
+	}
+	if v := m.ChildByFieldName("value"); v != nil {
+		f.Value = c.expr(v)
+	}
+	if hasToken(m, "declare") || hasToken(m, "!") {
+		// declare x: T and x!: T only type the property.
+		f.Value = nil
+	}
+	return f
+}
+
+func (c *converter) classMethod(m *tree_sitter.Node) *ClassMethod {
+	nameNode := m.ChildByFieldName("name")
+	if nameNode == nil {
+		return nil
+	}
+	cm := &ClassMethod{Pos: c.pos(m), Kind: "method", Static: hasToken(m, "static"), Async: hasToken(m, "async"), Abstract: m.Kind() == "abstract_method_signature"}
+	if nameNode.Kind() == "private_property_identifier" {
+		cm.Name = c.text(nameNode)
+	} else {
+		cm.Name = c.propertyName(nameNode)
+	}
+	switch {
+	case cm.Name == "constructor" && !cm.Static:
+		cm.Kind = "constructor"
+	case hasToken(m, "get"):
+		cm.Kind = "get"
+	case hasToken(m, "set"):
+		cm.Kind = "set"
+	}
+	if hasToken(m, "*") {
+		c.unsupported(m, "generator method")
+	}
+	if m.ChildByFieldName("type_parameters") != nil {
+		c.unsupported(m, "generic method")
+	}
+	cm.Params = c.params(m.ChildByFieldName("parameters"))
+	if ret := m.ChildByFieldName("return_type"); ret != nil {
+		cm.Result = c.typeAnnotation(ret)
+	}
+	if body := m.ChildByFieldName("body"); body != nil {
+		cm.Body = c.block(body)
+	}
+	return cm
+}

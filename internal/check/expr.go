@@ -45,7 +45,7 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 		case SymNPMObject:
 			c.errorf(e.Pos, "GODE_SUBSET_001", "%s can only be used to call its methods, as %s.method(...)", e.Name, e.Name)
 			return Invalid
-		case SymNPMClass:
+		case SymNPMClass, SymClass:
 			c.errorf(e.Pos, "GODE_SUBSET_001", "class %s can only be used as new %s(...)", e.Name, e.Name)
 			return Invalid
 		case SymFunc:
@@ -145,6 +145,9 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 	case *syntax.NewExpr:
 		if sym := c.scope.lookup(e.Name); sym != nil && sym.Kind == SymNPMClass {
 			return c.newHandle(e, sym, expected)
+		}
+		if sym := c.scope.lookup(e.Name); sym != nil && sym.Kind == SymClass {
+			return c.newClass(e, c.classes[e.Name])
 		}
 		if e.Name == "Map" || e.Name == "Set" {
 			return c.newCollection(e, expected)
@@ -412,7 +415,7 @@ func (c *Checker) member(e *syntax.MemberExpr) *Type {
 		c.errorf(e.Pos, "GODE_TYPE_002", "%s may be null; check it first or use ?.", describe(e.X))
 		return Invalid
 	}
-	return c.memberOf(e, x)
+	return c.narrowedMember(e, c.memberOf(e, x))
 }
 
 func (c *Checker) memberOf(e *syntax.MemberExpr, x *Type) *Type {
@@ -432,6 +435,11 @@ func (c *Checker) memberOf(e *syntax.MemberExpr, x *Type) *Type {
 					return UndefOf(f.Type)
 				}
 				return f.Type
+			}
+		}
+		if ci := classOf(x); ci != nil {
+			if t, ok := c.classMember(e, ci); ok {
+				return t
 			}
 		}
 		c.errorf(e.Pos, "GODE_TYPE_002", "property %q does not exist on %s", e.Name, x)
@@ -715,6 +723,13 @@ func (c *Checker) methodCall(e *syntax.CallExpr, fn *syntax.MemberExpr, recv *Ty
 			c.errorf(fn.Pos, "GODE_SUBSET_001", "%s.%s() is not supported", recv, fn.Name)
 		case KHandle:
 			return c.handleMethod(e, recv.Class, fn.Name, awaited)
+		case KStruct:
+			if ci := classOf(recv); ci != nil {
+				if t, ok := c.classMethodCall(e, fn, ci, awaited); ok {
+					return t
+				}
+			}
+			c.errorf(fn.Pos, "GODE_SUBSET_001", "method %s() on %s is not supported", fn.Name, recv)
 		case KInvalid:
 		default:
 			c.errorf(fn.Pos, "GODE_SUBSET_001", "method %s() on %s is not supported", fn.Name, recv)

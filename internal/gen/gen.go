@@ -238,6 +238,10 @@ func (g *gen) results(fn *check.Func) string {
 }
 
 func (g *gen) function(fi *check.FuncInfo) {
+	if fi.Ctor {
+		g.constructor(fi)
+		return
+	}
 	name := fi.GoName
 	if impl, ok := g.impl[fi]; ok {
 		if fi.Decl.Exported {
@@ -250,12 +254,58 @@ func (g *gen) function(fi *check.FuncInfo) {
 	if fi.Type.Async {
 		g.fn.ctx = "ctx"
 	}
-	g.line("%s {", g.signature(fi, name))
+	sig := g.signature(fi, name)
+	if fi.Recv != nil {
+		sig = "func (this *" + fi.Recv.GoName + ") " + strings.TrimPrefix(sig, "func ")
+	}
+	g.line("%s {", sig)
+	if fi.Recv != nil {
+		g.line("_ = this")
+	}
 	g.stmts(fi.Decl.Body.Stmts)
 	if g.fn.hasErr && fi.Type.Result.Kind == check.KVoid && !endsInExit(fi.Decl.Body.Stmts) {
 		g.line("return nil")
 	}
 	g.line("}")
+	g.fn = nil
+}
+
+// constructor writes the function that makes an instance of a class: its
+// body runs as a function of its own, whose return ends it.
+func (g *gen) constructor(fi *check.FuncInfo) {
+	ci := fi.Recv
+	g.fn = &fnState{result: check.Void, hasErr: fi.Type.Throws}
+	result := " *" + ci.GoName
+	if fi.Type.Throws {
+		result = " (*" + ci.GoName + ", error)"
+	}
+	var params []string
+	for _, p := range fi.Params {
+		params = append(params, p.GoName+" "+g.goType(p.Type))
+	}
+	g.line("func %s(%s)%s {", fi.GoName, strings.Join(params, ", "), result)
+	g.line("this := &%s{}", ci.GoName)
+	body := g.capture(func() {
+		g.stmts(fi.Decl.Body.Stmts)
+		if fi.Type.Throws && !endsInExit(fi.Decl.Body.Stmts) {
+			g.line("return nil")
+		}
+	})
+	if fi.Type.Throws {
+		g.line("if err := func() error {")
+		g.out.WriteString(body)
+		g.line("}(); err != nil {\nreturn nil, err\n}")
+		g.line("return this, nil")
+	} else {
+		g.line("func() {")
+		g.out.WriteString(body)
+		g.line("}()")
+		g.line("return this")
+	}
+	g.line("}")
+	g.line("")
+	// console.log writes the class name before the properties.
+	g.line("func (*%s) GodeClass() string { return %q }", ci.GoName, ci.Name)
 	g.fn = nil
 }
 
@@ -509,6 +559,31 @@ func (g *gen) assign(s *syntax.AssignStmt) {
 		}
 		g.line("%s.WriteString(%s)", name, val)
 		return
+	}
+	if m, ok := s.Target.(*syntax.MemberExpr); ok {
+		if info := g.info.Members[m]; info != nil && info.ClassSetter != nil {
+			// p.x = v, or p.x += v, of a setter.
+			recv := g.expr(m.X)
+			if !isSimple(recv) {
+				tmp := g.temp()
+				g.line("%s := %s", tmp, recv)
+				recv = tmp
+			}
+			value := g.valueAs(s.Value, info.ClassSetter.Type.Params[0])
+			if s.Op != "=" {
+				old := g.checkErr(recv+"."+info.ClassGetter.GoName+"()", info.ClassGetter.Type)
+				op := strings.TrimSuffix(s.Op, "=")
+				if op == "+" && targetType.Kind == check.KString {
+					value = old + " + " + g.str(s.Value)
+				} else {
+					value = old + " " + op + " " + paren(value)
+				}
+			}
+			if call := g.checkErr(recv+"."+info.ClassSetter.GoName+"("+value+")", info.ClassSetter.Type); call != "" {
+				g.line("%s", call)
+			}
+			return
+		}
 	}
 	if recv, key, ok := g.recordTarget(s.Target); ok && s.Op == "=" {
 		// The value is computed before the key is added, as in

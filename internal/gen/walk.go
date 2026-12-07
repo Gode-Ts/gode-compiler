@@ -19,6 +19,12 @@ func (g *gen) countReads(files []*syntax.File) {
 			w.stmt(s)
 		}
 	}
+	// The members of classes.
+	for _, fi := range g.info.Funcs {
+		if fi.Owner != nil && fi.Decl.Body != nil {
+			w.stmts(fi.Decl.Body.Stmts)
+		}
+	}
 }
 
 type reader struct {

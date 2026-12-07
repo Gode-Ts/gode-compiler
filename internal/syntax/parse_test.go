@@ -22,12 +22,12 @@ func TestParseCoversTheSubset(t *testing.T) {
 }
 
 func TestParseReportsUnsupportedAtPosition(t *testing.T) {
-	src := "// header\nexport class User {}\nconst x = `a${1}b`\n"
+	src := "// header\nexport class User<T> {}\nconst x = `a${1}b`\n"
 	file, diags := Parse("in.ts", []byte(src))
 	if file == nil || len(diags) != 1 {
 		t.Fatalf("expected one diagnostic, got %v", diags)
 	}
-	if d := diags[0]; d.Start.Line != 2 || d.Start.Column != 8 || !strings.Contains(d.Message, "unsupported class") {
+	if d := diags[0]; d.Start.Line != 2 || d.Start.Column != 8 || !strings.Contains(d.Message, "unsupported generic class") {
 		t.Fatalf("unexpected diagnostic: %+v", d)
 	}
 	tpl := file.Stmts[0].(*VarStmt).Value.(*TemplateLit)

@@ -118,6 +118,8 @@ type Struct struct {
 	Name   string // TypeScript name; empty when anonymous
 	GoName string
 	Fields []*Field
+	// Class is set for the instances of a class of the program.
+	Class *ClassInfo
 	// External structs are declared with `declare type` and defined in Go by
 	// the runtime. They keep Go value semantics; program structs are pointers,
 	// which gives them JavaScript reference semantics.
@@ -134,8 +136,11 @@ type Struct struct {
 
 // Field is a struct property.
 type Field struct {
-	Name     string
-	GoName   string
+	Name   string
+	GoName string
+	// Private marks a #name of a class, which console.log and JSON leave
+	// out.
+	Private  bool
 	Type     *Type
 	Optional bool
 }

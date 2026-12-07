@@ -35,6 +35,11 @@ func (c *Checker) wrapFuncValues(files []*syntax.File) {
 			w.stmt(s)
 		}
 	}
+	for _, fi := range c.Info.Funcs {
+		if fi.Owner != nil && fi.Decl.Body != nil {
+			w.block(fi.Decl.Body)
+		}
+	}
 }
 
 type funcValues struct{ names map[string]bool }

@@ -3,6 +3,7 @@ package check
 import (
 	"fmt"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -29,6 +30,8 @@ const (
 	SymNPMClass
 	// SymGlobalConst is NaN or Infinity; its GoName is its Go value.
 	SymGlobalConst
+	// SymClass is a class of the program, used as new C().
+	SymClass
 )
 
 // Symbol is a declared name.
@@ -58,6 +61,13 @@ type Symbol struct {
 
 // FuncInfo describes a top-level function.
 type FuncInfo struct {
+	// Recv is the class of a method, getter, setter or constructor;
+	// Ctor marks the constructor. This is the receiver in the body.
+	Recv *ClassInfo
+	// Owner is the class of any member, static ones too.
+	Owner   *ClassInfo
+	Ctor    bool
+	This    *Symbol
 	Decl    *syntax.FuncDecl
 	Name    string
 	GoName  string
@@ -123,10 +133,15 @@ type CallInfo struct {
 
 // MemberInfo is the resolution of a member access that is not a call.
 type MemberInfo struct {
-	Field   *Field    // struct field
-	Builtin string    // "string.length", "array.length", "Math.PI", "error.message", "record.key"
-	Lib     string    // library property
-	Getter  *FuncInfo // property of a JavaScript object
+	// ClassGetter reads a getter of a class; ClassSetter, set when the
+	// member is assigned, writes its setter.
+	ClassGetter, ClassSetter *FuncInfo
+	// Narrowed marks a.b read where a check made it not null.
+	Narrowed bool
+	Field    *Field    // struct field
+	Builtin  string    // "string.length", "array.length", "Math.PI", "error.message", "record.key"
+	Lib      string    // library property
+	Getter   *FuncInfo // property of a JavaScript object
 }
 
 // Info is everything the emitter needs to know about a checked program.
@@ -145,6 +160,7 @@ type Info struct {
 	Parallel map[*syntax.VarStmt]bool
 	Funcs    []*FuncInfo
 	Structs  []*Struct // named program structs in declaration order
+	Classes  []*ClassInfo
 	// ModuleVars are top-level variables in declaration order, with their
 	// statements.
 	ModuleVars []*ModuleVar
@@ -306,6 +322,7 @@ type funcCtx struct {
 
 // Checker type-checks a program.
 type Checker struct {
+	classes map[string]*ClassInfo
 	// callExpected is the type expected of the call being checked.
 	callExpected *Type
 	Info         *Info
@@ -382,6 +399,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 			News:     map[*syntax.NewExpr]*FuncInfo{},
 		},
 		named:     map[string]*namedType{},
+		classes:   map[string]*ClassInfo{},
 		funcs:     map[string]*FuncInfo{},
 		guardErrs: map[*syntax.CallExpr]bool{},
 		libs:      libs,
@@ -404,12 +422,19 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 			c.named[td.Name] = &namedType{decl: td, path: f.Path}
 		}
 	}
+	c.declareClasses(files)
 	for _, f := range files {
 		c.path = f.Path
 		for _, td := range f.Types {
 			if nt := c.named[td.Name]; nt != nil && nt.decl == td {
 				c.resolveNamed(td.Name, td.Pos)
 			}
+		}
+	}
+	for _, f := range files {
+		c.path = f.Path
+		for _, cd := range f.Classes {
+			c.programClassMembers(c.classes[cd.Name], cd)
 		}
 	}
 	for _, f := range files {
@@ -421,7 +446,11 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 	c.bindNPMValues()
 	c.wrapFuncValues(files)
 	// Module variables first: function bodies may use them wherever they are
-	// declared.
+	// declared. The static fields of classes come before them.
+	for _, f := range files {
+		c.path = f.Path
+		c.staticFields(f)
+	}
 	for _, f := range files {
 		c.path = f.Path
 		for _, stmt := range f.Stmts {
@@ -436,6 +465,9 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 			if fi.Decl.Body != nil && c.funcs[fi.Name] == fi && fileOf(f, fi.Decl) {
 				c.ensureBody(fi)
 			}
+		}
+		for _, cd := range f.Classes {
+			c.classBodies(c.classes[cd.Name])
 		}
 		for _, stmt := range f.Stmts {
 			if _, ok := stmt.(*syntax.VarStmt); ok {
@@ -881,6 +913,9 @@ func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 			return c.namedRef(key, te)
 		}
 	}
+	if ci := c.classes[te.Name]; ci != nil && len(te.Args) == 0 {
+		return ci.Type
+	}
 	if nt, ok := c.named[te.Name]; ok {
 		if len(te.Args) > 0 && len(nt.decl.TypeParams) == 0 {
 			c.errorf(te.Pos, "GODE_TYPE_001", "generic types are not supported")
@@ -1006,6 +1041,9 @@ func (c *Checker) funcResult(fi *FuncInfo) *Type {
 
 func (c *Checker) funcBody(fi *FuncInfo) {
 	c.scope = &scope{parent: c.module, syms: map[string]*Symbol{}, fn: true}
+	if fi.This != nil {
+		c.scope.syms["this"] = fi.This
+	}
 	for _, p := range fi.Params {
 		c.scope.syms[p.Name] = p
 	}
@@ -1238,29 +1276,50 @@ func (c *Checker) block(b *syntax.Block, newScope bool) {
 				}
 			}
 		}
-		// A narrowed name that the statement assigns may be null again.
+		// A narrowed name or path that the statement assigns may be null
+		// again, and so may the paths through it.
 		for _, name := range assignedNames(stmt) {
-			if sym := c.scope.lookup(name); sym != nil && sym.NarrowedFrom != nil {
+			for _, sym := range c.narrowedUnder(name) {
 				c.push()
 				defer c.pop()
-				c.scope.syms[name] = sym.NarrowedFrom
+				c.scope.syms[sym.Name] = sym.NarrowedFrom
 			}
 		}
 	}
 }
 
-// assignedNames lists the names s assigns, anywhere in it.
+// assignedNames lists the names and paths s assigns, anywhere in it.
 func assignedNames(s syntax.Stmt) []string {
 	var names []string
 	syntax.Walk(s, func(n any) bool {
 		if a, ok := n.(*syntax.AssignStmt); ok {
-			if id, ok := a.Target.(*syntax.Ident); ok {
-				names = append(names, id.Name)
+			if k := PathKey(a.Target); k != "" {
+				names = append(names, k)
 			}
 		}
 		return true
 	})
 	return names
+}
+
+// narrowedUnder lists the narrowed views of key and of the paths
+// through it in scope.
+func (c *Checker) narrowedUnder(key string) []*Symbol {
+	var out []*Symbol
+	seen := map[string]bool{}
+	for s := c.scope; s != nil; s = s.parent {
+		for name, sym := range s.syms {
+			if seen[name] {
+				continue
+			}
+			seen[name] = true
+			if sym.NarrowedFrom != nil && (name == key || strings.HasPrefix(name, key+".")) {
+				out = append(out, sym)
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
 }
 
 // loopNarrowing is what the condition of a loop narrows in its body: a
@@ -1629,20 +1688,20 @@ func rereadable(e syntax.Expr) bool {
 	return false
 }
 
-// assigned reports whether stmts assign the name, anywhere in them.
+// assigned reports whether stmts assign the name or path, or a name it
+// starts with, anywhere in them.
 func assigned(stmts []syntax.Stmt, name string) bool {
-	found := false
 	for _, s := range stmts {
-		syntax.Walk(s, func(n any) bool {
-			if a, ok := n.(*syntax.AssignStmt); ok {
-				if id, ok := a.Target.(*syntax.Ident); ok && id.Name == name {
-					found = true
-				}
+		if s == nil {
+			continue
+		}
+		for _, k := range assignedNames(s) {
+			if k == name || strings.HasPrefix(name, k+".") {
+				return true
 			}
-			return !found
-		})
+		}
 	}
-	return found
+	return false
 }
 
 func (c *Checker) assignStmt(s *syntax.AssignStmt) {
@@ -1679,6 +1738,28 @@ func (c *Checker) assignStmt(s *syntax.AssignStmt) {
 		c.Info.Types[t] = target
 	case *syntax.MemberExpr:
 		target = c.expr(t, nil)
+		if info := c.Info.Members[t]; info != nil && info.Narrowed {
+			// a.b = v writes the property as declared, null or not.
+			info.Narrowed = false
+			target = info.Field.Type
+			if info.Field.Optional {
+				target = NullableOf(target)
+			}
+			c.Info.Types[t] = target
+		}
+		if info := c.Info.Members[t]; info != nil && info.ClassGetter != nil {
+			// p.x = v of a getter writes its setter.
+			if set := info.ClassGetter.Recv.Setters[t.Name]; set != nil {
+				info.ClassSetter = set
+				c.noteCall(t.Pos, set)
+				if len(set.Type.Params) == 1 {
+					target = set.Type.Params[0]
+				}
+				break
+			}
+			c.errorf(t.Pos, "GODE_TYPE_002", "property %q of %s has a getter but no setter", t.Name, info.ClassGetter.Recv.Name)
+			break
+		}
 		if info := c.Info.Members[t]; info == nil || info.Field == nil && info.Builtin != "record.key" {
 			c.errorf(t.Pos, "GODE_SUBSET_001", "cannot assign to %s", t.Name)
 		}
@@ -1876,6 +1957,10 @@ func (c *Checker) narrowing(cond syntax.Expr, want bool) []*Symbol {
 		if want {
 			return c.narrowIdent(e)
 		}
+	case *syntax.MemberExpr:
+		if want {
+			return c.narrowPath(e)
+		}
 	case *syntax.AssignExpr:
 		// (x = f()) narrows x as x does.
 		if id, ok := e.Assign.Target.(*syntax.Ident); ok && e.Assign.Op == "=" {
@@ -1911,6 +1996,12 @@ func (c *Checker) narrowing(cond syntax.Expr, want bool) []*Symbol {
 			}
 			if id, ok := assignedIdent(e.Y); ok && isNullLit(e.X) {
 				return c.narrowIdent(id)
+			}
+			if m, ok := e.X.(*syntax.MemberExpr); ok && isNullLit(e.Y) {
+				return c.narrowPath(m)
+			}
+			if m, ok := e.Y.(*syntax.MemberExpr); ok && isNullLit(e.X) {
+				return c.narrowPath(m)
 			}
 		}
 	}
@@ -2015,6 +2106,55 @@ func (c *Checker) narrowIdent(id *syntax.Ident) []*Symbol {
 		view.NarrowedFrom = sym.NarrowedFrom
 	}
 	return []*Symbol{&view}
+}
+
+// PathKey names a.b.c, a property reached through names only: "" for
+// anything else.
+func PathKey(e syntax.Expr) string {
+	switch e := e.(type) {
+	case *syntax.Ident:
+		return e.Name
+	case *syntax.MemberExpr:
+		if e.Optional {
+			return ""
+		}
+		if k := PathKey(e.X); k != "" {
+			return k + "." + e.Name
+		}
+	}
+	return ""
+}
+
+// narrowPath narrows a.b, a property, as narrowIdent narrows a name:
+// the view, named by the path, says it is not null until something
+// assigns the path or a name it starts with.
+func (c *Checker) narrowPath(m *syntax.MemberExpr) []*Symbol {
+	key := PathKey(m)
+	t := c.Info.Types[m]
+	info := c.Info.Members[m]
+	if key == "" || t == nil || t.Kind != KNullable || info == nil || info.Field == nil {
+		return nil
+	}
+	orig := &Symbol{Name: key, Kind: SymLocal, Type: t}
+	return []*Symbol{{Name: key, Kind: SymLocal, Type: t.Elem, NarrowedFrom: orig}}
+}
+
+// narrowedMember reads a.b where a check narrowed it.
+func (c *Checker) narrowedMember(e *syntax.MemberExpr, t *Type) *Type {
+	if t.Kind != KNullable {
+		return t
+	}
+	key := PathKey(e)
+	if key == "" {
+		return t
+	}
+	sym := c.scope.lookup(key)
+	info := c.Info.Members[e]
+	if sym == nil || sym.NarrowedFrom == nil || info == nil || info.Field == nil {
+		return t
+	}
+	info.Narrowed = true
+	return sym.Type
 }
 
 // assignedIdent is x for x and for (x = v).

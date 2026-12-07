@@ -233,6 +233,10 @@ func (g *gen) expr(e syntax.Expr) string {
 		if (e.Name == "Map" || e.Name == "Set") && g.info.News[e] == nil {
 			return g.newCollection(e)
 		}
+		if fi := g.info.News[e]; fi != nil && fi.Ctor {
+			args := g.args(e.Args, fi.Type.Params)
+			return g.checkErr(fi.GoName+"("+strings.Join(args, ", ")+")", &check.Func{Result: g.typeOf(e), Throws: fi.Type.Throws})
+		}
 		if fi := g.info.News[e]; fi != nil {
 			g.markNPMCallbacks(e.Args, fi)
 			return g.checkErr(g.npmName(fi)+"("+strings.Join(g.args(e.Args, fi.Type.Params), ", ")+")", fi.Type)
@@ -821,6 +825,9 @@ func (g *gen) memberOn(x string, e *syntax.MemberExpr) string {
 		g.helper("godeRegExp")
 		return g.regexMember(x, info.Builtin)
 	}
+	if info.ClassGetter != nil {
+		return g.checkErr(paren(x)+"."+info.ClassGetter.GoName+"()", info.ClassGetter.Type)
+	}
 	switch info.Builtin {
 	case "string.length":
 		g.helper("godeStrLen")
@@ -861,7 +868,14 @@ func (g *gen) memberOn(x string, e *syntax.MemberExpr) string {
 		if strings.HasPrefix(x, "*") {
 			x = "(" + x + ")"
 		}
-		return x + "." + info.Field.GoName
+		v := x + "." + info.Field.GoName
+		// a.b checked not null, whose Go field is a pointer
+		if info.Narrowed {
+			if t := g.memberType(e); t.Kind == check.KNullable && !t.Elem.IsReference() {
+				return "*" + v
+			}
+		}
+		return v
 	}
 	panic("gen: unsupported member " + e.Name)
 }

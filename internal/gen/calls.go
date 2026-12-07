@@ -49,6 +49,10 @@ func (g *gen) callParts(e *syntax.CallExpr) (string, string) {
 		g.markNPMCallbacks(e.Args, fi)
 	}
 	var recv string
+	if fi.Recv != nil {
+		// A method of a class: recv.Method(args).
+		name = g.expr(e.Fn.(*syntax.MemberExpr).X) + "." + name
+	}
 	if fi.NPM != nil && fi.NPM.Class != nil {
 		// A method of a JavaScript object takes the object first.
 		recv = g.expr(e.Fn.(*syntax.MemberExpr).X)
@@ -353,7 +357,27 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 		if name == "console.warn" || name == "console.error" {
 			parts[0] = "true"
 		}
-		parts = append(parts, g.seq(len(e.Args), func(i int) string { return g.logStr(e.Args[i]) })...)
+		// Node formats the values once all the arguments are evaluated:
+		// an object a later argument changes is written as it is then.
+		deferred := false
+		for i, a := range e.Args {
+			if !inspectsAsText(g.typeOf(a)) && i < len(e.Args)-1 {
+				deferred = true
+			}
+		}
+		if !deferred {
+			parts = append(parts, g.seq(len(e.Args), func(i int) string { return g.logStr(e.Args[i]) })...)
+			return "godeLog(" + strings.Join(parts, ", ") + ")"
+		}
+		vals := g.seq(len(e.Args), func(i int) string { return g.expr(e.Args[i]) })
+		for i, v := range vals {
+			if !isSimple(v) {
+				tmp := g.temp()
+				g.line("%s := %s", tmp, v)
+				vals[i] = tmp
+			}
+			parts = append(parts, g.logStrOf(vals[i], g.typeOf(e.Args[i])))
+		}
 		return "godeLog(" + strings.Join(parts, ", ") + ")"
 	case "Math.hypot":
 		return helperCall("godeHypot")
@@ -416,6 +440,42 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 }
 
 // logStr formats a console.log argument.
+// inspectsAsText reports whether console.log writes a value of t as
+// text that cannot change: a number, string or boolean.
+func inspectsAsText(t *check.Type) bool {
+	switch check.NonNull(t).Kind {
+	case check.KNumber, check.KString, check.KBool, check.KNull, check.KError:
+		return true
+	}
+	return false
+}
+
+// logStrOf is logStr of a value already evaluated.
+func (g *gen) logStrOf(x string, t *check.Type) string {
+	switch t.Kind {
+	case check.KNumber:
+		g.helper("godeLogNum")
+		return "godeLogNum(" + x + ")"
+	case check.KString, check.KBool:
+		return g.strOf(x, t)
+	case check.KNullable:
+		switch t.Elem.Kind {
+		case check.KString, check.KBool, check.KNumber:
+			return g.strOf(x, t)
+		}
+		missing := `"null"`
+		if t.Undef {
+			missing = `"undefined"`
+		}
+		g.helper("godeInspect")
+		return "godeInspectNil(" + x + ", " + missing + ")"
+	case check.KError:
+		return x + ".Error()"
+	}
+	g.helper("godeInspect")
+	return "godeInspect(" + x + ")"
+}
+
 func (g *gen) logStr(e syntax.Expr) string {
 	t := g.typeOf(e)
 	switch t.Kind {

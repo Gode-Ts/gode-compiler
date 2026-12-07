@@ -23,6 +23,7 @@ type File struct {
 	// Modules are `declare module "name" { ... }` blocks, which type npm
 	// packages.
 	Modules []*ModuleDecl
+	Classes []*ClassDecl
 }
 
 // Import is `import def, { a, b as c } from "source"`.
@@ -113,6 +114,10 @@ type Param struct {
 	Optional bool
 	// Rest is ...name, read only in declaration files.
 	Rest bool
+	// Property marks a constructor parameter that declares a property:
+	// constructor(public x: number), private, protected or readonly.
+	Property bool
+	Readonly bool
 }
 
 // TypeExpr is a written type.

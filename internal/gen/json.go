@@ -153,9 +153,15 @@ func (g *gen) encodeValue(x string, t *check.Type, top bool) {
 		}
 		g.line("b = append(b, '{')")
 		// first tracks whether a comma is needed once optional fields can
-		// be left out.
-		hasOptional := false
+		// be left out. A class's #private fields are left out.
+		var fields []*check.Field
 		for _, f := range st.Fields {
+			if !f.Private {
+				fields = append(fields, f)
+			}
+		}
+		hasOptional := false
+		for _, f := range fields {
 			if f.Optional && !st.External {
 				hasOptional = true
 			}
@@ -163,7 +169,7 @@ func (g *gen) encodeValue(x string, t *check.Type, top bool) {
 		if hasOptional {
 			g.line("first := true")
 		}
-		for i, f := range st.Fields {
+		for i, f := range fields {
 			field := x + "." + f.GoName
 			name := strconv.Quote(jsonKey(f.Name) + ":")
 			optional := f.Optional && !st.External
