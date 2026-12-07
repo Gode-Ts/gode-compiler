@@ -1012,6 +1012,21 @@ func godeLog(stderr bool, parts ...string) {
 	out.WriteString(strings.Join(parts, " ") + "\n")
 }`},
 
+	"godeAs": {imports: []string{"encoding/json"}, deps: []string{"godeJSON", "godeRecord"}, code: `
+// godeAs is x as T of an unknown x: x itself when it is a T, else its
+// JSON read as a T, as a program that asserts a shape goes on to use it.
+func godeAs[T any](v any) T {
+	if t, ok := v.(T); ok {
+		return t
+	}
+	var out T
+	data := []byte(godeJSON(v))
+	if json.Unmarshal(data, &out) == nil {
+		godeOrderAny(&out, data)
+	}
+	return out
+}`},
+
 	"godeIndexOpt": {code: `
 // godeIndexOpt is xs[i] as T | undefined: nil past the end.
 func godeIndexOpt[T any](xs []T, i float64) *T {

@@ -137,6 +137,10 @@ type Info struct {
 	Calls   map[*syntax.CallExpr]*CallInfo
 	Members map[*syntax.MemberExpr]*MemberInfo
 	Arrows  map[*syntax.ArrowFunc]*ArrowInfo
+	// Asserts says how each x as T converts x: "same" (x is a T),
+	// "nonnull" (x! or x as T, with x a T | null), or "dynamic" (an
+	// unknown read as T).
+	Asserts map[*syntax.AssertExpr]string
 	// Parallel marks `const [a, b] = await Promise.all([...])` statements.
 	Parallel map[*syntax.VarStmt]bool
 	Funcs    []*FuncInfo
@@ -372,6 +376,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 			Defs:     map[syntax.Stmt][]*Symbol{},
 			Calls:    map[*syntax.CallExpr]*CallInfo{},
 			Members:  map[*syntax.MemberExpr]*MemberInfo{},
+			Asserts:  map[*syntax.AssertExpr]string{},
 			Arrows:   map[*syntax.ArrowFunc]*ArrowInfo{},
 			Parallel: map[*syntax.VarStmt]bool{},
 			News:     map[*syntax.NewExpr]*FuncInfo{},

@@ -155,6 +155,8 @@ func (w *reader) expr(e syntax.Expr) {
 	case *syntax.AssignExpr:
 		w.expr(e.Assign.Target) // its value
 		w.stmt(e.Assign)
+	case *syntax.AssertExpr:
+		w.expr(e.X)
 	case *syntax.ArrowFunc:
 		if e.Ref != nil && e.Expr == nil {
 			w.expr(e.Ref)
@@ -274,6 +276,8 @@ func (w *visitor) expr(e syntax.Expr) {
 		w.expr(e.X)
 	case *syntax.AssignExpr:
 		w.stmt(e.Assign)
+	case *syntax.AssertExpr:
+		w.expr(e.X)
 	case *syntax.ArrowFunc:
 		if e.Ref != nil && e.Expr == nil {
 			w.expr(e.Ref)

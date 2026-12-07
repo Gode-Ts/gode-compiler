@@ -158,6 +158,26 @@ func (g *gen) expr(e syntax.Expr) string {
 			return "*" + paren(v)
 		}
 		return v
+	case *syntax.AssertExpr:
+		t := g.typeOf(e)
+		switch g.info.Asserts[e] {
+		case "same":
+			return g.valueAs(e.X, t)
+		case "nonnull":
+			xt := g.typeOf(e.X)
+			x := g.expr(e.X)
+			if xt.Kind != check.KNullable {
+				return g.convert(x, xt, t)
+			}
+			if !xt.Elem.IsReference() {
+				x = "*" + paren(x)
+			}
+			return g.convert(x, xt.Elem, t)
+		case "dynamic":
+			g.helper("godeAs")
+			return "godeAs[" + g.goType(t) + "](" + g.expr(e.X) + ")"
+		}
+		return g.expr(e.X)
 	case *syntax.RegexLit:
 		g.helper("godeRegExp")
 		return "godeRxLit(" + strconv.Quote(e.Pattern) + ", " + strconv.Quote(e.Flags) + ")"

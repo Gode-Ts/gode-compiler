@@ -315,6 +315,14 @@ type (
 		Assign  *AssignStmt
 		Postfix bool
 	}
+	// AssertExpr is X as Type, X as const, X satisfies Type, or X!
+	// (Op "as", "const", "satisfies", "!").
+	AssertExpr struct {
+		Pos  Pos
+		X    Expr
+		Op   string
+		Type *TypeExpr
+	}
 	// RegexLit is /Pattern/Flags.
 	RegexLit struct {
 		Pos     Pos
@@ -420,6 +428,7 @@ func (e *NumberLit) ExprPos() Pos   { return e.Pos }
 func (e *StringLit) ExprPos() Pos   { return e.Pos }
 func (e *RegexLit) ExprPos() Pos    { return e.Pos }
 func (e *AssignExpr) ExprPos() Pos  { return e.Pos }
+func (e *AssertExpr) ExprPos() Pos  { return e.Pos }
 func (e *BoolLit) ExprPos() Pos     { return e.Pos }
 func (e *NullLit) ExprPos() Pos     { return e.Pos }
 func (e *TemplateLit) ExprPos() Pos { return e.Pos }

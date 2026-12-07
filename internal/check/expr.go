@@ -70,6 +70,8 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 		return c.regexType(e.Pos, e.Pattern, e.Flags)
 	case *syntax.AssignExpr:
 		return c.assignExpr(e)
+	case *syntax.AssertExpr:
+		return c.assertExpr(e, expected)
 	case *syntax.TemplateLit:
 		for _, x := range e.Exprs {
 			t := c.expr(x, nil)

@@ -44,6 +44,12 @@ Generated Go keeps TypeScript semantics where the languages differ:
   { ...; node = node.next }`, where an assignment makes the name nullable
   again until the next check. `xs[i]` read as `T | undefined` is
   `undefined` past the end, as in JavaScript.
+- Type assertions: `x!` strips `null` and `undefined`; `x as T` is a
+  conversion when `x` is a `T` (`[] as string[]`, `JSON.parse(text) as
+  Conf`, which decodes a `Conf`), drops `null` from a `T | null`, and
+  reads an `unknown` as `T` (the value itself when it is one, else its
+  JSON decoded as `T`). `as const` and `satisfies T` check and keep the
+  value's type.
 - Assignments are also values: `while ((m = re.exec(s)) !== null)`,
   `xs[i++]`, `a = b = 0`, `++x`, `x++` and `(total += x)`, in JavaScript's
   order of evaluation and only where `&&`, `||` and `?:` reach them. The

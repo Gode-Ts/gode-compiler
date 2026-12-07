@@ -1188,11 +1188,19 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 		}
 		return fn
 	case "as_expression", "satisfies_expression":
-		c.unsupported(n, "type assertion")
-		return c.expr(namedChildren(n)[0])
+		kids := namedChildren(n)
+		a := &AssertExpr{Pos: pos, X: c.expr(kids[0]), Op: "as"}
+		if n.Kind() == "satisfies_expression" {
+			a.Op = "satisfies"
+		}
+		if len(kids) < 2 || strings.TrimSpace(c.text(n)[kids[0].EndByte()-n.StartByte():]) == "as const" {
+			a.Op = "const"
+			return a
+		}
+		a.Type = c.typeExpr(kids[1])
+		return a
 	case "non_null_expression":
-		c.unsupported(n, "non-null assertion")
-		return c.expr(namedChildren(n)[0])
+		return &AssertExpr{Pos: pos, X: c.expr(namedChildren(n)[0]), Op: "!"}
 	case "this":
 		c.unsupported(n, "this")
 		return &NullLit{Pos: pos}
