@@ -76,7 +76,8 @@ func (g *gen) markNPMCallbacks(args []syntax.Expr, fi *check.FuncInfo) {
 		if !ok || i >= len(fi.Type.Params) {
 			continue
 		}
-		if f := check.NonNull(fi.Type.Params[i]); f.Kind == check.KFunc && f.Func.NPMCallback {
+		if check.SetOnly(fi.Type.Params[i]) {
+			// A callback, or a function among other types.
 			g.npmCallbacks[arrow] = true
 		}
 	}

@@ -9,7 +9,7 @@ import Registry, { Tally } from "tally"
 import { sumBy, times, each, find, retry, attempt, apply, mapValues, filter, Emitter } from "iter"
 import type { Item } from "iter"
 import fmtkit, { render } from "fmtkit"
-import { render as fill, encode, sortWith, Formatter, join, list, defaults, print, headings, keys, style, tag, choose, each as eachOf, lookup, revive } from "optkit"
+import { render as fill, encode, sortWith, Formatter, join, list, defaults, print, headings, keys, style, tag, choose, each as eachOf, lookup, revive, pluck, rank } from "optkit"
 import type { EncodeOptions, Heading } from "optkit"
 import { twice, count as countChars, flat } from "augkit"
 import { first, map, groupBy, pair, identity, times as timesOf, maxBy, compact, wrap, Seq } from "gen"
@@ -22,6 +22,10 @@ function label(i: number): string {
 
 function shout(h: Heading): string {
   return h.text.toUpperCase() + "!"
+}
+
+function byQty(p: { name: string; qty: number }): number {
+  return -p.qty
 }
 
 function flaky(n: number): number {
@@ -181,5 +185,11 @@ export async function main(): Promise<void> {
     }
     return k === "b" ? undefined : v
   }))
+  const people: Record<string, string>[] = [{ city: "Rosario", name: "ana" }, { city: "Lima", name: "bo" }]
+  const field = "city"
+  console.log(pluck(people, "name").join(","), pluck(people, field).join(","), pluck(people, (p) => p.name + "@" + p.city).join(","))
+  const stock = [{ name: "pen", qty: 3 }, { name: "ink", qty: 9 }, { name: "cap", qty: 1 }]
+  const names = (xs: { name: string; qty: number }[]) => xs.map((x) => x.name).join(",")
+  console.log(names(rank(stock, "name")), names(rank(stock, (p) => p.qty)), names(rank(stock, byQty)), names(rank(stock)), rank([3, 1, 2], null).join(""))
   console.log(tag(1), tag(2, { label: "n" }), tag(3, { label: (n) => "<" + n * 2 + ">" }), tag(4, { label: null }))
 }

@@ -471,6 +471,14 @@ func (c *Checker) shapeFits(a syntax.Expr, t *Type) bool {
 		return t.Kind == KNullable
 	}
 	t = NonNull(t)
+	if t.Kind == KOneOf {
+		for _, m := range t.Members {
+			if c.shapeFits(a, m) {
+				return true
+			}
+		}
+		return false
+	}
 	switch a := a.(type) {
 	case *syntax.ArrowFunc:
 		return t.Kind == KFunc && len(a.Params) <= len(t.Func.Params)

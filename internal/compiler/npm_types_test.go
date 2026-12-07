@@ -121,6 +121,12 @@ export function f(): string { return print("# a", { renderer: { heading: (h) => 
 export function f(): string { return print("# a", { renderer: { heading: (h) => (h.depth > 1 ? 2 : false) } }) }`, `expected string | boolean, got number`},
 		"callback result literals": {`import { choose } from "optkit"
 export function f(): string { return choose(["a"], (s) => (s === "a" ? "keep" : 2)) }`, ""},
+		"fn or value wrong member": {`import { pluck } from "optkit"
+export function f(): string[] { return pluck([], 3) }`, `expected string | ((x: Record<string, string>) => string), got number`},
+		"fn or value wrong callback": {`import { rank } from "optkit"
+export function f(): number[] { return rank([1, 2], (s: string) => 1) }`, `parameter "s" should be number`},
+		"fn or value generic member": {`import { rank } from "optkit"
+export function f(): number[] { return rank([1, 2], true) }`, `expected string | ((value: number) => unknown) | null, got boolean`},
 		"inference conflict": {`import { same } from "gen"
 export function f(): boolean { return same(1, "a") }`, `cannot infer T: it is both number and string`},
 		"generic inferred": {`import { same, map } from "gen"

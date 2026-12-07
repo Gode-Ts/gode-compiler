@@ -80,7 +80,7 @@ arguments, judging by their number and by the shape of literals, arrows
 and names among them), trailing optional parameters of unsupported types are
 left out, a rest parameter takes up to four arguments, and in parameters a
 union keeps the members of its first kind (`options?: Options | string`
-takes `Options`). `Exclude`/`Extract` over literal unions, `X[keyof X]`,
+takes `Options`), and a function beside them. `Exclude`/`Extract` over literal unions, `X[keyof X]`,
 `X["k"]`, interfaces that extend others, intersections (`A & B`),
 `Omit`/`Pick`/`Partial`/`Required`, mapped types (`{ [K in keyof X]?: ... }`),
 `Parameters<F>`/`ReturnType<F>`, tuples as rest parameters and generic types
@@ -206,8 +206,15 @@ qs.stringify(order, { encoder: shout, sort: (a, b) => (a < b ? 1 : -1) })
 new Formatter({ digits: 1, format: (n, d) => n + "!" + d })
 ```
 
-A property may also take a function or another value, as js-yaml's
-`sortKeys?: boolean | ((a, b) => number)`: the program sets either.
+A property or a parameter may also take a function or another value, as
+js-yaml's `sortKeys?: boolean | ((a, b) => number)` or lodash's iteratees
+(`((value: T) => unknown) | PropertyName | ...`): the program passes either.
+
+```ts
+sortBy(users, "age")
+sortBy(users, (u) => u.name)
+filter(users, "active")
+```
 
 ```ts
 new Marked({
@@ -230,8 +237,9 @@ Not supported yet: generic
 interfaces and classes instantiated per call (`Box<T>`,
 `new Seq<T>()`), explicit type arguments (`f<string>(...)`), unions of different types
 that a package returns or a callback receives (only those the program sends
-are), parameters that take a function or another value (`iteratee:
-Function | string`, which take the function), classes as values
+are), lodash's object and `[key, value]` shorthands (`find(users, { age: 27 })`,
+whose `PartialShallow<T>` is a conditional type) and `map(users, "name")`
+(`K extends keyof T`), type guards (`value is S`), classes as values
 (passing a class itself), packages that need Node built-in modules
 (`fs`, `crypto`, ...), and calling an npm function inside the callback of a
 built-in method such as `xs.map(...)`, because it can throw. Values of type `unknown` that come back

@@ -10,6 +10,9 @@ func (c *Checker) Expr(e syntax.Expr, expected *Type) *Type { return c.expr(e, e
 // expr types e, using expected as the contextual type for object and array
 // literals and arrow functions. The result is recorded in Info.Types.
 func (c *Checker) expr(e syntax.Expr, expected *Type) *Type {
+	if expected != nil && NonNull(expected).Kind == KOneOf {
+		expected = oneOfExpected(e, expected)
+	}
 	t := c.expr0(e, expected)
 	if t == nil {
 		t = Invalid
@@ -633,17 +636,30 @@ func (c *Checker) noteCall(pos syntax.Pos, fi *FuncInfo) {
 
 // oneOf checks a value set as a union of a function and another type,
 // typing it as the member its shape asks for.
+// oneOfExpected is the type expected of e where one of the members of the
+// KOneOf t goes: an arrow is typed as its function, an object literal as
+// its object type, and other values by the whole.
+func oneOfExpected(e syntax.Expr, t *Type) *Type {
+	want := func(k Kind) *Type {
+		for _, m := range NonNull(t).Members {
+			if m.Kind == k {
+				return m
+			}
+		}
+		return t
+	}
+	switch e.(type) {
+	case *syntax.ArrowFunc:
+		return want(KFunc)
+	case *syntax.ObjectLit:
+		return want(KStruct)
+	}
+	return t
+}
+
 func (c *Checker) oneOf(e syntax.Expr, t *Type) {
 	o := NonNull(t)
-	var expected *Type
-	for _, m := range o.Members {
-		_, arrow := e.(*syntax.ArrowFunc)
-		if arrow == (m.Kind == KFunc) {
-			expected = m
-			break
-		}
-	}
-	src := c.expr(e, expected)
+	src := c.expr(e, o)
 	if src.Kind == KNull && t.Kind == KNullable {
 		return
 	}

@@ -710,9 +710,10 @@ func (l *loader) lowerType(t *syntax.TypeExpr, s *fileScope, sub substs, m mode)
 		var first error
 		for _, member := range t.Members {
 			lm, err := l.lowerType(member, s, sub, m)
-			if err == nil && lm.Kind == syntax.TypeFunc && l.funcField == propertyFunc {
-				// In a property, a function may stand beside the other
-				// types: the program sets one or the other.
+			if err == nil && lm.Kind == syntax.TypeFunc && (l.funcField == propertyFunc || l.funcField == paramFunc) {
+				// In a property or a parameter, a function may stand
+				// beside the other types: the program passes one or the
+				// other.
 				if fn == nil {
 					fn = lm
 				}
