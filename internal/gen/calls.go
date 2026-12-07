@@ -406,8 +406,27 @@ func (g *gen) arrayMethod(e *syntax.CallExpr, recvType *check.Type, method strin
 	case "map":
 		return helper("godeMap", callback(0, elem, check.Number))
 	case "filter":
-		return helper("godeFilter", callback(0, elem, check.Number))
+		out := helper("godeFilter", callback(0, elem, check.Number))
+		// A guard narrows the elements: unknown ones to a primitive,
+		// nullable ones to their type.
+		switch to := g.typeOf(e).Elem; {
+		case elem.Kind == check.KUnknown && to.Kind != check.KUnknown:
+			g.helper("godeAssertAll")
+			return fmt.Sprintf("godeAssertAll[%s](%s)", g.goType(to), out)
+		case elem.Kind == check.KNullable && to.Kind != check.KNullable && g.goType(to) != g.goType(elem):
+			g.helper("godeDerefAll")
+			return fmt.Sprintf("godeDerefAll(%s)", out)
+		}
+		return out
 	case "find":
+		if to := check.NonNull(g.typeOf(e)); elem.Kind == check.KUnknown && to.Kind != check.KUnknown {
+			g.helper("godeFindAs")
+			return fmt.Sprintf("godeFindAs[%s](%s, %s)", g.goType(to), recv, callback(0, elem, check.Number))
+		}
+		if elem.Kind == check.KNullable && g.typeOf(e).Kind == check.KNullable && g.typeOf(e).Elem.Kind != check.KNullable {
+			// Narrowed: the element found, or nil.
+			return helper("godeFind", callback(0, elem, check.Number))
+		}
 		if elem.IsReference() {
 			return helper("godeFind", callback(0, elem, check.Number))
 		}

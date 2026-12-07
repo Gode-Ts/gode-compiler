@@ -66,7 +66,10 @@ Supported library surface: `String`, `Number`, `Boolean`, `parseInt`,
 `Date.now`, `Object.keys`/`values` on `Record<string, T>`, the common string
 methods, and the common array methods (`map`, `filter`, `find`, `reduce`, ...)
 with inline arrow callbacks or functions passed by name (`xs.map(double)`,
-called with the arguments they take).
+called with the arguments they take). `filter` and `find` with a type
+guard narrow their elements as TypeScript does: `raw.filter(isText)` on an
+`unknown[]` is `string[]` (to a primitive), and
+`pets.filter((p): p is Pet => p !== null)` drops the `null`.
 
 A value of type `unknown` can be compared with a string, number or boolean
 (`v === "ada"`), and `typeof v === "string"` (or `"number"`, `"boolean"`)
@@ -343,8 +346,7 @@ that a package returns or a callback receives (only those the program sends
 are), tuples with rest elements (`[string, ...number[]]`) or JavaScript
 objects in them, functions an npm package returns (`negate(isString)`),
 a generic npm function stored without a type (`const up = toUpper`; give
-it one), the built-in
-`xs.filter` narrowing by a guard,
+it one),
 literal types outside property names (`type Dir = "up" | "down"` is a string), classes as values
 (passing a class itself), packages that need Node built-in modules
 (`fs`, `crypto`, ...), and calling an npm function inside the callback of a

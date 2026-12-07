@@ -1299,6 +1299,38 @@ func godeFind[T any](xs []T, f func(T, float64) bool) T {
 	return zero
 }`},
 
+	"godeAssertAll": {code: `
+// godeAssertAll converts values a type guard has checked to their type.
+func godeAssertAll[T any](xs []any) []T {
+	out := make([]T, len(xs))
+	for i, x := range xs {
+		out[i] = x.(T)
+	}
+	return out
+}`},
+
+	"godeDerefAll": {code: `
+// godeDerefAll reads pointers a type guard has checked are not nil.
+func godeDerefAll[T any](xs []*T) []T {
+	out := make([]T, len(xs))
+	for i, x := range xs {
+		out[i] = *x
+	}
+	return out
+}`},
+
+	"godeFindAs": {code: `
+// godeFindAs finds a value a type guard checks, as its type.
+func godeFindAs[T any](xs []any, f func(any, float64) bool) *T {
+	for i, x := range xs {
+		if f(x, float64(i)) {
+			v := x.(T)
+			return &v
+		}
+	}
+	return nil
+}`},
+
 	"godeFindPtr": {code: `
 func godeFindPtr[T any](xs []T, f func(T, float64) bool) *T {
 	for i, x := range xs {

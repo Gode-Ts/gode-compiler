@@ -185,10 +185,16 @@ func (c *Checker) arrayCall(e *syntax.CallExpr, recv *Type, method string) *Type
 	case "filter":
 		extra(1)
 		cb(0, Bool)
+		if t := c.guardedElem(e, elem); t != nil {
+			return ArrayOf(t)
+		}
 		return recv
 	case "find":
 		extra(1)
 		cb(0, Bool)
+		if t := c.guardedElem(e, elem); t != nil {
+			return NullableOf(t)
+		}
 		return NullableOf(elem)
 	case "findIndex":
 		extra(1)
@@ -348,4 +354,26 @@ func (c *Checker) namespaceCall(e *syntax.CallExpr, ns, method string) *Type {
 	c.errorf(e.Pos, "GODE_SUBSET_001", "%s() is not supported", key)
 	c.args(e.Args)
 	return Invalid
+}
+
+// guardedElem returns the type a type guard callback, as in
+// xs.filter(isString) or xs.filter((x): x is Pet => x !== null), narrows
+// the elements to, or nil: unknown to a primitive, which Go asserts, or a
+// nullable to its type.
+func (c *Checker) guardedElem(e *syntax.CallExpr, elem *Type) *Type {
+	if len(e.Args) == 0 {
+		return nil
+	}
+	ft := c.Info.Types[e.Args[0]]
+	if ft == nil || ft.Kind != KFunc || ft.Func.Guard == nil || ft.Func.Guard.Param != 0 {
+		return nil
+	}
+	gt := ft.Func.Guard.Type
+	switch {
+	case elem.Kind == KUnknown && (gt.Kind == KString || gt.Kind == KNumber || gt.Kind == KBool):
+		return gt
+	case elem.Kind == KNullable && gt.Kind != KNull && gt.Kind != KNullable && Assignable(gt, elem.Elem):
+		return elem.Elem
+	}
+	return nil
 }
