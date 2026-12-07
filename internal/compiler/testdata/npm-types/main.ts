@@ -13,7 +13,7 @@ import { render as fill, encode, sortWith, Formatter, join, list, defaults, prin
 import type { EncodeOptions, Heading } from "optkit"
 import { twice, count as countChars, flat } from "augkit"
 import { prop, column, pick as pickKeys, omit, has, keysOf, where, patch, describe, settled, indexBy } from "keykit"
-import { partition, toPairs, fromPairs, zip as zipPairs, stats, span, findBy, mapAll, initial, nth, blank, decode } from "pairkit"
+import { partition, toPairs, fromPairs, zip as zipPairs, stats, span, findBy, mapAll, initial, nth, blank, decode, loose } from "pairkit"
 import { isText, isCount, isNil, keep, head, unwrap, wrapIt, peel, must } from "guardkit"
 import { box, unbox, zip, leaf, depth, List, listOf, Stack, Cache } from "boxkit"
 import type { Box as BoxOf } from "boxkit"
@@ -337,6 +337,8 @@ export async function main(): Promise<void> {
   // A type parameter only the result mentions: named by the call, or its
   // default.
   const decoded = decode<Member>('{"name":"zoe","age":40,"active":true}')
-  const loose = decode('{"k":[1,2]}')
-  console.log(decoded.name, decoded.age + 1, JSON.stringify(loose))
+  const looseVal = decode('{"k":[1,2]}')
+  console.log(decoded.name, decoded.age + 1, JSON.stringify(looseVal))
+  // unknown values inside declared types keep their keys' order.
+  console.log(JSON.stringify(loose()))
 }

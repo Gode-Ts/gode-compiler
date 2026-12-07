@@ -558,7 +558,7 @@ func godeJSDecode(v goja.Value, out any, what string, nullable bool) error {
 	if err := json.Unmarshal([]byte(s.String()), out); err != nil {
 		return fmt.Errorf("%s returned a value that does not match its declaration: %v", what, err)
 	}
-	return nil
+	return godeOrderAny(out, []byte(s.String()))
 }`},
 
 	"godePtr": {code: `
@@ -865,7 +865,7 @@ func godeLog(stderr bool, parts ...string) {
 	out.WriteString(strings.Join(parts, " ") + "\n")
 }`},
 
-	"godeRecord": {imports: []string{"bytes", "encoding/json", "sort", "strconv"}, code: `
+	"godeRecord": {imports: []string{"bytes", "encoding/json", "reflect", "sort", "strconv", "strings", "sync"}, code: `
 // godeRecord is a JavaScript object used as a map, Record<string, T>: its
 // keys keep JavaScript's order, array indexes ascending and then the
 // others as they were added.
@@ -1000,8 +1000,8 @@ func (r *godeRecord[T]) UnmarshalJSON(data []byte) error {
 		var v T
 		if p, ok := any(&v).(*any); ok {
 			*p, err = godeParseAny(raw)
-		} else {
-			err = json.Unmarshal(raw, &v)
+		} else if err = json.Unmarshal(raw, &v); err == nil {
+			err = godeOrderAny(&v, raw)
 		}
 		if err != nil {
 			return err
@@ -1025,6 +1025,91 @@ func godeIndexKey(k string) bool {
 	}
 	n, err := strconv.ParseUint(k, 10, 64)
 	return err == nil && n < 1<<32-1
+}
+
+// godeOrderAny gives the unknown values json.Unmarshal stored in out, a
+// pointer, from data the order of their keys: Go decodes them as maps,
+// whose keys it lists sorted.
+func godeOrderAny(out any, data []byte) error {
+	v := reflect.ValueOf(out)
+	if !godeHoldsAny(v.Type()) {
+		return nil
+	}
+	tree, err := godeParseAny(data)
+	if err != nil {
+		return err
+	}
+	godeSetAny(v, tree)
+	return nil
+}
+
+var godeAnyTypes sync.Map // reflect.Type -> bool
+
+var godeUnmarshaler = reflect.TypeOf((*json.Unmarshaler)(nil)).Elem()
+
+// godeHoldsAny reports whether values of t hold an interface json decodes
+// as a map, outside types that decode themselves.
+func godeHoldsAny(t reflect.Type) bool {
+	if v, ok := godeAnyTypes.Load(t); ok {
+		return v.(bool)
+	}
+	godeAnyTypes.Store(t, false) // a recursive type: what else it holds
+	var holds bool
+	switch {
+	case t.Kind() != reflect.Interface && t.Kind() != reflect.Pointer && reflect.PointerTo(t).Implements(godeUnmarshaler):
+	case t.Kind() == reflect.Interface:
+		holds = true
+	case t.Kind() == reflect.Pointer, t.Kind() == reflect.Slice:
+		holds = godeHoldsAny(t.Elem())
+	case t.Kind() == reflect.Struct:
+		for i := 0; i < t.NumField(); i++ {
+			if f := t.Field(i); f.IsExported() && godeHoldsAny(f.Type) {
+				holds = true
+			}
+		}
+	}
+	godeAnyTypes.Store(t, holds)
+	return holds
+}
+
+// godeSetAny walks v and tree, the same JSON value as decoded into v and
+// read in order, storing tree's unknown values in v's interfaces.
+func godeSetAny(v reflect.Value, tree any) {
+	if tree == nil || !godeHoldsAny(v.Type()) {
+		return
+	}
+	switch v.Kind() {
+	case reflect.Interface:
+		if v.CanSet() {
+			v.Set(reflect.ValueOf(tree))
+		}
+	case reflect.Pointer:
+		if !v.IsNil() {
+			godeSetAny(v.Elem(), tree)
+		}
+	case reflect.Slice:
+		if items, ok := tree.([]any); ok {
+			for i := 0; i < v.Len() && i < len(items); i++ {
+				godeSetAny(v.Index(i), items[i])
+			}
+		}
+	case reflect.Struct:
+		obj, ok := tree.(*godeRecord[any])
+		if !ok {
+			return
+		}
+		t := v.Type()
+		for i := 0; i < t.NumField(); i++ {
+			f := t.Field(i)
+			name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+			if !f.IsExported() || name == "" || name == "-" {
+				continue
+			}
+			if x, ok := obj.Lookup(name); ok {
+				godeSetAny(v.Field(i), x)
+			}
+		}
+	}
 }
 
 // godeParseAny reads JSON as an unknown value: objects keep the order of

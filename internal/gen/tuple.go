@@ -64,8 +64,8 @@ func (t *%[1]s[%[5]s]) UnmarshalJSON(data []byte) error {
 		var err error
 		if p, ok := out.(*any); ok {
 			*p, err = godeParseAny(raw[i])
-		} else {
-			err = json.Unmarshal(raw[i], out)
+		} else if err = json.Unmarshal(raw[i], out); err == nil {
+			err = godeOrderAny(out, raw[i])
 		}
 		if err != nil {
 			return err

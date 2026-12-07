@@ -358,7 +358,7 @@ literal types outside property names (`type Dir = "up" | "down"` is a string), c
 (`fs`, `crypto`, ...), and calls that can throw (npm functions among them)
 inside an arrow stored as a value (`const h = (x) => slug(x)`). Objects of type
 `unknown` that come back from a package keep their keys' order, and so do
-records of a package's types; an `unknown` property or array element of a
-declared type is a Go map, whose keys are listed sorted.
+records of a package's types and `unknown` properties, array and tuple
+elements inside declared types.
 
 npm code runs in one JavaScript runtime, one call at a time, as in Node.
