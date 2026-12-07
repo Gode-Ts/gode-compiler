@@ -9,6 +9,35 @@ import (
 
 func init() {
 	helperDefs["godeDate"] = helperDef{imports: []string{"errors", "fmt", "math", "strconv", "strings", "time"}, code: godeDateSrc}
+	helperDefs["godeJSDate"] = helperDef{deps: []string{"godeJS", "godeDate"}, imports: []string{"fmt", "math", "github.com/dop251/goja"}, code: `
+// JSValue makes a Date passed as unknown a JavaScript Date.
+func (d *godeDate) JSValue() goja.Value { return godeJSDate(d) }
+
+// godeJSDate is a JavaScript Date for d.
+func godeJSDate(d *godeDate) goja.Value {
+	v, err := godeJS.vm.New(godeJS.vm.Get("Date"), godeJS.vm.ToValue(d.ms))
+	if err != nil {
+		return goja.Undefined()
+	}
+	return v
+}
+
+// godeJSDateOf reads a JavaScript Date.
+func godeJSDateOf(v goja.Value, what string) (*godeDate, error) {
+	if obj, ok := v.(*goja.Object); ok && obj.ClassName() == "Date" {
+		if get, ok := goja.AssertFunction(obj.Get("getTime")); ok {
+			if t, err := get(obj); err == nil {
+				return &godeDate{t.ToFloat()}, nil
+			}
+		}
+	}
+	if v != nil && !goja.IsUndefined(v) && !goja.IsNull(v) {
+		if _, ok := v.Export().(float64); ok && math.IsNaN(v.ToFloat()) {
+			return &godeDate{math.NaN()}, nil
+		}
+	}
+	return nil, fmt.Errorf("%s returned %s; its declaration says Date", what, godeJSTypeOf(v))
+}`}
 }
 
 // dateFields maps a Date getter or setter, without get/set and UTC, to
@@ -304,8 +333,15 @@ func (d *godeDate) AppendJSON(b []byte) []byte {
 
 func (d *godeDate) MarshalJSON() ([]byte, error) { return d.AppendJSON(nil), nil }
 
-func (d *godeDate) UnmarshalJSON([]byte) error {
-	return errors.New("JSON has no dates: read the field as a string and pass it to new Date")
+// UnmarshalJSON reads the ISO text JSON.stringify writes for a Date, as
+// dates inside values an npm package returns arrive.
+func (d *godeDate) UnmarshalJSON(b []byte) error {
+	s, err := strconv.Unquote(string(b))
+	if err != nil {
+		return errors.New("a Date is read from JSON only as text")
+	}
+	d.ms = godeDateparse(s)
+	return nil
 }
 
 // godeDateparse is Date.parse: the ISO format, a date alone in UTC and a

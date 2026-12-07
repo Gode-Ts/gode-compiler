@@ -542,7 +542,7 @@ func (l *loader) lowerType(t *syntax.TypeExpr, s *fileScope, sub substs, m mode)
 			return out, nil
 		}
 		switch t.Name {
-		case "string", "number", "boolean", "void", "null", "undefined", "unknown":
+		case "string", "number", "boolean", "void", "null", "undefined", "unknown", "Date":
 			return t, nil
 		case "any":
 			// Values cross as JSON; the program narrows them like unknown.
@@ -843,6 +843,15 @@ func (l *loader) lowerType(t *syntax.TypeExpr, s *fileScope, sub substs, m mode)
 			switch {
 			case len(kept) == 0 || l.sameKind(kept[0], lm):
 				kept = append(kept, lm)
+			case m != param && isDate(lm) && allPrimitive(kept):
+				// date-fns's DateArg, Date | number | string, in an
+				// object: a Date, as JSON would make one a string. A
+				// parameter takes any of them.
+				kept = []*syntax.TypeExpr{lm}
+			case m != param && isDate(kept[0]) && allPrimitive([]*syntax.TypeExpr{lm}):
+			case m == param && containsTypeVar(kept[0]) && !deferredType(lm):
+				// DateType | number | string in a parameter: the first
+				// kind, as for other unions in parameters.
 			case l.funcField == resultPos && returnable(kept[0]) && returnable(lm),
 				l.funcField == paramFunc && m == param && passable(kept[0]) && passable(lm):
 				// A callback returns one or the other; a parameter takes
@@ -892,6 +901,20 @@ func (l *loader) lowerType(t *syntax.TypeExpr, s *fileScope, sub substs, m mode)
 		return nil, fmt.Errorf("typeof %s is not supported", t.Name)
 	}
 	return nil, fmt.Errorf("type %s is not supported", t.Name)
+}
+
+func isDate(t *syntax.TypeExpr) bool {
+	return t.Kind == syntax.TypeName && t.Name == "Date" && len(t.Args) == 0
+}
+
+// allPrimitive reports whether every type is a string, number or boolean.
+func allPrimitive(ts []*syntax.TypeExpr) bool {
+	for _, t := range ts {
+		if t.Kind != syntax.TypeName || (t.Name != "string" && t.Name != "number" && t.Name != "boolean") {
+			return false
+		}
+	}
+	return true
 }
 
 // deferredType reports whether t depends on type parameters a call infers.

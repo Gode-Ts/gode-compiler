@@ -190,6 +190,10 @@ func (g *gen) toJSBody(x string, t *check.Type) {
 	case check.KHandle:
 		g.line("return godeJSArg(%s), nil", x)
 		return
+	case check.KDate:
+		g.helper("godeJSDate")
+		g.line("return godeJSDate(%s), nil", x)
+		return
 	case check.KFunc:
 		g.callbackToJS(x, t.Func)
 		return
@@ -225,6 +229,11 @@ func (g *gen) toJSBody(x string, t *check.Type) {
 			return
 		}
 		t = t.Elem
+		if t.Kind == check.KDate {
+			g.helper("godeJSDate")
+			g.line("return godeJSDate(%s), nil", x)
+			return
+		}
 	}
 	if check.HasCallbacks(t) {
 		if t.Kind == check.KArray {
@@ -246,6 +255,9 @@ func (g *gen) toJSBody(x string, t *check.Type) {
 	}
 	// unknown values have no static shape.
 	g.helper("godeJSON")
+	if t.Kind == check.KUnknown {
+		g.line("if j, ok := %s.(interface{ JSValue() goja.Value }); ok {\nreturn j.JSValue(), nil\n}", x)
+	}
 	g.line("return godeJSEncode([]byte(godeJSON(%s)))", x)
 }
 
@@ -373,6 +385,9 @@ func (g *gen) fromJS(t *check.Type) string {
 		g.line("return godeJSBool(v, what)")
 	case check.KHandle:
 		g.line("return godeJSHandle(v, what)")
+	case check.KDate:
+		g.helper("godeJSDate")
+		g.line("return godeJSDateOf(v, what)")
 	case check.KUnknown:
 		g.line("var out %s", g.goType(t))
 		g.line("err := godeJSDecode(v, &out, what, true)")
@@ -382,6 +397,10 @@ func (g *gen) fromJS(t *check.Type) string {
 		case t.Elem.Kind == check.KHandle:
 			g.line("if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {\nreturn nil, nil\n}")
 			g.line("return godeJSHandle(v, what)")
+		case t.Elem.Kind == check.KDate:
+			g.helper("godeJSDate")
+			g.line("if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {\nreturn nil, nil\n}")
+			g.line("return godeJSDateOf(v, what)")
 		case !t.Elem.IsReference():
 			g.line("if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {\nreturn nil, nil\n}")
 			g.line("x, err := %s(v, what)", g.fromJS(t.Elem))

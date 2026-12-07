@@ -405,8 +405,11 @@ func (c *Checker) npmBoundary(pos syntax.Pos, t *Type, result bool) {
 	}
 	ok = func(t *Type, seen map[*Struct]bool) bool {
 		switch t.Kind {
-		case KNumber, KString, KBool, KUnknown, KInvalid:
+		case KNumber, KString, KBool, KUnknown, KInvalid, KDate:
 			return true
+		case KNull:
+			// An options parameter whose type defaults to undefined.
+			return !result
 		case KVoid:
 			return result
 		case KNullable, KArray, KRecord:
@@ -883,7 +886,9 @@ func hasCallbacks(t *Type, seen map[*Struct]bool) bool {
 	if t.Kind == KArray {
 		return hasCallbacks(NonNull(t.Elem), seen)
 	}
-	if t.Kind == KOneOf {
+	if t.Kind == KOneOf || t.Kind == KDate {
+		// A Date crosses as a JavaScript Date, which JSON would make a
+		// string.
 		return true
 	}
 	if t.Kind != KStruct || seen[t.Struct] {

@@ -73,7 +73,7 @@ Generated Go keeps TypeScript semantics where the languages differ:
   the time. Local time follows the process's `TZ`, as in Node, including
   daylight saving changes (a skipped time moves on, a repeated one is the
   first). `console.log(d)` prints the ISO text and `JSON.stringify` writes
-  it; JSON is never read into a `Date`, as JSON has no dates. `Date.parse`
+  it. `Date.parse`
   reads the ISO format and the common forms besides (`2024/03/10 8:05`,
   `Mar 10 2024`, `Sun, 10 Mar 2024 12:00:00 GMT`). `toString`,
   `toTimeString` and the `toLocale` methods are not supported: their text
@@ -378,8 +378,17 @@ returns `string | false`) is `unknown`, which the program narrows with
 `typeof` or compares (`r === false`). Declarations that re-export
 `"./add.ts"`, as date-fns does, are read from `add.d.ts`.
 
+A `Date` crosses to and from a package as a JavaScript `Date`: alone, in
+arrays and objects, as one of the types a parameter takes (dayjs's
+`dayjs(date)`), and passed as `unknown` (date-fns's `isValid(date)`).
+date-fns's `DateArg` (`Date | number | string`) is a `Date` inside
+objects such as its `Interval`; `T["start"]` reads the property, and an
+`infer D extends Date` that nothing binds is `Date`, so `format`,
+`addDays`, `eachDayOfInterval`, `intervalToDuration`, `max`, `parse`,
+`formatDistance` and the rest match Node.
+
 Not supported yet: unions of different types inside the data a package
-returns or a callback receives, `Date` (date-fns takes and returns it), tuples with rest elements (`[string, ...number[]]`) or JavaScript
+returns or a callback receives, tuples with rest elements (`[string, ...number[]]`) or JavaScript
 objects in them, functions an npm package returns (`negate(isString)`),
 a generic npm function stored without a type (`const up = toUpper`; give
 it one),

@@ -14,6 +14,7 @@ import type { EncodeOptions, Heading } from "optkit"
 import { twice, count as countChars, flat } from "augkit"
 import { prop, column, pick as pickKeys, omit, has, keysOf, where, patch, describe, settled, indexBy } from "keykit"
 import { chain } from "chainkit"
+import { shift, latest, length, days, isDay, stamp, soon } from "datekit"
 import { partition, toPairs, fromPairs, zip as zipPairs, stats, span, findBy, mapAll, initial, nth, blank, decode, loose, tidy, yell } from "pairkit"
 import { isText, isCount, isNil, keep, head, unwrap, wrapIt, peel, must } from "guardkit"
 import { box, unbox, zip, leaf, depth, List, listOf, Stack, Cache } from "boxkit"
@@ -347,6 +348,11 @@ export async function main(): Promise<void> {
   const firstMember = chain(members).first().value()
   const firstName = chain(members).map("name").first().value()
   console.log(adultNames.join(","), chain(members).size().value(), firstMember !== undefined ? firstMember.name : "none", firstName, chain(members).first().keys().value().join(""))
+  // Dates cross as JavaScript Dates, alone, in arrays, in objects and as unknown.
+  const d0 = new Date(Date.UTC(2024, 1, 28))
+  const week = days({ start: d0, end: shift(d0, 3) })
+  console.log(shift(d0, 2).toISOString(), latest([d0, shift(d0, -1), shift(d0, 5)]).toISOString(), length({ start: d0, end: shift(d0, 10) }))
+  console.log(week.length, week[3].getUTCDate(), isDay(d0), isDay(new Date("x")), isDay("2024"), stamp({ label: "go", when: d0 }), soon().when.getUTCFullYear())
   // A result of different kinds is unknown; export * from "./extra.ts".
   const t1 = tidy("  hi ")
   const t2 = tidy("   ")

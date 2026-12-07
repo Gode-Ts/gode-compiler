@@ -2,11 +2,13 @@ package check
 
 import (
 	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
 	"github.com/Gode-Ts/gode-compiler/internal/diagnostics"
 	"github.com/Gode-Ts/gode-compiler/internal/names"
 	"github.com/Gode-Ts/gode-compiler/internal/syntax"
-	"slices"
-	"strings"
 )
 
 // SymKind says what a name refers to.
@@ -1802,6 +1804,12 @@ func (c *Checker) keyType(te *syntax.TypeExpr) *Type {
 func (c *Checker) indexType(te *syntax.TypeExpr) *Type {
 	x := NonNull(c.resolveType(te.Elem))
 	k := c.resolveType(te.Args[0])
+	if lit := te.Args[0]; lit.Kind == syntax.TypeLiteral && strings.HasPrefix(lit.Name, `"`) {
+		// T["start"]: the property named.
+		if name, err := strconv.Unquote(lit.Name); err == nil {
+			k = KeysOf(name)
+		}
+	}
 	switch x.Kind {
 	case KArray, KRecord:
 		return x.Elem
@@ -1946,9 +1954,16 @@ func (c *Checker) pickBranch(te *syntax.TypeExpr, t *Type) (*syntax.TypeExpr, ma
 	}
 	bind := map[string]*Type{}
 	if c.match(t, te.Args[0], vars, bind) {
-		for v := range vars {
-			if bind[v] == nil {
-				bind[v] = Unknown
+		for _, tp := range te.TypeParams {
+			if bind[tp.Name] == nil {
+				// infer D extends Date that nothing binds is its
+				// constraint, as in TypeScript.
+				bind[tp.Name] = Unknown
+				if tp.Constraint != nil {
+					if ct := c.resolveType(tp.Constraint); ct.Kind != KInvalid {
+						bind[tp.Name] = ct
+					}
+				}
 			}
 		}
 		return te.Members[0], bind

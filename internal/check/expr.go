@@ -767,7 +767,7 @@ func (c *Checker) callArgs(e *syntax.CallExpr, fn *Func) *Type {
 func requiredArgs(fn *Func) int {
 	required := 0
 	for i, p := range fn.Params {
-		if p.Kind != KNullable {
+		if p.Kind != KNullable && p.Kind != KNull {
 			required = i + 1
 		}
 	}

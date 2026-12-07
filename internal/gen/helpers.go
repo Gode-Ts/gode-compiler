@@ -34,6 +34,10 @@ func (g *gen) helperSource() string {
 	for name := range g.helpers {
 		visit(name)
 	}
+	if g.helpers["godeDate"] && g.helpers["godeJS"] && !g.helpers["godeJSDate"] {
+		// A Date passed as unknown to a package crosses as a Date.
+		g.helpers["godeJSDate"] = true
+	}
 	names := make([]string, 0, len(g.helpers))
 	for name := range g.helpers {
 		names = append(names, name)

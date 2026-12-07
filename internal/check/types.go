@@ -176,7 +176,7 @@ func LibType(name string) *Type      { return &Type{Kind: KLib, Lib: name} }
 
 // NullableOf returns t | null. Nullable types do not nest.
 func NullableOf(t *Type) *Type {
-	if t.Kind == KNullable || t.Kind == KInvalid || t.Kind == KUnknown {
+	if t.Kind == KNullable || t.Kind == KInvalid || t.Kind == KUnknown || t.Kind == KNull {
 		return t
 	}
 	return &Type{Kind: KNullable, Elem: t}
