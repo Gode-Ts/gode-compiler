@@ -1012,6 +1012,25 @@ func godeLog(stderr bool, parts ...string) {
 	out.WriteString(strings.Join(parts, " ") + "\n")
 }`},
 
+	"godeIndexOpt": {code: `
+// godeIndexOpt is xs[i] as T | undefined: nil past the end.
+func godeIndexOpt[T any](xs []T, i float64) *T {
+	if i >= 0 && i < float64(len(xs)) && i == float64(int(i)) {
+		v := xs[int(i)]
+		return &v
+	}
+	return nil
+}
+
+// godeIndexRef is godeIndexOpt for a T that is nil-able itself.
+func godeIndexRef[T any](xs []T, i float64) T {
+	if i >= 0 && i < float64(len(xs)) && i == float64(int(i)) {
+		return xs[int(i)]
+	}
+	var zero T
+	return zero
+}`},
+
 	"godeRecord": {imports: []string{"bytes", "encoding/json", "reflect", "sort", "strconv", "strings", "sync"}, code: `
 // godeRecord is a JavaScript object used as a map, Record<string, T>: its
 // keys keep JavaScript's order, array indexes ascending and then the

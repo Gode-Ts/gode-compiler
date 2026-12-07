@@ -1200,8 +1200,16 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 		c.unsupported(n, "function expression (use an arrow function)")
 		return &NullLit{Pos: pos}
 	case "assignment_expression", "augmented_assignment_expression", "update_expression":
-		c.unsupported(n, "assignment inside an expression")
-		return &NullLit{Pos: pos}
+		s, ok := c.exprStmt(n).(*AssignStmt)
+		if !ok {
+			return &NullLit{Pos: pos}
+		}
+		postfix := false
+		if n.Kind() == "update_expression" {
+			// x++ has its argument first; ++x its operator.
+			postfix = n.ChildByFieldName("argument").StartByte() < n.ChildByFieldName("operator").StartByte()
+		}
+		return &AssignExpr{Pos: pos, Assign: s, Postfix: postfix}
 	}
 	c.unsupported(n, "expression")
 	return &NullLit{Pos: pos}

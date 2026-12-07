@@ -112,6 +112,18 @@ func (g *gen) optionalCall(e *syntax.CallExpr, ci *check.CallInfo) string {
 
 // valueAs evaluates e for a slot of type t.
 func (g *gen) valueAs(e syntax.Expr, t *check.Type) string {
+	// xs[i] read as T | undefined is undefined past the end, as in
+	// JavaScript, where Go would panic.
+	if ix, ok := e.(*syntax.IndexExpr); ok && !ix.Optional && t.Kind == check.KNullable {
+		if xt := g.typeOf(ix.X); xt.Kind == check.KArray && check.Identical(xt.Elem, t.Elem) {
+			v := g.seq(2, func(i int) string { return g.expr([]syntax.Expr{ix.X, ix.Index}[i]) })
+			g.helper("godeIndexOpt")
+			if t.Elem.IsReference() {
+				return "godeIndexRef(" + v[0] + ", " + v[1] + ")"
+			}
+			return "godeIndexOpt(" + v[0] + ", " + v[1] + ")"
+		}
+	}
 	return g.convert(g.expr(e), g.typeOf(e), t)
 }
 
@@ -130,6 +142,22 @@ func (g *gen) expr(e syntax.Expr) string {
 		return g.ident(e)
 	case *syntax.StringLit:
 		return strconv.Quote(e.Value)
+	case *syntax.AssignExpr:
+		// The assignment runs first; the value is the target read after
+		// it, or before it for x++ and x--.
+		if e.Postfix {
+			old := g.temp()
+			g.line("%s := %s", old, g.expr(e.Assign.Target))
+			g.assign(e.Assign)
+			return old
+		}
+		g.assign(e.Assign)
+		v := g.expr(e.Assign.Target)
+		if t := g.info.Types[e.Assign.Target]; t != nil && t.Kind == check.KNullable && g.typeOf(e).Kind != check.KNullable && !t.Elem.IsReference() {
+			// the value just assigned, which is not null
+			return "*" + paren(v)
+		}
+		return v
 	case *syntax.RegexLit:
 		g.helper("godeRegExp")
 		return "godeRxLit(" + strconv.Quote(e.Pattern) + ", " + strconv.Quote(e.Flags) + ")"

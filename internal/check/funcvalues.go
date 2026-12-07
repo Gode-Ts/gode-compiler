@@ -158,6 +158,8 @@ func (w *funcValues) expr(e syntax.Expr) {
 		}
 	case *syntax.SpreadExpr:
 		w.expr(e.X)
+	case *syntax.AssignExpr:
+		w.stmt(e.Assign)
 	case *syntax.ArrowFunc:
 		if e.Expr != nil {
 			e.Expr = w.value(e.Expr)

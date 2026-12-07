@@ -1233,7 +1233,42 @@ func (c *Checker) block(b *syntax.Block, newScope bool) {
 				}
 			}
 		}
+		// A narrowed name that the statement assigns may be null again.
+		for _, name := range assignedNames(stmt) {
+			if sym := c.scope.lookup(name); sym != nil && sym.NarrowedFrom != nil {
+				c.push()
+				defer c.pop()
+				c.scope.syms[name] = sym.NarrowedFrom
+			}
+		}
 	}
+}
+
+// assignedNames lists the names s assigns, anywhere in it.
+func assignedNames(s syntax.Stmt) []string {
+	var names []string
+	syntax.Walk(s, func(n any) bool {
+		if a, ok := n.(*syntax.AssignStmt); ok {
+			if id, ok := a.Target.(*syntax.Ident); ok {
+				names = append(names, id.Name)
+			}
+		}
+		return true
+	})
+	return names
+}
+
+// loopNarrowing is what the condition of a loop narrows in its body: a
+// name the body assigns only when Go holds it as a reference, which the
+// assignment can make nil again as it is.
+func (c *Checker) loopNarrowing(cond syntax.Expr, body []syntax.Stmt) []*Symbol {
+	var narrowed []*Symbol
+	for _, sym := range c.narrowing(cond, true) {
+		if sym.Type.IsReference() || !assigned(body, sym.Name) {
+			narrowed = append(narrowed, sym)
+		}
+	}
+	return narrowed
 }
 
 // declNames lists the names a variable statement declares.
@@ -1299,11 +1334,19 @@ func (c *Checker) stmt(s syntax.Stmt) {
 		}
 		if s.Cond != nil {
 			c.truthy(s.Cond)
+			// The condition narrows the body and the step after it.
+			if narrowed := c.loopNarrowing(s.Cond, append([]syntax.Stmt{s.Post}, s.Body.Stmts...)); len(narrowed) > 0 {
+				c.push()
+				for _, sym := range narrowed {
+					c.scope.syms[sym.Name] = sym
+				}
+				defer c.pop()
+			}
 		}
+		c.loop(s.Body)
 		if s.Post != nil {
 			c.stmt(s.Post)
 		}
-		c.loop(s.Body)
 		c.pop()
 	case *syntax.ForOfStmt:
 		iter := c.expr(s.Iter, nil)
@@ -1347,6 +1390,16 @@ func (c *Checker) stmt(s syntax.Stmt) {
 			break
 		}
 		c.truthy(s.Cond)
+		// while (x !== null) narrows x in the body.
+		if narrowed := c.loopNarrowing(s.Cond, s.Body.Stmts); len(narrowed) > 0 {
+			c.push()
+			for _, sym := range narrowed {
+				c.scope.syms[sym.Name] = sym
+			}
+			c.loop(s.Body)
+			c.pop()
+			break
+		}
 		c.loop(s.Body)
 	case *syntax.SwitchStmt:
 		c.switchStmt(s)
@@ -1535,6 +1588,58 @@ func isPromiseAll(fn syntax.Expr) bool {
 	return ok && id.Name == "Promise"
 }
 
+// assignExpr checks an assignment used as a value. Its target is read
+// again for the value, so it must be a name or a property or element of
+// one, without calls.
+func (c *Checker) assignExpr(e *syntax.AssignExpr) *Type {
+	if !rereadable(e.Assign.Target) {
+		c.errorf(e.Pos, "GODE_SUBSET_001", "an assignment used as a value must assign a name, or a property or element of one")
+	}
+	c.assignStmt(e.Assign)
+	t := c.Info.Types[e.Assign.Target]
+	if t == nil {
+		return Invalid
+	}
+	// (x = 5), with x a number | null, is the number 5; but xs[i],
+	// which is undefined past the end, keeps the target's type.
+	if v := c.Info.Types[e.Assign.Value]; e.Assign.Op == "=" && v != nil && t.Kind == KNullable && v.Kind != KNullable && v.Kind != KNull && v.Kind != KInvalid {
+		if _, isIndex := e.Assign.Value.(*syntax.IndexExpr); !isIndex {
+			return t.Elem
+		}
+	}
+	return t
+}
+
+// rereadable reports whether reading e twice gives the same value with
+// no other effect.
+func rereadable(e syntax.Expr) bool {
+	switch e := e.(type) {
+	case *syntax.Ident, *syntax.NumberLit, *syntax.StringLit:
+		return true
+	case *syntax.MemberExpr:
+		return !e.Optional && rereadable(e.X)
+	case *syntax.IndexExpr:
+		return !e.Optional && rereadable(e.X) && rereadable(e.Index)
+	}
+	return false
+}
+
+// assigned reports whether stmts assign the name, anywhere in them.
+func assigned(stmts []syntax.Stmt, name string) bool {
+	found := false
+	for _, s := range stmts {
+		syntax.Walk(s, func(n any) bool {
+			if a, ok := n.(*syntax.AssignStmt); ok {
+				if id, ok := a.Target.(*syntax.Ident); ok && id.Name == name {
+					found = true
+				}
+			}
+			return !found
+		})
+	}
+	return found
+}
+
 func (c *Checker) assignStmt(s *syntax.AssignStmt) {
 	var target *Type
 	switch t := s.Target.(type) {
@@ -1551,6 +1656,12 @@ func (c *Checker) assignStmt(s *syntax.AssignStmt) {
 			return
 		}
 		c.useSymbol(t, sym)
+		if sym.NarrowedFrom != nil && sym.Type.IsReference() {
+			// Go holds it as it is: the assignment may make it null
+			// again, and the statements after it see it so.
+			sym = sym.NarrowedFrom
+			c.useSymbol(t, sym)
+		}
 		switch {
 		case sym.NarrowedFrom != nil:
 			c.errorf(t.Pos, "GODE_SUBSET_001", "cannot assign to %q inside a block that checked it for null", t.Name)
@@ -1760,6 +1871,11 @@ func (c *Checker) narrowing(cond syntax.Expr, want bool) []*Symbol {
 		if want {
 			return c.narrowIdent(e)
 		}
+	case *syntax.AssignExpr:
+		// (x = f()) narrows x as x does.
+		if id, ok := e.Assign.Target.(*syntax.Ident); ok && e.Assign.Op == "=" {
+			return c.narrowing(id, want)
+		}
 	case *syntax.CallExpr:
 		return c.narrowGuard(e, want)
 	case *syntax.BinaryExpr:
@@ -1785,10 +1901,10 @@ func (c *Checker) narrowing(cond syntax.Expr, want bool) []*Symbol {
 				return nil
 			}
 			// x !== null holds: x is not null.
-			if id, ok := e.X.(*syntax.Ident); ok && isNullLit(e.Y) {
+			if id, ok := assignedIdent(e.X); ok && isNullLit(e.Y) {
 				return c.narrowIdent(id)
 			}
-			if id, ok := e.Y.(*syntax.Ident); ok && isNullLit(e.X) {
+			if id, ok := assignedIdent(e.Y); ok && isNullLit(e.X) {
 				return c.narrowIdent(id)
 			}
 		}
@@ -1894,6 +2010,15 @@ func (c *Checker) narrowIdent(id *syntax.Ident) []*Symbol {
 		view.NarrowedFrom = sym.NarrowedFrom
 	}
 	return []*Symbol{&view}
+}
+
+// assignedIdent is x for x and for (x = v).
+func assignedIdent(e syntax.Expr) (*syntax.Ident, bool) {
+	if a, ok := e.(*syntax.AssignExpr); ok && a.Assign.Op == "=" {
+		e = a.Assign.Target
+	}
+	id, ok := e.(*syntax.Ident)
+	return id, ok
 }
 
 func isNullLit(e syntax.Expr) bool {

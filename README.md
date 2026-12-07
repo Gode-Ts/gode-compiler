@@ -38,7 +38,16 @@ Generated Go keeps TypeScript semantics where the languages differ:
   Types declared with `declare type` are defined in Go and stay values.
 - Optional fields and `T | null` are pointers (or nil-able Go types), with
   `json:",omitempty"` on optional fields. Checks such as `x !== null`,
-  `if (!x) return` and `x ?? fallback` narrow them.
+  `if (!x) return` (or `break`, `continue`) and `x ?? fallback` narrow
+  them, and so does the condition of `while` and `for` in the loop body:
+  `for (let n = head; n !== null; n = n.next)` and `while (node !== null)
+  { ...; node = node.next }`, where an assignment makes the name nullable
+  again until the next check. `xs[i]` read as `T | undefined` is
+  `undefined` past the end, as in JavaScript.
+- Assignments are also values: `while ((m = re.exec(s)) !== null)`,
+  `xs[i++]`, `a = b = 0`, `++x`, `x++` and `(total += x)`, in JavaScript's
+  order of evaluation and only where `&&`, `||` and `?:` reach them. The
+  target must be a name or a property or element of one.
 - `x?.method()` calls the method when `x` is there and is `undefined`
   otherwise, and the rest of the chain is skipped with it, as in
   JavaScript: `p.tags?.filter(...).map(...).join(",")` and

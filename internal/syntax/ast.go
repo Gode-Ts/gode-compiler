@@ -307,6 +307,14 @@ type (
 		Pos   Pos
 		Value string // cooked: escapes resolved
 	}
+	// AssignExpr is an assignment used as a value: x = v, x += v, ++x
+	// and x++. Its value is the target's after the assignment, but the
+	// one before for x++ and x--.
+	AssignExpr struct {
+		Pos     Pos
+		Assign  *AssignStmt
+		Postfix bool
+	}
 	// RegexLit is /Pattern/Flags.
 	RegexLit struct {
 		Pos     Pos
@@ -411,6 +419,7 @@ func (e *Ident) ExprPos() Pos       { return e.Pos }
 func (e *NumberLit) ExprPos() Pos   { return e.Pos }
 func (e *StringLit) ExprPos() Pos   { return e.Pos }
 func (e *RegexLit) ExprPos() Pos    { return e.Pos }
+func (e *AssignExpr) ExprPos() Pos  { return e.Pos }
 func (e *BoolLit) ExprPos() Pos     { return e.Pos }
 func (e *NullLit) ExprPos() Pos     { return e.Pos }
 func (e *TemplateLit) ExprPos() Pos { return e.Pos }
