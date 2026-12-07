@@ -159,7 +159,7 @@ func TestLoad(t *testing.T) {
 		"guardkit": {
 			funcs: []string{"isText(v: unknown): v is string", "isCount(value?: unknown): value is number", "assertText(v: unknown): void",
 				"keep(xs: T[], pred: (x: T, i: number) => x is S): S[]", "head(xs: T): T extends U[] ? U : never",
-				"peel(w: T): T extends Wrapped<U> ? U : T"},
+				"peel(w: T): T extends Wrapped<U> ? U : gode_member"},
 		},
 		// Generic interfaces and classes keep their type parameters, for
 		// the checker to instantiate by each use; a class merged with a

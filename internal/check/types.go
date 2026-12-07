@@ -80,8 +80,10 @@ type JSClass struct {
 	TypeArgs map[string]*Type
 	// Members are built when first used.
 	methods map[string][]*FuncInfo
-	getters map[string]*FuncInfo
-	ctors   []*FuncInfo
+	// unusable says why each method left out cannot be called.
+	unusable map[string]string
+	getters  map[string]*FuncInfo
+	ctors    []*FuncInfo
 }
 
 // Struct is an object type. Named structs come from type aliases and

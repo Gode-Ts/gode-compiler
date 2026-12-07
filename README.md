@@ -130,10 +130,22 @@ instantiated with their defaults are expanded. Tuples are kept as results,
 parameters and elements (lodash's `partition` returns `[T[], T[]]`,
 `toPairs` `[string, T][]`, `zip` `[A | undefined, B | undefined][]`), so
 `const [adults, minors] = partition(users, (u) => u.age >= 18)` and the
-`[key, value]` shorthand (`find(users, ["age", 27])`) work; `Exclude<T, U>`
-over a type parameter is read as `T`, and `Uppercase<T>` and its kin as
-`string`. An overload gode cannot call (lodash's `identity(): undefined`)
-is left out while others remain.
+`[key, value]` shorthand (`find(users, ["age", 27])`) work. `Uppercase<T>`
+and its kin are `string`. An overload gode cannot call (lodash's
+`identity(): undefined`), or an intersection of interfaces with methods,
+is left out while others remain, and so is a method of a JavaScript object
+whose values cannot cross (an error only if the program calls it).
+
+Conditional types over a type parameter distribute over its members as in
+TypeScript (`T extends null ? never : X` over `User | null` is `X` for
+`User`), `Exclude`/`Extract` over type parameters are such conditional
+types, `[T] extends [never]` compares element by element, and
+`0 extends 1 & T` (the test for `any`) is false. An overload is picked by
+the constraints of its type parameters too (`T extends null | undefined`,
+`T extends (...args: any[]) => any`, `K extends keyof T`), and a parameter
+typed as a guard takes only a guard. Together these make lodash's `chain`
+work: `chain(users).filter((u) => u.age >= 18).map("name").value()`,
+`.sortBy`, `.orderBy(...).head()`, `.groupBy(...).mapValues(...)`.
 
 npm functions can be passed by name, as JavaScript passes them:
 `filter(raw, isString)`, `partition(raw, isString)`, `map(words, kebabCase)`,
@@ -346,8 +358,7 @@ without timers or I/O. Packages are bundled from their browser builds when
 they have one, and the runtime provides `crypto.getRandomValues` and
 `crypto.randomUUID` (from Go's crypto/rand).
 
-Not supported yet: lodash's `chain` (overloads over intersections of
-interfaces merged across modules), unions of different types
+Not supported yet: unions of different types
 that a package returns or a callback receives (only those the program sends
 are), tuples with rest elements (`[string, ...number[]]`) or JavaScript
 objects in them, functions an npm package returns (`negate(isString)`),

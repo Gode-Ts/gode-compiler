@@ -302,6 +302,11 @@ func (l *loader) function(fd *syntax.FuncDecl, s *fileScope, outer substs) (*syn
 				if tp.Constraint != nil {
 					// K extends keyof T refers to T, which calls infer.
 					lp.Constraint, _ = l.lowerType(tp.Constraint, s, sub, data)
+					if lp.Constraint == nil && tp.Constraint.Kind == syntax.TypeFunc {
+						// T extends (...args: any[]) => any: a function,
+						// which picking an overload tells from data.
+						lp.Constraint = &syntax.TypeExpr{Pos: tp.Constraint.Pos, Kind: syntax.TypeFunc, Result: named("unknown")}
+					}
 				}
 				out.TypeParams = append(out.TypeParams, lp)
 			}
@@ -752,6 +757,11 @@ func (l *loader) lowerType(t *syntax.TypeExpr, s *fileScope, sub substs, m mode)
 		if err != nil {
 			return nil, err
 		}
+		if hasRequiredMethods(fields) {
+			// A JavaScript object with the methods of several interfaces,
+			// as lodash's CollectionChain<T> & ObjectChain<T>: not data.
+			return nil, errors.New("an intersection of interfaces with methods is not supported")
+		}
 		return l.objectOf(t.Pos, fields, inner)
 	case syntax.TypeObject:
 		if why := signatures(t); why != "" {
@@ -842,6 +852,10 @@ func (l *loader) lowerType(t *syntax.TypeExpr, s *fileScope, sub substs, m mode)
 				} else {
 					kept = append(kept, lm)
 				}
+			case deferredType(kept[0]) || deferredType(lm):
+				// T | TNullish: what it is depends on the call, which the
+				// checker resolves.
+				kept = append(kept, lm)
 			case m != param:
 				return nil, errors.New("a union of different types is not supported")
 			}
@@ -873,6 +887,11 @@ func (l *loader) lowerType(t *syntax.TypeExpr, s *fileScope, sub substs, m mode)
 		return nil, fmt.Errorf("typeof %s is not supported", t.Name)
 	}
 	return nil, fmt.Errorf("type %s is not supported", t.Name)
+}
+
+// deferredType reports whether t depends on type parameters a call infers.
+func deferredType(t *syntax.TypeExpr) bool {
+	return t.Kind == syntax.TypeConditional || containsTypeVar(t)
 }
 
 // returnable reports whether a callback may return a lowered type as one
@@ -937,22 +956,18 @@ func (l *loader) deferredMapped(t *syntax.TypeExpr, s *fileScope, sub substs) (*
 func (l *loader) conditional(t *syntax.TypeExpr, s *fileScope, sub substs, m mode) (*syntax.TypeExpr, error) {
 	// infer U in the extends type is a variable the consequence reads.
 	var infers []*syntax.TypeParam
-	thenSub := sub
+	// T extends U ? X : Y over a type parameter T distributes over T's
+	// members, as TypeScript does: in X and Y, T is the member, which the
+	// checker binds to gode_member.
+	naked := t.Elem.Kind == syntax.TypeName && len(t.Elem.Args) == 0 && sub[t.Elem.Name] != nil
+	elseSub := sub
+	if naked {
+		elseSub = sub.with(t.Elem.Name, lowered(&syntax.TypeExpr{Pos: t.Pos, Kind: syntax.TypeName, Name: "gode_member", TypeVar: true}))
+	}
+	thenSub := elseSub
 	for _, name := range inferNames(t.Args[0], nil) {
 		infers = append(infers, &syntax.TypeParam{Name: name})
 		thenSub = thenSub.with(name, lowered(&syntax.TypeExpr{Pos: t.Pos, Kind: syntax.TypeName, Name: name, TypeVar: true}))
-	}
-	check, err := l.lowerType(t.Elem, s, sub, data)
-	if err != nil {
-		return nil, err
-	}
-	target := t.Args[0]
-	ext, err := l.lowerType(target, s, sub, data)
-	if err != nil {
-		if target.Kind != syntax.TypeName || len(target.Args) > 0 || target.Name != "object" && target.Name != "Function" {
-			return nil, err
-		}
-		ext = named(target.Name) // read by the checker
 	}
 	branch := func(b *syntax.TypeExpr, sub substs) *syntax.TypeExpr {
 		lb, err := l.lowerType(b, s, sub, m)
@@ -961,8 +976,65 @@ func (l *loader) conditional(t *syntax.TypeExpr, s *fileScope, sub substs, m mod
 		}
 		return lb
 	}
-	return &syntax.TypeExpr{Pos: t.Pos, Kind: syntax.TypeConditional, Elem: check, Args: []*syntax.TypeExpr{ext},
-		Members: []*syntax.TypeExpr{branch(t.Members[0], thenSub), branch(t.Members[1], sub)}, TypeParams: infers}, nil
+	if isAnyTest(t) {
+		// 0 extends 1 & T holds only when T is any, which gode's types
+		// never are.
+		return branch(t.Members[1], sub), nil
+	}
+	if naked && sub[t.Elem.Name].done == nil && sub[t.Elem.Name].raw == nil {
+		naked = false
+	}
+	check, err := l.condOperand(t.Elem, s, sub)
+	if err != nil {
+		return nil, err
+	}
+	target := t.Args[0]
+	ext, err := l.condOperand(target, s, sub)
+	if err != nil {
+		switch {
+		case target.Kind == syntax.TypeFunc:
+			ext = named("Function") // T extends (...args: any) => any
+		case target.Kind == syntax.TypeName && len(target.Args) == 0 && (target.Name == "object" || target.Name == "Function"):
+			ext = named(target.Name) // read by the checker
+		default:
+			return nil, err
+		}
+	}
+	out := &syntax.TypeExpr{Pos: t.Pos, Kind: syntax.TypeConditional, Elem: check, Args: []*syntax.TypeExpr{ext},
+		Members: []*syntax.TypeExpr{branch(t.Members[0], thenSub), branch(t.Members[1], elseSub)}, TypeParams: infers}
+	if naked {
+		out.Name = "distribute"
+	}
+	return out, nil
+}
+
+// condOperand lowers a side of a conditional type: [T] extends [never]
+// wraps its sides in tuples, which may hold never.
+func (l *loader) condOperand(t *syntax.TypeExpr, s *fileScope, sub substs) (*syntax.TypeExpr, error) {
+	if t.Kind == syntax.TypeTuple && len(t.Params) == 1 {
+		p := t.Params[0]
+		var et *syntax.TypeExpr
+		if p.Type.Kind == syntax.TypeName && p.Type.Name == "never" && len(p.Type.Args) == 0 {
+			et = named("never")
+		} else {
+			var err error
+			if et, err = l.lowerType(p.Type, s, sub, data); err != nil {
+				return nil, err
+			}
+		}
+		return &syntax.TypeExpr{Pos: t.Pos, Kind: syntax.TypeTuple, Params: []*syntax.Param{{Pos: p.Pos, Name: p.Name, Type: et}}}, nil
+	}
+	return l.lowerType(t, s, sub, data)
+}
+
+// isAnyTest reports whether t is 0 extends 1 & T ? ... : ..., the test
+// for any.
+func isAnyTest(t *syntax.TypeExpr) bool {
+	ext := t.Args[0]
+	if t.Elem.Kind != syntax.TypeLiteral || ext.Kind != syntax.TypeIntersection {
+		return false
+	}
+	return slices.ContainsFunc(ext.Members, func(m *syntax.TypeExpr) bool { return m.Kind == syntax.TypeLiteral })
 }
 
 // inferNames lists the variables infer U declares in t, in order.
@@ -1317,10 +1389,17 @@ func (l *loader) filterLiterals(t *syntax.TypeExpr, s *fileScope, sub substs) (*
 	if err != nil {
 		return nil, err
 	}
-	if t.Name == "Exclude" && from.TypeVar {
-		// Exclude<T, U> over a type parameter a call infers is part of
-		// T: read as T, which it is at most.
-		return from, nil
+	if containsTypeVar(from) {
+		// Over a type parameter a call infers, Exclude<T, U> is
+		// T extends U ? never : T, and Extract<T, U> the other way round,
+		// distributed over T's members: the checker binds gode_member
+		// to each.
+		member := &syntax.TypeExpr{Pos: t.Pos, Kind: syntax.TypeName, Name: "gode_member", TypeVar: true}
+		branches := []*syntax.TypeExpr{named("never"), member}
+		if t.Name == "Extract" {
+			branches[0], branches[1] = member, named("never")
+		}
+		return &syntax.TypeExpr{Pos: t.Pos, Kind: syntax.TypeConditional, Name: "distribute", Elem: from, Args: []*syntax.TypeExpr{by}, Members: branches}, nil
 	}
 	all, ok1 := l.literals(from, 0)
 	drop, ok2 := l.literals(by, 0)

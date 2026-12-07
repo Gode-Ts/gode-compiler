@@ -248,6 +248,9 @@ type Checker struct {
 	libs    []Library
 	usedLib Library
 	funcs   map[string]*FuncInfo
+	// inDistribute counts the distributed conditional types being
+	// resolved, in which a never drops a member.
+	inDistribute int
 	// inline asks the next arrow checked to be a built-in method's
 	// callback.
 	inline bool
@@ -668,6 +671,17 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 				continue
 			}
 			t := c.resolveType(m)
+			if t == never {
+				continue // a member a conditional type drops
+			}
+			if t.Kind == KNull || t.Kind == KNullable {
+				// T | TNullish, resolved: null as written.
+				nullable = true
+				if t.Kind == KNull {
+					continue
+				}
+				t = t.Elem
+			}
 			members := []*Type{t}
 			if t.Kind == KOneOf {
 				members = t.Members // a union inside a union
@@ -1886,12 +1900,17 @@ func (c *Checker) conditionalType(te *syntax.TypeExpr) *Type {
 	case KInvalid:
 		return Invalid
 	}
+	if te.Name == "distribute" {
+		return c.distribute(te, t)
+	}
 	if t.Kind == KNullable && te.Elem.TypeVar {
 		// T extends ... over T = X | null is distributed, as in
 		// TypeScript: the branch for X, and for null, joined when one
 		// of them is never or null.
+		// In a branch, T is the member it took.
 		x, xs := c.pickBranch(te, t.Elem)
 		n, ns := c.pickBranch(te, Null)
+		xs, ns = withVar(xs, te.Elem.Name, t.Elem), withVar(ns, te.Elem.Name, Null)
 		switch {
 		case isNever(n):
 			return c.resolveBranch(te, x, xs, t.Elem)
@@ -1935,6 +1954,49 @@ func (c *Checker) pickBranch(te *syntax.TypeExpr, t *Type) (*syntax.TypeExpr, ma
 	return te.Members[1], nil
 }
 
+// distribute resolves Exclude<T, U> or Extract<T, U> over t, a member at a
+// time: gode_member in the branches is the member.
+func (c *Checker) distribute(te *syntax.TypeExpr, t *Type) *Type {
+	members := []*Type{t}
+	if t.Kind == KNullable {
+		members = []*Type{t.Elem, Null}
+	}
+	var out []*Type
+	c.inDistribute++
+	for _, m := range members {
+		b, bind := c.pickBranch(te, m)
+		if isNever(b) {
+			continue
+		}
+		// A never deeper down drops the member.
+		if r := c.resolveBranch(te, b, withVar(bind, "gode_member", m), m); r != never {
+			out = append(out, r)
+		}
+	}
+	c.inDistribute--
+	switch {
+	case len(out) == 0:
+		return c.resolveBranch(te, named0("never"), nil, t)
+	case len(out) == 1, Identical(out[0], out[1]):
+		return out[0]
+	case out[1].Kind == KNull:
+		return NullableOf(out[0])
+	}
+	c.errorf(te.Pos, "GODE_TYPE_001", "this conditional type is %s | %s here, which gode cannot represent", out[0], out[1])
+	return Invalid
+}
+
+func named0(name string) *syntax.TypeExpr { return &syntax.TypeExpr{Kind: syntax.TypeName, Name: name} }
+
+// withVar returns bind with name bound to t as well.
+func withVar(bind map[string]*Type, name string, t *Type) map[string]*Type {
+	out := map[string]*Type{name: t}
+	for k, v := range bind {
+		out[k] = v
+	}
+	return out
+}
+
 func isNever(b *syntax.TypeExpr) bool {
 	return b.Kind == syntax.TypeName && b.Name == "never" && len(b.Args) == 0
 }
@@ -1943,7 +2005,7 @@ func isNever(b *syntax.TypeExpr) bool {
 // with its infer variables bound.
 func (c *Checker) resolveBranch(te, branch *syntax.TypeExpr, bind map[string]*Type, t *Type) *Type {
 	if isNever(branch) {
-		if c.inMapped > 0 {
+		if c.inMapped > 0 || c.inDistribute > 0 {
 			return never
 		}
 		c.errorf(te.Pos, "GODE_TYPE_001", "this conditional type is %s here, which gode cannot represent", t)
@@ -2092,6 +2154,18 @@ func (c *Checker) extends(t *Type, target *syntax.TypeExpr) bool {
 		case "null", "undefined":
 			return t.Kind == KNull
 		}
+	}
+	if target.Kind == syntax.TypeTuple {
+		// [T] extends [never]: element by element.
+		if t.Kind != KTuple || len(t.Members) != len(target.Params) {
+			return false
+		}
+		for i, p := range target.Params {
+			if !c.extends(t.Members[i], p.Type) {
+				return false
+			}
+		}
+		return true
 	}
 	want := c.resolveType(target)
 	return want.Kind != KInvalid && Assignable(t, want)

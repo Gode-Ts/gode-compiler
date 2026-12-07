@@ -13,6 +13,7 @@ import { render as fill, encode, sortWith, Formatter, join, list, defaults, prin
 import type { EncodeOptions, Heading } from "optkit"
 import { twice, count as countChars, flat } from "augkit"
 import { prop, column, pick as pickKeys, omit, has, keysOf, where, patch, describe, settled, indexBy } from "keykit"
+import { chain } from "chainkit"
 import { partition, toPairs, fromPairs, zip as zipPairs, stats, span, findBy, mapAll, initial, nth, blank, decode, loose } from "pairkit"
 import { isText, isCount, isNil, keep, head, unwrap, wrapIt, peel, must } from "guardkit"
 import { box, unbox, zip, leaf, depth, List, listOf, Stack, Cache } from "boxkit"
@@ -341,4 +342,9 @@ export async function main(): Promise<void> {
   console.log(decoded.name, decoded.age + 1, JSON.stringify(looseVal))
   // unknown values inside declared types keep their keys' order.
   console.log(JSON.stringify(loose()))
+  // Chains whose methods return types picked by conditional types.
+  const adultNames = chain(members).filter((m) => m.age >= 18).map((m) => m.name).value()
+  const firstMember = chain(members).first().value()
+  const firstName = chain(members).map("name").first().value()
+  console.log(adultNames.join(","), chain(members).size().value(), firstMember !== undefined ? firstMember.name : "none", firstName, chain(members).first().keys().value().join(""))
 }

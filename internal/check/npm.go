@@ -1,12 +1,13 @@
 package check
 
 import (
-	"github.com/Gode-Ts/gode-compiler/internal/diagnostics"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"unicode"
 
+	"github.com/Gode-Ts/gode-compiler/internal/diagnostics"
 	"github.com/Gode-Ts/gode-compiler/internal/names"
 	"github.com/Gode-Ts/gode-compiler/internal/syntax"
 )
@@ -490,7 +491,7 @@ func (c *Checker) pickOverload(pos syntax.Pos, name string, args []syntax.Expr, 
 		}
 		fits := true
 		for i, a := range args {
-			fits = fits && c.shapeFits(a, fi.Type.Params[i])
+			fits = fits && c.shapeFits(a, c.shapeParam(fi, i))
 		}
 		if fits {
 			return fi
@@ -505,6 +506,58 @@ func (c *Checker) pickOverload(pos syntax.Pos, name string, args []syntax.Expr, 
 	}
 	c.errorf(pos, "GODE_TYPE_002", "no overload of %s takes %d argument(s) (they take %s)", name, n, strings.Join(counts, ", "))
 	return nil
+}
+
+// shapeParam is the type parameter i of fi has for picking an overload: a
+// type parameter is its constraint, as T of chain<T extends null |
+// undefined>(value: T), which an array does not fit.
+func (c *Checker) shapeParam(fi *FuncInfo, i int) *Type {
+	t := fi.Type.Params[i]
+	g := fi.generic
+	if g == nil || i >= len(g.params) || g.params[i].Type == nil || !g.params[i].Type.TypeVar {
+		return t
+	}
+	for _, tp := range g.typeParams {
+		if tp.Name != g.params[i].Type.Name || tp.Constraint == nil {
+			continue
+		}
+		if k := tp.Constraint; k.Kind == syntax.TypeName && k.Name == "keyof" {
+			return String // K extends keyof T: a property name
+		}
+		if mentionsTypeVar(tp.Constraint) {
+			continue
+		}
+		mark := len(c.diags)
+		var ct *Type
+		c.inModule(g.module, map[string]*Type{}, func() { ct = c.resolveType(tp.Constraint) })
+		c.diags = c.diags[:mark]
+		if ct.Kind != KInvalid {
+			return ct
+		}
+		if tp.Constraint.Kind == syntax.TypeFunc {
+			return &Type{Kind: KFunc, Func: &Func{Result: Unknown}} // a function of any shape
+		}
+	}
+	return t
+}
+
+// mentionsTypeVar reports whether t refers to a type parameter.
+func mentionsTypeVar(t *syntax.TypeExpr) bool {
+	if t == nil {
+		return false
+	}
+	if t.TypeVar || t.Kind == syntax.TypeName && t.Name == "keyof" {
+		return true
+	}
+	if mentionsTypeVar(t.Elem) || slices.ContainsFunc(t.Args, mentionsTypeVar) || slices.ContainsFunc(t.Members, mentionsTypeVar) {
+		return true
+	}
+	for _, p := range t.Params {
+		if mentionsTypeVar(p.Type) {
+			return true
+		}
+	}
+	return false
 }
 
 // shapeFits reports whether argument a may have type t, judging by what it
@@ -527,7 +580,19 @@ func (c *Checker) shapeFits(a syntax.Expr, t *Type) bool {
 	}
 	switch a := a.(type) {
 	case *syntax.ArrowFunc:
-		return t.Kind == KFunc && len(a.Params) <= len(t.Func.Params)
+		if t.Kind != KFunc || len(a.Params) > len(t.Func.Params) {
+			return false
+		}
+		if t.Func.Guard != nil {
+			// A type guard parameter takes only a guard: (x): x is S =>
+			// ..., or a function that is one, as isString.
+			if a.Ref != nil {
+				sym := c.scope.lookup(a.Ref.Name)
+				return sym != nil && sym.Func != nil && sym.Func.Type.Guard != nil
+			}
+			return a.Result != nil && a.Result.Kind == syntax.TypePredicate
+		}
+		return true
 	case *syntax.ArrayLit:
 		return t.Kind == KArray
 	case *syntax.ObjectLit:
@@ -581,7 +646,22 @@ func (c *Checker) classMembers(cls *JSClass) *npmModule {
 		i := counts[f.Name]
 		counts[f.Name]++
 		ref := &NPMRef{Module: cls.Module, Class: cls, Member: f.Name}
+		// A method whose values cannot cross, as lodash's chain().functions()
+		// returning Record<string, () => unknown>, is left out: an error
+		// only if the program calls it.
+		mark, funcs := len(c.diags), len(c.Info.NPMFuncs)
 		fi := c.npmCallable(m, ref, overloadName(base+names.Exported(npmIdent(f.Name)), i), f.Pos, f.Name, f.Type.Params, f.Type.Result, false, f.Type.TypeParams...)
+		if len(c.diags) > mark {
+			if cls.unusable == nil {
+				cls.unusable = map[string]string{}
+			}
+			if _, ok := cls.unusable[f.Name]; !ok {
+				cls.unusable[f.Name] = c.diags[mark].Message
+			}
+			c.diags = c.diags[:mark]
+			c.Info.NPMFuncs = c.Info.NPMFuncs[:funcs]
+			continue
+		}
 		cls.methods[f.Name] = append(cls.methods[f.Name], fi)
 	}
 	for i, ctor := range cls.decl.Ctors {
@@ -614,6 +694,9 @@ func (c *Checker) handleMethod(e *syntax.CallExpr, cls *JSClass, name string, aw
 
 func (c *Checker) skippedWhy(cls *JSClass, name string) string {
 	if why, ok := cls.decl.Skipped[name]; ok {
+		return " gode can use (" + why + ")"
+	}
+	if why, ok := cls.unusable[name]; ok {
 		return " gode can use (" + why + ")"
 	}
 	return ""
