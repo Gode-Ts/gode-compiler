@@ -227,7 +227,9 @@ type (
 		Body *Block
 	}
 	ForOfStmt struct {
-		Pos  Pos
+		Pos Pos
+		// In is set for for (const k in record): the keys.
+		In   bool
 		Name string
 		// Names is set for for (const [a, b] of xs): the names by
 		// position, "" for a hole.
@@ -239,6 +241,14 @@ type (
 		Pos  Pos
 		Cond Expr
 		Body *Block
+		// Do is set for do { ... } while (cond): the body runs first.
+		Do bool
+	}
+	// SwitchStmt is switch (Disc) { case ...: ... default: ... }.
+	SwitchStmt struct {
+		Pos   Pos
+		Disc  Expr
+		Cases []*SwitchCase
 	}
 	ReturnStmt struct {
 		Pos   Pos
@@ -258,16 +268,27 @@ type (
 	}
 )
 
-func (s *Block) StmtPos() Pos        { return s.Pos }
-func (s *VarStmt) StmtPos() Pos      { return s.Pos }
-func (s *ExprStmt) StmtPos() Pos     { return s.Pos }
-func (s *AssignStmt) StmtPos() Pos   { return s.Pos }
-func (s *IfStmt) StmtPos() Pos       { return s.Pos }
-func (s *ForStmt) StmtPos() Pos      { return s.Pos }
-func (s *ForOfStmt) StmtPos() Pos    { return s.Pos }
-func (s *WhileStmt) StmtPos() Pos    { return s.Pos }
-func (s *ReturnStmt) StmtPos() Pos   { return s.Pos }
-func (s *BreakStmt) StmtPos() Pos    { return s.Pos }
+func (s *Block) StmtPos() Pos      { return s.Pos }
+func (s *VarStmt) StmtPos() Pos    { return s.Pos }
+func (s *ExprStmt) StmtPos() Pos   { return s.Pos }
+func (s *AssignStmt) StmtPos() Pos { return s.Pos }
+func (s *IfStmt) StmtPos() Pos     { return s.Pos }
+func (s *ForStmt) StmtPos() Pos    { return s.Pos }
+func (s *ForOfStmt) StmtPos() Pos  { return s.Pos }
+func (s *WhileStmt) StmtPos() Pos  { return s.Pos }
+func (s *ReturnStmt) StmtPos() Pos { return s.Pos }
+func (s *BreakStmt) StmtPos() Pos  { return s.Pos }
+func (s *SwitchStmt) StmtPos() Pos { return s.Pos }
+
+// SwitchCase is case Test: Body, or default: Body when Test is nil. The
+// checker sets Cond to Disc === Test.
+type SwitchCase struct {
+	Pos  Pos
+	Test Expr
+	Cond Expr
+	Body []Stmt
+}
+
 func (s *ContinueStmt) StmtPos() Pos { return s.Pos }
 func (s *ThrowStmt) StmtPos() Pos    { return s.Pos }
 func (s *TryStmt) StmtPos() Pos      { return s.Pos }

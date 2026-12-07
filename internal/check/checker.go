@@ -230,16 +230,19 @@ func (s *scope) lookup(name string) *Symbol {
 
 // funcCtx is the function whose body is being checked.
 type funcCtx struct {
-	result     *Type // expected result; nil while an arrow's result is inferred
-	inferred   []*Type
-	async      bool
-	canThrow   bool
-	tryDepth   int
-	loopDepth  int
-	loopAtTry  []int
-	info       *FuncInfo
-	arrow      *ArrowInfo
-	returnsSet bool
+	result    *Type // expected result; nil while an arrow's result is inferred
+	inferred  []*Type
+	async     bool
+	canThrow  bool
+	tryDepth  int
+	loopDepth int
+	// switchDepth counts the switches among loopDepth, which break may
+	// leave but continue may not.
+	switchDepth int
+	loopAtTry   []int
+	info        *FuncInfo
+	arrow       *ArrowInfo
+	returnsSet  bool
 	// outer is set for the callback of a built-in method, which runs
 	// within the call: what it throws, the function around it throws.
 	outer *funcCtx
@@ -1236,10 +1239,14 @@ func (c *Checker) stmt(s syntax.Stmt) {
 	case *syntax.ForOfStmt:
 		iter := c.expr(s.Iter, nil)
 		elem := Invalid
-		switch iter.Kind {
-		case KArray:
+		switch {
+		case s.In && iter.Kind == KRecord:
+			elem = String // the keys
+		case s.In && iter.Kind != KInvalid:
+			c.errorf(s.Iter.ExprPos(), "GODE_SUBSET_001", "for...in is supported over Record<string, T>, got %s; use for...of over an array", iter)
+		case iter.Kind == KArray:
 			elem = iter.Elem
-		case KInvalid:
+		case iter.Kind == KInvalid:
 		default:
 			c.errorf(s.Iter.ExprPos(), "GODE_TYPE_002", "for...of needs an array, got %s", iter)
 		}
@@ -1261,12 +1268,20 @@ func (c *Checker) stmt(s syntax.Stmt) {
 		c.loop(s.Body)
 		c.pop()
 	case *syntax.WhileStmt:
+		if s.Do {
+			c.loop(s.Body)
+			c.truthy(s.Cond)
+			break
+		}
 		c.truthy(s.Cond)
 		c.loop(s.Body)
+	case *syntax.SwitchStmt:
+		c.switchStmt(s)
 	case *syntax.ReturnStmt:
 		c.returnStmt(s)
 	case *syntax.BreakStmt, *syntax.ContinueStmt:
-		if c.fn == nil || c.fn.loopDepth == 0 {
+		_, isContinue := s.(*syntax.ContinueStmt)
+		if c.fn == nil || c.fn.loopDepth == 0 || isContinue && c.fn.loopDepth == c.fn.switchDepth {
 			c.errorf(s.StmtPos(), "GODE_SUBSET_001", "break and continue must be inside a loop")
 		} else if len(c.fn.loopAtTry) > 0 && c.fn.loopAtTry[len(c.fn.loopAtTry)-1] == c.fn.loopDepth {
 			c.errorf(s.StmtPos(), "GODE_SUBSET_001", "break and continue inside try cannot leave the try block yet")
@@ -1290,6 +1305,33 @@ func (c *Checker) stmt(s syntax.Stmt) {
 	default:
 		c.errorf(s.StmtPos(), "GODE_SUBSET_001", "unsupported statement")
 	}
+}
+
+// switchStmt checks switch (x) { case a: ... }: each case compares with
+// ===, and the cases share one scope.
+func (c *Checker) switchStmt(s *syntax.SwitchStmt) {
+	c.expr(s.Disc, nil)
+	defaults := 0
+	for _, sc := range s.Cases {
+		if sc.Test == nil {
+			defaults++
+			continue
+		}
+		sc.Cond = &syntax.BinaryExpr{Pos: sc.Test.ExprPos(), Op: "===", X: s.Disc, Y: sc.Test}
+		c.expr(sc.Cond, nil)
+	}
+	if defaults > 1 {
+		c.errorf(s.Pos, "GODE_TYPE_002", "a switch has one default")
+	}
+	c.fn.loopDepth++
+	c.fn.switchDepth++
+	c.push()
+	for _, sc := range s.Cases {
+		c.block(&syntax.Block{Stmts: sc.Body}, false)
+	}
+	c.pop()
+	c.fn.switchDepth--
+	c.fn.loopDepth--
 }
 
 func (c *Checker) loop(body *syntax.Block) {
@@ -1563,6 +1605,47 @@ func alwaysExits(stmts []syntax.Stmt) bool {
 		}
 	case *syntax.TryStmt:
 		return alwaysExits(s.Body.Stmts) && alwaysExits(s.Catch.Stmts)
+	case *syntax.SwitchStmt:
+		// With a default, every case returns or throws, falling through
+		// to the next, and none breaks out.
+		hasDefault := false
+		for i, sc := range s.Cases {
+			hasDefault = hasDefault || sc.Test == nil
+			if breaks(sc.Body) || i == len(s.Cases)-1 && !alwaysExits(sc.Body) {
+				return false
+			}
+			if len(sc.Body) > 0 && !alwaysExits(sc.Body) && !fallsThrough(sc.Body) {
+				return false
+			}
+		}
+		return hasDefault
+	}
+	return false
+}
+
+// fallsThrough reports whether a case's statements run into the next case.
+func fallsThrough(stmts []syntax.Stmt) bool { return !alwaysExits(stmts) && !breaks(stmts) }
+
+// breaks reports whether a break in stmts leaves the switch around them:
+// one not inside a loop or another switch.
+func breaks(stmts []syntax.Stmt) bool {
+	for _, s := range stmts {
+		switch s := s.(type) {
+		case *syntax.BreakStmt:
+			return true
+		case *syntax.Block:
+			if breaks(s.Stmts) {
+				return true
+			}
+		case *syntax.IfStmt:
+			if breaks(s.Then.Stmts) || s.Else != nil && breaks([]syntax.Stmt{s.Else}) {
+				return true
+			}
+		case *syntax.TryStmt:
+			if breaks(s.Body.Stmts) || breaks(s.Catch.Stmts) {
+				return true
+			}
+		}
 	}
 	return false
 }

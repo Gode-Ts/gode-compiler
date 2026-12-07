@@ -92,6 +92,12 @@ func (w *reader) stmt(s syntax.Stmt) {
 	case *syntax.WhileStmt:
 		w.expr(s.Cond)
 		w.block(s.Body)
+	case *syntax.SwitchStmt:
+		w.expr(s.Disc)
+		for _, sc := range s.Cases {
+			w.expr(sc.Test)
+			w.stmts(sc.Body)
+		}
 	case *syntax.ReturnStmt:
 		w.expr(s.Value)
 	case *syntax.ThrowStmt:
@@ -200,6 +206,12 @@ func (w *visitor) stmt(s syntax.Stmt) {
 	case *syntax.WhileStmt:
 		w.expr(s.Cond)
 		w.block(s.Body)
+	case *syntax.SwitchStmt:
+		w.expr(s.Disc)
+		for _, sc := range s.Cases {
+			w.expr(sc.Test)
+			w.stmts(sc.Body)
+		}
 	case *syntax.ReturnStmt:
 		w.expr(s.Value)
 	case *syntax.ThrowStmt:

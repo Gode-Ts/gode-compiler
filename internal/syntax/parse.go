@@ -874,12 +874,12 @@ func (c *converter) stmt(n *tree_sitter.Node) Stmt {
 		}
 		return s
 	case "for_in_statement":
-		if !hasToken(n, "of") {
-			c.unsupported(n, "for...in loop (use for...of)")
+		left := n.ChildByFieldName("left")
+		s := &ForOfStmt{Pos: pos, In: !hasToken(n, "of")}
+		if s.In && left.Kind() != "identifier" {
+			c.unsupported(left, "for...in pattern")
 			return nil
 		}
-		left := n.ChildByFieldName("left")
-		s := &ForOfStmt{Pos: pos}
 		switch left.Kind() {
 		case "identifier":
 			s.Name = c.text(left)
@@ -897,6 +897,31 @@ func (c *converter) stmt(n *tree_sitter.Node) Stmt {
 		return s
 	case "while_statement":
 		return &WhileStmt{Pos: pos, Cond: c.expr(n.ChildByFieldName("condition")), Body: c.block(n.ChildByFieldName("body"))}
+	case "do_statement":
+		return &WhileStmt{Pos: pos, Do: true, Cond: c.expr(n.ChildByFieldName("condition")), Body: c.block(n.ChildByFieldName("body"))}
+	case "switch_statement":
+		s := &SwitchStmt{Pos: pos, Disc: c.expr(n.ChildByFieldName("value"))}
+		body := n.ChildByFieldName("body")
+		for _, cn := range namedChildren(body) {
+			if cn.Kind() != "switch_case" && cn.Kind() != "switch_default" {
+				continue
+			}
+			sc := &SwitchCase{Pos: c.pos(cn)}
+			value := cn.ChildByFieldName("value")
+			if value != nil {
+				sc.Test = c.expr(value)
+			}
+			for _, st := range namedChildren(cn) {
+				if value != nil && st.Id() == value.Id() || st.Kind() == "comment" {
+					continue
+				}
+				if x := c.stmt(st); x != nil {
+					sc.Body = append(sc.Body, x)
+				}
+			}
+			s.Cases = append(s.Cases, sc)
+		}
+		return s
 	case "return_statement":
 		s := &ReturnStmt{Pos: pos}
 		if inner := namedChildren(n); len(inner) > 0 {

@@ -93,6 +93,16 @@ func (w *funcValues) stmt(s syntax.Stmt) {
 	case *syntax.WhileStmt:
 		w.expr(s.Cond)
 		w.block(s.Body)
+	case *syntax.SwitchStmt:
+		w.expr(s.Disc)
+		for _, sc := range s.Cases {
+			if sc.Test != nil {
+				sc.Test = w.value(sc.Test)
+			}
+			for _, st := range sc.Body {
+				w.stmt(st)
+			}
+		}
 	case *syntax.ReturnStmt:
 		if s.Value != nil {
 			s.Value = w.value(s.Value)

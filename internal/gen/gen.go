@@ -23,7 +23,10 @@ type Options struct {
 }
 
 type gen struct {
-	subst   map[syntax.Expr]substitute
+	subst map[syntax.Expr]substitute
+	// loops are the loops around the statement being written, innermost
+	// last: continue in a do...while jumps to its condition.
+	loops   []*loopCtx
 	info    *check.Info
 	out     *strings.Builder
 	indent  int
@@ -332,12 +335,16 @@ func (g *gen) stmt(s syntax.Stmt) {
 		g.forStmt(s)
 	case *syntax.ForOfStmt:
 		iter := g.expr(s.Iter)
+		if s.In {
+			// for (const k in record): its keys, in order.
+			iter = paren(iter) + ".Keys()"
+		}
 		if s.Names != nil {
 			tmp := g.temp()
 			g.line("for _, %s := range %s {", tmp, iter)
 			g.line("_ = %s", tmp)
 			g.destructure(g.info.Defs[s], tmp)
-			g.stmts(s.Body.Stmts)
+			g.loopBody(nil, s.Body.Stmts)
 			g.line("}")
 			return
 		}
@@ -347,9 +354,15 @@ func (g *gen) stmt(s syntax.Stmt) {
 			name = "_"
 		}
 		g.line("for _, %s := range %s {", name, iter)
-		g.stmts(s.Body.Stmts)
+		g.loopBody(nil, s.Body.Stmts)
 		g.line("}")
+	case *syntax.SwitchStmt:
+		g.switchStmt(s)
 	case *syntax.WhileStmt:
+		if s.Do {
+			g.doWhile(s)
+			return
+		}
 		var cond string
 		pre := g.capture(func() { cond = g.cond(s.Cond) })
 		if pre == "" {
@@ -359,13 +372,19 @@ func (g *gen) stmt(s syntax.Stmt) {
 			g.out.WriteString(pre)
 			g.line("if !(%s) {\nbreak\n}", cond)
 		}
-		g.stmts(s.Body.Stmts)
+		g.loopBody(nil, s.Body.Stmts)
 		g.line("}")
 	case *syntax.ReturnStmt:
 		g.returnStmt(s)
 	case *syntax.BreakStmt:
 		g.line("break")
 	case *syntax.ContinueStmt:
+		if n := len(g.loops); n > 0 && g.loops[n-1].next != "" {
+			// In a do...while: on to its condition.
+			g.loops[n-1].used = true
+			g.line("goto %s", g.loops[n-1].next)
+			return
+		}
 		g.line("continue")
 	case *syntax.ThrowStmt:
 		g.fail(g.errorValue(s.Value))
@@ -642,7 +661,7 @@ func (g *gen) forStmt(s *syntax.ForStmt) {
 	if initSym != nil && g.reads[initSym] == 0 {
 		g.line("_ = %s", initSym.GoName)
 	}
-	g.stmts(s.Body.Stmts)
+	g.loopBody(nil, s.Body.Stmts)
 	g.line("}")
 	if setup != "" {
 		g.line("}")

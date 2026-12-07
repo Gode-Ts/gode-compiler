@@ -57,6 +57,13 @@ Generated Go keeps TypeScript semantics where the languages differ:
   reference like arrays; a trailing optional element left out is not in
   their `length` or JSON. Destructuring needs a tuple: an array (`number[]`)
   is not destructured.
+- `switch` compares each case with `===` in order, runs `default` when none
+  matches (wherever it is written) and falls through a case that does not
+  end in `break`, `return`, `throw` or `continue`; `switch (true)` with
+  conditions as cases works too. `do { ... } while (cond)` runs the body
+  first, and `continue` in it goes on to the condition. `for (const k in
+  record)` visits a `Record<string, T>`'s keys in their order; over other
+  values use `for...of`.
 - Using a `const` or `let` before its declaration in the same function
   (`const n = words.length; const words = 3`, `const x = x + 1`, or from an
   inner block) is an error (`GODE_BIND_005`), since JavaScript throws there
