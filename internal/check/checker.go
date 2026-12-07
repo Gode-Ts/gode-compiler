@@ -766,6 +766,8 @@ func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 		return Unknown
 	case "Error":
 		return ErrorT
+	case "Date":
+		return DateT
 	case "any":
 		c.errorf(te.Pos, "GODE_TYPE_001", "any is not supported; use a concrete type or unknown")
 		return Invalid
@@ -2141,7 +2143,7 @@ func (c *Checker) extends(t *Type, target *syntax.TypeExpr) bool {
 		switch target.Name {
 		case "object":
 			switch t.Kind {
-			case KStruct, KArray, KRecord, KHandle, KFunc, KError:
+			case KStruct, KArray, KRecord, KHandle, KFunc, KError, KDate:
 				return true
 			}
 			return false

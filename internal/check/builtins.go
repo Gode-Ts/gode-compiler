@@ -310,6 +310,16 @@ func (c *Checker) namespaceCall(e *syntax.CallExpr, ns, method string) *Type {
 		return numbers(0, 0)
 	case "Date.now", "performance.now":
 		return numbers(0, 0)
+	case "Date.UTC":
+		return numbers(1, 7)
+	case "Date.parse":
+		if len(e.Args) != 1 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "Date.parse takes one string")
+			c.args(e.Args)
+			return Number
+		}
+		c.want(e.Args[0], c.expr(e.Args[0], String), String)
+		return Number
 	case "JSON.stringify":
 		if len(e.Args) != 1 {
 			c.errorf(e.Pos, "GODE_TYPE_002", "JSON.stringify takes one value")

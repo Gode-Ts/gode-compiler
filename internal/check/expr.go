@@ -84,7 +84,7 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 			c.want(e.X, x, Number)
 			return Number
 		case "+":
-			if x.Kind != KNumber && x.Kind != KString && x.Kind != KBool && x.Kind != KInvalid {
+			if x.Kind != KNumber && x.Kind != KString && x.Kind != KBool && x.Kind != KDate && x.Kind != KInvalid {
 				c.errorf(e.Pos, "GODE_TYPE_002", "unary + needs a number, string or boolean, got %s", x)
 			}
 			return Number
@@ -157,8 +157,11 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 		if len(e.TypeArgs) > 0 {
 			c.errorf(e.Pos, "GODE_TYPE_002", "type arguments are only supported on generic classes of npm packages")
 		}
+		if e.Name == "Date" {
+			return c.newDate(e)
+		}
 		if e.Name != "Error" {
-			c.errorf(e.Pos, "GODE_SUBSET_001", "new %s is not supported; only new Error(message)", e.Name)
+			c.errorf(e.Pos, "GODE_SUBSET_001", "new %s is not supported; only new Error(message) and new Date(...)", e.Name)
 			return Invalid
 		}
 		if len(e.Args) != 1 {
@@ -336,7 +339,7 @@ func (c *Checker) binary(e *syntax.BinaryExpr, expected *Type) *Type {
 		c.want(e.Y, y, Number)
 		return Number
 	case "<", "<=", ">", ">=":
-		if !(x.Kind == KNumber && y.Kind == KNumber) && !(x.Kind == KString && y.Kind == KString) {
+		if !(x.Kind == KNumber && y.Kind == KNumber) && !(x.Kind == KString && y.Kind == KString) && !(x.Kind == KDate && y.Kind == KDate) {
 			c.errorf(e.Pos, "GODE_TYPE_002", "operator %s needs two numbers or two strings, got %s and %s", e.Op, x, y)
 		}
 		return Bool
@@ -449,6 +452,8 @@ func (c *Checker) memberOf(e *syntax.MemberExpr, x *Type) *Type {
 	case KRecord:
 		c.Info.Members[e] = &MemberInfo{Builtin: "record.key"}
 		return x.Elem
+	case KDate:
+		c.notCalled(e, dateMethods[e.Name].result != nil)
 	case KError:
 		if e.Name == "message" {
 			c.Info.Members[e] = &MemberInfo{Builtin: "error.message"}
@@ -581,6 +586,9 @@ func (c *Checker) call0(e *syntax.CallExpr, awaited bool) *Type {
 		case KArray:
 			c.noAwait(e, awaited)
 			return c.arrayCall(e, recv, fn.Name)
+		case KDate:
+			c.noAwait(e, awaited)
+			return c.dateCall(e, fn.Name)
 		case KLib:
 			if c.usedLib != nil {
 				if t, ok := c.usedLib.Call(c, e, recv, fn.Name); ok {

@@ -63,12 +63,27 @@ Generated Go keeps TypeScript semantics where the languages differ:
   function can, throws out of the method's call: `xs.map((s) => parse(s))`
   stops at the first error, which `try`/`catch` around it catches. Go
   carries the error out of the callback as a panic the call recovers.
+- `Date` is a `*godeDate`, milliseconds since the epoch (`NaN` for an
+  invalid date), shared by reference. `new Date()`, `new Date(ms)`,
+  `new Date(text)`, `new Date(date)` and `new Date(y, m, d, h, min, s, ms)`,
+  `Date.parse` and `Date.UTC`, the `get`/`set` methods in local time and
+  UTC (setters overflow into the next field as in JavaScript), `getTime`,
+  `getTimezoneOffset`, `toISOString` (which throws on an invalid date),
+  `toUTCString` and `toDateString` work, and `<`, `>`, `+d` compare and read
+  the time. Local time follows the process's `TZ`, as in Node, including
+  daylight saving changes (a skipped time moves on, a repeated one is the
+  first). `console.log(d)` prints the ISO text and `JSON.stringify` writes
+  it; JSON is never read into a `Date`, as JSON has no dates. `Date.parse`
+  reads the ISO format and the common forms besides (`2024/03/10 8:05`,
+  `Mar 10 2024`, `Sun, 10 Mar 2024 12:00:00 GMT`). `toString`,
+  `toTimeString` and the `toLocale` methods are not supported: their text
+  depends on the time zone's name and the locale.
 - Functions that read or write mutable module variables run under one lock,
   because requests run concurrently in Go but never in JavaScript.
 
 Supported library surface: `String`, `Number`, `Boolean`, `parseInt`,
 `parseFloat`, `isNaN`, `Math.*`, `JSON.stringify`, `console.*`,
-`Date.now`, `Object.keys`/`values` on `Record<string, T>`, the common string
+`Date` (above), `Object.keys`/`values` on `Record<string, T>`, the common string
 methods, and the common array methods (`map`, `filter`, `find`, `reduce`, ...)
 with inline arrow callbacks or functions passed by name (`xs.map(double)`,
 called with the arguments they take). `filter` and `find` with a type

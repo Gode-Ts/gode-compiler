@@ -138,3 +138,28 @@ function viaAdd(): number {
 		}
 	}
 }
+
+func TestCheckDates(t *testing.T) {
+	_, diags := checkSrc(t, `
+function stamp(d: Date): string {
+  return d.toString()
+}
+export function main(): void {
+  const d = new Date(true)
+  console.log(`+"`at ${d}`"+`, d - d, d.getYear(), new Date(1, 2, 3, 4, 5, 6, 7, 8))
+  const items = [new Date()]
+  items.forEach((x) => { console.log(x.toISOString()) })
+}
+`)
+	for _, want := range []string{
+		"in.ts:3:10 GODE_SUBSET_001 error: Date method toString() is not supported; use toISOString, toUTCString or toDateString",
+		"in.ts:6:22 GODE_TYPE_002 error: new Date takes a number, a string or a Date, got boolean",
+		"cannot put a Date in a template string",
+		"Date method getYear() is not supported",
+		"new Date takes at most 7 numbers, got 8",
+	} {
+		if !strings.Contains(diags, want) {
+			t.Errorf("missing %q in:\n%s", want, diags)
+		}
+	}
+}

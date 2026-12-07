@@ -38,6 +38,7 @@ const (
 	// KTuple is a fixed-length array [A, B] whose elements, Members, have
 	// types of their own. Go holds it as a *godeTupleN.
 	KTuple
+	KDate // a JavaScript Date (*godeDate)
 )
 
 // Type is a TypeScript type the compiler understands.
@@ -151,6 +152,7 @@ var (
 	Null    = &Type{Kind: KNull}
 	Unknown = &Type{Kind: KUnknown}
 	ErrorT  = &Type{Kind: KError}
+	DateT   = &Type{Kind: KDate}
 )
 
 func ArrayOf(elem *Type) *Type  { return &Type{Kind: KArray, Elem: elem} }
@@ -192,7 +194,7 @@ func NonNull(t *Type) *Type {
 // itself, so t | null needs no extra pointer.
 func (t *Type) IsReference() bool {
 	switch t.Kind {
-	case KArray, KRecord, KFunc, KUnknown, KError, KLib, KHandle, KOneOf, KTuple:
+	case KArray, KRecord, KFunc, KUnknown, KError, KLib, KHandle, KOneOf, KTuple, KDate:
 		return true
 	case KStruct:
 		return !t.Struct.External
@@ -267,6 +269,8 @@ func (t *Type) String() string {
 		return "(" + strings.Join(params, ", ") + ") => " + result
 	case KError:
 		return "Error"
+	case KDate:
+		return "Date"
 	case KLib:
 		return t.Lib
 	case KHandle:

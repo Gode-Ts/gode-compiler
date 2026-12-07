@@ -132,6 +132,9 @@ func (g *gen) expr(e syntax.Expr) string {
 	case *syntax.AwaitExpr:
 		return g.expr(e.X)
 	case *syntax.NewExpr:
+		if e.Name == "Date" && g.info.News[e] == nil {
+			return g.newDate(e)
+		}
 		if fi := g.info.News[e]; fi != nil {
 			g.markNPMCallbacks(e.Args, fi)
 			return g.checkErr(g.npmName(fi)+"("+strings.Join(g.args(e.Args, fi.Type.Params), ", ")+")", fi.Type)
@@ -285,11 +288,17 @@ func (g *gen) strOf(x string, t *check.Type) string {
 		return "strconv.FormatBool(" + x + ")"
 	case check.KError:
 		return `"Error: " + ` + x + ".Error()"
+	case check.KDate:
+		return paren(x) + ".String()"
 	case check.KNullable:
 		g.helper("godeNullStr")
 		tmp := g.temp()
 		g.line("%s := %s", tmp, x)
-		return fmt.Sprintf("godeNullStr(%s != nil, func() string { return %s })", tmp, g.strOf("*"+tmp, t.Elem))
+		elem := "*" + tmp
+		if t.Elem.IsReference() {
+			elem = tmp
+		}
+		return fmt.Sprintf("godeNullStr(%s != nil, func() string { return %s })", tmp, g.strOf(elem, t.Elem))
 	}
 	g.helper("godeJSON")
 	return "godeJSON(" + x + ")"
@@ -424,6 +433,12 @@ func (g *gen) binary(e *syntax.BinaryExpr) string {
 		}
 	case "===", "==", "!==", "!=":
 		return g.equality(e)
+	case "<", "<=", ">", ">=":
+		if g.typeOf(e.X).Kind == check.KDate {
+			// Dates compare by their time.
+			v := g.seq(2, func(i int) string { return paren(g.expr([]syntax.Expr{e.X, e.Y}[i])) + ".ms" })
+			return v[0] + " " + e.Op + " " + v[1]
+		}
 	}
 	v := g.operands(e)
 	return v[0] + " " + e.Op + " " + v[1]
@@ -596,6 +611,8 @@ func (g *gen) unary(e *syntax.UnaryExpr) string {
 		case check.KBool:
 			g.helper("godeBoolNum")
 			return "godeBoolNum(" + x + ")"
+		case check.KDate:
+			return paren(x) + ".ms"
 		}
 		return x
 	case "typeof":

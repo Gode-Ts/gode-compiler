@@ -15,6 +15,8 @@ import (
 // TestProgramsMatchNode compiles each program in testdata/run, runs it, and
 // compares its output with Node running the same TypeScript.
 func TestProgramsMatchNode(t *testing.T) {
+	// Dates read in local time follow TZ, the same for both runs.
+	t.Setenv("TZ", "America/New_York")
 	if testing.Short() {
 		t.Skip("builds Go programs")
 	}

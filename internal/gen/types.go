@@ -20,6 +20,9 @@ func (g *gen) goType(t *check.Type) string {
 		return "any"
 	case check.KError:
 		return "error"
+	case check.KDate:
+		g.helper("godeDate")
+		return "*godeDate"
 	case check.KArray:
 		return "[]" + g.goType(t.Elem)
 	case check.KTuple:

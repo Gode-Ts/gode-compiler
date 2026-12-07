@@ -194,6 +194,8 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 	switch {
 	case strings.HasPrefix(name, "string."):
 		return g.stringMethod(e, strings.TrimPrefix(name, "string."))
+	case strings.HasPrefix(name, "date."):
+		return g.dateMethod(e, strings.TrimPrefix(name, "date."))
 	case strings.HasPrefix(name, "array."):
 		if panics(g.info, e) {
 			// A call in the callback can throw: it panics with the
@@ -280,6 +282,9 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 		return "rand.Float64()"
 	case "Date.now":
 		return helperCall("godeNow")
+	case "Date.parse", "Date.UTC":
+		g.helper("godeDate")
+		return "godeDate" + strings.TrimPrefix(name, "Date.") + "(" + numbers() + ")"
 	case "performance.now":
 		return helperCall("godePerfNow")
 	case "JSON.stringify":
@@ -313,6 +318,8 @@ func (g *gen) logStr(e syntax.Expr) string {
 		return g.str(e)
 	case check.KError:
 		return g.expr(e) + ".Error()"
+	case check.KDate:
+		return paren(g.expr(e)) + ".String()"
 	}
 	g.helper("godeJSON")
 	return "godeJSON(" + g.expr(e) + ")"
