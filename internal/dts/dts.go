@@ -215,6 +215,15 @@ func declFile(path string) string {
 	var tries []string
 	if strings.HasSuffix(path, ".d.ts") || strings.HasSuffix(path, ".d.mts") || strings.HasSuffix(path, ".d.cts") {
 		tries = append(tries, path)
+	} else {
+		// export * from "./add.ts", as date-fns writes: its declarations
+		// are add.d.ts.
+		for _, ext := range []string{".ts", ".mts", ".cts"} {
+			if strings.HasSuffix(path, ext) {
+				base = strings.TrimSuffix(path, ext)
+				tries = append(tries, base+".d"+ext)
+			}
+		}
 	}
 	tries = append(tries, base+".d.ts", base+".d.mts", base+".d.cts", filepath.Join(base, "index.d.ts"))
 	for _, t := range tries {

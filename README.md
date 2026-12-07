@@ -358,9 +358,13 @@ without timers or I/O. Packages are bundled from their browser builds when
 they have one, and the runtime provides `crypto.getRandomValues` and
 `crypto.randomUUID` (from Go's crypto/rand).
 
-Not supported yet: unions of different types
-that a package returns or a callback receives (only those the program sends
-are), tuples with rest elements (`[string, ...number[]]`) or JavaScript
+A function result of different kinds (validator's `normalizeEmail()`
+returns `string | false`) is `unknown`, which the program narrows with
+`typeof` or compares (`r === false`). Declarations that re-export
+`"./add.ts"`, as date-fns does, are read from `add.d.ts`.
+
+Not supported yet: unions of different types inside the data a package
+returns or a callback receives, `Date` (date-fns takes and returns it), tuples with rest elements (`[string, ...number[]]`) or JavaScript
 objects in them, functions an npm package returns (`negate(isString)`),
 a generic npm function stored without a type (`const up = toUpper`; give
 it one),

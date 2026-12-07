@@ -856,6 +856,11 @@ func (l *loader) lowerType(t *syntax.TypeExpr, s *fileScope, sub substs, m mode)
 				// T | TNullish: what it is depends on the call, which the
 				// checker resolves.
 				kept = append(kept, lm)
+			case m == result && l.funcField != resultPos && !l.inCallback:
+				// A function's result of different kinds, as validator's
+				// normalizeEmail(): string | false: unknown, which the
+				// program narrows with typeof or compares.
+				return named("unknown"), nil
 			case m != param:
 				return nil, errors.New("a union of different types is not supported")
 			}

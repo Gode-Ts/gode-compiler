@@ -14,7 +14,7 @@ import type { EncodeOptions, Heading } from "optkit"
 import { twice, count as countChars, flat } from "augkit"
 import { prop, column, pick as pickKeys, omit, has, keysOf, where, patch, describe, settled, indexBy } from "keykit"
 import { chain } from "chainkit"
-import { partition, toPairs, fromPairs, zip as zipPairs, stats, span, findBy, mapAll, initial, nth, blank, decode, loose } from "pairkit"
+import { partition, toPairs, fromPairs, zip as zipPairs, stats, span, findBy, mapAll, initial, nth, blank, decode, loose, tidy, yell } from "pairkit"
 import { isText, isCount, isNil, keep, head, unwrap, wrapIt, peel, must } from "guardkit"
 import { box, unbox, zip, leaf, depth, List, listOf, Stack, Cache } from "boxkit"
 import type { Box as BoxOf } from "boxkit"
@@ -347,4 +347,8 @@ export async function main(): Promise<void> {
   const firstMember = chain(members).first().value()
   const firstName = chain(members).map("name").first().value()
   console.log(adultNames.join(","), chain(members).size().value(), firstMember !== undefined ? firstMember.name : "none", firstName, chain(members).first().keys().value().join(""))
+  // A result of different kinds is unknown; export * from "./extra.ts".
+  const t1 = tidy("  hi ")
+  const t2 = tidy("   ")
+  console.log(typeof t1 === "string" ? t1.length : -1, t2 === false, yell("go"))
 }
