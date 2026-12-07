@@ -1,0 +1,329 @@
+package gen
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/Gode-Ts/gode-compiler/internal/check"
+	"github.com/Gode-Ts/gode-compiler/internal/syntax"
+)
+
+func init() {
+	helperDefs["godeExactDigits"] = helperDef{imports: []string{"math", "math/big", "strings"}, code: `
+// godeExactDigits returns the decimal digits of |x|, exactly, and where
+// the point goes: |x| is 0.d1d2... × 10^point.
+func godeExactDigits(x float64) (string, int) {
+	s := new(big.Float).SetFloat64(math.Abs(x)).Text('f', 1100)
+	i := strings.IndexByte(s, '.')
+	digits, point := s[:i]+s[i+1:], i
+	j := 0
+	for j < len(digits)-1 && digits[j] == '0' {
+		j++
+		point--
+	}
+	digits = strings.TrimRight(digits[j:], "0")
+	if digits == "" {
+		return "0", 1
+	}
+	return digits, point
+}
+
+// godeRoundDigits keeps n digits, rounding a half up as toFixed and
+// toPrecision do; a carry moves the point.
+func godeRoundDigits(d string, point, n int) (string, int) {
+	if n < 0 {
+		return "", point
+	}
+	if len(d) <= n {
+		return d + strings.Repeat("0", n-len(d)), point
+	}
+	b := []byte(d[:n])
+	if d[n] >= '5' {
+		i := n - 1
+		for i >= 0 && b[i] == '9' {
+			b[i] = '0'
+			i--
+		}
+		if i < 0 {
+			b = append([]byte{'1'}, b...)[:max(n, 1)]
+			point++
+		} else {
+			b[i]++
+		}
+	}
+	return string(b), point
+}`}
+	helperDefs["godeToFixed"] = helperDef{deps: []string{"godeExactDigits", "godeNumStr"}, imports: []string{"math", "strings"}, code: `
+// godeToFixed is Number.prototype.toFixed.
+func godeToFixed(x float64, f float64) string {
+	if math.IsNaN(x) {
+		return "NaN"
+	}
+	if math.Abs(x) >= 1e21 {
+		return godeNumStr(x)
+	}
+	n := int(f)
+	digits, point := godeExactDigits(x)
+	r, p := godeRoundDigits(digits, point, point+n)
+	k := p + n
+	r += strings.Repeat("0", max(0, k-len(r)))
+	if r == "" || p+n <= 0 && strings.Trim(r, "0") == "" {
+		r = ""
+	}
+	if len(r) <= n {
+		r = strings.Repeat("0", n-len(r)+1) + r
+	}
+	s := r[:len(r)-n]
+	if n > 0 {
+		s += "." + r[len(r)-n:]
+	}
+	if x < 0 {
+		s = "-" + s
+	}
+	return s
+}`}
+	helperDefs["godeToPrecision"] = helperDef{deps: []string{"godeExactDigits", "godeNumStr"}, imports: []string{"math", "strconv", "strings"}, code: `
+// godeToPrecision is Number.prototype.toPrecision.
+func godeToPrecision(x float64, prec ...float64) string {
+	if len(prec) == 0 || math.IsNaN(x) || math.IsInf(x, 0) {
+		return godeNumStr(x)
+	}
+	p := int(prec[0])
+	sign := ""
+	if x < 0 {
+		sign = "-"
+	}
+	var r string
+	var e int
+	if x == 0 {
+		r, e = strings.Repeat("0", p), 0
+	} else {
+		digits, point := godeExactDigits(x)
+		var p2 int
+		r, p2 = godeRoundDigits(digits, point, p)
+		e = p2 - 1
+	}
+	if e < -6 || e >= p {
+		m := r[:1]
+		if p > 1 {
+			m += "." + r[1:]
+		}
+		exp := "+" + strconv.Itoa(e)
+		if e < 0 {
+			exp = strconv.Itoa(e)
+		}
+		return sign + m + "e" + exp
+	}
+	if e >= 0 {
+		s := r[:e+1]
+		if p > e+1 {
+			s += "." + r[e+1:]
+		}
+		return sign + s
+	}
+	return sign + "0." + strings.Repeat("0", -(e+1)) + r
+}`}
+	helperDefs["godeToRadix"] = helperDef{deps: []string{"godeNumStr"}, imports: []string{"math"}, code: `
+// godeToRadix is Number.prototype.toString(radix), V8's
+// DoubleToRadixCString.
+func godeToRadix(value float64, radixes ...float64) string {
+	if len(radixes) == 0 || radixes[0] == 10 || math.IsNaN(value) || math.IsInf(value, 0) {
+		return godeNumStr(value)
+	}
+	radix := int(radixes[0])
+	const chars = "0123456789abcdefghijklmnopqrstuvwxyz"
+	const size = 2200
+	var buf [size]byte
+	ic, fc := size/2, size/2
+	negative := value < 0
+	if negative {
+		value = -value
+	}
+	integer := math.Floor(value)
+	fraction := value - integer
+	delta := 0.5 * (math.Nextafter(value, math.Inf(1)) - value)
+	delta = math.Max(math.Nextafter(0, 1), delta)
+	if fraction >= delta {
+		buf[fc] = '.'
+		fc++
+		for {
+			fraction *= float64(radix)
+			delta *= float64(radix)
+			digit := int(fraction)
+			buf[fc] = chars[digit]
+			fc++
+			fraction -= float64(digit)
+			if fraction > 0.5 || (fraction == 0.5 && digit&1 == 1) {
+				if fraction+delta > 1 {
+					for {
+						fc--
+						if fc == size/2 {
+							integer++
+							break
+						}
+						c := buf[fc]
+						d := int(c - '0')
+						if c > '9' {
+							d = int(c-'a') + 10
+						}
+						if d+1 < radix {
+							buf[fc] = chars[d+1]
+							fc++
+							break
+						}
+					}
+					break
+				}
+			}
+			if !(fraction >= delta) {
+				break
+			}
+		}
+	}
+	for {
+		_, exp := math.Frexp(integer / float64(radix))
+		if exp-53 <= 0 {
+			break
+		}
+		integer /= float64(radix)
+		ic--
+		buf[ic] = '0'
+	}
+	for {
+		rem := math.Mod(integer, float64(radix))
+		ic--
+		buf[ic] = chars[int(rem)]
+		integer = (integer - rem) / float64(radix)
+		if !(integer > 0) {
+			break
+		}
+	}
+	if negative {
+		ic--
+		buf[ic] = '-'
+	}
+	return string(buf[ic:fc])
+}`}
+	helperDefs["godeHypot"] = helperDef{imports: []string{"math"}, code: `
+// godeHypot is Math.hypot, summed as V8 does.
+func godeHypot(xs ...float64) float64 {
+	m, nan := 0.0, false
+	for _, x := range xs {
+		a := math.Abs(x)
+		if math.IsNaN(a) {
+			nan = true
+		} else if a > m {
+			m = a
+		}
+	}
+	switch {
+	case math.IsInf(m, 1):
+		return m
+	case nan:
+		return math.NaN()
+	case m == 0:
+		return 0
+	}
+	sum, comp := 0.0, 0.0
+	for _, x := range xs {
+		n := math.Abs(x) / m
+		s := n*n - comp
+		p := sum + s
+		comp = (p - sum) - s
+		sum = p
+	}
+	return math.Sqrt(sum) * m
+}`}
+	helperDefs["godeNumChecks"] = helperDef{imports: []string{"math"}, code: `
+func godeIsInteger(x float64) bool     { return !math.IsInf(x, 0) && math.Trunc(x) == x }
+func godeIsSafeInteger(x float64) bool { return godeIsInteger(x) && math.Abs(x) <= 9007199254740991 }
+func godeIsFinite(x float64) bool      { return !math.IsInf(x, 0) && !math.IsNaN(x) }`}
+	helperDefs["godeAt"] = helperDef{code: `
+// godeAt is xs.at(i): nil past either end.
+func godeAt[T any](xs []T, i float64) *T {
+	n := float64(len(xs))
+	if i < 0 {
+		i = float64(int64(i)) + n
+	}
+	if !(i >= 0 && i < n) {
+		return nil
+	}
+	return &xs[int(i)]
+}
+
+// godeAtRef is xs.at(i) for elements that are nil-able themselves.
+func godeAtRef[T any](xs []T, i float64) T {
+	var zero T
+	if p := godeAt(xs, i); p != nil {
+		return *p
+	}
+	return zero
+}`}
+	helperDefs["godeStrAt"] = helperDef{deps: []string{"godeStrLen", "godeCharAt"}, code: `
+func godeStrAt(s string, i float64) *string {
+	n := godeStrLen(s)
+	if i < 0 {
+		i = float64(int64(i)) + n
+	}
+	if !(i >= 0 && i < n) {
+		return nil
+	}
+	c := godeCharAt(s, float64(int64(i)))
+	return &c
+}`}
+	helperDefs["godeArrayFrom"] = helperDef{code: `
+// godeChars is Array.from(s): its characters, by code point.
+func godeChars(s string) []string {
+	out := []string{}
+	for _, r := range s {
+		out = append(out, string(r))
+	}
+	return out
+}
+
+// godeFromLen is Array.from({ length: n }, f).
+func godeFromLen[R any](n float64, f func(any, float64) R) []R {
+	out := make([]R, 0, max(0, int(n)))
+	for i := 0; float64(i) < n; i++ {
+		out = append(out, f(nil, float64(i)))
+	}
+	return out
+}`}
+	helperDefs["godeIsArray"] = helperDef{code: `
+func godeIsArray(v any) bool {
+	_, ok := v.([]any)
+	return ok
+}`}
+}
+
+// numberMethod writes toFixed, toPrecision and toString on a number.
+func (g *gen) numberMethod(e *syntax.CallExpr, method string) string {
+	all := append([]syntax.Expr{e.Fn.(*syntax.MemberExpr).X}, e.Args...)
+	v := g.seq(len(all), func(i int) string { return g.expr(all[i]) })
+	switch method {
+	case "toFixed":
+		g.helper("godeToFixed")
+		if len(v) == 1 {
+			v = append(v, "0")
+		}
+		return "godeToFixed(" + strings.Join(v, ", ") + ")"
+	case "toPrecision":
+		g.helper("godeToPrecision")
+		return "godeToPrecision(" + strings.Join(v, ", ") + ")"
+	}
+	g.helper("godeToRadix")
+	return "godeToRadix(" + strings.Join(v, ", ") + ")"
+}
+
+// atMethod writes xs.at(i) and s.at(i).
+func (g *gen) atMethod(recv, i string, recvType, result *check.Type) string {
+	if recvType.Kind == check.KString {
+		g.helper("godeStrAt")
+		return fmt.Sprintf("godeStrAt(%s, %s)", recv, i)
+	}
+	g.helper("godeAt")
+	if g.goType(result) == g.goType(recvType.Elem) {
+		return fmt.Sprintf("godeAtRef(%s, %s)", recv, i)
+	}
+	return fmt.Sprintf("godeAt(%s, %s)", recv, i)
+}

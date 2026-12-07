@@ -376,7 +376,7 @@ func (c *Checker) binary(e *syntax.BinaryExpr, expected *Type) *Type {
 
 func (c *Checker) member(e *syntax.MemberExpr) *Type {
 	if id, ok := e.X.(*syntax.Ident); ok {
-		if sym := c.scope.lookup(id.Name); sym != nil && sym.Kind == SymNamespace {
+		if sym := c.scope.lookup(id.Name); isNamespace(sym, id.Name) {
 			c.Info.Uses[id] = sym
 			key := id.Name + "." + e.Name
 			if t, ok := namespaceProps[key]; ok {
@@ -558,7 +558,7 @@ func (c *Checker) call0(e *syntax.CallExpr, awaited bool) *Type {
 		return Invalid
 	case *syntax.MemberExpr:
 		if id, ok := fn.X.(*syntax.Ident); ok {
-			if sym := c.scope.lookup(id.Name); sym != nil && sym.Kind == SymNamespace {
+			if sym := c.scope.lookup(id.Name); isNamespace(sym, id.Name) {
 				c.Info.Uses[id] = sym
 				c.noAwait(e, awaited)
 				return c.namespaceCall(e, id.Name, fn.Name)
@@ -633,6 +633,9 @@ func (c *Checker) methodCall(e *syntax.CallExpr, fn *syntax.MemberExpr, recv *Ty
 		case KDate:
 			c.noAwait(e, awaited)
 			return c.dateCall(e, fn.Name)
+		case KNumber:
+			c.noAwait(e, awaited)
+			return c.numberCall(e, fn.Name)
 		case KLib:
 			if c.usedLib != nil {
 				if t, ok := c.usedLib.Call(c, e, recv, fn.Name); ok {

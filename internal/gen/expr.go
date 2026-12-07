@@ -216,6 +216,10 @@ func (g *gen) ident(e *syntax.Ident) string {
 	if sym == nil {
 		panic("gen: unresolved identifier " + e.Name)
 	}
+	if sym.Kind == check.SymGlobalConst {
+		g.use("math")
+		return sym.GoName
+	}
 	if sym.Kind == check.SymFunc {
 		if impl, ok := g.impl[sym.Func]; ok {
 			return impl
@@ -686,6 +690,15 @@ func (g *gen) unary(e *syntax.UnaryExpr) string {
 	panic("gen: unexpected unary operator " + e.Op)
 }
 
+var numberConsts = map[string]string{
+	"Math.LN2": "math.Ln2", "Math.LN10": "math.Ln10", "Math.LOG2E": "math.Log2E", "Math.LOG10E": "math.Log10E",
+	"Math.SQRT2": "math.Sqrt2", "Math.SQRT1_2": "(math.Sqrt2 / 2)",
+	"Number.MAX_SAFE_INTEGER": "float64(9007199254740991)", "Number.MIN_SAFE_INTEGER": "float64(-9007199254740991)",
+	"Number.EPSILON": "math.Nextafter(1, 2) - 1", "Number.MAX_VALUE": "math.MaxFloat64",
+	"Number.MIN_VALUE": "math.SmallestNonzeroFloat64", "Number.POSITIVE_INFINITY": "math.Inf(1)",
+	"Number.NEGATIVE_INFINITY": "math.Inf(-1)", "Number.NaN": "math.NaN()",
+}
+
 func typeofName(t *check.Type) string {
 	switch t.Kind {
 	case check.KNumber:
@@ -774,6 +787,10 @@ func (g *gen) memberOn(x string, e *syntax.MemberExpr) string {
 	case "Math.E":
 		g.use("math")
 		return "math.E"
+	}
+	if c, ok := numberConsts[info.Builtin]; ok {
+		g.use("math")
+		return c
 	}
 	if info.Lib != "" {
 		return g.libMember(x, e, info)

@@ -195,10 +195,15 @@ func (g *gen) push(e *syntax.CallExpr) string {
 func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 	name := ci.Builtin
 	switch {
+	case name == "string.at":
+		v := g.seq(2, func(i int) string { return g.expr([]syntax.Expr{e.Fn.(*syntax.MemberExpr).X, e.Args[0]}[i]) })
+		return g.atMethod(v[0], v[1], check.String, g.typeOf(e))
 	case strings.HasPrefix(name, "string."):
 		return g.stringMethod(e, strings.TrimPrefix(name, "string."))
 	case strings.HasPrefix(name, "date."):
 		return g.dateMethod(e, strings.TrimPrefix(name, "date."))
+	case strings.HasPrefix(name, "number."):
+		return g.numberMethod(e, strings.TrimPrefix(name, "number."))
 	case strings.HasPrefix(name, "array."):
 		if panics(g.info, e) {
 			// A call in the callback can throw: it panics with the
@@ -258,6 +263,10 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 		return mathCall("IsNaN")
 	case "Math.floor":
 		return mathCall("Floor")
+	case "Math.cbrt", "Math.log2", "Math.log10", "Math.log1p", "Math.expm1", "Math.sin", "Math.cos", "Math.tan",
+		"Math.asin", "Math.acos", "Math.atan", "Math.sinh", "Math.cosh", "Math.tanh", "Math.asinh", "Math.acosh", "Math.atanh":
+		m := strings.TrimPrefix(name, "Math.")
+		return mathCall(strings.ToUpper(m[:1]) + m[1:])
 	case "Math.ceil":
 		return mathCall("Ceil")
 	case "Math.trunc":
@@ -305,6 +314,55 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 		}
 		parts = append(parts, g.seq(len(e.Args), func(i int) string { return g.logStr(e.Args[i]) })...)
 		return "godeLog(" + strings.Join(parts, ", ") + ")"
+	case "Math.hypot":
+		return helperCall("godeHypot")
+	case "Math.atan2":
+		return mathCall("Atan2")
+	case "Number.isInteger", "Number.isSafeInteger":
+		g.helper("godeNumChecks")
+		return "godeIs" + strings.TrimPrefix(name, "Number.is") + "(" + arg(0) + ")"
+	case "Number.isFinite", "isFinite":
+		g.helper("godeNumChecks")
+		return "godeIsFinite(" + arg(0) + ")"
+	case "Number.isNaN":
+		return mathCall("IsNaN")
+	case "Array.isArray":
+		x := arg(0)
+		switch g.typeOf(e.Args[0]).Kind {
+		case check.KArray:
+			g.line("_ = %s", x)
+			return "true"
+		case check.KUnknown:
+			g.helper("godeIsArray")
+			return "godeIsArray(" + x + ")"
+		}
+		if !isSimple(x) {
+			g.line("_ = %s", x)
+		}
+		return "false"
+	case "Array.from":
+		g.helper("godeArrayFrom")
+		if len(e.Args) == 2 {
+			n := g.expr(e.Args[0].(*syntax.ObjectLit).Props[0].Value)
+			arrow := e.Args[1].(*syntax.ArrowFunc)
+			fn := g.arrow(arrow, &check.Func{Params: []*check.Type{check.Null, check.Number}, Result: g.typeOf(e).Elem})
+			return "godeFromLen(" + n + ", " + fn + ")"
+		}
+		if g.typeOf(e.Args[0]).Kind == check.KString {
+			return "godeChars(" + arg(0) + ")"
+		}
+		g.use("slices")
+		return "slices.Clone(" + arg(0) + ")"
+	case "Object.entries":
+		t := g.typeOf(e).Elem
+		r := g.temp()
+		g.line("%s := %s", r, arg(0))
+		out := g.temp()
+		g.line("%s := []%s{}", out, g.goType(t))
+		g.line("for _, k := range %s.Keys() {", r)
+		g.line("%s = append(%s, %s)", out, out, g.tupleLit([]string{"k", r + ".Get(k)"}, t))
+		g.line("}")
+		return out
 	case "Object.keys":
 		return arg(0) + ".Keys()"
 	case "Object.values":
@@ -317,7 +375,11 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 func (g *gen) logStr(e syntax.Expr) string {
 	t := g.typeOf(e)
 	switch t.Kind {
-	case check.KString, check.KNumber, check.KBool, check.KNullable:
+	case check.KNumber:
+		// console.log shows -0, which String() writes as 0.
+		g.helper("godeLogNum")
+		return "godeLogNum(" + g.expr(e) + ")"
+	case check.KString, check.KBool, check.KNullable:
 		return g.str(e)
 	case check.KError:
 		return g.expr(e) + ".Error()"
@@ -475,6 +537,8 @@ func (g *gen) arrayMethod(e *syntax.CallExpr, recvType *check.Type, method strin
 		return helper("godeFindPtr", callback(0, elem, check.Number))
 	case "findIndex":
 		return helper("godeFindIndex", callback(0, elem, check.Number))
+	case "at":
+		return g.atMethod(recv, g.expr(e.Args[0]), recvType, g.typeOf(e))
 	case "sort", "toSorted", "reverse", "toReversed":
 		if strings.HasPrefix(method, "to") {
 			// A sorted or reversed copy.

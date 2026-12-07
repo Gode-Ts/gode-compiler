@@ -88,7 +88,15 @@ Generated Go keeps TypeScript semantics where the languages differ:
   because requests run concurrently in Go but never in JavaScript.
 
 Supported library surface: `String`, `Number`, `Boolean`, `parseInt`,
-`parseFloat`, `isNaN`, `Math.*`, `JSON.stringify`, `console.*`,
+`parseFloat`, `isNaN`, `isFinite`, `NaN`, `Infinity`, `Number.isInteger`,
+`isNaN`, `isFinite`, `isSafeInteger`, `parseFloat`, `parseInt` and its
+constants (`MAX_SAFE_INTEGER`, `EPSILON`, ...), `Math.*` (with `hypot`,
+`atan2`, `cbrt`, `log2`, `log10`, the trigonometric and hyperbolic
+functions and the constants), `toFixed`, `toPrecision` and
+`toString(radix)` on numbers, written digit for digit as V8 writes them,
+`at` on strings and arrays, `Array.isArray`, `Array.from` (of an array, a
+string or `{ length: n }` with a function), `Object.entries` on
+`Record<string, T>`, `JSON.stringify`, `console.*`,
 `Date` (above), `Object.keys`/`values` on `Record<string, T>`, the common string
 methods, and the common array methods (`map`, `filter`, `find`, `reduce`, ...)
 with inline arrow callbacks or functions passed by name (`xs.map(double)`,

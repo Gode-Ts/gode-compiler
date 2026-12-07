@@ -1,6 +1,8 @@
 package check
 
 import (
+	"strings"
+
 	"github.com/Gode-Ts/gode-compiler/internal/names"
 	"github.com/Gode-Ts/gode-compiler/internal/syntax"
 )
@@ -8,20 +10,39 @@ import (
 // universe holds the JavaScript globals the subset supports.
 func universe() *scope {
 	s := &scope{syms: map[string]*Symbol{}}
-	for _, ns := range []string{"Math", "JSON", "console", "Object", "Date", "Promise", "performance"} {
+	for _, ns := range []string{"Math", "JSON", "console", "Object", "Date", "Promise", "performance", "Array"} {
 		s.syms[ns] = &Symbol{Name: ns, Kind: SymNamespace, Type: Invalid, Const: true}
 	}
-	for _, fn := range []string{"String", "Number", "Boolean", "parseInt", "parseFloat", "isNaN"} {
+	for _, fn := range []string{"String", "Number", "Boolean", "parseInt", "parseFloat", "isNaN", "isFinite"} {
 		s.syms[fn] = &Symbol{Name: fn, Kind: SymGlobalFunc, Type: Invalid, Const: true}
 	}
+	s.syms["NaN"] = &Symbol{Name: "NaN", GoName: "math.NaN()", Kind: SymGlobalConst, Type: Number, Const: true}
+	s.syms["Infinity"] = &Symbol{Name: "Infinity", GoName: "math.Inf(1)", Kind: SymGlobalConst, Type: Number, Const: true}
 	return s
+}
+
+// isNamespace reports whether sym, named name, is used as name.member:
+// Math, JSON, ... and Number, also a function.
+func isNamespace(sym *Symbol, name string) bool {
+	return sym != nil && (sym.Kind == SymNamespace || sym.Kind == SymGlobalFunc && name == "Number")
+}
+
+// mathFuncs are the Math functions of one number besides those with a
+// case of their own.
+var mathFuncs = map[string]string{
+	"cbrt": "Cbrt", "log2": "Log2", "log10": "Log10", "log1p": "Log1p", "expm1": "Expm1",
+	"sin": "Sin", "cos": "Cos", "tan": "Tan", "asin": "Asin", "acos": "Acos", "atan": "Atan",
+	"sinh": "Sinh", "cosh": "Cosh", "tanh": "Tanh", "asinh": "Asinh", "acosh": "Acosh", "atanh": "Atanh",
 }
 
 func exportedField(name string) string { return names.Exported(name) }
 
 var namespaceProps = map[string]*Type{
-	"Math.PI": Number,
-	"Math.E":  Number,
+	"Math.PI": Number, "Math.E": Number, "Math.LN2": Number, "Math.LN10": Number,
+	"Math.LOG2E": Number, "Math.LOG10E": Number, "Math.SQRT2": Number, "Math.SQRT1_2": Number,
+	"Number.MAX_SAFE_INTEGER": Number, "Number.MIN_SAFE_INTEGER": Number, "Number.EPSILON": Number,
+	"Number.MAX_VALUE": Number, "Number.MIN_VALUE": Number, "Number.POSITIVE_INFINITY": Number,
+	"Number.NEGATIVE_INFINITY": Number, "Number.NaN": Number,
 }
 
 type methodSig struct {
@@ -56,7 +77,7 @@ var arrayMethods = map[string]bool{
 	"push": true, "pop": true, "includes": true, "indexOf": true, "join": true, "slice": true,
 	"map": true, "filter": true, "find": true, "findIndex": true, "some": true, "every": true,
 	"forEach": true, "reduce": true, "concat": true, "sort": true, "toSorted": true,
-	"reverse": true, "toReversed": true,
+	"reverse": true, "toReversed": true, "at": true,
 }
 
 func (c *Checker) fixedArgs(e *syntax.CallExpr, name string, sig methodSig) *Type {
@@ -74,6 +95,11 @@ func (c *Checker) fixedArgs(e *syntax.CallExpr, name string, sig methodSig) *Typ
 }
 
 func (c *Checker) stringCall(e *syntax.CallExpr, method string) *Type {
+	if method == "at" {
+		c.Info.Calls[e] = &CallInfo{Kind: CallBuiltin, Builtin: "string.at", Recv: String}
+		c.fixedArgs(e, method, methodSig{[]*Type{Number}, 1, String})
+		return UndefOf(String)
+	}
 	sig, ok := stringMethods[method]
 	if !ok {
 		c.errorf(e.Fn.ExprPos(), "GODE_SUBSET_001", "string method %s() is not supported", method)
@@ -209,6 +235,14 @@ func (c *Checker) arrayCall(e *syntax.CallExpr, recv *Type, method string) *Type
 		extra(1)
 		cb(0, nil)
 		return Void
+	case "at":
+		extra(1)
+		if len(e.Args) != 1 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "at needs an index")
+			return Invalid
+		}
+		c.want(e.Args[0], c.expr(e.Args[0], Number), Number)
+		return UndefOf(elem)
 	case "sort", "toSorted":
 		extra(1)
 		if len(e.Args) == 0 {
@@ -298,7 +332,7 @@ func (c *Checker) globalCall(e *syntax.CallExpr, name string) *Type {
 	case "parseFloat":
 		c.want(e, one(), String)
 		return Number
-	case "isNaN":
+	case "isNaN", "isFinite":
 		c.want(e, one(), Number)
 		return Bool
 	case "parseInt":
@@ -331,8 +365,38 @@ func (c *Checker) namespaceCall(e *syntax.CallExpr, ns, method string) *Type {
 	switch key {
 	case "Math.floor", "Math.ceil", "Math.round", "Math.trunc", "Math.abs", "Math.sqrt", "Math.sign", "Math.log", "Math.exp":
 		return numbers(1, 1)
-	case "Math.min", "Math.max":
-		return numbers(1, -1)
+	case "Math.min", "Math.max", "Math.hypot":
+		return numbers(0, -1)
+	case "Math.atan2":
+		return numbers(2, 2)
+	case "Number.isInteger", "Number.isNaN", "Number.isFinite", "Number.isSafeInteger":
+		numbers(1, 1)
+		return Bool
+	case "Number.parseFloat", "Number.parseInt":
+		c.Info.Calls[e].Builtin = strings.TrimPrefix(key, "Number.")
+		return c.globalCall(e, strings.TrimPrefix(key, "Number."))
+	case "Array.isArray":
+		if len(e.Args) != 1 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "Array.isArray takes one value")
+		}
+		c.args(e.Args)
+		return Bool
+	case "Array.from":
+		return c.arrayFrom(e)
+	case "Object.entries":
+		if len(e.Args) != 1 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "Object.entries takes one object")
+			c.args(e.Args)
+			return Invalid
+		}
+		t := c.expr(e.Args[0], nil)
+		if t.Kind != KRecord {
+			if t.Kind != KInvalid {
+				c.errorf(e.Pos, "GODE_SUBSET_001", "Object.entries is only supported on Record<string, T>")
+			}
+			return Invalid
+		}
+		return ArrayOf(TupleOf(String, t.Elem))
 	case "Math.pow":
 		return numbers(2, 2)
 	case "Math.random":
@@ -390,6 +454,9 @@ func (c *Checker) namespaceCall(e *syntax.CallExpr, ns, method string) *Type {
 		c.args(e.Args)
 		return Invalid
 	}
+	if _, ok := mathFuncs[method]; ok && ns == "Math" {
+		return numbers(1, 1)
+	}
 	c.errorf(e.Pos, "GODE_SUBSET_001", "%s() is not supported", key)
 	c.args(e.Args)
 	return Invalid
@@ -415,4 +482,54 @@ func (c *Checker) guardedElem(e *syntax.CallExpr, elem *Type) *Type {
 		return elem.Elem
 	}
 	return nil
+}
+
+// arrayFrom checks Array.from(array), Array.from(text) and
+// Array.from({ length: n }, (_, i) => ...).
+func (c *Checker) arrayFrom(e *syntax.CallExpr) *Type {
+	if len(e.Args) == 2 {
+		obj, ok := e.Args[0].(*syntax.ObjectLit)
+		arrow, ok2 := e.Args[1].(*syntax.ArrowFunc)
+		if !ok || !ok2 || len(obj.Props) != 1 || obj.Props[0].Key != "length" {
+			c.errorf(e.Pos, "GODE_SUBSET_001", "Array.from with a function is supported as Array.from({ length: n }, (_, i) => ...)")
+			c.args(e.Args)
+			return Invalid
+		}
+		c.want(obj.Props[0].Value, c.expr(obj.Props[0].Value, Number), Number)
+		t := c.inlineArrow(arrow, &Type{Kind: KFunc, Func: &Func{Params: []*Type{Null, Number}, Result: nil}})
+		c.Info.Types[arrow] = t
+		if t.Func.Result.Kind == KVoid {
+			c.errorf(e.Pos, "GODE_TYPE_002", "the function of Array.from must return a value")
+			return Invalid
+		}
+		return ArrayOf(t.Func.Result)
+	}
+	if len(e.Args) != 1 {
+		c.errorf(e.Pos, "GODE_TYPE_002", "Array.from takes an array or a string")
+		c.args(e.Args)
+		return Invalid
+	}
+	switch t := c.expr(e.Args[0], nil); t.Kind {
+	case KArray:
+		return t
+	case KString:
+		return ArrayOf(String)
+	case KInvalid:
+		return Invalid
+	default:
+		c.errorf(e.Pos, "GODE_SUBSET_001", "Array.from of a %s is not supported", t)
+		return Invalid
+	}
+}
+
+// numberCall checks toFixed and toString on a number.
+func (c *Checker) numberCall(e *syntax.CallExpr, method string) *Type {
+	switch method {
+	case "toFixed", "toString", "toPrecision":
+		c.Info.Calls[e] = &CallInfo{Kind: CallBuiltin, Builtin: "number." + method, Recv: Number}
+		return c.fixedArgs(e, method, methodSig{[]*Type{Number}, 0, String})
+	}
+	c.errorf(e.Fn.ExprPos(), "GODE_SUBSET_001", "number method %s() is not supported", method)
+	c.args(e.Args)
+	return Invalid
 }

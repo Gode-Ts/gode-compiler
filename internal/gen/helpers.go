@@ -589,6 +589,14 @@ func godeNumStr(v float64) string {
 	return strconv.FormatFloat(v, 'f', -1, 64)
 }`},
 
+	"godeLogNum": {deps: []string{"godeNumStr"}, imports: []string{"math"}, code: `
+func godeLogNum(x float64) string {
+	if x == 0 && math.Signbit(x) {
+		return "-0"
+	}
+	return godeNumStr(x)
+}`},
+
 	"godeNullStr": {code: `
 func godeNullStr(ok bool, missing string, f func() string) string {
 	if !ok {

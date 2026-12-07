@@ -27,6 +27,8 @@ const (
 	SymNPMObject
 	// SymNPMClass is a class exported by an npm package, used as new C().
 	SymNPMClass
+	// SymGlobalConst is NaN or Infinity; its GoName is its Go value.
+	SymGlobalConst
 )
 
 // Symbol is a declared name.
