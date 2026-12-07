@@ -37,18 +37,52 @@ func (g *gen) npmFunc(fi *check.FuncInfo) {
 	g.line("%s {", g.signature(fi, fi.GoName))
 	g.line("godeJS.Lock()")
 	g.line("defer godeJS.Unlock()")
-	path := make([]string, len(fi.NPM.Path))
-	for i, p := range fi.NPM.Path {
-		path[i] = fmt.Sprintf("%q", p)
+	ref := fi.NPM
+	params := fi.Params
+	if ref.Class != nil && !ref.New {
+		params = params[1:] // this
 	}
-	g.line("f, err := godeJSLookup(%q, \"m%d\", %s)", what, module, strings.Join(path, ", "))
-	g.line("if err != nil {\n%s\n}", fail)
-	args := make([]string, len(fi.Params))
-	for i, p := range fi.Params {
-		args[i] = fmt.Sprintf("a%d", i)
-		g.npmArg(args[i], p.GoName, p.Type, fail)
+	if ref.Getter {
+		g.line("r, err := godeJSGet(this, %q)", ref.Member)
+		g.line("if err != nil {\n%s\n}", fail)
+		g.npmResult("r", result, what)
+		g.line("}")
+		return
 	}
-	call := "godeJSCall(f" + strings.Join(append([]string{""}, args...), ", ") + ")"
+	args := make([]string, len(params))
+	argsCode := func() {
+		for i, p := range params {
+			args[i] = fmt.Sprintf("a%d", i)
+			g.npmArg(args[i], p.GoName, p.Type, fail)
+		}
+	}
+	var call string
+	switch {
+	case ref.New:
+		// Arguments are encoded in the runtime, so it starts first.
+		g.line("err := godeJSStart()")
+		g.line("if err != nil {\n%s\n}", fail)
+		argsCode()
+		path := []string{}
+		if ref.Class.Export != "" {
+			path = append(path, fmt.Sprintf("%q", ref.Class.Export))
+		}
+		call = fmt.Sprintf("godeJSNew(%q, \"m%d\", []string{%s}%s)", what, module, strings.Join(path, ", "), strings.Join(append([]string{""}, args...), ", "))
+	case ref.Class != nil:
+		g.line("f, err := godeJSMethod(this, %q, %q)", ref.Member, what)
+		g.line("if err != nil {\n%s\n}", fail)
+		argsCode()
+		call = "godeJSCall(f" + strings.Join(append([]string{""}, args...), ", ") + ")"
+	default:
+		path := make([]string, len(ref.Path))
+		for i, p := range ref.Path {
+			path[i] = fmt.Sprintf("%q", p)
+		}
+		g.line("f, err := godeJSLookup(%q, \"m%d\", %s)", what, module, strings.Join(path, ", "))
+		g.line("if err != nil {\n%s\n}", fail)
+		argsCode()
+		call = "godeJSCall(f" + strings.Join(append([]string{""}, args...), ", ") + ")"
+	}
 	if result.Kind == check.KVoid {
 		g.line("_, err = %s", call)
 		g.line("return err")
@@ -63,6 +97,14 @@ func (g *gen) npmFunc(fi *check.FuncInfo) {
 
 // npmDescribe names an npm function in messages: slugify(), marked.parse().
 func npmDescribe(ref *check.NPMRef) string {
+	switch {
+	case ref.New:
+		return "new " + ref.Class.Name + "()"
+	case ref.Getter:
+		return ref.Class.Name + "." + ref.Member
+	case ref.Class != nil:
+		return ref.Class.Name + "." + ref.Member + "()"
+	}
 	parts := []string{ref.Module}
 	for _, p := range ref.Path {
 		if p != "default" {
@@ -77,6 +119,10 @@ func npmDescribe(ref *check.NPMRef) string {
 
 // npmArg writes `name := <JavaScript value of x>`.
 func (g *gen) npmArg(name, x string, t *check.Type, fail string) {
+	if check.NonNull(t).Kind == check.KHandle {
+		g.line("%s := godeJSArg(%s)", name, x)
+		return
+	}
 	switch t.Kind {
 	case check.KNumber, check.KString, check.KBool:
 		g.line("%s := godeJS.vm.ToValue(%s)", name, x)
@@ -105,7 +151,13 @@ func (g *gen) npmArg(name, x string, t *check.Type, fail string) {
 
 // npmResult writes the return of the Go value of r, of type t.
 func (g *gen) npmResult(r string, t *check.Type, what string) {
+	if t.Kind == check.KNullable && t.Elem.Kind == check.KHandle {
+		g.line("if goja.IsUndefined(%s) || goja.IsNull(%s) {\nreturn nil, nil\n}", r, r)
+		t = t.Elem
+	}
 	switch t.Kind {
+	case check.KHandle:
+		g.line("return godeJSHandle(%s, %q)", r, what)
 	case check.KNumber:
 		g.line("return godeJSNumber(%s, %q)", r, what)
 	case check.KString:

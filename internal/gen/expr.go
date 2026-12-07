@@ -130,6 +130,9 @@ func (g *gen) expr(e syntax.Expr) string {
 	case *syntax.AwaitExpr:
 		return g.expr(e.X)
 	case *syntax.NewExpr:
+		if fi := g.info.News[e]; fi != nil {
+			return g.checkErr(fi.GoName+"("+strings.Join(g.args(e.Args, fi.Type.Params), ", ")+")", fi.Type)
+		}
 		return g.errorValue(e)
 	case *syntax.ObjectLit:
 		return g.object(e)
@@ -672,6 +675,9 @@ func (g *gen) memberOn(x string, e *syntax.MemberExpr) string {
 	}
 	if info.Lib != "" {
 		return g.libMember(x, e, info)
+	}
+	if info.Getter != nil {
+		return g.checkErr(info.Getter.GoName+"("+x+")", info.Getter.Type)
 	}
 	if info.Field != nil {
 		if strings.HasPrefix(x, "*") {

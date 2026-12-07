@@ -17,4 +17,11 @@ declare module "greet" {
 declare module "shapes" {
   export function area(w: number, h: number): number
   export default function perimeter(w: number, h: number): number
+  export class Box {
+    constructor(w: number, h: number)
+    scale(k: number): Box
+    grow(dw: number, dh?: number): this
+    readonly area: number
+    label(unit?: string): string
+  }
 }

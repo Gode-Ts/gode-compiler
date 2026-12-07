@@ -1,6 +1,6 @@
 import greet, { shout, describe, maybe, total, failing, later, rejects, people, stats, counter } from "greet"
 import type { Person } from "greet"
-import perimeter, { area as rect } from "shapes"
+import perimeter, { area as rect, Box } from "shapes"
 
 export async function main(): Promise<void> {
   console.log(greet("Ana"))
@@ -32,4 +32,10 @@ export async function main(): Promise<void> {
   counter.reset()
   console.log(counter.next())
   console.log(rect(3, 4), perimeter(3, 4))
+  const box = new Box(2, 3).grow(1).scale(2)
+  let maybeBox: Box | null = null
+  if (rect(1, 1) > 0) {
+    maybeBox = box
+  }
+  console.log(box.area, box.label(), box.label(" cm"), maybeBox !== null ? maybeBox.area : 0)
 }

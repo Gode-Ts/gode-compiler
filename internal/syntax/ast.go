@@ -55,15 +55,32 @@ type ModuleDecl struct {
 	// why gode cannot use it.
 	Typings string
 	Skipped map[string]string
+	// Classes maps exports that are classes, whose constructors the
+	// program can call with new, to their type names.
+	Classes map[string]string
 }
 
-// TypeDecl is a type alias or an interface.
+// TypeDecl is a type alias or an interface, or, in declarations of npm
+// packages, a class.
 type TypeDecl struct {
 	Pos      Pos
 	Name     string
 	Exported bool
 	Declare  bool
 	Type     *TypeExpr
+	// Class is set for a class; Type then holds its instance members,
+	// methods as function-typed fields (an overloaded method appears once
+	// per overload), and Ctors its constructor signatures.
+	Class bool
+	Ctors []*TypeExpr
+	// TypeParams and Extends are only read in declaration files.
+	TypeParams []*TypeParam
+	Extends    []*TypeExpr
+	// Handle is set by the declaration reader for a type whose values gode
+	// keeps as JavaScript objects, calling their methods: a class, or an
+	// interface with methods. Skipped gives why members were left out.
+	Handle  bool
+	Skipped map[string]string
 }
 
 // FuncDecl is a function declaration, or `declare function` when Declare is
@@ -94,6 +111,8 @@ type Param struct {
 	Name     string
 	Type     *TypeExpr
 	Optional bool
+	// Rest is ...name, read only in declaration files.
+	Rest bool
 }
 
 // TypeExpr is a written type.
@@ -121,6 +140,10 @@ const (
 	// TypeQuery is typeof x.y, read only in declaration files; Name holds
 	// the dotted name.
 	TypeQuery TypeKind = "typeof"
+	// TypeIndex is Elem[Args[0]], as in Map[keyof Map]; keyof X is the
+	// TypeName "keyof" with Args [X]. Both are only read in declaration
+	// files.
+	TypeIndex TypeKind = "index"
 )
 
 // Field is a property in an object type.

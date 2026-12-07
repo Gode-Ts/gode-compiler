@@ -288,6 +288,87 @@ func godeJSLookup(what, m string, path ...string) (godeJSFunc, error) {
 	return f, nil
 }
 
+// godeJSObject is a JavaScript object the program holds, such as a class
+// instance returned by an npm package.
+type godeJSObject struct{ v *goja.Object }
+
+// godeJSHandle keeps the result v, which must be an object.
+func godeJSHandle(v goja.Value, what string) (*godeJSObject, error) {
+	if obj, ok := v.(*goja.Object); ok {
+		return &godeJSObject{v: obj}, nil
+	}
+	return nil, fmt.Errorf("%s returned %s, not an object", what, godeJSTypeOf(v))
+}
+
+// godeJSArg is the JavaScript value of o; nil is undefined.
+func godeJSArg(o *godeJSObject) goja.Value {
+	if o == nil {
+		return goja.Undefined()
+	}
+	return o.v
+}
+
+// godeJSMethod looks up the method name of this.
+func godeJSMethod(this *godeJSObject, name, what string) (godeJSFunc, error) {
+	if this == nil {
+		return godeJSFunc{}, fmt.Errorf("TypeError: Cannot read properties of undefined (reading '%s')", name)
+	}
+	var v goja.Value
+	if ex := godeJS.vm.Try(func() { v = this.v.Get(name) }); ex != nil {
+		return godeJSFunc{}, godeJSThrown(ex.Value())
+	}
+	fn, ok := goja.AssertFunction(v)
+	if !ok {
+		return godeJSFunc{}, fmt.Errorf("TypeError: %s is not a function", what)
+	}
+	return godeJSFunc{this: this.v, fn: fn}, nil
+}
+
+// godeJSGet reads the property name of this, running its getter.
+func godeJSGet(this *godeJSObject, name string) (goja.Value, error) {
+	if this == nil {
+		return nil, fmt.Errorf("TypeError: Cannot read properties of undefined (reading '%s')", name)
+	}
+	var v goja.Value
+	if ex := godeJS.vm.Try(func() { v = this.v.Get(name) }); ex != nil {
+		return nil, godeJSThrown(ex.Value())
+	}
+	if v == nil {
+		v = goja.Undefined()
+	}
+	return v, nil
+}
+
+// godeJSNew calls the class at path of module m with new.
+func godeJSNew(what, m string, path []string, args ...goja.Value) (goja.Value, error) {
+	if err := godeJSStart(); err != nil {
+		return nil, err
+	}
+	v := godeJS.modules.Get(m)
+	for _, p := range path {
+		if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
+			break
+		}
+		v = v.ToObject(godeJS.vm).Get(p)
+	}
+	ctor, ok := v.(*goja.Object)
+	if !ok {
+		return nil, fmt.Errorf("%s is not a class in the installed npm package", what)
+	}
+	for len(args) > 0 && goja.IsUndefined(args[len(args)-1]) {
+		args = args[:len(args)-1]
+	}
+	obj, err := godeJS.vm.New(ctor, args...)
+	if err != nil {
+		var ex *goja.Exception
+		if errors.As(err, &ex) {
+			return nil, godeJSThrown(ex.Value())
+		}
+		return nil, err
+	}
+	return obj, nil
+}
+
 // godeJSCall calls f and waits for the promise it may return. npm code
 // runs without an event loop: a promise must settle through microtasks.
 func godeJSCall(f godeJSFunc, args ...goja.Value) (goja.Value, error) {

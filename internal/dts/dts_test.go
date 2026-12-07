@@ -38,6 +38,16 @@ func typeString(t *syntax.TypeExpr) string {
 			f = append(f, x.Name)
 		}
 		return "{" + strings.Join(f, ",") + "}"
+	case syntax.TypeFunc:
+		var p []string
+		for _, x := range t.Params {
+			opt := ""
+			if x.Optional {
+				opt = "?"
+			}
+			p = append(p, x.Name+opt+": "+typeString(x.Type))
+		}
+		return "(" + strings.Join(p, ", ") + ") => " + typeString(t.Result)
 	}
 	if len(t.Args) > 0 {
 		var a []string
@@ -55,6 +65,8 @@ func TestLoad(t *testing.T) {
 		types   []string
 		consts  []string
 		skipped map[string]string
+		handles map[string][]string
+		classes map[string]string
 	}{
 		// export = a function merged with a namespace; a union parameter
 		// narrowed to its object member; any becomes unknown.
@@ -72,6 +84,25 @@ func TestLoad(t *testing.T) {
 		},
 		// Types from @types.
 		"legacy": {funcs: []string{"default(n: number): string"}},
+		// A class in a namespace merged with export =: overloads, this,
+		// a getter; private and static members left out, never as void.
+		"moment-lite": {
+			funcs: []string{"default(days?: number): Moment", "isMoment(x: unknown): boolean"},
+			handles: map[string][]string{"Moment": {
+				"add: (n: number, unit?: \"day\" | \"week\") => Moment",
+				"day: () => number", "day: (value: number) => Moment",
+				"isAfter: (other: Moment) => boolean", "weeks: number", "fail: () => void", "toJSON: () => Json",
+			}},
+			classes: map[string]string{"Moment": "Moment"},
+		},
+		// ESM classes, one the default export.
+		"tally": {
+			handles: map[string][]string{
+				"Tally":    {"name: string", "total: number", "add: (n: number) => Tally", "summary: () => Summary"},
+				"Registry": {"open: (name: string) => Tally", "find: (name: string) => Tally | undefined", "size: number"},
+			},
+			classes: map[string]string{"Tally": "Tally", "default": "Registry"},
+		},
 	}
 	for module, want := range cases {
 		t.Run(module, func(t *testing.T) {
@@ -100,6 +131,39 @@ func TestLoad(t *testing.T) {
 			for _, name := range want.consts {
 				if !md.ExportedConsts[name] {
 					t.Errorf("missing object %s", name)
+				}
+			}
+			for name, members := range want.handles {
+				var td *syntax.TypeDecl
+				for _, x := range md.Types {
+					if x.Name == name {
+						td = x
+					}
+				}
+				if td == nil || !td.Handle {
+					t.Errorf("%s is not a handle: %+v", name, td)
+					continue
+				}
+				var got []string
+				for _, f := range td.Type.Fields {
+					got = append(got, f.Name+": "+typeString(f.Type))
+				}
+				for _, m := range members {
+					if !contains(got, m) {
+						t.Errorf("%s: missing member %s in %q", name, m, got)
+					}
+				}
+				for _, hidden := range []string{"$d", "create"} {
+					for _, f := range td.Type.Fields {
+						if f.Name == hidden {
+							t.Errorf("%s: %s should be left out", name, hidden)
+						}
+					}
+				}
+			}
+			for export, typ := range want.classes {
+				if md.Classes[export] != typ {
+					t.Errorf("Classes[%s] = %q, want %q", export, md.Classes[export], typ)
 				}
 			}
 			for name, why := range want.skipped {

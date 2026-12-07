@@ -37,9 +37,9 @@ func Bundle(modules []string, resolveDir, global string) ([]byte, error) {
 			ResolveDir: resolveDir,
 			Sourcefile: "gode-npm-entry.js",
 		},
-		Bundle:       true,
-		Format:       api.FormatIIFE,
-		GlobalName:   global,
+		Bundle:     true,
+		Format:     api.FormatIIFE,
+		GlobalName: global,
 		// Browser builds rely on Web APIs (which the runtime provides in
 		// part) rather than Node's (Buffer, fs), which goja lacks.
 		Platform:     api.PlatformBrowser,

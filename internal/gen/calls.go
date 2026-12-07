@@ -41,7 +41,15 @@ func (g *gen) callParts(e *syntax.CallExpr) (string, string) {
 	if impl, ok := g.impl[fi]; ok {
 		name = impl
 	}
+	var recv string
+	if fi.NPM != nil && fi.NPM.Class != nil {
+		// A method of a JavaScript object takes the object first.
+		recv = g.expr(e.Fn.(*syntax.MemberExpr).X)
+	}
 	args := g.args(e.Args, fi.Type.Params)
+	if recv != "" {
+		args = append([]string{recv}, args...)
+	}
 	if fi.Type.Async {
 		args = append([]string{g.ctx()}, args...)
 	}

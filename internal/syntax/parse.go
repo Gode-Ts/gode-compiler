@@ -120,9 +120,169 @@ func (c *converter) topLevel(file *File, n *tree_sitter.Node, exported bool) {
 	}
 }
 
+// typeParams reads <T extends C = D, ...>.
+func (c *converter) typeParams(tp *tree_sitter.Node) []*TypeParam {
+	var out []*TypeParam
+	for _, p := range namedChildren(tp) {
+		if p.Kind() != "type_parameter" {
+			continue
+		}
+		param := &TypeParam{Name: c.text(p.ChildByFieldName("name"))}
+		if con := p.ChildByFieldName("constraint"); con != nil {
+			if inner := namedChildren(con); len(inner) > 0 {
+				param.Constraint = c.typeExpr(inner[0])
+			}
+		}
+		if def := p.ChildByFieldName("value"); def != nil {
+			if inner := namedChildren(def); len(inner) > 0 {
+				param.Default = c.typeExpr(inner[0])
+			}
+		}
+		out = append(out, param)
+	}
+	return out
+}
+
+// classDecl reads the public instance members of a declared class.
+// Static and private members are left out.
+func (c *converter) classDecl(n *tree_sitter.Node, exported bool) *TypeDecl {
+	td := &TypeDecl{Pos: c.pos(n), Exported: exported, Declare: true, Class: true, Type: &TypeExpr{Pos: c.pos(n), Kind: TypeObject}}
+	if name := n.ChildByFieldName("name"); name != nil {
+		td.Name = c.text(name)
+	}
+	if tp := n.ChildByFieldName("type_parameters"); tp != nil {
+		td.TypeParams = c.typeParams(tp)
+	}
+	for _, child := range namedChildren(n) {
+		if child.Kind() != "class_heritage" {
+			continue
+		}
+		for _, clause := range namedChildren(child) {
+			if clause.Kind() != "extends_clause" {
+				continue
+			}
+			if v := clause.ChildByFieldName("value"); v != nil {
+				ext := &TypeExpr{Pos: c.pos(v), Kind: TypeName, Name: c.text(v)}
+				for _, a := range namedChildren(clause.ChildByFieldName("type_arguments")) {
+					ext.Args = append(ext.Args, c.typeExpr(a))
+				}
+				td.Extends = append(td.Extends, ext)
+			}
+		}
+	}
+	body := n.ChildByFieldName("body")
+	if body == nil {
+		return td
+	}
+	hidden := func(m *tree_sitter.Node) bool {
+		if hasToken(m, "static") {
+			return true
+		}
+		for _, x := range namedChildren(m) {
+			if x.Kind() == "accessibility_modifier" && c.text(x) != "public" {
+				return true
+			}
+		}
+		return false
+	}
+	for _, m := range namedChildren(body) {
+		if hidden(m) {
+			continue
+		}
+		before, ctors := len(td.Type.Fields), len(td.Ctors)
+		if !c.lenient(func() { c.classMember(td, m) }) {
+			td.Type.Fields, td.Ctors = td.Type.Fields[:before], td.Ctors[:ctors]
+		}
+	}
+	return td
+}
+
+func (c *converter) classMember(td *TypeDecl, m *tree_sitter.Node) {
+	{
+		nameNode := m.ChildByFieldName("name")
+		if nameNode == nil {
+			return
+		}
+		name := c.propertyName(nameNode)
+		switch m.Kind() {
+		case "method_signature", "abstract_method_signature", "method_definition":
+			if m.ChildByFieldName("type_parameters") != nil {
+				return // generic methods are left out
+			}
+			fn := &TypeExpr{Pos: c.pos(m), Kind: TypeFunc, Params: c.params(m.ChildByFieldName("parameters"))}
+			if ret := m.ChildByFieldName("return_type"); ret != nil {
+				fn.Result = c.typeAnnotation(ret)
+			}
+			switch {
+			case name == "constructor":
+				td.Ctors = append(td.Ctors, fn)
+			case hasToken(m, "get"):
+				if fn.Result != nil {
+					td.Type.Fields = append(td.Type.Fields, &Field{Pos: c.pos(m), Name: name, Type: fn.Result})
+				}
+			case hasToken(m, "set"):
+			case fn.Result != nil:
+				td.Type.Fields = append(td.Type.Fields, &Field{Pos: c.pos(m), Name: name, Optional: hasToken(m, "?"), Type: fn})
+			}
+		case "public_field_definition", "property_signature":
+			if typ := m.ChildByFieldName("type"); typ != nil {
+				td.Type.Fields = append(td.Type.Fields, &Field{Pos: c.pos(m), Name: name, Optional: hasToken(m, "?"), Type: c.typeAnnotation(typ)})
+			}
+		}
+	}
+}
+
+// replaceThis returns t with the type this replaced by self.
+func replaceThis(t, self *TypeExpr) *TypeExpr {
+	if t == nil {
+		return nil
+	}
+	if t.Kind == TypeName && t.Name == "this" {
+		return self
+	}
+	out := *t
+	out.Elem = replaceThis(t.Elem, self)
+	out.Result = replaceThis(t.Result, self)
+	out.Params = replaceThisParams(t.Params, self)
+	if t.Args != nil {
+		out.Args = make([]*TypeExpr, len(t.Args))
+		for i, a := range t.Args {
+			out.Args[i] = replaceThis(a, self)
+		}
+	}
+	if t.Members != nil {
+		out.Members = make([]*TypeExpr, len(t.Members))
+		for i, a := range t.Members {
+			out.Members[i] = replaceThis(a, self)
+		}
+	}
+	if t.Fields != nil {
+		out.Fields = make([]*Field, len(t.Fields))
+		for i, f := range t.Fields {
+			nf := *f
+			nf.Type = replaceThis(f.Type, self)
+			out.Fields[i] = &nf
+		}
+	}
+	return &out
+}
+
+func replaceThisParams(ps []*Param, self *TypeExpr) []*Param {
+	if ps == nil {
+		return nil
+	}
+	out := make([]*Param, len(ps))
+	for i, p := range ps {
+		np := *p
+		np.Type = replaceThis(p.Type, self)
+		out[i] = &np
+	}
+	return out
+}
+
 // moduleDecl converts the body of `declare module "name" { ... }`.
 func (c *converter) moduleDecl(n *tree_sitter.Node) *ModuleDecl {
-	m := &ModuleDecl{Pos: c.pos(n), ExportedConsts: map[string]bool{}}
+	m := &ModuleDecl{Pos: c.pos(n), ExportedConsts: map[string]bool{}, Classes: map[string]string{}}
 	name := n.ChildByFieldName("name")
 	if name == nil || name.Kind() != "string" {
 		c.unsupported(n, "module declaration (only declare module \"package\" { ... })")
@@ -152,6 +312,33 @@ func (c *converter) moduleDecl(n *tree_sitter.Node) *ModuleDecl {
 			f := &File{}
 			c.topLevel(f, n, exported)
 			m.Types = append(m.Types, f.Types...)
+		case "class_declaration", "abstract_class_declaration":
+			saved := c.decl
+			c.decl = true
+			td := c.classDecl(n, exported)
+			c.decl = saved
+			// Its values are JavaScript objects used through their methods;
+			// this is the class itself.
+			td.Handle = true
+			self := &TypeExpr{Pos: td.Pos, Kind: TypeName, Name: td.Name}
+			for _, f := range td.Type.Fields {
+				f.Type = replaceThis(f.Type, self)
+			}
+			for _, ctor := range td.Ctors {
+				ctor.Params = replaceThisParams(ctor.Params, self)
+				ctor.Result = self
+			}
+			if len(td.Ctors) == 0 {
+				td.Ctors = []*TypeExpr{{Pos: td.Pos, Kind: TypeFunc, Result: self}}
+			}
+			m.Types = append(m.Types, td)
+			if exported {
+				m.Classes[td.Name] = td.Name
+			}
+			if isDefault {
+				m.Classes["default"] = td.Name
+				m.Default = "default"
+			}
 		case "function_signature", "function_declaration":
 			if n.ChildByFieldName("body") != nil {
 				c.unsupported(n, "function body in a module declaration")
@@ -228,21 +415,7 @@ func (c *converter) funcDecl(n *tree_sitter.Node, exported, declare bool) *FuncD
 		if !c.decl {
 			c.unsupported(n, "generic function")
 		}
-		for _, p := range namedChildren(tp) {
-			if p.Kind() != "type_parameter" {
-				continue
-			}
-			param := &TypeParam{Name: c.text(p.ChildByFieldName("name"))}
-			if con := p.ChildByFieldName("constraint"); con != nil {
-				if inner := namedChildren(con); len(inner) > 0 {
-					param.Constraint = c.typeExpr(inner[0])
-				}
-			}
-			if def := p.ChildByFieldName("value"); def != nil {
-				param.Default = c.typeAnnotation(def)
-			}
-			fn.TypeParams = append(fn.TypeParams, param)
-		}
+		fn.TypeParams = c.typeParams(tp)
 	}
 	fn.Params = c.params(n.ChildByFieldName("parameters"))
 	if ret := n.ChildByFieldName("return_type"); ret != nil {
@@ -263,6 +436,16 @@ func (c *converter) params(n *tree_sitter.Node) []*Param {
 		switch p.Kind() {
 		case "required_parameter", "optional_parameter":
 			pattern := p.ChildByFieldName("pattern")
+			if c.decl && pattern != nil && pattern.Kind() == "rest_pattern" {
+				if inner := namedChildren(pattern); len(inner) == 1 && inner[0].Kind() == "identifier" {
+					param := &Param{Pos: c.pos(p), Name: c.text(inner[0]), Optional: true, Rest: true}
+					if t := p.ChildByFieldName("type"); t != nil {
+						param.Type = c.typeAnnotation(t)
+					}
+					out = append(out, param)
+					continue
+				}
+			}
 			if pattern == nil || pattern.Kind() != "identifier" {
 				c.unsupported(p, "parameter pattern")
 				continue
@@ -316,6 +499,18 @@ func (c *converter) typeExpr(n *tree_sitter.Node) *TypeExpr {
 					}
 				}
 			}
+		}
+	case "this_type":
+		if c.decl {
+			return &TypeExpr{Pos: pos, Kind: TypeName, Name: "this"}
+		}
+	case "lookup_type":
+		if parts := namedChildren(n); c.decl && len(parts) == 2 {
+			return &TypeExpr{Pos: pos, Kind: TypeIndex, Elem: c.typeExpr(parts[0]), Args: []*TypeExpr{c.typeExpr(parts[1])}}
+		}
+	case "index_type_query":
+		if parts := namedChildren(n); c.decl && len(parts) == 1 {
+			return &TypeExpr{Pos: pos, Kind: TypeName, Name: "keyof", Args: []*TypeExpr{c.typeExpr(parts[0])}}
 		}
 	case "nested_type_identifier":
 		if c.decl {
@@ -387,6 +582,38 @@ func (c *converter) objectType(n *tree_sitter.Node) *TypeExpr {
 	}
 	t := &TypeExpr{Pos: c.pos(n), Kind: TypeObject}
 	for _, member := range namedChildren(n) {
+		if c.decl {
+			// In declaration files a member gode cannot read is left out
+			// rather than failing the whole type.
+			if !c.lenient(func() { c.objectMember(t, member) }) {
+				continue
+			}
+			continue
+		}
+		c.objectMember(t, member)
+	}
+	return t
+}
+
+// lenient runs f and drops the diagnostics it raised, reporting whether
+// there were none.
+func (c *converter) lenient(f func()) bool {
+	saved := c.diags
+	c.diags = nil
+	f()
+	ok := len(c.diags) == 0
+	c.diags = saved
+	return ok
+}
+
+func (c *converter) objectMember(t *TypeExpr, member *tree_sitter.Node) {
+	before := len(t.Fields)
+	defer func() {
+		if c.decl && len(c.diags) > 0 {
+			t.Fields = t.Fields[:before]
+		}
+	}()
+	{
 		switch member.Kind() {
 		case "property_signature":
 			f := &Field{Pos: c.pos(member), Name: c.propertyName(member.ChildByFieldName("name")), Optional: hasToken(member, "?")}
@@ -398,7 +625,7 @@ func (c *converter) objectType(n *tree_sitter.Node) *TypeExpr {
 			// m(x: T): R is the property m: (x: T) => R.
 			if member.ChildByFieldName("type_parameters") != nil {
 				c.unsupported(member, "generic method")
-				continue
+				return
 			}
 			fn := &TypeExpr{Pos: c.pos(member), Kind: TypeFunc, Params: c.params(member.ChildByFieldName("parameters"))}
 			if ret := member.ChildByFieldName("return_type"); ret != nil {
@@ -408,12 +635,30 @@ func (c *converter) objectType(n *tree_sitter.Node) *TypeExpr {
 				fn.Result = &TypeExpr{Pos: c.pos(member), Kind: TypeName, Name: "void"}
 			}
 			t.Fields = append(t.Fields, &Field{Pos: c.pos(member), Name: c.propertyName(member.ChildByFieldName("name")), Optional: hasToken(member, "?"), Type: fn})
+		case "call_signature", "construct_signature":
+			if !c.decl {
+				c.unsupported(member, "object type member")
+				return
+			}
+			// In declaration files, (x: T): R is kept as the field "()"
+			// and new (x: T): R as "new()".
+			name := "()"
+			if member.Kind() == "construct_signature" {
+				name = "new()"
+			}
+			if member.ChildByFieldName("type_parameters") != nil {
+				return
+			}
+			fn := &TypeExpr{Pos: c.pos(member), Kind: TypeFunc, Params: c.params(member.ChildByFieldName("parameters"))}
+			if ret := member.ChildByFieldName("return_type"); ret != nil {
+				fn.Result = c.typeAnnotation(ret)
+			}
+			t.Fields = append(t.Fields, &Field{Pos: c.pos(member), Name: name, Type: fn})
 		case "comment":
 		default:
 			c.unsupported(member, "object type member")
 		}
 	}
-	return t
 }
 
 func (c *converter) propertyName(n *tree_sitter.Node) string {

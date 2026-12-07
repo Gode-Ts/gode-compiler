@@ -215,22 +215,34 @@ func (c *converter) declStmt(n *tree_sitter.Node, exported bool) (out []*Decl) {
 		return out
 	case "type_alias_declaration", "interface_declaration":
 		name := c.text(n.ChildByFieldName("name"))
-		if n.ChildByFieldName("type_parameters") != nil {
-			return []*Decl{{Pos: pos, Kind: DeclType, Name: name, Exported: exported, Err: "generic type " + name + " is not supported"}}
+		var params []*TypeParam
+		if tp := n.ChildByFieldName("type_parameters"); tp != nil {
+			params = c.typeParams(tp)
 		}
+		var extends []*TypeExpr
 		if n.Kind() == "interface_declaration" {
 			for _, child := range namedChildren(n) {
-				if child.Kind() == "extends_type_clause" {
-					return []*Decl{{Pos: pos, Kind: DeclType, Name: name, Exported: exported, Err: "interface " + name + " extends another type, which is not supported"}}
+				if child.Kind() != "extends_type_clause" {
+					continue
+				}
+				for _, t := range namedChildren(child) {
+					extends = append(extends, c.typeExpr(t))
 				}
 			}
 		}
-		f := &File{}
-		c.topLevel(f, n, exported)
-		if len(f.Types) == 0 {
-			return nil
+		var td *TypeDecl
+		if n.Kind() == "interface_declaration" {
+			// Generic and extending interfaces are read here; the declaration
+			// reader decides what it can use.
+			td = &TypeDecl{Pos: pos, Name: name, Exported: exported, Type: c.objectType(n.ChildByFieldName("body"))}
+		} else {
+			td = &TypeDecl{Pos: pos, Name: name, Exported: exported, Type: c.typeExpr(n.ChildByFieldName("value"))}
 		}
-		return []*Decl{{Pos: pos, Kind: DeclType, Name: name, Exported: exported, TypeDecl: f.Types[0]}}
+		td.TypeParams, td.Extends = params, extends
+		return []*Decl{{Pos: pos, Kind: DeclType, Name: name, Exported: exported, TypeDecl: td}}
+	case "class_declaration", "abstract_class_declaration":
+		td := c.classDecl(n, exported)
+		return []*Decl{{Pos: pos, Kind: DeclType, Name: td.Name, Exported: exported, TypeDecl: td}}
 	case "internal_module", "module":
 		name := n.ChildByFieldName("name")
 		body := n.ChildByFieldName("body")
@@ -242,12 +254,6 @@ func (c *converter) declStmt(n *tree_sitter.Node, exported bool) (out []*Decl) {
 			d.Body = c.decls(namedChildren(body))
 		}
 		return []*Decl{d}
-	case "class_declaration", "abstract_class_declaration":
-		name := ""
-		if id := n.ChildByFieldName("name"); id != nil {
-			name = c.text(id)
-		}
-		return []*Decl{{Pos: pos, Kind: DeclOther, Name: name, Exported: exported, Err: "class " + name + " is not supported"}}
 	case "enum_declaration":
 		name := c.text(n.ChildByFieldName("name"))
 		return []*Decl{{Pos: pos, Kind: DeclOther, Name: name, Exported: exported, Err: "enum " + name + " is not supported"}}

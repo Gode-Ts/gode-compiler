@@ -34,6 +34,9 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 		case SymNPMObject:
 			c.errorf(e.Pos, "GODE_SUBSET_001", "%s can only be used to call its methods, as %s.method(...)", e.Name, e.Name)
 			return Invalid
+		case SymNPMClass:
+			c.errorf(e.Pos, "GODE_SUBSET_001", "class %s can only be used as new %s(...)", e.Name, e.Name)
+			return Invalid
 		case SymFunc:
 			c.funcResult(sym.Func)
 			if sym.Func.Type.Async || sym.Func.Declare {
@@ -82,8 +85,17 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 		return Invalid
 	case *syntax.CondExpr:
 		c.truthy(e.Cond)
-		then := c.expr(e.Then, expected)
-		otherwise := c.expr(e.Else, expected)
+		branch := func(x syntax.Expr, want bool) *Type {
+			// x ? x.total : 0 reads x as not null in the first branch.
+			c.push()
+			defer c.pop()
+			for _, sym := range c.narrowing(e.Cond, want) {
+				c.scope.syms[sym.Name] = sym
+			}
+			return c.expr(x, expected)
+		}
+		then := branch(e.Then, true)
+		otherwise := branch(e.Else, false)
 		return c.unify(e.Pos, then, otherwise, expected)
 	case *syntax.MemberExpr:
 		return c.member(e)
@@ -116,6 +128,9 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 	case *syntax.CallExpr:
 		return c.call(e, false)
 	case *syntax.NewExpr:
+		if sym := c.scope.lookup(e.Name); sym != nil && sym.Kind == SymNPMClass {
+			return c.newHandle(e, sym)
+		}
 		if e.Name != "Error" {
 			c.errorf(e.Pos, "GODE_SUBSET_001", "new %s is not supported; only new Error(message)", e.Name)
 			return Invalid
@@ -359,6 +374,8 @@ func (c *Checker) member(e *syntax.MemberExpr) *Type {
 
 func (c *Checker) memberOf(e *syntax.MemberExpr, x *Type) *Type {
 	switch x.Kind {
+	case KHandle:
+		return c.handleProperty(e, x.Class)
 	case KStruct:
 		for _, f := range x.Struct.Fields {
 			if f.Name == e.Name {
@@ -449,6 +466,14 @@ func (c *Checker) call0(e *syntax.CallExpr, awaited bool) *Type {
 		}
 		switch sym.Kind {
 		case SymFunc:
+			if len(sym.Overloads) > 1 {
+				fi := c.pickOverload(e.Pos, sym.Name, len(e.Args), sym.Overloads)
+				if fi == nil {
+					c.args(e.Args)
+					return Invalid
+				}
+				return c.userCall(e, fi, awaited)
+			}
 			return c.userCall(e, sym.Func, awaited)
 		case SymGlobalFunc:
 			c.Info.Calls[e] = &CallInfo{Kind: CallBuiltin, Builtin: fn.Name}
@@ -514,6 +539,8 @@ func (c *Checker) call0(e *syntax.CallExpr, awaited bool) *Type {
 				}
 			}
 			c.errorf(fn.Pos, "GODE_SUBSET_001", "%s.%s() is not supported", recv, fn.Name)
+		case KHandle:
+			return c.handleMethod(e, recv.Class, fn.Name, awaited)
 		case KInvalid:
 		default:
 			c.errorf(fn.Pos, "GODE_SUBSET_001", "method %s() on %s is not supported", fn.Name, recv)
@@ -547,6 +574,13 @@ func (c *Checker) userCall(e *syntax.CallExpr, fi *FuncInfo, awaited bool) *Type
 	case !fi.Type.Async && awaited:
 		c.errorf(e.Pos, "GODE_TYPE_002", "await target %q must return Promise<T>", fi.Name)
 	}
+	c.noteCall(e.Pos, fi)
+	return c.callArgs(e, fi.Type)
+}
+
+// noteCall records a call of fi in the call graph, which tells which
+// functions throw and touch module state.
+func (c *Checker) noteCall(pos syntax.Pos, fi *FuncInfo) {
 	if c.fn != nil {
 		if c.fn.info != nil {
 			c.fn.info.calls = append(c.fn.info.calls, fi)
@@ -561,25 +595,35 @@ func (c *Checker) userCall(e *syntax.CallExpr, fi *FuncInfo, awaited bool) *Type
 			}
 		}
 		if !c.fn.canThrow {
-			c.callbackCalls = append(c.callbackCalls, callbackCall{pos: e.Pos, fn: fi})
+			c.callbackCalls = append(c.callbackCalls, callbackCall{pos: pos, fn: fi})
 		}
 	} else if fi.Type.Async {
-		c.errorf(e.Pos, "GODE_SUBSET_001", "async functions cannot be called at the top level")
+		c.errorf(pos, "GODE_SUBSET_001", "async functions cannot be called at the top level")
 	}
-	return c.callArgs(e, fi.Type)
 }
 
 func (c *Checker) callArgs(e *syntax.CallExpr, fn *Func) *Type {
+	return c.argsFor(e.Pos, e.Args, fn)
+}
+
+// requiredArgs is the number of arguments a call of fn must pass: optional
+// parameters are nullable, and only trailing ones can be left out.
+func requiredArgs(fn *Func) int {
 	required := 0
 	for i, p := range fn.Params {
 		if p.Kind != KNullable {
 			required = i + 1
 		}
 	}
-	if len(e.Args) < required || len(e.Args) > len(fn.Params) {
-		c.errorf(e.Pos, "GODE_TYPE_002", "expected %d argument(s), got %d", len(fn.Params), len(e.Args))
+	return required
+}
+
+func (c *Checker) argsFor(pos syntax.Pos, args []syntax.Expr, fn *Func) *Type {
+	required := requiredArgs(fn)
+	if len(args) < required || len(args) > len(fn.Params) {
+		c.errorf(pos, "GODE_TYPE_002", "expected %d argument(s), got %d", len(fn.Params), len(args))
 	}
-	for i, a := range e.Args {
+	for i, a := range args {
 		if i >= len(fn.Params) {
 			c.expr(a, nil)
 			continue

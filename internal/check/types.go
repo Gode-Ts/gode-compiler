@@ -6,6 +6,8 @@ package check
 import (
 	"fmt"
 	"strings"
+
+	"github.com/Gode-Ts/gode-compiler/internal/syntax"
 )
 
 // Kind classifies a Type.
@@ -26,6 +28,7 @@ const (
 	KFunc                 // a function value
 	KError                // an Error object (Go error)
 	KLib                  // an opaque library object, such as a gopress Response
+	KHandle               // a JavaScript object from an npm package, used through its methods
 )
 
 // Type is a TypeScript type the compiler understands.
@@ -35,6 +38,24 @@ type Type struct {
 	Struct *Struct
 	Func   *Func
 	Lib    string
+	Class  *JSClass // KHandle
+}
+
+// JSClass is a class or interface of an npm package whose values the
+// program holds as JavaScript objects and uses through their methods and
+// properties.
+type JSClass struct {
+	Name   string
+	GoName string
+	Module string
+	// Export is the name the module exports the class under, for new.
+	Export string
+	decl   *syntax.TypeDecl
+	path   string
+	// Members are built when first used.
+	methods map[string][]*FuncInfo
+	getters map[string]*FuncInfo
+	ctors   []*FuncInfo
 }
 
 // Struct is an object type. Named structs come from type aliases and
@@ -103,7 +124,7 @@ func NonNull(t *Type) *Type {
 // itself, so t | null needs no extra pointer.
 func (t *Type) IsReference() bool {
 	switch t.Kind {
-	case KArray, KRecord, KFunc, KUnknown, KError, KLib:
+	case KArray, KRecord, KFunc, KUnknown, KError, KLib, KHandle:
 		return true
 	case KStruct:
 		return !t.Struct.External
@@ -167,6 +188,8 @@ func (t *Type) String() string {
 		return "Error"
 	case KLib:
 		return t.Lib
+	case KHandle:
+		return t.Class.Name
 	}
 	return "?"
 }
@@ -208,6 +231,8 @@ func Identical(a, b *Type) bool {
 		return true
 	case KLib:
 		return a.Lib == b.Lib
+	case KHandle:
+		return a.Class == b.Class
 	}
 	return true
 }

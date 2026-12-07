@@ -2,6 +2,7 @@ package check
 
 import (
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -15,13 +16,20 @@ import (
 type NPMRef struct {
 	Module string
 	Path   []string
+	// Class is set for a member of a JavaScript object: a method (called
+	// with the object as this), a property read (Getter) or the
+	// constructor (New). Member names the method or property.
+	Class  *JSClass
+	Member string
+	Getter bool
+	New    bool
 }
 
 // npmModule is a `declare module "name" { ... }` block.
 type npmModule struct {
 	decl   *syntax.ModuleDecl
 	path   string
-	funcs  map[string]*syntax.FuncDecl
+	funcs  map[string][]*syntax.FuncDecl // overloads, in order
 	consts map[string]*syntax.VarStmt
 	types  map[string]*syntax.TypeDecl
 	// bound caches the FuncInfo of each exported function, by path.
@@ -60,14 +68,14 @@ func (c *Checker) collectModules(files []*syntax.File) {
 				c.errorf(md.Pos, "GODE_BIND_001", "module %q is declared twice", md.Name)
 				continue
 			}
-			m := &npmModule{decl: md, path: f.Path, funcs: map[string]*syntax.FuncDecl{}, consts: map[string]*syntax.VarStmt{}, types: map[string]*syntax.TypeDecl{}, bound: map[string]*FuncInfo{}}
+			m := &npmModule{decl: md, path: f.Path, funcs: map[string][]*syntax.FuncDecl{}, consts: map[string]*syntax.VarStmt{}, types: map[string]*syntax.TypeDecl{}, bound: map[string]*FuncInfo{}}
 			c.modules[md.Name] = m
 			for _, td := range md.Types {
 				m.types[td.Name] = td
 				c.named[npmTypeKey(md.Name, td.Name)] = &namedType{decl: td, path: f.Path, module: md.Name, display: td.Name, goName: "Npm" + npmIdent(md.Name) + names.Exported(td.Name)}
 			}
 			for _, fd := range md.Funcs {
-				m.funcs[fd.Name] = fd
+				m.funcs[fd.Name] = append(m.funcs[fd.Name], fd)
 			}
 			for _, v := range md.Consts {
 				m.consts[v.Name] = v
@@ -104,6 +112,11 @@ func (c *Checker) bindNPMImport(imp *syntax.Import, m *npmModule) {
 		} else if m.decl.Default == "" {
 			c.errorf(imp.Pos, "GODE_BIND_002", "module %q has no default export", m.decl.Name)
 		} else {
+			if typeName, ok := m.decl.Classes["default"]; ok {
+				if _, dup := c.named[imp.Default]; !dup {
+					c.named[imp.Default] = c.named[npmTypeKey(m.decl.Name, typeName)]
+				}
+			}
 			c.pendingNPM = append(c.pendingNPM, npmImport{imp: imp, module: m, name: "default", local: imp.Default, path: c.path})
 		}
 	}
@@ -112,8 +125,20 @@ func (c *Checker) bindNPMImport(imp *syntax.Import, m *npmModule) {
 		if i < len(imp.Locals) {
 			local = imp.Locals[i]
 		}
-		if why, ok := m.decl.Skipped[name]; ok && m.types[name] == nil && m.funcs[name] == nil && m.consts[name] == nil {
+		if why, ok := m.decl.Skipped[name]; ok && m.types[name] == nil && m.funcs[name] == nil && m.consts[name] == nil && m.decl.Classes[name] == "" {
 			c.errorf(imp.Pos, "GODE_BIND_004", "cannot use %q from %q: %s (read from %s); declare the parts you use with declare module %q { ... } in a .d.ts file", name, m.decl.Name, why, m.decl.Typings, m.decl.Name)
+			continue
+		}
+		if typeName, ok := m.decl.Classes[name]; ok {
+			// A class is a type and a value: its constructor.
+			if _, dup := c.named[local]; dup {
+				c.errorf(imp.Pos, "GODE_BIND_001", "duplicate type %q", local)
+				continue
+			}
+			c.named[local] = c.named[npmTypeKey(m.decl.Name, typeName)]
+			if !imp.TypeOnly {
+				c.pendingNPM = append(c.pendingNPM, npmImport{imp: imp, module: m, name: name, local: local, path: c.path})
+			}
 			continue
 		}
 		if _, ok := m.types[name]; ok {
@@ -140,10 +165,24 @@ func (c *Checker) bindNPMValues() {
 		}
 		exported := p.name == "default"
 		var sym *Symbol
-		if fd, ok := m.funcs[export]; ok {
-			exported = exported || fd.Exported
-			fi := c.npmFunc(m, fd, []string{p.name})
-			sym = &Symbol{Name: p.local, GoName: fi.GoName, Kind: SymFunc, Type: &Type{Kind: KFunc, Func: fi.Type}, Const: true, Func: fi}
+		if typeName, ok := m.decl.Classes[p.name]; ok {
+			exported = true
+			t := c.resolveNamed(npmTypeKey(m.decl.Name, typeName), p.imp.Pos)
+			if t.Kind != KHandle {
+				continue
+			}
+			if t.Class.Export == "" {
+				t.Class.Export = p.name
+			}
+			sym = &Symbol{Name: p.local, Kind: SymNPMClass, Type: t, Const: true}
+		} else if fds, ok := m.funcs[export]; ok {
+			var overloads []*FuncInfo
+			for i, fd := range fds {
+				exported = exported || fd.Exported
+				overloads = append(overloads, c.npmFunc(m, fd, []string{p.name}, i))
+			}
+			fi := overloads[0]
+			sym = &Symbol{Name: p.local, GoName: fi.GoName, Kind: SymFunc, Type: &Type{Kind: KFunc, Func: fi.Type}, Const: true, Func: fi, Overloads: overloads}
 		} else if v, ok := m.consts[export]; ok {
 			exported = exported || m.decl.ExportedConsts[export]
 			obj := c.npmObjectOf(m, v, []string{p.name})
@@ -183,28 +222,46 @@ func (c *Checker) poison(name string) {
 	}
 }
 
-// npmFunc returns the FuncInfo of a function exported by an npm package.
-func (c *Checker) npmFunc(m *npmModule, fd *syntax.FuncDecl, path []string) *FuncInfo {
-	return c.npmCallable(m, path, fd.Pos, fd.Name, fd.Params, fd.Result, fd.Async)
+// npmFunc returns the FuncInfo of overload i of a function exported by an
+// npm package.
+func (c *Checker) npmFunc(m *npmModule, fd *syntax.FuncDecl, path []string, overload int) *FuncInfo {
+	return c.npmCallable(m, &NPMRef{Module: m.decl.Name, Path: path}, npmGoName(m, path, overload), fd.Pos, fd.Name, fd.Params, fd.Result, fd.Async)
 }
 
-func (c *Checker) npmCallable(m *npmModule, path []string, pos syntax.Pos, name string, params []*syntax.Param, result *syntax.TypeExpr, async bool) *FuncInfo {
-	key := strings.Join(path, ".")
-	if fi, ok := m.bound[key]; ok {
-		return fi
-	}
+func npmGoName(m *npmModule, path []string, overload int) string {
 	goName := "npm" + npmIdent(m.decl.Name)
 	for _, p := range path {
 		if p != "default" {
 			goName += names.Exported(npmIdent(p))
 		}
 	}
+	return overloadName(goName, overload)
+}
+
+func overloadName(goName string, overload int) string {
+	if overload > 0 {
+		goName += strconv.Itoa(overload + 1)
+	}
+	return goName
+}
+
+// npmCallable returns the FuncInfo of the Go wrapper goName, which calls
+// what ref locates with the given signature.
+func (c *Checker) npmCallable(m *npmModule, ref *NPMRef, goName string, pos syntax.Pos, name string, params []*syntax.Param, result *syntax.TypeExpr, async bool) *FuncInfo {
+	if fi, ok := m.bound[goName]; ok {
+		return fi
+	}
 	saved, savedPath := c.typeModule, c.path
 	c.typeModule, c.path = m.decl.Name, m.path
 	defer func() { c.typeModule, c.path = saved, savedPath }()
-	fi := &FuncInfo{Name: name, GoName: goName, Declare: true, NPM: &NPMRef{Module: m.decl.Name, Path: path}, path: m.path, checked: true}
+	fi := &FuncInfo{Name: name, GoName: goName, Declare: true, NPM: ref, path: m.path, checked: true}
+	m.bound[goName] = fi
 	fi.Type = c.signature(pos, name, params, result, async, true)
 	fi.Type.Throws = true // JavaScript can always throw
+	if ref.Class != nil && !ref.New {
+		// Methods and property reads take the object first.
+		fi.Params = append(fi.Params, &Symbol{Name: "this", GoName: "this", Kind: SymParam, Type: &Type{Kind: KHandle, Class: ref.Class}})
+	}
 	for i, p := range params {
 		if p.Name == "" {
 			c.errorf(p.Pos, "GODE_SUBSET_001", "npm function parameters must be plain names")
@@ -214,7 +271,6 @@ func (c *Checker) npmCallable(m *npmModule, path []string, pos syntax.Pos, name 
 		fi.Params = append(fi.Params, &Symbol{Name: p.Name, GoName: goLocal(p.Name), Kind: SymParam, Type: pt})
 	}
 	c.npmBoundary(pos, fi.Type.Result, true)
-	m.bound[key] = fi
 	c.Info.NPMFuncs = append(c.Info.NPMFuncs, fi)
 	return fi
 }
@@ -248,7 +304,7 @@ func (c *Checker) npmMethod(e *syntax.CallExpr, obj *npmObject, name string, awa
 				return Invalid
 			}
 			path := append(append([]string{}, obj.path...), name)
-			fi = c.npmCallable(obj.module, path, f.Pos, name, f.Type.Params, f.Type.Result, false)
+			fi = c.npmCallable(obj.module, &NPMRef{Module: obj.module.decl.Name, Path: path}, npmGoName(obj.module, path, 0), f.Pos, name, f.Type.Params, f.Type.Result, false)
 			break
 		}
 		obj.methods[name] = fi
@@ -265,6 +321,13 @@ func (c *Checker) npmMethod(e *syntax.CallExpr, obj *npmObject, name string, awa
 // JavaScript: primitives, and arrays, records and objects of them.
 func (c *Checker) npmBoundary(pos syntax.Pos, t *Type, result bool) {
 	var ok func(t *Type, seen map[*Struct]bool) bool
+	top := func(t *Type) bool {
+		// A JavaScript object crosses as itself, not inside data.
+		if t.Kind == KNullable {
+			t = t.Elem
+		}
+		return t.Kind == KHandle
+	}
 	ok = func(t *Type, seen map[*Struct]bool) bool {
 		switch t.Kind {
 		case KNumber, KString, KBool, KUnknown, KInvalid:
@@ -287,7 +350,126 @@ func (c *Checker) npmBoundary(pos syntax.Pos, t *Type, result bool) {
 		}
 		return false
 	}
-	if !ok(t, map[*Struct]bool{}) {
+	if !top(t) && !ok(t, map[*Struct]bool{}) {
 		c.errorf(pos, "GODE_SUBSET_001", "%s cannot be passed to or from an npm package yet; use primitives, arrays, records and plain objects", t)
 	}
+}
+
+// pickOverload chooses, of an npm function's overloads, the first that
+// takes n arguments.
+func (c *Checker) pickOverload(pos syntax.Pos, name string, n int, overloads []*FuncInfo) *FuncInfo {
+	for _, fi := range overloads {
+		if requiredArgs(fi.Type) <= n && n <= len(fi.Type.Params) {
+			return fi
+		}
+	}
+	var counts []string
+	for _, fi := range overloads {
+		counts = append(counts, strconv.Itoa(len(fi.Type.Params)))
+	}
+	c.errorf(pos, "GODE_TYPE_002", "no overload of %s takes %d argument(s) (they take %s)", name, n, strings.Join(counts, ", "))
+	return nil
+}
+
+// classMembers builds the methods, property reads and constructors of a
+// JavaScript class once.
+func (c *Checker) classMembers(cls *JSClass) *npmModule {
+	m := c.modules[cls.Module]
+	if cls.methods != nil {
+		return m
+	}
+	cls.methods, cls.getters = map[string][]*FuncInfo{}, map[string]*FuncInfo{}
+	base := "npm" + strings.TrimPrefix(cls.GoName, "Npm")
+	counts := map[string]int{}
+	for _, f := range cls.decl.Type.Fields {
+		if f.Type == nil || f.Type.Kind != syntax.TypeFunc {
+			continue
+		}
+		i := counts[f.Name]
+		counts[f.Name]++
+		ref := &NPMRef{Module: cls.Module, Class: cls, Member: f.Name}
+		fi := c.npmCallable(m, ref, overloadName(base+names.Exported(npmIdent(f.Name)), i), f.Pos, f.Name, f.Type.Params, f.Type.Result, false)
+		cls.methods[f.Name] = append(cls.methods[f.Name], fi)
+	}
+	for i, ctor := range cls.decl.Ctors {
+		ref := &NPMRef{Module: cls.Module, Class: cls, New: true}
+		result := &syntax.TypeExpr{Pos: ctor.Pos, Kind: syntax.TypeName, Name: cls.decl.Name}
+		cls.ctors = append(cls.ctors, c.npmCallable(m, ref, overloadName("npmNew"+strings.TrimPrefix(cls.GoName, "Npm"), i), ctor.Pos, "new "+cls.Name, ctor.Params, result, false))
+	}
+	return m
+}
+
+// handleMethod types x.name(...) on a JavaScript object.
+func (c *Checker) handleMethod(e *syntax.CallExpr, cls *JSClass, name string, awaited bool) *Type {
+	c.classMembers(cls)
+	overloads := cls.methods[name]
+	if len(overloads) == 0 {
+		c.errorf(e.Pos, "GODE_TYPE_002", "%s has no method %s%s", cls.Name, name, c.skippedWhy(cls, name))
+		c.args(e.Args)
+		return Invalid
+	}
+	fi := c.pickOverload(e.Pos, cls.Name+"."+name, len(e.Args), overloads)
+	if fi == nil {
+		c.args(e.Args)
+		return Invalid
+	}
+	return c.userCall(e, fi, awaited)
+}
+
+func (c *Checker) skippedWhy(cls *JSClass, name string) string {
+	if why, ok := cls.decl.Skipped[name]; ok {
+		return " gode can use (" + why + ")"
+	}
+	return ""
+}
+
+// handleProperty types x.name, a property read of a JavaScript object.
+func (c *Checker) handleProperty(e *syntax.MemberExpr, cls *JSClass) *Type {
+	m := c.classMembers(cls)
+	if len(cls.methods[e.Name]) > 0 {
+		c.errorf(e.Pos, "GODE_SUBSET_001", "method %s of %s must be called", e.Name, cls.Name)
+		return Invalid
+	}
+	fi, ok := cls.getters[e.Name]
+	if !ok {
+		for _, f := range cls.decl.Type.Fields {
+			if f.Name == e.Name && f.Type != nil {
+				ref := &NPMRef{Module: cls.Module, Class: cls, Member: f.Name, Getter: true}
+				result := f.Type
+				if f.Optional {
+					result = &syntax.TypeExpr{Pos: f.Pos, Kind: syntax.TypeUnion, Members: []*syntax.TypeExpr{f.Type, {Pos: f.Pos, Kind: syntax.TypeName, Name: "undefined"}}}
+				}
+				fi = c.npmCallable(m, ref, "npm"+strings.TrimPrefix(cls.GoName, "Npm")+"Get"+names.Exported(npmIdent(f.Name)), f.Pos, f.Name, nil, result, false)
+				break
+			}
+		}
+		cls.getters[e.Name] = fi
+	}
+	if fi == nil {
+		c.errorf(e.Pos, "GODE_TYPE_002", "%s has no property %s%s", cls.Name, e.Name, c.skippedWhy(cls, e.Name))
+		return Invalid
+	}
+	c.Info.Members[e] = &MemberInfo{Getter: fi}
+	c.noteCall(e.Pos, fi)
+	return fi.Type.Result
+}
+
+// newHandle types new C(...) of an npm class.
+func (c *Checker) newHandle(e *syntax.NewExpr, sym *Symbol) *Type {
+	cls := sym.Type.Class
+	c.classMembers(cls)
+	if len(cls.ctors) == 0 {
+		c.errorf(e.Pos, "GODE_TYPE_002", "gode cannot call the constructor of %s", cls.Name)
+		c.args(e.Args)
+		return Invalid
+	}
+	fi := c.pickOverload(e.Pos, "new "+cls.Name, len(e.Args), cls.ctors)
+	if fi == nil {
+		c.args(e.Args)
+		return Invalid
+	}
+	c.Info.News[e] = fi
+	c.noteCall(e.Pos, fi)
+	c.argsFor(e.Pos, e.Args, fi.Type)
+	return sym.Type
 }

@@ -83,6 +83,16 @@ func TestPackageTypingsDiagnostics(t *testing.T) {
 export function f(): void { bad(1) }`, `cannot use "bad" from "textcase": its result: type RegExp is not supported (read from `},
 		"no typings": {`import x from "nothing-here"
 export function f(): void {}`, `cannot import "nothing-here": declare the package's types`},
+		"method not usable": {`import moment from "moment-lite"
+export function f(): void { moment().toDate() }`, `Moment has no method toDate`},
+		"method not called": {`import moment from "moment-lite"
+export function f(): void { const g = moment().format }`, `method format of Moment must be called`},
+		"no overload": {`import moment from "moment-lite"
+export function f(): void { moment().day(1, 2) }`, `no overload of Moment.day takes 2 argument(s) (they take 0, 1)`},
+		"class as value": {`import { Tally } from "tally"
+export function f(): void { const c = Tally }`, `class Tally can only be used as new Tally(...)`},
+		"type-only class": {`import type { Moment } from "moment-lite"
+export function f(m: Moment): number { return m.day() }`, ""},
 		"own declaration wins": {`import textcase from "textcase"
 export function f(): number { return textcase(2) }`, ""},
 	}

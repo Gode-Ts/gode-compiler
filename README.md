@@ -57,7 +57,7 @@ Known difference: `Record<string, T>` is a Go map, so `Object.keys`,
 `Object.values` and JSON list its keys sorted rather than in insertion
 order.
 
-Not supported yet: classes, generics, npm imports other than `gopress`,
+Not supported yet: classes (other than those of npm packages), generics,
 `any`, union types other than `T | null`, `return` inside `try`, and
 callbacks that await or throw.
 
@@ -74,10 +74,14 @@ import validator from "validator" // types from @types/validator
 godec reads each package's own declarations (`types`, `typings` or
 `exports` in its package.json, `index.d.ts`, or `@types/name`), following
 re-exports, `export =`, namespaces and `typeof` across files, and keeps what
-gode can call: type parameters become their constraints, the first overload
-gode can represent is used, trailing optional parameters of unsupported
-types are left out, and in parameters a union keeps the members of its
-first kind (`options?: Options | string` takes `Options`). Exports it cannot
+gode can call: type parameters become their defaults or constraints, every
+overload gode can represent is kept (a call picks the first that takes its
+number of arguments), trailing optional parameters of unsupported types are
+left out, a rest parameter takes up to four arguments, and in parameters a
+union keeps the members of its first kind (`options?: Options | string`
+takes `Options`). `Exclude`/`Extract` over literal unions, `X[keyof X]`,
+`X["k"]`, interfaces that extend others and generic types instantiated with
+their defaults are expanded. Exports it cannot
 represent are left out with a reason, reported only if the program imports
 them.
 
@@ -104,16 +108,39 @@ declaration says string raises an error instead of corrupting data. A
 JavaScript exception becomes an error that `try/catch` catches.
 
 What crosses between Go and JavaScript: functions, objects with methods
-(`export const x: { m(): T }`, namespaces), and values made of primitives,
-arrays, records, plain objects and `unknown` (`any` reads as `unknown`).
+(`export const x: { m(): T }`, namespaces), values made of primitives,
+arrays, records, plain objects and `unknown` (`any` reads as `unknown`), and
+JavaScript objects.
+
+Classes, and interfaces with methods, are kept as JavaScript objects: the
+program holds the object itself (a `*godeJSObject` in Go), calls its methods
+with it as `this`, reads its properties and getters, and creates instances
+with `new` when the class is exported. Chaining works as in JavaScript:
+
+```ts
+import dayjs from "dayjs"
+import type { Dayjs } from "dayjs"
+import { Marked } from "marked"
+
+const next: Dayjs = dayjs("2026-12-07").add(1, "week").startOf("day")
+console.log(next.format("YYYY-MM-DD"), next.year(), next.year(2020).year())
+const html = await new Marked({ breaks: true }).parse("# hi")
+```
+
+Methods returning `this` return the class; private and static members,
+generic methods and members of unsupported types are left out (using one
+reports why). A `declare module` block can declare classes too. Objects
+cross as themselves only directly, as a parameter, result or property, not
+inside arrays or plain objects, and `===` compares Go wrappers, not
+JavaScript identity.
 Functions returning `Promise<T>` are awaited; their promise must settle
 without timers or I/O. Packages are bundled from their browser builds when
 they have one, and the runtime provides `crypto.getRandomValues` and
 `crypto.randomUUID` (from Go's crypto/rand).
 
-Not supported yet: callbacks (functions as arguments), classes and objects
-returned as handles (such as a dayjs instance), generic types, unions of
-different types in results, packages that need Node built-in modules
+Not supported yet: callbacks (functions as arguments), generic types
+without defaults, unions of different types in results, classes as values
+(passing a class itself), packages that need Node built-in modules
 (`fs`, `crypto`, ...), and calling an npm function inside a callback such as
 `xs.map(...)`, because it can throw.
 

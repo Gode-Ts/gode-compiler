@@ -20,6 +20,8 @@ const (
 	// SymNPMObject is an object exported by an npm package, used as
 	// x.method(...).
 	SymNPMObject
+	// SymNPMClass is a class exported by an npm package, used as new C().
+	SymNPMClass
 )
 
 // Symbol is a declared name.
@@ -39,6 +41,9 @@ type Symbol struct {
 	Mutable bool
 	// NPMObject is set for SymNPMObject.
 	NPMObject *npmObject
+	// Overloads lists every signature of an npm function, Func among them;
+	// a call picks one by its number of arguments.
+	Overloads []*FuncInfo
 }
 
 // FuncInfo describes a top-level function.
@@ -95,9 +100,10 @@ type CallInfo struct {
 
 // MemberInfo is the resolution of a member access that is not a call.
 type MemberInfo struct {
-	Field   *Field // struct field
-	Builtin string // "string.length", "array.length", "Math.PI", "error.message", "record.key"
-	Lib     string // library property
+	Field   *Field    // struct field
+	Builtin string    // "string.length", "array.length", "Math.PI", "error.message", "record.key"
+	Lib     string    // library property
+	Getter  *FuncInfo // property of a JavaScript object
 }
 
 // Info is everything the emitter needs to know about a checked program.
@@ -121,6 +127,8 @@ type Info struct {
 	// NPMModules the packages they come from, sorted.
 	NPMFuncs   []*FuncInfo
 	NPMModules []string
+	// News maps new C(...) of npm classes to their constructors.
+	News map[*syntax.NewExpr]*FuncInfo
 }
 
 // ModuleVar is a top-level variable.
@@ -223,9 +231,10 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 			Members:  map[*syntax.MemberExpr]*MemberInfo{},
 			Arrows:   map[*syntax.ArrowFunc]*ArrowInfo{},
 			Parallel: map[*syntax.VarStmt]bool{},
+			News:     map[*syntax.NewExpr]*FuncInfo{},
 		},
-		named: map[string]*namedType{},
-		funcs: map[string]*FuncInfo{},
+		named:   map[string]*namedType{},
+		funcs:   map[string]*FuncInfo{},
 		libs:    libs,
 		modules: map[string]*npmModule{},
 	}
@@ -346,6 +355,10 @@ func (c *Checker) resolveNamed(name string, pos syntax.Pos) *Type {
 	saved, savedModule := c.path, c.typeModule
 	c.path, c.typeModule = nt.path, nt.module
 	defer func() { c.path, c.typeModule = saved, savedModule }()
+	if nt.decl.Handle {
+		nt.resolved = &Type{Kind: KHandle, Class: &JSClass{Name: nt.display, GoName: nt.goName, Module: nt.module, decl: nt.decl, path: nt.path}}
+		return nt.resolved
+	}
 	if nt.decl.Type != nil && nt.decl.Type.Kind == syntax.TypeObject {
 		st := &Struct{Name: name, GoName: names.Exported(name), External: nt.decl.Declare}
 		if nt.goName != "" {
