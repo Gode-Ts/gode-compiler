@@ -130,6 +130,9 @@ func (g *gen) expr(e syntax.Expr) string {
 		return g.ident(e)
 	case *syntax.StringLit:
 		return strconv.Quote(e.Value)
+	case *syntax.RegexLit:
+		g.helper("godeRegExp")
+		return "godeRxLit(" + strconv.Quote(e.Pattern) + ", " + strconv.Quote(e.Flags) + ")"
 	case *syntax.BoolLit:
 		return strconv.FormatBool(e.Value)
 	case *syntax.NullLit:
@@ -175,6 +178,9 @@ func (g *gen) expr(e syntax.Expr) string {
 	case *syntax.NewExpr:
 		if e.Name == "Date" && g.info.News[e] == nil {
 			return g.newDate(e)
+		}
+		if e.Name == "RegExp" && g.info.News[e] == nil {
+			return g.regexNew(e)
 		}
 		if (e.Name == "Map" || e.Name == "Set") && g.info.News[e] == nil {
 			return g.newCollection(e)
@@ -335,7 +341,7 @@ func (g *gen) strOf(x string, t *check.Type) string {
 		return "strconv.FormatBool(" + x + ")"
 	case check.KError:
 		return `"Error: " + ` + x + ".Error()"
-	case check.KDate:
+	case check.KDate, check.KRegExp:
 		return paren(x) + ".String()"
 	case check.KMap, check.KSet:
 		// "" + m is [object Map].
@@ -752,6 +758,8 @@ func (g *gen) memberType(e *syntax.MemberExpr) *check.Type {
 		return check.Number
 	case info.Builtin == "error.message":
 		return check.String
+	case info.Builtin == "match.groups":
+		return check.UndefOf(check.MatchGroups)
 	}
 	return check.NonNull(g.typeOf(e))
 }
@@ -760,6 +768,10 @@ func (g *gen) memberOn(x string, e *syntax.MemberExpr) string {
 	info := g.info.Members[e]
 	if info == nil {
 		panic("gen: unresolved member " + e.Name)
+	}
+	if strings.HasPrefix(info.Builtin, "regexp.") || strings.HasPrefix(info.Builtin, "match.") {
+		g.helper("godeRegExp")
+		return g.regexMember(x, info.Builtin)
 	}
 	switch info.Builtin {
 	case "string.length":

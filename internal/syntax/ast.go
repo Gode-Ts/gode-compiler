@@ -307,6 +307,12 @@ type (
 		Pos   Pos
 		Value string // cooked: escapes resolved
 	}
+	// RegexLit is /Pattern/Flags.
+	RegexLit struct {
+		Pos     Pos
+		Pattern string
+		Flags   string
+	}
 	BoolLit struct {
 		Pos   Pos
 		Value bool
@@ -404,6 +410,7 @@ type Prop struct {
 func (e *Ident) ExprPos() Pos       { return e.Pos }
 func (e *NumberLit) ExprPos() Pos   { return e.Pos }
 func (e *StringLit) ExprPos() Pos   { return e.Pos }
+func (e *RegexLit) ExprPos() Pos    { return e.Pos }
 func (e *BoolLit) ExprPos() Pos     { return e.Pos }
 func (e *NullLit) ExprPos() Pos     { return e.Pos }
 func (e *TemplateLit) ExprPos() Pos { return e.Pos }

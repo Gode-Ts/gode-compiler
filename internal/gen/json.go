@@ -40,7 +40,9 @@ func jsonStatic(t *check.Type, seen map[*check.Struct]bool) bool {
 	case check.KNumber, check.KString, check.KBool, check.KError, check.KDate, check.KMap, check.KSet:
 		return true
 	case check.KArray, check.KRecord, check.KNullable:
-		return jsonStatic(t.Elem, seen)
+		// A RegExp match writes null for its groups that did not take
+		// part, which godeJSON reads.
+		return !t.Match && jsonStatic(t.Elem, seen)
 	case check.KTuple:
 		for _, m := range t.Members {
 			if !jsonStatic(m, seen) {
@@ -82,7 +84,11 @@ func (g *gen) encodeValue(x string, t *check.Type, top bool) {
 		g.line("b = %s.AppendJSON(b)", paren(x))
 	case check.KNullable:
 		if t.Elem.IsReference() {
+			g.line("if %s == nil {", x)
+			g.line(`b = append(b, "null"...)`)
+			g.line("} else {")
 			g.encodeValue(x, t.Elem, top)
+			g.line("}")
 			return
 		}
 		g.line("if %s == nil {", x)

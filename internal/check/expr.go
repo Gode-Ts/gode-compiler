@@ -66,6 +66,8 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 		return Bool
 	case *syntax.NullLit:
 		return Null
+	case *syntax.RegexLit:
+		return c.regexType(e.Pos, e.Pattern, e.Flags)
 	case *syntax.TemplateLit:
 		for _, x := range e.Exprs {
 			t := c.expr(x, nil)
@@ -149,6 +151,9 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 		if e.Name == "Date" {
 			return c.newDate(e)
 		}
+		if e.Name == "RegExp" {
+			return c.newRegExp(e)
+		}
 
 		if e.Name != "Error" {
 			c.errorf(e.Pos, "GODE_SUBSET_001", "new %s is not supported; only new Error(message) and new Date(...)", e.Name)
@@ -207,7 +212,7 @@ func (c *Checker) want(e syntax.Expr, got, want *Type) {
 
 func isPrintable(t *Type) bool {
 	switch t.Kind {
-	case KNumber, KString, KBool, KInvalid:
+	case KNumber, KString, KBool, KInvalid, KRegExp:
 		return true
 	}
 	return false
@@ -437,7 +442,14 @@ func (c *Checker) memberOf(e *syntax.MemberExpr, x *Type) *Type {
 			c.Info.Members[e] = &MemberInfo{Builtin: "array.length"}
 			return Number
 		}
+		if x.Match && x != SplitArray {
+			if t, ok := c.matchMember(e); ok {
+				return t
+			}
+		}
 		c.notCalled(e, arrayMethods[e.Name])
+	case KRegExp:
+		return c.regexpMember(e)
 	case KTuple:
 		if e.Name == "length" {
 			c.Info.Members[e] = &MemberInfo{Builtin: "tuple.length"}
@@ -681,6 +693,9 @@ func (c *Checker) methodCall(e *syntax.CallExpr, fn *syntax.MemberExpr, recv *Ty
 		case KDate:
 			c.noAwait(e, awaited)
 			return c.dateCall(e, fn.Name)
+		case KRegExp:
+			c.noAwait(e, awaited)
+			return c.regexpCall(e, recv, fn.Name)
 		case KMap, KSet:
 			c.noAwait(e, awaited)
 			return c.collectionCall(e, recv, fn.Name)

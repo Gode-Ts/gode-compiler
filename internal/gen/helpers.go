@@ -898,10 +898,16 @@ func godeJSONValue(b []byte, v reflect.Value) []byte {
 		switch x := v.Interface().(type) {
 		case godeJSONKeyed:
 			b = append(b, '{')
-			for i, k := range x.Keys() {
-				if i > 0 {
+			undef, _ := x.(interface{ GodeUndef(string) bool })
+			first := true
+			for _, k := range x.Keys() {
+				if undef != nil && undef.GodeUndef(k) {
+					continue
+				}
+				if !first {
 					b = append(b, ',')
 				}
+				first = false
 				b = godeAppendStr(b, k)
 				b = append(b, ':')
 				b = godeJSONValue(b, reflect.ValueOf(x.GetAny(k)))
@@ -913,10 +919,22 @@ func godeJSONValue(b []byte, v reflect.Value) []byte {
 	}
 	switch v.Kind() {
 	case reflect.Slice:
+		// A RegExp match carries after its strings which groups did not
+		// take part: those are undefined, written null.
+		var unset string
+		if m, ok := v.Interface().([]string); ok && cap(m)-len(m) >= 5 {
+			if meta := m[len(m) : len(m)+5]; (meta[0] == "\x00godeRxMatch" || meta[0] == "\x00godeRxUnset") && len(meta[3]) == len(m) {
+				unset = meta[3]
+			}
+		}
 		b = append(b, '[')
 		for i := 0; i < v.Len(); i++ {
 			if i > 0 {
 				b = append(b, ',')
+			}
+			if unset != "" && unset[i] == '1' {
+				b = append(b, "null"...)
+				continue
 			}
 			b = godeJSONValue(b, v.Index(i))
 		}
@@ -1002,7 +1020,18 @@ type godeRecord[T any] struct {
 	keys    []string
 	vals    map[string]*T
 	indexes bool // some key is an array index
+	// The groups of a RegExp match are an object without a prototype,
+	// whose groups that did not take part are undefined.
+	nullProto bool
+	undef     map[string]bool
 }
+
+// GodeNullProto reports an object without a prototype, which console.log
+// marks so.
+func (r *godeRecord[T]) GodeNullProto() bool { return r.nullProto }
+
+// GodeUndef reports a key whose value is undefined.
+func (r *godeRecord[T]) GodeUndef(k string) bool { return r.undef[k] }
 
 func godeNewRecord[T any]() *godeRecord[T] { return &godeRecord[T]{vals: map[string]*T{}} }
 

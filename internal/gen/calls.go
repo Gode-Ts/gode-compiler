@@ -204,6 +204,8 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 	case name == "string.at":
 		v := g.seq(2, func(i int) string { return g.expr([]syntax.Expr{e.Fn.(*syntax.MemberExpr).X, e.Args[0]}[i]) })
 		return g.atMethod(v[0], v[1], check.String, g.typeOf(e))
+	case strings.HasPrefix(name, "regexp."), strings.HasPrefix(name, "rx."), strings.HasPrefix(name, "string.replace"):
+		return g.regexCall(e, name)
 	case strings.HasPrefix(name, "string."):
 		return g.stringMethod(e, strings.TrimPrefix(name, "string."))
 	case strings.HasPrefix(name, "date."):
@@ -327,6 +329,19 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 		return g.checkErr("godeJSONParse["+g.goType(t)+"]("+arg(0)+")", &check.Func{Result: t, Throws: true})
 	case "JSON.stringify":
 		v := arg(0)
+		if t := g.typeOf(e.Args[0]); t.Kind == check.KNullable && t.Undef {
+			// JSON.stringify(undefined) is undefined.
+			tmp := g.temp()
+			g.line("%s := %s", tmp, v)
+			g.helper("godeNullStr")
+			inner := "godeJSON(" + tmp + ")"
+			if enc := g.jsonBytes(tmp, t, 64); enc != "" {
+				inner = "string(" + enc + ")"
+			} else {
+				g.helper("godeJSON")
+			}
+			return "godeNullStr(" + tmp + ` != nil, "undefined", func() string { return ` + inner + " })"
+		}
 		if enc := g.jsonBytes(v, g.typeOf(e.Args[0]), 64); enc != "" {
 			return "string(" + enc + ")"
 		}

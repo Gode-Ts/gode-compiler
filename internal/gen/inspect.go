@@ -87,11 +87,24 @@ func (c *godeInspector) value(v reflect.Value, depth int) string {
 			return "Invalid Date"
 		case error:
 			return "[Error: " + x.Error() + "]"
+		case interface{ GodeRx() string }:
+			return x.GodeRx()
 		case godeEntrier:
 			return c.entries(v, depth, x)
 		case godeKeyed:
 			keys := x.Keys()
-			return c.composite(v, depth, "Object", "{", "}", len(keys), false, func(i int) string {
+			open := "{"
+			np, _ := x.(interface {
+				GodeNullProto() bool
+				GodeUndef(string) bool
+			})
+			if np != nil && np.GodeNullProto() {
+				open = "[Object: null prototype] {"
+			}
+			return c.composite(v, depth, "Object", open, "}", len(keys), false, func(i int) string {
+				if np != nil && np.GodeUndef(keys[i]) {
+					return godeInspectKey(keys[i]) + ": undefined"
+				}
 				return godeInspectKey(keys[i]) + ": " + c.value(reflect.ValueOf(x.GetAny(keys[i])), depth+1)
 			})
 		}
@@ -109,6 +122,20 @@ func (c *godeInspector) value(v reflect.Value, depth int) string {
 	case reflect.Struct:
 		return c.object(v, v, depth)
 	case reflect.Slice:
+		if m, ok := v.Interface().([]string); ok && cap(m)-len(m) >= 5 {
+			// A RegExp match, which carries index, input and groups
+			// after its strings.
+			if meta := m[len(m) : len(m)+5]; meta[0] == "\x00godeRxMatch" && len(meta[3]) == len(m) {
+				return c.match(v, m, meta, depth)
+			} else if meta[0] == "\x00godeRxUnset" && len(meta[3]) == len(m) {
+				return c.composite(v, depth, "Array", "[", "]", len(m), false, func(i int) string {
+					if meta[3][i] == '1' {
+						return "undefined"
+					}
+					return c.value(reflect.ValueOf(m[i]), depth+1)
+				})
+			}
+		}
 		return c.array(v, depth, v.Len(), v.Index)
 	}
 	if v.CanInterface() {
@@ -147,6 +174,51 @@ func (c *godeInspector) object(v, s reflect.Value, depth int) string {
 	return c.composite(v, depth, "Object", "{", "}", len(fields), false, func(i int) string {
 		return godeInspectKey(fields[i].name) + ": " + c.value(fields[i].v, depth+1)
 	})
+}
+
+// match writes a RegExp match array: its strings, undefined for groups
+// that did not take part, then index, input and groups.
+func (c *godeInspector) match(v reflect.Value, m, meta []string, depth int) string {
+	item := func(i int) string {
+		if meta[3][i] == '1' {
+			return "undefined"
+		}
+		return c.value(reflect.ValueOf(m[i]), depth+1)
+	}
+	groups := "undefined"
+	if meta[4] != "" {
+		var names []string
+		var at []int
+		for i, name := range strings.Split(meta[4], "\x00") {
+			if name != "" {
+				names = append(names, name)
+				at = append(at, i)
+			}
+		}
+		groups = c.composite(reflect.ValueOf(&names), depth+1, "Object", "[Object: null prototype] {", "}", len(names), false, func(i int) string {
+			return godeInspectKey(names[i]) + ": " + item(at[i])
+		})
+	}
+	n := len(m)
+	return c.composite(v, depth, "Array", "[", "]", n+3, false, func(i int) string {
+		switch i - n {
+		case 0:
+			return "index: " + godeLogNum(godeInspectAtoi(meta[1]))
+		case 1:
+			return "input: " + c.value(reflect.ValueOf(meta[2]), depth+1)
+		case 2:
+			return "groups: " + groups
+		}
+		return item(i)
+	})
+}
+
+func godeInspectAtoi(s string) float64 {
+	n := 0.0
+	for _, r := range s {
+		n = n*10 + float64(r-'0')
+	}
+	return n
 }
 
 func (c *godeInspector) array(v reflect.Value, depth, n int, at func(int) reflect.Value) string {

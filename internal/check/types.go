@@ -44,6 +44,8 @@ const (
 	// KIter is the iterator of Map and Set keys(), values() and entries()
 	// (iter.Seq[Elem]), which for...of, spread and Array.from read live.
 	KIter
+	// KRegExp is a JavaScript RegExp (*godeRegExp).
+	KRegExp
 )
 
 // Type is a TypeScript type the compiler understands.
@@ -64,6 +66,11 @@ type Type struct {
 	// null: T | undefined, an optional field or parameter, x?.y, find().
 	// console.log prints it so.
 	Undef bool
+	// Rx is what is known of a KRegExp made from a literal.
+	Rx *RxInfo
+	// Match marks the string array of a RegExp match, which also has
+	// index, input and groups.
+	Match bool
 }
 
 // UndefOf is t | undefined.
@@ -215,7 +222,7 @@ func NonNull(t *Type) *Type {
 // itself, so t | null needs no extra pointer.
 func (t *Type) IsReference() bool {
 	switch t.Kind {
-	case KArray, KRecord, KFunc, KUnknown, KError, KLib, KHandle, KOneOf, KTuple, KDate, KMap, KSet, KIter:
+	case KArray, KRecord, KFunc, KUnknown, KError, KLib, KHandle, KOneOf, KTuple, KDate, KMap, KSet, KIter, KRegExp:
 		return true
 	case KStruct:
 		return !t.Struct.External
@@ -298,6 +305,8 @@ func (t *Type) String() string {
 		return "Error"
 	case KDate:
 		return "Date"
+	case KRegExp:
+		return "RegExp"
 	case KLib:
 		return t.Lib
 	case KHandle:

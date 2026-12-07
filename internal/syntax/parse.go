@@ -1070,6 +1070,15 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 		return &NumberLit{Pos: pos, Text: c.text(n), Value: value}
 	case "string":
 		return &StringLit{Pos: pos, Value: c.stringValue(n)}
+	case "regex":
+		lit := &RegexLit{Pos: pos}
+		if p := n.ChildByFieldName("pattern"); p != nil {
+			lit.Pattern = c.text(p)
+		}
+		if f := n.ChildByFieldName("flags"); f != nil {
+			lit.Flags = c.text(f)
+		}
+		return lit
 	case "template_string":
 		return c.template(n)
 	case "binary_expression":

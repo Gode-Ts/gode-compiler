@@ -100,6 +100,12 @@ func (c *Checker) stringCall(e *syntax.CallExpr, method string) *Type {
 		c.fixedArgs(e, method, methodSig{[]*Type{Number}, 1, String})
 		return UndefOf(String)
 	}
+	switch method {
+	case "match", "matchAll", "search", "replace", "replaceAll", "split":
+		if t, ok := c.stringRegexCall(e, method); ok {
+			return t
+		}
+	}
 	sig, ok := stringMethods[method]
 	if !ok {
 		c.errorf(e.Fn.ExprPos(), "GODE_SUBSET_001", "string method %s() is not supported", method)

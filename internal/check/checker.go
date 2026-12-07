@@ -837,6 +837,10 @@ func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 		return ErrorT
 	case "Date":
 		return DateT
+	case "RegExp":
+		return RegExpT
+	case "RegExpMatchArray", "RegExpExecArray":
+		return MatchArray
 	case "any":
 		c.errorf(te.Pos, "GODE_TYPE_001", "any is not supported; use a concrete type or unknown")
 		return Invalid
@@ -1218,8 +1222,9 @@ func (c *Checker) block(b *syntax.Block, newScope bool) {
 				delete(own.later, name)
 			}
 		}
-		// `if (x === null) return ...` narrows x for the rest of the block.
-		if ifs, ok := stmt.(*syntax.IfStmt); ok && ifs.Else == nil && alwaysExits(ifs.Then.Stmts) {
+		// `if (x === null) return ...` narrows x for the rest of the block,
+		// as break and continue do.
+		if ifs, ok := stmt.(*syntax.IfStmt); ok && ifs.Else == nil && leaves(ifs.Then.Stmts) {
 			if narrowed := c.narrowing(ifs.Cond, false); len(narrowed) > 0 {
 				c.push()
 				defer c.pop()
@@ -1689,6 +1694,29 @@ func alwaysExits(stmts []syntax.Stmt) bool {
 		return hasDefault
 	}
 	return false
+}
+
+// leaves reports whether a statement list never runs into the statements
+// after it: it returns, throws, breaks or continues on every path.
+func leaves(stmts []syntax.Stmt) bool {
+	if len(stmts) == 0 {
+		return false
+	}
+	switch s := stmts[len(stmts)-1].(type) {
+	case *syntax.BreakStmt, *syntax.ContinueStmt:
+		return true
+	case *syntax.Block:
+		return leaves(s.Stmts)
+	case *syntax.IfStmt:
+		if s.Else == nil || !leaves(s.Then.Stmts) {
+			return alwaysExits(stmts)
+		}
+		if e, ok := s.Else.(*syntax.Block); ok {
+			return leaves(e.Stmts)
+		}
+		return leaves([]syntax.Stmt{s.Else})
+	}
+	return alwaysExits(stmts)
 }
 
 // fallsThrough reports whether a case's statements run into the next case.
