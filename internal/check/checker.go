@@ -190,6 +190,9 @@ type Info struct {
 	Supers map[*syntax.CallExpr]*FuncInfo
 	// InstanceOf maps x instanceof C to C.
 	InstanceOf map[*syntax.BinaryExpr]*ClassInfo
+	// Escapes maps return, break and continue statements inside try
+	// blocks they leave to the number of those blocks.
+	Escapes map[syntax.Stmt]int
 	// ErrorSupers marks super(message) in a class that extends Error.
 	ErrorSupers map[*syntax.CallExpr]bool
 }
@@ -420,6 +423,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 			Supers:      map[*syntax.CallExpr]*FuncInfo{},
 			InstanceOf:  map[*syntax.BinaryExpr]*ClassInfo{},
 			ErrorSupers: map[*syntax.CallExpr]bool{},
+			Escapes:     map[syntax.Stmt]int{},
 		},
 		named:     map[string]*namedType{},
 		classes:   map[string]*ClassInfo{},
@@ -1531,8 +1535,17 @@ func (c *Checker) stmt(s syntax.Stmt) {
 		_, isContinue := s.(*syntax.ContinueStmt)
 		if c.fn == nil || c.fn.loopDepth == 0 || isContinue && c.fn.loopDepth == c.fn.switchDepth {
 			c.errorf(s.StmtPos(), "GODE_SUBSET_001", "break and continue must be inside a loop")
-		} else if len(c.fn.loopAtTry) > 0 && c.fn.loopAtTry[len(c.fn.loopAtTry)-1] == c.fn.loopDepth {
-			c.errorf(s.StmtPos(), "GODE_SUBSET_001", "break and continue inside try cannot leave the try block yet")
+		} else {
+			// The try blocks between the statement and its loop.
+			n := 0
+			for _, d := range c.fn.loopAtTry {
+				if d == c.fn.loopDepth {
+					n++
+				}
+			}
+			if n > 0 {
+				c.Info.Escapes[s] = n
+			}
 		}
 	case *syntax.ThrowStmt:
 		c.throwStmt(s)
@@ -1856,7 +1869,7 @@ func (c *Checker) assignStmt(s *syntax.AssignStmt) {
 func (c *Checker) returnStmt(s *syntax.ReturnStmt) {
 	fn := c.fn
 	if fn.tryDepth > 0 {
-		c.errorf(s.Pos, "GODE_SUBSET_001", "return inside try is not supported yet; assign a variable and return after the try")
+		c.Info.Escapes[s] = fn.tryDepth
 	}
 	if fn.result == nil { // inferring an arrow's result
 		if s.Value == nil {
@@ -1919,6 +1932,10 @@ func (c *Checker) markThrow(pos syntax.Pos) {
 
 // alwaysExits reports whether a statement list ends in return or throw on
 // every path.
+// AlwaysExits reports whether running stmts always ends in a return or
+// a throw.
+func AlwaysExits(stmts []syntax.Stmt) bool { return alwaysExits(stmts) }
+
 func alwaysExits(stmts []syntax.Stmt) bool {
 	if len(stmts) == 0 {
 		return false

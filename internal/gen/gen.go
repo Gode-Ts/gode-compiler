@@ -34,6 +34,7 @@ type gen struct {
 	helpers map[string]bool
 	temps   int
 	groups  int
+	exits   int // try statements that a return, break or continue leaves
 	fn      *fnState
 	// reads counts the uses of each symbol that Go considers a use, which
 	// excludes being the target of an assignment.
@@ -61,6 +62,11 @@ type fnState struct {
 	hasErr  bool   // the Go function returns an error
 	ctx     string // name of the context.Context in scope, "" if none
 	tryDeep int    // inside try closures, which return only an error
+	// tryExits names, for each try closure the code is in, the variable
+	// its return, break or continue sets before leaving it, "" when none
+	// does; retVar holds the value returned.
+	tryExits []string
+	retVar   string
 	// npmHeld is set in the body of a callback passed to an npm package,
 	// which runs while the JavaScript runtime is held: its npm calls use
 	// the wrappers that do not take it.
@@ -520,8 +526,18 @@ func (g *gen) stmt(s syntax.Stmt) {
 	case *syntax.ReturnStmt:
 		g.returnStmt(s)
 	case *syntax.BreakStmt:
+		if n := g.info.Escapes[s]; n > 0 && g.fn.tryDeep > 0 {
+			g.line("%s = %d", g.fn.tryExits[len(g.fn.tryExits)-1], 2+4*(n-1))
+			g.line("return nil")
+			return
+		}
 		g.line("break")
 	case *syntax.ContinueStmt:
+		if n := g.info.Escapes[s]; n > 0 && g.fn.tryDeep > 0 {
+			g.line("%s = %d", g.fn.tryExits[len(g.fn.tryExits)-1], 3+4*(n-1))
+			g.line("return nil")
+			return
+		}
 		if n := len(g.loops); n > 0 && g.loops[n-1].next != "" {
 			// In a do...while: on to its condition.
 			g.loops[n-1].used = true
@@ -842,6 +858,19 @@ func (g *gen) forStmt(s *syntax.ForStmt) {
 
 func (g *gen) returnStmt(s *syntax.ReturnStmt) {
 	fn := g.fn
+	if g.info.Escapes[s] > 0 && fn.tryDeep > 0 {
+		// return inside try: keep the value, leave the closures.
+		if s.Value != nil {
+			if fn.result.Kind == check.KVoid {
+				g.exprStmt(s.Value)
+			} else {
+				g.line("%s = %s", fn.retVar, g.valueAs(s.Value, fn.result))
+			}
+		}
+		g.line("%s = 1", fn.tryExits[len(fn.tryExits)-1])
+		g.line("return nil")
+		return
+	}
 	if s.Value == nil {
 		switch {
 		case fn.hasErr && fn.tryDeep == 0:
@@ -924,10 +953,25 @@ func (g *gen) errorValue(e syntax.Expr) string {
 
 // tryStmt runs the try block in a closure that returns the first error.
 func (g *gen) tryStmt(s *syntax.TryStmt) {
+	fn := g.fn
+	exit, ownsRet := "", false
+	how := g.tryEscapes(s.Body)
+	if how.any() {
+		g.exits++
+		exit = fmt.Sprintf("godeExit%d", g.exits)
+		g.line("%s := 0", exit)
+		if how.returns && fn.retVar == "" && fn.result.Kind != check.KVoid {
+			fn.retVar = fmt.Sprintf("godeRet%d", g.exits)
+			ownsRet = true
+			g.line("var %s %s", fn.retVar, g.goType(fn.result))
+		}
+	}
 	g.line("if err := func() error {")
-	g.fn.tryDeep++
+	fn.tryDeep++
+	fn.tryExits = append(fn.tryExits, exit)
 	g.stmts(s.Body.Stmts)
-	g.fn.tryDeep--
+	fn.tryExits = fn.tryExits[:len(fn.tryExits)-1]
+	fn.tryDeep--
 	g.line("return nil")
 	g.line("}(); err != nil {")
 	if defs := g.info.Defs[s]; len(defs) == 1 {
@@ -938,6 +982,97 @@ func (g *gen) tryStmt(s *syntax.TryStmt) {
 	}
 	g.stmts(s.Catch.Stmts)
 	g.line("}")
+	if exit != "" {
+		// Leave as the statement inside the try did.
+		g.line("if %s != 0 {", exit)
+		if how.returns {
+			g.line("if %s == 1 {", exit)
+		}
+		if !how.returns {
+		} else if fn.tryDeep > 0 {
+			g.line("%s = 1", fn.tryExits[len(fn.tryExits)-1])
+			g.line("return nil")
+		} else {
+			switch {
+			case fn.result.Kind == check.KVoid && fn.hasErr:
+				g.line("return nil")
+			case fn.result.Kind == check.KVoid:
+				g.line("return")
+			case fn.hasErr:
+				g.line("return %s, nil", fn.retVar)
+			default:
+				g.line("return %s", fn.retVar)
+			}
+		}
+		if how.returns {
+			g.line("}")
+		}
+		if how.further {
+			g.line("if %s >= 4 {\n%s = %s - 4\nreturn nil\n}", exit, fn.tryExits[len(fn.tryExits)-1], exit)
+		}
+		if how.breaks {
+			g.line("if %s == 2 {", exit)
+			g.stmt(&syntax.BreakStmt{Pos: s.Pos})
+			g.line("}")
+		}
+		if how.continues {
+			g.line("if %s == 3 {", exit)
+			g.stmt(&syntax.ContinueStmt{Pos: s.Pos})
+			g.line("}")
+		}
+		g.line("}")
+	}
+	if ownsRet {
+		fn.retVar = ""
+	}
+	if check.AlwaysExits(s.Body.Stmts) && check.AlwaysExits(s.Catch.Stmts) {
+		g.line(`panic("unreachable")`)
+	}
+}
+
+// tryExit says how the statements of a try block leave it: returns,
+// breaks or continues out of the loop just outside it, or leaves
+// further, through the try blocks around it.
+type tryExit struct{ returns, breaks, continues, further bool }
+
+func (x tryExit) any() bool { return x.returns || x.breaks || x.continues || x.further }
+
+func (g *gen) tryEscapes(b *syntax.Block) tryExit {
+	var x tryExit
+	var walk func(n any, depth int)
+	walk = func(n any, depth int) {
+		syntax.Walk(n, func(n any) bool {
+			switch s := n.(type) {
+			case *syntax.ArrowFunc:
+				return false
+			case *syntax.TryStmt:
+				walk(s.Body, depth+1)
+				walk(s.Catch, depth)
+				return false
+			}
+			s, ok := n.(syntax.Stmt)
+			if !ok {
+				return true
+			}
+			esc := g.info.Escapes[s]
+			if esc == 0 || esc < depth {
+				return true
+			}
+			switch s.(type) {
+			case *syntax.ReturnStmt:
+				x.returns = true
+			case *syntax.BreakStmt:
+				x.breaks = x.breaks || esc == depth
+				x.further = x.further || esc > depth
+			case *syntax.ContinueStmt:
+				x.continues = x.continues || esc == depth
+				x.further = x.further || esc > depth
+			}
+			return true
+		})
+	}
+	walk(b, 1)
+	return x
 }
 
 // parallel runs the awaited calls of `const [a, b] = await Promise.all(...)`
