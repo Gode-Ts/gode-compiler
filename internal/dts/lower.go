@@ -1773,6 +1773,11 @@ func typeKey(t *syntax.TypeExpr) string {
 	return t.Name
 }
 
+// maxDecls bounds the types read for a module's imports: zod's generic
+// classes would otherwise be read without end (lodash's chain reads about
+// 2000).
+var maxDecls = 20000
+
 // typeName adds a declared type, instantiated with args, to the module
 // once, and returns its name there. want is the preferred name.
 func (l *loader) typeName(d *syntax.Decl, s *fileScope, want string, args []*syntax.TypeExpr) (string, error) {
@@ -1783,6 +1788,9 @@ func (l *loader) typeName(d *syntax.Decl, s *fileScope, want string, args []*syn
 	}
 	if name, ok := l.typeNames[key]; ok {
 		return name, nil
+	}
+	if l.work++; l.work > maxDecls {
+		return "", fmt.Errorf("type %s: the declarations are too large to read (over %d types)", d.Name, maxDecls)
 	}
 	sub, err := typeSubsts(td, s, args)
 	if err != nil {

@@ -1,6 +1,8 @@
 package dts
 
 import (
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -259,4 +261,44 @@ func contains(xs []string, x string) bool {
 		}
 	}
 	return false
+}
+
+// Reading stops at maxDecls types, as zod's generic classes would
+// otherwise be read without end: the exports past it are skipped, saying
+// why.
+func TestLoadStopsAtMaxDecls(t *testing.T) {
+	dir := t.TempDir()
+	pkg := filepath.Join(dir, "node_modules", "tangle")
+	if err := os.MkdirAll(pkg, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	const n = 7
+	for i := 0; i < n; i++ {
+		fmt.Fprintf(&b, "export interface N%d<T> {", i)
+		for k := 1; k <= 3; k++ {
+			fmt.Fprintf(&b, " m%d(): N%d<T[]>;", k, (i+k)%n)
+		}
+		b.WriteString(" }\n")
+	}
+	b.WriteString("export declare function start(): N0<string>;\n")
+	files := map[string]string{
+		"package.json": `{"name": "tangle", "types": "index.d.ts"}`,
+		"index.d.ts":   b.String(),
+	}
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(pkg, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saved := maxDecls
+	maxDecls = 3
+	defer func() { maxDecls = saved }()
+	md, err := Load("tangle", dir)
+	if err != nil || md == nil {
+		t.Fatalf("Load: %v %v", md, err)
+	}
+	if why := md.Skipped["start"]; !strings.Contains(why, "too large to read") {
+		t.Errorf("skipped[start] = %q, want the declarations too large", why)
+	}
 }

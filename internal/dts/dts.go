@@ -264,6 +264,8 @@ func (e *entity) empty() bool {
 }
 
 type loader struct {
+	// work counts the types read, which maxDecls bounds.
+	work  int
 	files map[string]*fileScope
 	out   *syntax.ModuleDecl
 	// typeNames maps each type instantiation (declaration and type
