@@ -204,6 +204,20 @@ func (g *gen) toJSBody(x string, t *check.Type) {
 		}
 		t = t.Elem
 	}
+	if check.HasCallbacks(t) {
+		if t.Kind == check.KArray {
+			g.line("a := make([]any, len(%s))", x)
+			g.line("for i, e := range %s {", x)
+			g.line("v, err := %s(e)", g.toJS(t.Elem))
+			g.line("if err != nil {\nreturn nil, err\n}")
+			g.line("a[i] = v")
+			g.line("}")
+			g.line("return godeJS.vm.NewArray(a...), nil")
+			return
+		}
+		g.objectToJS(x, t.Struct)
+		return
+	}
 	if enc := g.jsonEncoder(t); enc != "" {
 		g.line("return godeJSEncode(%s(nil, %s))", enc, x)
 		return
@@ -211,6 +225,28 @@ func (g *gen) toJSBody(x string, t *check.Type) {
 	// unknown values have no static shape.
 	g.helper("godeJSON")
 	g.line("return godeJSEncode([]byte(godeJSON(%s)))", x)
+}
+
+// objectToJS writes the return of a JavaScript object built from the
+// struct x property by property, since its callbacks are not JSON. A
+// property that is nil is left out.
+func (g *gen) objectToJS(x string, st *check.Struct) {
+	if !st.External {
+		g.line("if %s == nil {\nreturn goja.Null(), nil\n}", x)
+	}
+	g.line("o := godeJS.vm.NewObject()")
+	for _, f := range st.Fields {
+		ft := f.Type
+		if f.Optional && !st.External {
+			ft = check.NullableOf(ft)
+		}
+		g.line("if v, err := %s(%s.%s); err != nil {", g.toJS(ft), x, f.GoName)
+		g.line("return nil, err")
+		g.line("} else if !goja.IsUndefined(v) {")
+		g.line("o.Set(%q, v)", f.Name)
+		g.line("}")
+	}
+	g.line("return o, nil")
 }
 
 // callbackToJS writes the return of a JavaScript function that calls the Go

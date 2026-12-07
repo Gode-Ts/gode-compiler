@@ -81,7 +81,8 @@ and names among them), trailing optional parameters of unsupported types are
 left out, a rest parameter takes up to four arguments, and in parameters a
 union keeps the members of its first kind (`options?: Options | string`
 takes `Options`). `Exclude`/`Extract` over literal unions, `X[keyof X]`,
-`X["k"]`, interfaces that extend others and generic types instantiated with
+`X["k"]`, interfaces that extend others, intersections (`A & B`),
+`Omit`/`Pick`/`Partial`/`Required` and generic types instantiated with
 their defaults are expanded. Declarations spread over files as in
 `@types/lodash` are followed: `/// <reference path>`, module augmentation
 (`declare module "../index" { ... }`), merged interfaces and namespaces, and
@@ -173,13 +174,27 @@ catches. A callback may call npm code again. Objects a callback receives
 are copies, except JavaScript objects (classes), so changing them does not
 change the package's values. Callbacks cannot be async, nor take or return
 functions.
+
+Functions in options objects are callbacks too, as properties or methods of
+the object, of objects inside it, or of objects in its arrays:
+
+```ts
+import qs from "qs"
+
+qs.stringify(order, { encoder: shout, sort: (a, b) => (a < b ? 1 : -1) })
+new Formatter({ digits: 1, format: (n, d) => n + "!" + d })
+```
+
+Such an object is built in JavaScript property by property, leaving out
+those not set. The program can set these properties but not read them back,
+and an optional property holding functions directly in an array or a
+`Record` (`F[]`, `Record<string, F>`) is left out.
 Functions returning `Promise<T>` are awaited; their promise must settle
 without timers or I/O. Packages are bundled from their browser builds when
 they have one, and the runtime provides `crypto.getRandomValues` and
 `crypto.randomUUID` (from Go's crypto/rand).
 
-Not supported yet: callbacks in object properties (options with
-functions), generic interfaces and classes instantiated per call (`Box<T>`,
+Not supported yet: generic interfaces and classes instantiated per call (`Box<T>`,
 `new Seq<T>()`), explicit type arguments (`f<string>(...)`), unions of different types in results, classes as values
 (passing a class itself), packages that need Node built-in modules
 (`fs`, `crypto`, ...), and calling an npm function inside the callback of a

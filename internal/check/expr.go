@@ -380,6 +380,9 @@ func (c *Checker) memberOf(e *syntax.MemberExpr, x *Type) *Type {
 		for _, f := range x.Struct.Fields {
 			if f.Name == e.Name {
 				c.Info.Members[e] = &MemberInfo{Field: f}
+				if fn := NonNull(f.Type); fn.Kind == KFunc && fn.Func.NPMCallback {
+					c.errorf(e.Pos, "GODE_SUBSET_001", "property %q is a callback for an npm package: it can be set, not read", e.Name)
+				}
 				// Optional fields of external (Go-defined) types are plain
 				// values that default to their zero value.
 				if f.Optional && !x.Struct.External {
@@ -732,6 +735,13 @@ func (c *Checker) structLiteral(e *syntax.ObjectLit, target *Type) *Type {
 		ft := field.Type
 		if field.Optional && !target.Struct.External {
 			ft = NullableOf(ft)
+		}
+		if f := NonNull(ft); f.Kind == KFunc && f.Func.NPMCallback {
+			t := c.expr(p.Value, ft)
+			if !callbackFits(t, ft) {
+				c.errorf(p.Value.ExprPos(), "GODE_TYPE_002", "%s cannot be set as a callback of type %s", t, f)
+			}
+			continue
 		}
 		c.want(p.Value, c.expr(p.Value, ft), ft)
 	}

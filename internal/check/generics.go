@@ -161,6 +161,7 @@ func (c *Checker) expectedParam(g *npmGeneric, p *syntax.Param, bind map[string]
 			t = &Type{Kind: KFunc, Func: fn}
 		} else {
 			t = c.resolveType(te)
+			markCallbacks(t, map[*Struct]bool{})
 		}
 		if nullable {
 			t = NullableOf(t)

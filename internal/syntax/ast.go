@@ -150,6 +150,9 @@ const (
 	// TypeName "keyof" with Args [X]. Both are only read in declaration
 	// files.
 	TypeIndex TypeKind = "index"
+	// TypeIntersection is A & B, read only in declaration files, with the
+	// parts in Members.
+	TypeIntersection TypeKind = "intersection"
 )
 
 // Field is a property in an object type.

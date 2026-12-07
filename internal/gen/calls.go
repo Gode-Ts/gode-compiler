@@ -80,6 +80,41 @@ func (g *gen) markNPMCallbacks(args []syntax.Expr, fi *check.FuncInfo) {
 			g.npmCallbacks[arrow] = true
 		}
 	}
+	for i, a := range args {
+		if i < len(fi.Type.Params) {
+			g.markOptionCallbacks(a, fi.Type.Params[i])
+		}
+	}
+}
+
+// markOptionCallbacks records the arrows set as callbacks in an options
+// object literal.
+func (g *gen) markOptionCallbacks(e syntax.Expr, t *check.Type) {
+	t = check.NonNull(t)
+	if arr, ok := e.(*syntax.ArrayLit); ok && t.Kind == check.KArray {
+		for _, x := range arr.Elems {
+			g.markOptionCallbacks(x, t.Elem)
+		}
+		return
+	}
+	obj, ok := e.(*syntax.ObjectLit)
+	if !ok || t.Kind != check.KStruct {
+		return
+	}
+	for _, p := range obj.Props {
+		for _, f := range t.Struct.Fields {
+			if f.Name != p.Key || p.Spread {
+				continue
+			}
+			if ft := check.NonNull(f.Type); ft.Kind == check.KFunc && ft.Func.NPMCallback {
+				if arrow, ok := p.Value.(*syntax.ArrowFunc); ok {
+					g.npmCallbacks[arrow] = true
+				}
+			} else {
+				g.markOptionCallbacks(p.Value, f.Type)
+			}
+		}
+	}
 }
 
 func (g *gen) ctx() string {

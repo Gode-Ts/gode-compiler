@@ -101,6 +101,11 @@ func TestLoad(t *testing.T) {
 		"augkit": {
 			funcs: []string{"twice(xs: Array<T> | null | undefined): T[]", "count(s: string): number", "flat(xs: Array<T>): T[]"},
 		},
+		// Functions in options objects are callbacks the program sets.
+		"optkit": {
+			funcs: []string{"render(tpl: string, opts?: {escape,upper}): string", "sortWith(xs: T[], opts: {compare}): T[]", "encode(obj: Record<string, number>, opts?: EncodeOptions): string"},
+			types: []string{"EncodeOptions", "Hooks", "FormatOptions", "Formatter"},
+		},
 		// ESM classes, one the default export.
 		"tally": {
 			handles: map[string][]string{

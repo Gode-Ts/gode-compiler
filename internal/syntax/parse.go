@@ -508,6 +508,16 @@ func (c *converter) typeExpr(n *tree_sitter.Node) *TypeExpr {
 					}
 				}
 			}
+			out := &TypeExpr{Pos: pos, Kind: TypeIntersection}
+			for _, p := range parts {
+				part := c.typeExpr(p)
+				if part.Kind == TypeIntersection {
+					out.Members = append(out.Members, part.Members...)
+				} else {
+					out.Members = append(out.Members, part)
+				}
+			}
+			return out
 		}
 	case "readonly_type":
 		// readonly T[] reads like T[]: gode only passes arrays by value.

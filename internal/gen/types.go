@@ -81,6 +81,10 @@ func (g *gen) fieldType(st *check.Struct, f *check.Field) string {
 }
 
 func jsonTag(f *check.Field) string {
+	if check.NonNull(f.Type).Kind == check.KFunc {
+		// A callback for an npm package; JSON has no functions.
+		return "-"
+	}
 	if f.Optional {
 		return f.Name + ",omitempty"
 	}

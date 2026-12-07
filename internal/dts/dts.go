@@ -268,6 +268,9 @@ type loader struct {
 	// inCallback is set while lowering a callback type: a callback that
 	// takes or returns functions is not supported.
 	inCallback bool
+	// funcField is set while lowering the type of an object's property,
+	// which may be a function the program gives the package.
+	funcField bool
 	// handles are the type names lowered as handles.
 	handles map[string]bool
 	// mergedDecls caches merged interfaces and namespaces.

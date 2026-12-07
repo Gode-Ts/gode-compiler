@@ -93,6 +93,16 @@ export function f(): void { moment().day(1, 2) }`, `no overload of Moment.day ta
 export function f(): void { const c = Tally }`, `class Tally can only be used as new Tally(...)`},
 		"type-only class": {`import type { Moment } from "moment-lite"
 export function f(m: Moment): number { return m.day() }`, ""},
+		"option callback read": {`import { encode } from "optkit"
+import type { EncodeOptions } from "optkit"
+export function f(o: EncodeOptions): string { return o.prefix ?? "" }
+export function g(o: EncodeOptions): boolean { return o.filter !== null }`, `property "filter" is a callback for an npm package: it can be set, not read`},
+		"option callback type": {`import { render } from "optkit"
+export function f(): string { return render("x", { escape: (s: number) => "" }) }`, `cannot be set as a callback of type`},
+		"option callback async": {`import { render } from "optkit"
+export function f(): string { return render("x", { escape: async (s) => s }) }`, `cannot be set as a callback of type`},
+		"omitted option": {`import { list } from "optkit"
+export function f(): string { return list([], { secret: "x" }) }`, `property "secret" does not exist`},
 		"inference conflict": {`import { same } from "gen"
 export function f(): boolean { return same(1, "a") }`, `cannot infer T: it is both number and string`},
 		"generic inferred": {`import { same, map } from "gen"

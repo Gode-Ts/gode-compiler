@@ -9,6 +9,8 @@ import Registry, { Tally } from "tally"
 import { sumBy, times, each, find, retry, attempt, apply, mapValues, filter, Emitter } from "iter"
 import type { Item } from "iter"
 import fmtkit, { render } from "fmtkit"
+import { render as fill, encode, sortWith, Formatter, join, list, defaults } from "optkit"
+import type { EncodeOptions } from "optkit"
 import { twice, count as countChars, flat } from "augkit"
 import { first, map, groupBy, pair, identity, times as timesOf, maxBy, compact, wrap, Seq } from "gen"
 
@@ -121,4 +123,21 @@ export async function main(): Promise<void> {
   const seq = new Seq([1, 2, 3])
   console.log(seq.map((x) => "v" + x).join(""), seq.reduce((acc, x) => acc + x, 100))
   console.log(twice(["a", "b"]).join(""), countChars("hello"), flat([1, 2]).length)
+  console.log(fill("{a}-{b}", { escape: (s) => "<" + s + ">" }), fill("{x}", { upper: true }), fill("{y}"))
+  const scores: Record<string, number> = { a: 1, b: 2, c: 3 }
+  let calls = 0
+  const opts: EncodeOptions = {
+    prefix: "?",
+    sort: (a, b) => (a < b ? 1 : a > b ? -1 : 0),
+    filter: (k, v) => {
+      calls++
+      return v > 1 || k === "a"
+    },
+    hooks: { key: (k) => k.toUpperCase() },
+  }
+  console.log(encode(scores, opts), calls, encode(scores, { filter: null }), encode(scores))
+  console.log(sortWith(["pear", "fig", "apple"], { compare: (a, b) => a.length - b.length }).join(","))
+  const fmt = new Formatter({ digits: 1, format: (n, d) => Math.round(n * 10) / 10 + "!" + d })
+  console.log(fmt.format(3.14159), fmt.describe(), new Formatter({}).format(2))
+  console.log(join(["a", "b"], { sep: "+", end: ".", map: (s) => s + s }), list(["x", "y", "z"], { limit: 2, end: "!", map: (s) => "<" + s + ">" }), defaults({ map: (s) => s.toUpperCase() }))
 }

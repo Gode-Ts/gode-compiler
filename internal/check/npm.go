@@ -276,9 +276,7 @@ func (c *Checker) npmInstance(m *npmModule, ref *NPMRef, goName string, pos synt
 			c.errorf(p.Pos, "GODE_SUBSET_001", "npm function parameters must be plain names")
 		}
 		pt := fi.Type.Params[i]
-		if f := NonNull(pt); f.Kind == KFunc {
-			f.Func.NPMCallback = true
-		}
+		markCallbacks(pt, map[*Struct]bool{})
 		c.npmBoundary(p.Pos, pt, false)
 		fi.Params = append(fi.Params, &Symbol{Name: p.Name, GoName: goLocal(p.Name), Kind: SymParam, Type: pt})
 	}
@@ -382,6 +380,14 @@ func (c *Checker) npmBoundary(pos syntax.Pos, t *Type, result bool) {
 			}
 			seen[t.Struct] = true
 			for _, f := range t.Struct.Fields {
+				if fn := NonNull(f.Type); fn.Kind == KFunc && fn.Func.NPMCallback {
+					// A callback in an options object; read back, it is
+					// left out.
+					if !result {
+						c.npmBoundary(pos, f.Type, false)
+					}
+					continue
+				}
 				if !ok(f.Type, seen) {
 					return false
 				}
@@ -588,6 +594,49 @@ func callbackFits(src, dst *Type) bool {
 		return true
 	}
 	return src.Func.Result != nil && Assignable(src.Func.Result, want.Result)
+}
+
+// markCallbacks marks the functions a parameter type holds, itself or as
+// properties of objects, as callbacks the program gives a package.
+func markCallbacks(t *Type, seen map[*Struct]bool) {
+	t = NonNull(t)
+	switch t.Kind {
+	case KFunc:
+		t.Func.NPMCallback = true
+	case KArray:
+		markCallbacks(t.Elem, seen)
+	case KStruct:
+		if seen[t.Struct] {
+			return
+		}
+		seen[t.Struct] = true
+		for _, f := range t.Struct.Fields {
+			markCallbacks(f.Type, seen)
+		}
+	}
+}
+
+// HasCallbacks reports whether values of a struct or array type hold
+// callbacks, in their properties or in those of objects inside them.
+func HasCallbacks(t *Type) bool {
+	return hasCallbacks(NonNull(t), map[*Struct]bool{})
+}
+
+func hasCallbacks(t *Type, seen map[*Struct]bool) bool {
+	if t.Kind == KArray {
+		return hasCallbacks(NonNull(t.Elem), seen)
+	}
+	if t.Kind != KStruct || seen[t.Struct] {
+		return false
+	}
+	seen[t.Struct] = true
+	for _, f := range t.Struct.Fields {
+		ft := NonNull(f.Type)
+		if ft.Kind == KFunc && ft.Func.NPMCallback || hasCallbacks(ft, seen) {
+			return true
+		}
+	}
+	return false
 }
 
 // shapeCompatible is Assignable where unknown, as in the type of a generic
