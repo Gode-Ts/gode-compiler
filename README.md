@@ -135,8 +135,20 @@ const card = pick(user, "name", "age")       // Pick<User, "name" | "age">
 const names: string[] = map(users, "name")
 ```
 
-`keyof T`, `K extends keyof T`, `T[K]`, `Pick<T, K>` and `Omit<T, K>` are
-resolved this way; a misspelled name is an error (`"nmae" is not a
+`keyof T`, `K extends keyof T`, `T[K]`, `Pick<T, K>`, `Omit<T, K>`,
+`Partial<T>`, mapped types over `keyof T` and conditional types
+(`T extends string ? A : B`) are resolved this way, once the call infers
+`T`. A conditional branch gode cannot represent (`object`) leaves the
+property out of a mapped type, so lodash's
+`PartialShallow<T> = { [P in keyof T]?: T[P] extends object ? object : T[P] }`
+matches by the properties that are not objects:
+
+```ts
+find(users, { age: 27 })
+filter(users, { age: 31, active: false })
+```
+
+A misspelled property name is an error (`"nmae" is not a
 property: expected "name" | "age"`), and so is a name in a string variable,
 which could be any property. A type parameter that is not inferred is its
 default, its constraint or `unknown`; a generic interface or class used with
@@ -268,9 +280,8 @@ Not supported yet: generic
 interfaces and classes instantiated per call (`Box<T>`,
 `new Seq<T>()`), explicit type arguments (`f<string>(...)`), unions of different types
 that a package returns or a callback receives (only those the program sends
-are), lodash's object and `[key, value]` shorthands (`find(users, { age: 27 })`,
-whose `PartialShallow<T>` is a conditional type), literal types outside
-property names (`type Dir = "up" | "down"` is a string), type guards (`value is S`), classes as values
+are), lodash's `[key, value]` shorthand, `infer` in conditional types,
+literal types outside property names (`type Dir = "up" | "down"` is a string), type guards (`value is S`), classes as values
 (passing a class itself), packages that need Node built-in modules
 (`fs`, `crypto`, ...), and calling an npm function inside the callback of a
 built-in method such as `xs.map(...)`, because it can throw. Values of type `unknown` that come back

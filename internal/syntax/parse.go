@@ -556,6 +556,20 @@ func (c *converter) typeExpr(n *tree_sitter.Node) *TypeExpr {
 			}
 			return t
 		}
+	case "conditional_type":
+		if c.decl {
+			return &TypeExpr{Pos: pos, Kind: TypeConditional,
+				Elem:    c.typeExpr(n.ChildByFieldName("left")),
+				Args:    []*TypeExpr{c.typeExpr(n.ChildByFieldName("right"))},
+				Members: []*TypeExpr{c.typeExpr(n.ChildByFieldName("consequence")), c.typeExpr(n.ChildByFieldName("alternative"))},
+			}
+		}
+	case "infer_type":
+		if c.decl {
+			// infer X is only read inside a conditional type, which then
+			// is not supported.
+			return &TypeExpr{Pos: pos, Kind: TypeName, Name: "infer"}
+		}
 	case "readonly_type":
 		// readonly T[] reads like T[]: gode only passes arrays by value.
 		if parts := namedChildren(n); c.decl && len(parts) == 1 {

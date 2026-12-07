@@ -558,6 +558,18 @@ func (l *loader) lowerType(t *syntax.TypeExpr, s *fileScope, sub substs, m mode)
 			if d, ok := l.deferred(t, s, sub); ok {
 				return d, nil
 			}
+			if (t.Name == "Partial" || t.Name == "Required") && len(t.Args) == 1 && mentionsTypeVar(t.Args[0], sub) {
+				// Partial<T> is { [P in keyof T]?: T[P] }, for each call.
+				optional := 1
+				if t.Name == "Required" {
+					optional = -1
+				}
+				key := &syntax.TypeExpr{Pos: t.Pos, Kind: syntax.TypeName, Name: "P"}
+				return l.deferredMapped(&syntax.TypeExpr{Pos: t.Pos, Kind: syntax.TypeMapped, Name: "P", MapOptional: optional,
+					Elem:   &syntax.TypeExpr{Pos: t.Pos, Kind: syntax.TypeName, Name: "keyof", Args: t.Args},
+					Result: &syntax.TypeExpr{Pos: t.Pos, Kind: syntax.TypeIndex, Elem: t.Args[0], Args: []*syntax.TypeExpr{key}},
+				}, s, sub)
+			}
 			fields, err := l.rawFields(t, s, sub)
 			if err != nil {
 				return nil, err
@@ -666,6 +678,9 @@ func (l *loader) lowerType(t *syntax.TypeExpr, s *fileScope, sub substs, m mode)
 		}
 		return l.lowerType(union(members), fields[0].scope, fields[0].substs, m)
 	case syntax.TypeMapped:
+		if mentionsTypeVar(t.Elem, sub) {
+			return l.deferredMapped(t, s, sub)
+		}
 		fields, err := l.rawFields(t, s, sub)
 		if err != nil {
 			return nil, err
@@ -786,6 +801,8 @@ func (l *loader) lowerType(t *syntax.TypeExpr, s *fileScope, sub substs, m mode)
 			return nil, first
 		}
 		return union(dedupe(append(kept, nullish...))), nil
+	case syntax.TypeConditional:
+		return l.conditional(t, s, sub, m)
 	case syntax.TypeFunc:
 		if l.funcField == noFunc || l.inCallback {
 			return nil, errors.New("functions here are not supported yet; only callbacks passed as arguments or in options are")
@@ -837,6 +854,72 @@ func (l *loader) deferred(t *syntax.TypeExpr, s *fileScope, sub substs) (*syntax
 	return &syntax.TypeExpr{Pos: t.Pos, Kind: syntax.TypeName, Name: t.Name, Args: lowered}, true
 }
 
+// deferredMapped lowers { [P in keyof T]: ... } over a type parameter a
+// call infers, which the checker expands for each call, a property per key.
+func (l *loader) deferredMapped(t *syntax.TypeExpr, s *fileScope, sub substs) (*syntax.TypeExpr, error) {
+	elem, err := l.lowerType(t.Elem, s, sub, data)
+	if err != nil {
+		return nil, err
+	}
+	key := &syntax.TypeExpr{Pos: t.Pos, Kind: syntax.TypeName, Name: t.Name, TypeVar: true}
+	res, err := l.lowerType(t.Result, s, sub.with(t.Name, lowered(key)), data)
+	if err != nil {
+		return nil, err
+	}
+	return &syntax.TypeExpr{Pos: t.Pos, Kind: syntax.TypeMapped, Name: t.Name, Elem: elem, Result: res, MapOptional: t.MapOptional}, nil
+}
+
+// conditional lowers C extends E ? A : B for the checker, which picks the
+// branch once it knows C. A branch gode cannot represent, as object, is
+// never: an error only where it is picked, and in a mapped type a property
+// left out.
+func (l *loader) conditional(t *syntax.TypeExpr, s *fileScope, sub substs, m mode) (*syntax.TypeExpr, error) {
+	if mentionsName(t.Args[0], "infer") {
+		return nil, errors.New("infer in conditional types is not supported")
+	}
+	check, err := l.lowerType(t.Elem, s, sub, data)
+	if err != nil {
+		return nil, err
+	}
+	target := t.Args[0]
+	ext, err := l.lowerType(target, s, sub, data)
+	if err != nil {
+		if target.Kind != syntax.TypeName || len(target.Args) > 0 || target.Name != "object" && target.Name != "Function" {
+			return nil, err
+		}
+		ext = named(target.Name) // read by the checker
+	}
+	branch := func(b *syntax.TypeExpr) *syntax.TypeExpr {
+		lb, err := l.lowerType(b, s, sub, m)
+		if err != nil {
+			return named("never")
+		}
+		return lb
+	}
+	return &syntax.TypeExpr{Pos: t.Pos, Kind: syntax.TypeConditional, Elem: check, Args: []*syntax.TypeExpr{ext},
+		Members: []*syntax.TypeExpr{branch(t.Members[0]), branch(t.Members[1])}}, nil
+}
+
+func mentionsName(t *syntax.TypeExpr, name string) bool {
+	if t == nil {
+		return false
+	}
+	if t.Kind == syntax.TypeName && t.Name == name {
+		return true
+	}
+	for _, x := range append(append([]*syntax.TypeExpr{t.Elem, t.Result}, t.Args...), t.Members...) {
+		if mentionsName(x, name) {
+			return true
+		}
+	}
+	for _, f := range t.Fields {
+		if mentionsName(f.Type, name) {
+			return true
+		}
+	}
+	return false
+}
+
 // mentionsTypeVar reports whether t names a type parameter that sub binds
 // to one a call infers.
 func mentionsTypeVar(t *syntax.TypeExpr, sub substs) bool {
@@ -848,7 +931,7 @@ func mentionsTypeVar(t *syntax.TypeExpr, sub substs) bool {
 			return true
 		}
 	}
-	for _, x := range append(append([]*syntax.TypeExpr{t.Elem}, t.Args...), t.Members...) {
+	for _, x := range append(append([]*syntax.TypeExpr{t.Elem, t.Result}, t.Args...), t.Members...) {
 		if mentionsTypeVar(x, sub) {
 			return true
 		}

@@ -2,6 +2,7 @@ package gen
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/Gode-Ts/gode-compiler/internal/check"
@@ -196,8 +197,13 @@ func (g *gen) toJSBody(x string, t *check.Type) {
 		// x holds one of the members' Go types.
 		g.line("switch v := %s.(type) {", x)
 		g.line("case nil:\nreturn goja.Undefined(), nil")
+		// any matches every value, so it goes last.
+		members := slices.Clone(t.Members)
+		slices.SortStableFunc(members, func(a, b *check.Type) int {
+			return boolInt(g.goType(a) == "any") - boolInt(g.goType(b) == "any")
+		})
 		seen := map[string]bool{}
-		for _, m := range t.Members {
+		for _, m := range members {
 			gt := g.goType(m)
 			if seen[gt] {
 				continue
@@ -402,4 +408,11 @@ func nullMark(t *check.Type) string {
 		return "?"
 	}
 	return ""
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }

@@ -142,6 +142,18 @@ export function f(u: U): number { return pick(u, "name").age }`, `property "age"
 		"keyof parameter": {`import { has } from "keykit"
 interface U { name: string; age: number }
 export function f(u: U): boolean { return has(u, "agee") }`, `expected "name" | "age", got "agee"`},
+		"mapped property left out": {`import { where } from "keykit"
+interface P { name: string; tags: string[] }
+export function f(ps: P[]): number { return where(ps, { tags: ["a"] }).length }`, `property "tags" does not exist`},
+		"mapped property type": {`import { where } from "keykit"
+interface P { name: string; legs: number }
+export function f(ps: P[]): number { return where(ps, { legs: "4" }).length }`, `expected number | null, got string`},
+		"conditional branch": {`import { describe } from "keykit"
+export function f(): number { return describe("x").value }`, `property "value" does not exist on { text: string }`},
+		"conditional never": {`import { odd } from "keykit"
+export function f(): number { return odd(1) + (odd("x") === null ? 0 : 1) }`, `this conditional type is string here, which gode cannot represent`},
+		"conditional infer": {`import { head } from "keykit"
+export function f(): number { return head([1]) }`, `infer in conditional types is not supported`},
 		"inference conflict": {`import { same } from "gen"
 export function f(): boolean { return same(1, "a") }`, `cannot infer T: it is both number and string`},
 		"generic inferred": {`import { same, map } from "gen"

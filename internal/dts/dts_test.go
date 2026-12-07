@@ -40,6 +40,11 @@ func typeString(t *syntax.TypeExpr) string {
 		return "{" + strings.Join(f, ",") + "}"
 	case syntax.TypeIndex:
 		return typeString(t.Elem) + "[" + typeString(t.Args[0]) + "]"
+	case syntax.TypeMapped:
+		opt := map[int]string{1: "?", -1: "-?"}[t.MapOptional]
+		return "{[" + t.Name + " in " + typeString(t.Elem) + "]" + opt + ": " + typeString(t.Result) + "}"
+	case syntax.TypeConditional:
+		return typeString(t.Elem) + " extends " + typeString(t.Args[0]) + " ? " + typeString(t.Members[0]) + " : " + typeString(t.Members[1])
 	case syntax.TypeFunc:
 		var p []string
 		for _, x := range t.Params {
@@ -116,7 +121,13 @@ func TestLoad(t *testing.T) {
 		// keyof, T[K], Pick and Omit over type parameters, left for each
 		// call.
 		"keykit": {
-			funcs: []string{"prop(obj: T, key: K): T[K]", "pick(obj: T, keys?: K, keys2?: K, keys3?: K, keys4?: K): Pick<T, K>", "has(obj: T, key: keyof<T>): boolean", "column(xs: T[], key: K): Array<T[K]>"},
+			funcs: []string{"prop(obj: T, key: K): T[K]", "pick(obj: T, keys?: K, keys2?: K, keys3?: K, keys4?: K): Pick<T, K>", "has(obj: T, key: keyof<T>): boolean", "column(xs: T[], key: K): Array<T[K]>",
+				// Mapped and conditional types over them too; a branch gode
+				// cannot represent is never.
+				"where(xs: T[], match: {[P in keyof<T>]?: T[P] extends object ? never : T[P]}): T[]",
+				"patch(obj: T, changes: {[P in keyof<T>]?: T[P]}): T",
+				"describe(v: T): T extends string ? {text} : {value}",
+				"settled(): number extends object ? string : boolean"},
 		},
 		// ESM classes, one the default export.
 		"tally": {

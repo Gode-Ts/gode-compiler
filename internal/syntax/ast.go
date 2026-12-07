@@ -164,6 +164,9 @@ const (
 	// TypeTuple is [a: A, b?: B], with the elements in Params, read only
 	// in declaration files.
 	TypeTuple TypeKind = "tuple"
+	// TypeConditional is Elem extends Args[0] ? Members[0] : Members[1],
+	// read only in declaration files.
+	TypeConditional TypeKind = "conditional"
 )
 
 // Field is a property in an object type.

@@ -213,6 +213,9 @@ type Checker struct {
 	// typeArgs binds the type parameters of the npm function whose
 	// signature is being resolved.
 	typeArgs map[string]*Type
+	// inMapped counts the mapped types being expanded, where a never
+	// property is left out rather than an error.
+	inMapped int
 }
 
 type callbackCall struct {
@@ -421,6 +424,14 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 			}
 		}
 		return c.namedTypeRef(te)
+	case syntax.TypeMapped:
+		if c.typeModule != "" {
+			return c.mappedType(te)
+		}
+	case syntax.TypeConditional:
+		if c.typeModule != "" && len(te.Args) == 1 && len(te.Members) == 2 {
+			return c.conditionalType(te)
+		}
 	case syntax.TypeIndex:
 		if c.typeModule != "" && len(te.Args) == 1 {
 			return c.indexType(te)
@@ -1425,4 +1436,107 @@ func (c *Checker) indexType(te *syntax.TypeExpr) *Type {
 		}
 	}
 	return Unknown
+}
+
+// never is the type of a branch of a conditional type that gode cannot
+// represent, as object in lodash's PartialShallow<T>: a mapped type leaves
+// out the properties of that type.
+var never = &Type{Kind: KInvalid}
+
+// mappedType resolves { [P in keyof T]?: ... } in the declarations of a
+// package, a property per key, once a call infers T. A property whose type
+// is never is left out.
+func (c *Checker) mappedType(te *syntax.TypeExpr) *Type {
+	if e := te.Elem; e.Kind == syntax.TypeName && e.Name == "keyof" && len(e.Args) == 1 {
+		// Mapped over the keys of a string, number or boolean, as
+		// PartialShallow<number>, it is that type.
+		if x := c.resolveType(e.Args[0]); isPrimitive(x) {
+			return x
+		}
+	}
+	keys := c.resolveType(te.Elem)
+	if keys.Kind != KString || keys.Keys == nil {
+		return Unknown // T is not inferred yet
+	}
+	// Over keyof X, each property keeps X's optionality.
+	var from *Struct
+	if e := te.Elem; e.Kind == syntax.TypeName && e.Name == "keyof" && len(e.Args) == 1 {
+		if x := NonNull(c.resolveType(e.Args[0])); x.Kind == KStruct {
+			from = x.Struct
+		}
+	}
+	saved := c.typeArgs
+	defer func() { c.typeArgs = saved }()
+	c.inMapped++
+	defer func() { c.inMapped-- }()
+	var fields []*Field
+	for _, key := range keys.Keys {
+		args := map[string]*Type{}
+		for k, v := range saved {
+			args[k] = v
+		}
+		args[te.Name] = KeysOf(key)
+		c.typeArgs = args
+		t := c.resolveType(te.Result)
+		if t == never {
+			continue
+		}
+		optional := te.MapOptional == 1
+		if te.MapOptional == 0 && from != nil {
+			for _, f := range from.Fields {
+				optional = optional || f.Name == key && f.Optional
+			}
+		}
+		fields = append(fields, &Field{Name: key, GoName: names.Exported(key), Type: t, Optional: optional})
+	}
+	return &Type{Kind: KStruct, Struct: &Struct{Fields: fields}}
+}
+
+// conditionalType resolves C extends E ? A : B in the declarations of a
+// package, once C is known.
+func (c *Checker) conditionalType(te *syntax.TypeExpr) *Type {
+	t := c.resolveType(te.Elem)
+	switch t.Kind {
+	case KUnknown:
+		return Unknown // C is not inferred yet
+	case KInvalid:
+		return Invalid
+	}
+	branch := te.Members[1]
+	if c.extends(t, te.Args[0]) {
+		branch = te.Members[0]
+	}
+	if branch.Kind == syntax.TypeName && branch.Name == "never" {
+		if c.inMapped > 0 {
+			return never
+		}
+		c.errorf(te.Pos, "GODE_TYPE_001", "this conditional type is %s here, which gode cannot represent", t)
+		return Invalid
+	}
+	return c.resolveType(branch)
+}
+
+// extends reports whether t extends the written type target, as a
+// conditional type asks.
+func (c *Checker) extends(t *Type, target *syntax.TypeExpr) bool {
+	if target.Kind == syntax.TypeName && len(target.Args) == 0 {
+		switch target.Name {
+		case "object":
+			switch t.Kind {
+			case KStruct, KArray, KRecord, KHandle, KFunc, KError:
+				return true
+			}
+			return false
+		case "Function":
+			return t.Kind == KFunc
+		case "unknown", "any":
+			return true
+		case "never":
+			return false
+		case "null", "undefined":
+			return t.Kind == KNull
+		}
+	}
+	want := c.resolveType(target)
+	return want.Kind != KInvalid && Assignable(t, want)
 }

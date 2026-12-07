@@ -12,7 +12,7 @@ import fmtkit, { render } from "fmtkit"
 import { render as fill, encode, sortWith, Formatter, join, list, defaults, print, headings, keys, style, tag, choose, each as eachOf, lookup, revive, pluck, rank } from "optkit"
 import type { EncodeOptions, Heading } from "optkit"
 import { twice, count as countChars, flat } from "augkit"
-import { prop, column, pick as pickKeys, omit, has, keysOf } from "keykit"
+import { prop, column, pick as pickKeys, omit, has, keysOf, where, patch, describe, settled, indexBy } from "keykit"
 import { first, map, groupBy, pair, identity, times as timesOf, maxBy, compact, wrap, Seq } from "gen"
 
 let seen = 0
@@ -27,6 +27,12 @@ function shout(h: Heading): string {
 
 function byQty(p: { name: string; qty: number }): number {
   return -p.qty
+}
+
+interface Pet {
+  name: string
+  legs: number
+  tags: string[]
 }
 
 interface Member {
@@ -208,5 +214,10 @@ export async function main(): Promise<void> {
   console.log(picked2.name, picked2.age, JSON.stringify(picked2))
   const rest = omit(mem, "active")
   console.log(JSON.stringify(rest), rest.age, has(mem, "age"), keysOf(mem).join(","))
+  const pets: Pet[] = [{ name: "rex", legs: 4, tags: ["dog"] }, { name: "tweety", legs: 2, tags: [] }, { name: "tom", legs: 4, tags: ["cat"] }]
+  console.log(where(pets, { legs: 4 }).map((p) => p.name).join(","), where(pets, { legs: 4, name: "tom" }).length, where(pets, {}).length)
+  console.log(indexBy([4, 9, 16], (x) => x === 9), indexBy(pets, { name: "tom" }), indexBy(pets, (p) => p.legs === 2))
+  const older = patch(mem, { age: 40 })
+  console.log(older.name, older.age, mem.age, describe("hi").text, describe(7).value + 1, settled())
   console.log(tag(1), tag(2, { label: "n" }), tag(3, { label: (n) => "<" + n * 2 + ">" }), tag(4, { label: null }))
 }
