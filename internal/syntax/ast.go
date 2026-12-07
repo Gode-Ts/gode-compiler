@@ -371,6 +371,12 @@ type (
 		Pos   Pos
 		Elems []Expr
 	}
+	// SpreadExpr is ...X, an element of an array literal or an argument
+	// of push and Math.min/max/hypot.
+	SpreadExpr struct {
+		Pos Pos
+		X   Expr
+	}
 	// ArrowFunc has either Body or Expr.
 	ArrowFunc struct {
 		Pos    Pos
@@ -410,4 +416,5 @@ func (e *NewExpr) ExprPos() Pos     { return e.Pos }
 func (e *AwaitExpr) ExprPos() Pos   { return e.Pos }
 func (e *ObjectLit) ExprPos() Pos   { return e.Pos }
 func (e *ArrayLit) ExprPos() Pos    { return e.Pos }
+func (e *SpreadExpr) ExprPos() Pos  { return e.Pos }
 func (e *ArrowFunc) ExprPos() Pos   { return e.Pos }

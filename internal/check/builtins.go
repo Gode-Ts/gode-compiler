@@ -156,7 +156,7 @@ func (c *Checker) arrayCall(e *syntax.CallExpr, recv *Type, method string) *Type
 			c.errorf(e.Pos, "GODE_TYPE_002", "push needs a value")
 		}
 		for _, a := range e.Args {
-			c.want(a, c.expr(a, elem), elem)
+			c.elemOf(a, elem)
 		}
 		c.checkPushTarget(e)
 		return Number
@@ -358,6 +358,10 @@ func (c *Checker) namespaceCall(e *syntax.CallExpr, ns, method string) *Type {
 			c.errorf(e.Pos, "GODE_TYPE_002", "%s got %d argument(s)", key, len(e.Args))
 		}
 		for _, a := range e.Args {
+			if isSpread(a) && (key == "Math.min" || key == "Math.max" || key == "Math.hypot") {
+				c.elemOf(a, Number)
+				continue
+			}
 			c.want(a, c.expr(a, Number), Number)
 		}
 		return Number

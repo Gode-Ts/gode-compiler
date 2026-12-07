@@ -156,6 +156,8 @@ func (w *funcValues) expr(e syntax.Expr) {
 		for i, x := range e.Elems {
 			e.Elems[i] = w.value(x)
 		}
+	case *syntax.SpreadExpr:
+		w.expr(e.X)
 	case *syntax.ArrowFunc:
 		if e.Expr != nil {
 			e.Expr = w.value(e.Expr)

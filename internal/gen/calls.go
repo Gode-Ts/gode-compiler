@@ -183,6 +183,12 @@ func (g *gen) callStmt(e *syntax.CallExpr) bool {
 func (g *gen) push(e *syntax.CallExpr) string {
 	m := e.Fn.(*syntax.MemberExpr)
 	elem := g.typeOf(m.X).Elem
+	if hasSpread(e.Args) {
+		list := g.elemList(e.Args, elem)
+		target := g.lvalue(m.X)
+		g.line("%s = append(%s, %s...)", target, target, list)
+		return "float64(len(" + target + "))"
+	}
 	vals := make([]string, len(e.Args))
 	for i, a := range e.Args {
 		vals[i] = g.valueAs(a, elem)
@@ -237,6 +243,10 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 	}
 	helperCall := func(fn string) string {
 		g.helper(fn)
+		if hasSpread(e.Args) {
+			// Math.max(...xs): the numbers as one slice.
+			return fmt.Sprintf("%s(%s...)", fn, g.elemList(e.Args, check.Number))
+		}
 		return fmt.Sprintf("%s(%s)", fn, numbers())
 	}
 	switch name {

@@ -57,6 +57,10 @@ Generated Go keeps TypeScript semantics where the languages differ:
   reference like arrays; a trailing optional element left out is not in
   their `length` or JSON. Destructuring needs a tuple: an array (`number[]`)
   is not destructured.
+- Spread: `[...xs, y, ..."text"]` builds a new array from the elements of
+  arrays (copied) and the characters of strings, and `xs.push(...ys)`,
+  `Math.max(...xs)`, `Math.min(...xs)` and `Math.hypot(...xs)` take them as
+  arguments. Spreading into other calls or into a tuple is not supported.
 - `switch` compares each case with `===` in order, runs `default` when none
   matches (wherever it is written) and falls through a case that does not
   end in `break`, `return`, `throw` or `continue`; `switch (true)` with

@@ -150,6 +150,8 @@ func (w *reader) expr(e syntax.Expr) {
 		for _, x := range e.Elems {
 			w.expr(x)
 		}
+	case *syntax.SpreadExpr:
+		w.expr(e.X)
 	case *syntax.ArrowFunc:
 		if e.Ref != nil && e.Expr == nil {
 			w.expr(e.Ref)
@@ -265,6 +267,8 @@ func (w *visitor) expr(e syntax.Expr) {
 		for _, x := range e.Elems {
 			w.expr(x)
 		}
+	case *syntax.SpreadExpr:
+		w.expr(e.X)
 	case *syntax.ArrowFunc:
 		if e.Ref != nil && e.Expr == nil {
 			w.expr(e.Ref)

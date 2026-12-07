@@ -1117,7 +1117,7 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 		}
 		for _, arg := range namedChildren(args) {
 			if arg.Kind() == "spread_element" {
-				c.unsupported(arg, "spread argument")
+				call.Args = append(call.Args, &SpreadExpr{Pos: c.pos(arg), X: c.expr(namedChildren(arg)[0])})
 				continue
 			}
 			call.Args = append(call.Args, c.expr(arg))
@@ -1157,7 +1157,7 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 		arr := &ArrayLit{Pos: pos}
 		for _, elem := range namedChildren(n) {
 			if elem.Kind() == "spread_element" {
-				c.unsupported(elem, "array spread")
+				arr.Elems = append(arr.Elems, &SpreadExpr{Pos: c.pos(elem), X: c.expr(namedChildren(elem)[0])})
 				continue
 			}
 			arr.Elems = append(arr.Elems, c.expr(elem))

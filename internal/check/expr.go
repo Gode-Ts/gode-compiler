@@ -1,6 +1,8 @@
 package check
 
 import (
+	"slices"
+
 	"github.com/Gode-Ts/gode-compiler/internal/syntax"
 )
 
@@ -188,6 +190,10 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 		return c.array(e, expected)
 	case *syntax.ArrowFunc:
 		return c.arrow(e, expected, false)
+	case *syntax.SpreadExpr:
+		c.expr(e.X, nil)
+		c.errorf(e.Pos, "GODE_SUBSET_001", "spread (...) is supported in array literals and in push, Math.min, Math.max and Math.hypot")
+		return Invalid
 	}
 	c.errorf(e.ExprPos(), "GODE_SUBSET_001", "unsupported expression")
 	return Invalid
@@ -945,6 +951,9 @@ func (c *Checker) structLiteral(e *syntax.ObjectLit, target *Type) *Type {
 }
 
 func (c *Checker) array(e *syntax.ArrayLit, expected *Type) *Type {
+	if slices.ContainsFunc(e.Elems, isSpread) {
+		return c.spreadArray(e, expected)
+	}
 	if expected != nil && NonNull(expected).Kind == KTuple {
 		// ["a", 1] where [string, number] is expected.
 		target := NonNull(expected)
@@ -987,6 +996,78 @@ func (c *Checker) array(e *syntax.ArrayLit, expected *Type) *Type {
 		return Invalid
 	}
 	return ArrayOf(first)
+}
+
+func isSpread(x syntax.Expr) bool {
+	_, ok := x.(*syntax.SpreadExpr)
+	return ok
+}
+
+// spreadArray types [a, ...xs, b]: an array whose elements are a, those of
+// xs and b.
+func (c *Checker) spreadArray(e *syntax.ArrayLit, expected *Type) *Type {
+	var elem *Type
+	if expected != nil {
+		switch t := NonNull(expected); t.Kind {
+		case KArray:
+			elem = t.Elem
+		case KTuple:
+			c.errorf(e.Pos, "GODE_SUBSET_001", "spread (...) into a tuple is not supported; build the tuple element by element")
+			return Invalid
+		}
+	}
+	for _, x := range e.Elems {
+		t := c.elemOf(x, elem)
+		if elem == nil && t.Kind != KInvalid {
+			elem = t
+		}
+	}
+	if elem == nil {
+		return Invalid
+	}
+	if elem.Kind == KNull {
+		c.errorf(e.Pos, "GODE_TYPE_001", "cannot infer the element type from null; annotate the array")
+		return Invalid
+	}
+	return ArrayOf(elem)
+}
+
+// elemOf types an element of an array literal or a spread argument, which
+// gives elements of type elem when elem is known: x itself, or the
+// elements of ...x. It returns their type.
+func (c *Checker) elemOf(x syntax.Expr, elem *Type) *Type {
+	sp, ok := x.(*syntax.SpreadExpr)
+	if !ok {
+		t := c.expr(x, elem)
+		if elem != nil {
+			c.want(x, t, elem)
+		} else if t.Kind == KInvalid {
+			return t
+		}
+		return t
+	}
+	var want *Type
+	if elem != nil {
+		want = ArrayOf(elem)
+	}
+	t := c.expr(sp.X, want)
+	c.Info.Types[sp] = t
+	var got *Type
+	switch t.Kind {
+	case KArray:
+		got = t.Elem
+	case KString:
+		got = String // its characters
+	case KInvalid:
+		return Invalid
+	default:
+		c.errorf(sp.Pos, "GODE_TYPE_002", "spread (...) needs an array or a string, got %s", t)
+		return Invalid
+	}
+	if elem != nil && !Identical(got, elem) && !Assignable(got, elem) {
+		c.errorf(sp.Pos, "GODE_TYPE_002", "spread gives %s elements where %s is expected", got, elem)
+	}
+	return got
 }
 
 // arrow types an arrow function. Callback arrows (handler false) cannot
