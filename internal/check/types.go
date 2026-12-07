@@ -5,6 +5,8 @@ package check
 
 import (
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/Gode-Ts/gode-compiler/internal/syntax"
@@ -45,6 +47,14 @@ type Type struct {
 	Class  *JSClass // KHandle
 	// Members are the types of a KOneOf.
 	Members []*Type
+	// Keys are the strings a KString may be, for a literal ("name") or
+	// keyof X in the declarations of a package; nil for any string.
+	Keys []string
+}
+
+// KeysOf is the type of a string that is one of keys.
+func KeysOf(keys ...string) *Type {
+	return &Type{Kind: KString, Keys: keys}
 }
 
 // JSClass is a class or interface of an npm package whose values the
@@ -157,6 +167,13 @@ func (t *Type) String() string {
 	case KNumber:
 		return "number"
 	case KString:
+		if t.Keys != nil {
+			quoted := make([]string, len(t.Keys))
+			for i, k := range t.Keys {
+				quoted[i] = strconv.Quote(k)
+			}
+			return strings.Join(quoted, " | ")
+		}
 		return "string"
 	case KBool:
 		return "boolean"
@@ -288,6 +305,10 @@ func Assignable(src, dst *Type) bool {
 	if dst.Kind == KOneOf && src.Kind != KOneOf {
 		return OneOfMember(src, dst) != nil
 	}
+	if dst.Kind == KString && dst.Keys != nil {
+		// A property name: one of the keys, known as the program wrote it.
+		return src.Kind == KString && src.Keys != nil && subset(src.Keys, dst.Keys)
+	}
 	return Identical(src, dst)
 }
 
@@ -306,4 +327,13 @@ func OneOfMember(src, dst *Type) *Type {
 		}
 	}
 	return nil
+}
+
+func subset(xs, of []string) bool {
+	for _, x := range xs {
+		if !slices.Contains(of, x) {
+			return false
+		}
+	}
+	return true
 }

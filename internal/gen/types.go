@@ -121,6 +121,10 @@ func (g *gen) convert(expr string, from, to *check.Type) string {
 		}
 		return "nil"
 	}
+	if check.NonNull(to).Kind == check.KUnknown && from.Kind == check.KNumber {
+		// Numbers are float64 in an any too, not Go's int constants.
+		return g.typedConst(expr, from)
+	}
 	if o := check.NonNull(to); o.Kind == check.KOneOf {
 		// Go holds the member the value is set as.
 		if m := check.OneOfMember(from, o); m != nil {

@@ -12,6 +12,7 @@ import fmtkit, { render } from "fmtkit"
 import { render as fill, encode, sortWith, Formatter, join, list, defaults, print, headings, keys, style, tag, choose, each as eachOf, lookup, revive, pluck, rank } from "optkit"
 import type { EncodeOptions, Heading } from "optkit"
 import { twice, count as countChars, flat } from "augkit"
+import { prop, column, pick as pickKeys, omit, has, keysOf } from "keykit"
 import { first, map, groupBy, pair, identity, times as timesOf, maxBy, compact, wrap, Seq } from "gen"
 
 let seen = 0
@@ -28,6 +29,12 @@ function byQty(p: { name: string; qty: number }): number {
   return -p.qty
 }
 
+interface Member {
+  name: string
+  age: number
+  active: boolean
+}
+
 function flaky(n: number): number {
   if (n < 3) {
     throw new Error("try " + n)
@@ -41,7 +48,7 @@ function inWeeks(m: Moment, weeks: number): Moment {
 
 export async function main(): Promise<void> {
   const o: Options = { upper: true }
-  console.log(textcase("hello  big world"), textcase("a b", o), textcase("a b", { sep: "-" }))
+  console.log(textcase("hello  big world"), textcase("a b", o), textcase("a b", { sep: "-" }), textcase("a b c", "+"))
   console.log(words(" x y z ").length, count("a bb a ccc", { min: 1 })["a"] ?? 0)
   console.log(pick(["p", "q"]), pick(["p", "q"], 1))
   const a: Point = { x: 0, y: 0 }
@@ -191,5 +198,15 @@ export async function main(): Promise<void> {
   const stock = [{ name: "pen", qty: 3 }, { name: "ink", qty: 9 }, { name: "cap", qty: 1 }]
   const names = (xs: { name: string; qty: number }[]) => xs.map((x) => x.name).join(",")
   console.log(names(rank(stock, "name")), names(rank(stock, (p) => p.qty)), names(rank(stock, byQty)), names(rank(stock)), rank([3, 1, 2], null).join(""))
+  console.log(revive(abc, (k, v) => (typeof v === "number" ? v * 10 : v)), revive(abc, (k, v) => (v === 2 ? undefined : k)))
+  const mem: Member = { name: "ana", age: 31, active: true }
+  const members: Member[] = [mem, { name: "bo", age: 27, active: false }]
+  const nm: string = prop(mem, "name")
+  const ageKey = "age"
+  console.log(nm, prop(mem, ageKey) + 1, prop(mem, "active") ? "on" : "off", column(members, "age").join(","), column(members, "name").join("|"))
+  const picked2 = pickKeys(mem, "name", "age")
+  console.log(picked2.name, picked2.age, JSON.stringify(picked2))
+  const rest = omit(mem, "active")
+  console.log(JSON.stringify(rest), rest.age, has(mem, "age"), keysOf(mem).join(","))
   console.log(tag(1), tag(2, { label: "n" }), tag(3, { label: (n) => "<" + n * 2 + ">" }), tag(4, { label: null }))
 }

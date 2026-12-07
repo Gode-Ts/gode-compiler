@@ -53,6 +53,19 @@ Supported library surface: `String`, `Number`, `Boolean`, `parseInt`,
 methods, and the common array methods (`map`, `filter`, `find`, `reduce`, ...)
 with inline arrow callbacks.
 
+A value of type `unknown` can be compared with a string, number or boolean
+(`v === "ada"`), and `typeof v === "string"` (or `"number"`, `"boolean"`)
+makes it that type where the test holds:
+
+```ts
+function describe(v: unknown): string {
+  if (typeof v === "string") {
+    return v.toUpperCase()
+  }
+  return typeof v === "number" ? "n" + v * 2 : "other"
+}
+```
+
 Known difference: `Record<string, T>` is a Go map, so `Object.keys`,
 `Object.values` and JSON list its keys sorted rather than in insertion
 order.
@@ -107,7 +120,25 @@ const total = sumBy(items, (it) => it.price)  // number
 const squares = times(3, (i) => i * i)        // number[]
 ```
 
-`ArrayLike<T>` reads as `T[]`. A type parameter that is not inferred is its
+`ArrayLike<T>` and `{ [index: number]: T }` read as `T[]`. In a parameter, a
+union of different types takes any of them, as dayjs's
+`string | number | Dayjs` or `options?: Options | string`.
+
+Functions typed by the names of properties are typed for each call, from
+the property names it passes as string literals (or consts set to one):
+
+```ts
+import { get, pick, omit, map } from "lodash-es"
+
+const name: string = get(user, "name")        // T[K]: string
+const card = pick(user, "name", "age")       // Pick<User, "name" | "age">
+const names: string[] = map(users, "name")
+```
+
+`keyof T`, `K extends keyof T`, `T[K]`, `Pick<T, K>` and `Omit<T, K>` are
+resolved this way; a misspelled name is an error (`"nmae" is not a
+property: expected "name" | "age"`), and so is a name in a string variable,
+which could be any property. A type parameter that is not inferred is its
 default, its constraint or `unknown`; a generic interface or class used with
 an inferred type argument (`Box<T>`) makes the signature fall back to that. Exports it cannot
 represent are left out with a reason, reported only if the program imports
@@ -238,8 +269,8 @@ interfaces and classes instantiated per call (`Box<T>`,
 `new Seq<T>()`), explicit type arguments (`f<string>(...)`), unions of different types
 that a package returns or a callback receives (only those the program sends
 are), lodash's object and `[key, value]` shorthands (`find(users, { age: 27 })`,
-whose `PartialShallow<T>` is a conditional type) and `map(users, "name")`
-(`K extends keyof T`), type guards (`value is S`), classes as values
+whose `PartialShallow<T>` is a conditional type), literal types outside
+property names (`type Dir = "up" | "down"` is a string), type guards (`value is S`), classes as values
 (passing a class itself), packages that need Node built-in modules
 (`fs`, `crypto`, ...), and calling an npm function inside the callback of a
 built-in method such as `xs.map(...)`, because it can throw. Values of type `unknown` that come back

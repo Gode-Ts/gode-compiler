@@ -161,6 +161,10 @@ func (g *gen) ident(e *syntax.Ident) string {
 	if g.builders[sym] {
 		return fmt.Sprintf("godeBuilderString(&%s, &%s)", sym.GoName, g.builderHint[sym])
 	}
+	if sym.NarrowedFrom != nil && sym.NarrowedFrom.Type.Kind == check.KUnknown {
+		// typeof x === "string": the Go variable is an any.
+		return sym.GoName + ".(" + g.goType(sym.Type) + ")"
+	}
 	if sym.NarrowedFrom != nil && !sym.Type.IsReference() {
 		// Narrowed nullable primitive: the Go variable is a pointer.
 		return "*" + sym.GoName
@@ -470,6 +474,14 @@ func (g *gen) equality(e *syntax.BinaryExpr) string {
 		}
 	}
 	v := g.operands(e)
+	if x.Kind == check.KUnknown && y.Kind != check.KUnknown {
+		// Go compares the any with a value of the primitive's own type:
+		// numbers are float64, as unknown values hold them.
+		return v[0] + " " + op + " any(" + g.typedConst(v[1], y) + ")"
+	}
+	if y.Kind == check.KUnknown && x.Kind != check.KUnknown {
+		return "any(" + g.typedConst(v[0], x) + ") " + op + " " + v[1]
+	}
 	return v[0] + " " + op + " " + v[1]
 }
 

@@ -38,6 +38,8 @@ func typeString(t *syntax.TypeExpr) string {
 			f = append(f, x.Name)
 		}
 		return "{" + strings.Join(f, ",") + "}"
+	case syntax.TypeIndex:
+		return typeString(t.Elem) + "[" + typeString(t.Args[0]) + "]"
 	case syntax.TypeFunc:
 		var p []string
 		for _, x := range t.Params {
@@ -71,7 +73,7 @@ func TestLoad(t *testing.T) {
 		// export = a function merged with a namespace; a union parameter
 		// narrowed to its object member; any becomes unknown.
 		"textcase": {
-			funcs:   []string{"default(s: string, options?: Options): string", "words(s: string): string[]", "count(s: string, opts?: {min}): Record<string, number>"},
+			funcs:   []string{"default(s: string, options?: Options | string): string", "words(s: string): string[]", "count(s: string, opts?: {min}): Record<string, number>"},
 			types:   []string{"Options"},
 			skipped: map[string]string{"bad": "its result: type RegExp is not supported"},
 		},
@@ -110,6 +112,11 @@ func TestLoad(t *testing.T) {
 				// A parameter keeps a function beside the other members.
 				"pluck(xs: Record<string, string>[], by: string | (x: Record<string, string>) => string): string[]"},
 			types: []string{"EncodeOptions", "Hooks", "FormatOptions", "Formatter"},
+		},
+		// keyof, T[K], Pick and Omit over type parameters, left for each
+		// call.
+		"keykit": {
+			funcs: []string{"prop(obj: T, key: K): T[K]", "pick(obj: T, keys?: K, keys2?: K, keys3?: K, keys4?: K): Pick<T, K>", "has(obj: T, key: keyof<T>): boolean", "column(xs: T[], key: K): Array<T[K]>"},
 		},
 		// ESM classes, one the default export.
 		"tally": {

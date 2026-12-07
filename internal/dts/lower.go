@@ -287,7 +287,8 @@ func (l *loader) function(fd *syntax.FuncDecl, s *fileScope, outer substs) (*syn
 					lp.Default, _ = l.lowerType(tp.Default, s, outer, data)
 				}
 				if tp.Constraint != nil {
-					lp.Constraint, _ = l.lowerType(tp.Constraint, s, outer, data)
+					// K extends keyof T refers to T, which calls infer.
+					lp.Constraint, _ = l.lowerType(tp.Constraint, s, sub, data)
 				}
 				out.TypeParams = append(out.TypeParams, lp)
 			}
@@ -554,12 +555,18 @@ func (l *loader) lowerType(t *syntax.TypeExpr, s *fileScope, sub substs, m mode)
 				return l.lowerType(fn.Result, fs, fsub, m)
 			}
 		case "Omit", "Pick", "Partial", "Required":
+			if d, ok := l.deferred(t, s, sub); ok {
+				return d, nil
+			}
 			fields, err := l.rawFields(t, s, sub)
 			if err != nil {
 				return nil, err
 			}
 			return l.objectOf(t.Pos, fields, inner)
 		case "keyof":
+			if d, ok := l.deferred(t, s, sub); ok {
+				return d, nil
+			}
 			fields, err := l.rawFields(t.Args[0], s, sub)
 			if err != nil {
 				return nil, err
@@ -642,6 +649,9 @@ func (l *loader) lowerType(t *syntax.TypeExpr, s *fileScope, sub substs, m mode)
 	case syntax.TypeIndex:
 		// X["key"] is the type of that property; X[keyof X] the union of
 		// all of them.
+		if d, ok := l.deferred(t, s, sub); ok {
+			return d, nil
+		}
 		fields, err := l.indexFields(t, s, sub)
 		if err != nil {
 			return nil, err
@@ -734,11 +744,23 @@ func (l *loader) lowerType(t *syntax.TypeExpr, s *fileScope, sub substs, m mode)
 				nullish = append(nullish, lm)
 				continue
 			}
+			if lm.Kind == syntax.TypeUnion && (l.funcField == paramFunc || l.funcField == resultPos) && m == param {
+				// An alias of a union, as PropertyName in lodash's
+				// iteratees: its members are this union's.
+				for _, x := range lm.Members {
+					if len(kept) == 0 || l.sameKind(kept[0], x) || passable(kept[0]) && passable(x) && (l.funcField == paramFunc || returnable(x)) {
+						kept = append(kept, x)
+					}
+				}
+				continue
+			}
 			switch {
 			case len(kept) == 0 || l.sameKind(kept[0], lm):
 				kept = append(kept, lm)
-			case l.funcField == resultPos && returnable(kept[0]) && returnable(lm):
-				// A callback returns one or the other.
+			case l.funcField == resultPos && returnable(kept[0]) && returnable(lm),
+				l.funcField == paramFunc && m == param && passable(kept[0]) && passable(lm):
+				// A callback returns one or the other; a parameter takes
+				// one or the other.
 				if lm.Kind == syntax.TypeUnion {
 					kept = append(kept, lm.Members...)
 				} else {
@@ -779,6 +801,70 @@ func (l *loader) lowerType(t *syntax.TypeExpr, s *fileScope, sub substs, m mode)
 // member of a union of different kinds: not void, nor a promise.
 func returnable(t *syntax.TypeExpr) bool {
 	return !(t.Kind == syntax.TypeName && (t.Name == "void" || t.Name == "Promise"))
+}
+
+// deferred lowers keyof X, X[K], Pick<X, K> and Omit<X, K> whose operands
+// are type parameters a call infers, as T[K] in
+// prop<T, K extends keyof T>(obj: T, key: K): T[K]: the checker resolves
+// them for each call. ok is false for other operands, which are resolved
+// here.
+func (l *loader) deferred(t *syntax.TypeExpr, s *fileScope, sub substs) (*syntax.TypeExpr, bool) {
+	operands := t.Args
+	if t.Kind == syntax.TypeIndex {
+		operands = []*syntax.TypeExpr{t.Elem, t.Args[0]}
+	}
+	if t.Kind == syntax.TypeName && t.Name != "keyof" && len(operands) != 2 {
+		return nil, false
+	}
+	vars := false
+	for _, o := range operands {
+		vars = vars || mentionsTypeVar(o, sub)
+	}
+	if !vars {
+		return nil, false
+	}
+	lowered := make([]*syntax.TypeExpr, len(operands))
+	for i, o := range operands {
+		lo, err := l.lowerType(o, s, sub, data)
+		if err != nil {
+			return nil, false
+		}
+		lowered[i] = lo
+	}
+	if t.Kind == syntax.TypeIndex {
+		return &syntax.TypeExpr{Pos: t.Pos, Kind: syntax.TypeIndex, Elem: lowered[0], Args: lowered[1:]}, true
+	}
+	return &syntax.TypeExpr{Pos: t.Pos, Kind: syntax.TypeName, Name: t.Name, Args: lowered}, true
+}
+
+// mentionsTypeVar reports whether t names a type parameter that sub binds
+// to one a call infers.
+func mentionsTypeVar(t *syntax.TypeExpr, sub substs) bool {
+	if t == nil {
+		return false
+	}
+	if t.Kind == syntax.TypeName && len(t.Args) == 0 {
+		if b, ok := sub[t.Name]; ok && b.done != nil && b.done.TypeVar {
+			return true
+		}
+	}
+	for _, x := range append(append([]*syntax.TypeExpr{t.Elem}, t.Args...), t.Members...) {
+		if mentionsTypeVar(x, sub) {
+			return true
+		}
+	}
+	return false
+}
+
+// passable reports whether a parameter may take a lowered type as one
+// member of a union of different kinds: a value the program passes, which
+// Go tells apart by its type. A bare type parameter is not, since the call
+// could not tell which member infers it (T | T[]), nor unknown.
+func passable(t *syntax.TypeExpr) bool {
+	if t.TypeVar || t.Kind == syntax.TypeUnion {
+		return false
+	}
+	return returnable(t) && !(t.Kind == syntax.TypeName && (t.Name == "unknown" || t.Name == "any"))
 }
 
 func dedupe(members []*syntax.TypeExpr) []*syntax.TypeExpr {
@@ -1402,6 +1488,10 @@ func typeKey(t *syntax.TypeExpr) string {
 	switch t.Kind {
 	case syntax.TypeArray:
 		return typeKey(t.Elem) + "[]"
+	case syntax.TypeName:
+		if t.Name == "Array" && len(t.Args) == 1 {
+			return typeKey(t.Args[0]) + "[]" // the same type as T[]
+		}
 	case syntax.TypeUnion:
 		var m []string
 		for _, x := range t.Members {

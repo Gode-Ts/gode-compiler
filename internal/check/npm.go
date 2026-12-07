@@ -381,9 +381,12 @@ func (c *Checker) npmBoundary(pos syntax.Pos, t *Type, result bool) {
 				return false
 			}
 			for _, m := range t.Members {
-				if m.Kind == KFunc {
+				switch {
+				case m.Kind == KFunc:
 					c.npmBoundary(pos, m, false)
-				} else if !ok(m, seen) {
+				case m.Kind == KHandle:
+					// A JavaScript object crosses as itself.
+				case !ok(m, seen):
 					return false
 				}
 			}

@@ -127,6 +127,21 @@ export function f(): string[] { return pluck([], 3) }`, `expected string | ((x: 
 export function f(): number[] { return rank([1, 2], (s: string) => 1) }`, `parameter "s" should be number`},
 		"fn or value generic member": {`import { rank } from "optkit"
 export function f(): number[] { return rank([1, 2], true) }`, `expected string | ((value: number) => unknown) | null, got boolean`},
+		"key misspelled": {`import { prop } from "keykit"
+interface U { name: string; age: number }
+export function f(u: U): string { return prop(u, "nmae") }`, `"nmae" is not a property: expected "name" | "age"`},
+		"key from a variable": {`import { prop } from "keykit"
+interface U { name: string; age: number }
+export function f(u: U, k: string): number { return prop(u, k) }`, `expected a property name, "name" | "age", got string; write the name as a string literal`},
+		"key result type": {`import { prop } from "keykit"
+interface U { name: string; age: number }
+export function f(u: U): number { return prop(u, "name") }`, `type string is not assignable to number`},
+		"picked property": {`import { pick } from "keykit"
+interface U { name: string; age: number }
+export function f(u: U): number { return pick(u, "name").age }`, `property "age" does not exist on { name: string }`},
+		"keyof parameter": {`import { has } from "keykit"
+interface U { name: string; age: number }
+export function f(u: U): boolean { return has(u, "agee") }`, `expected "name" | "age", got "agee"`},
 		"inference conflict": {`import { same } from "gen"
 export function f(): boolean { return same(1, "a") }`, `cannot infer T: it is both number and string`},
 		"generic inferred": {`import { same, map } from "gen"

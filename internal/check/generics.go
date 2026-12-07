@@ -2,6 +2,7 @@ package check
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/Gode-Ts/gode-compiler/internal/syntax"
@@ -84,6 +85,11 @@ func (c *Checker) genericCall(pos syntax.Pos, args []syntax.Expr, tmpl *FuncInfo
 				expected = c.expectedParam(g, p, bind, vars)
 			}
 			types[i] = c.expr(a, expected)
+			if key, ok := c.literalKey(a); ok && types[i].Kind == KString && mentionsVar(p.Type, g.keyVars()) {
+				// A property name, as K in K extends keyof T.
+				types[i] = KeysOf(key)
+				c.Info.Types[a] = types[i]
+			}
 			c.infer(pos, p.Type, types[i], bind, vars)
 		}
 	}
@@ -99,6 +105,7 @@ func (c *Checker) genericCall(pos syntax.Pos, args []syntax.Expr, tmpl *FuncInfo
 			}
 		}
 	}
+	c.checkConstraints(args, g, bind)
 	inst := c.instantiate(tmpl, bind)
 	if n := requiredArgs(inst.Type); len(args) < n {
 		c.errorf(pos, "GODE_TYPE_002", "expected %d argument(s), got %d", len(inst.Type.Params), len(args))
@@ -220,6 +227,15 @@ func (c *Checker) infer(pos syntax.Pos, te *syntax.TypeExpr, t *Type, bind map[s
 		if vars[te.Name] && len(te.Args) == 0 {
 			prev := bind[te.Name]
 			switch {
+			case prev != nil && prev.Kind == KString && t.Kind == KString && prev.Keys != nil && t.Keys != nil:
+				// pick(o, "a", "b"): K is "a" | "b".
+				keys := slices.Clone(prev.Keys)
+				for _, k := range t.Keys {
+					if !slices.Contains(keys, k) {
+						keys = append(keys, k)
+					}
+				}
+				bind[te.Name] = KeysOf(keys...)
 			case prev == nil || Assignable(prev, t):
 				bind[te.Name] = t
 			case Assignable(t, prev):
@@ -341,4 +357,73 @@ func typeID(t *Type) string {
 		return fmt.Sprintf("handle%p", t.Class)
 	}
 	return t.String()
+}
+
+// keyVars are the type parameters constrained to property names, as K in
+// K extends keyof T.
+func (g *npmGeneric) keyVars() map[string]bool {
+	out := map[string]bool{}
+	for _, tp := range g.typeParams {
+		if tp.Constraint != nil && mentionsKeyof(tp.Constraint) {
+			out[tp.Name] = true
+		}
+	}
+	return out
+}
+
+func mentionsKeyof(t *syntax.TypeExpr) bool {
+	if t == nil {
+		return false
+	}
+	if t.Kind == syntax.TypeName && t.Name == "keyof" {
+		return true
+	}
+	for _, x := range append(append([]*syntax.TypeExpr{t.Elem}, t.Args...), t.Members...) {
+		if mentionsKeyof(x) {
+			return true
+		}
+	}
+	return false
+}
+
+// literalKey returns the string a property name argument spells: a string
+// literal, or a const initialized with one.
+func (c *Checker) literalKey(e syntax.Expr) (string, bool) {
+	switch e := e.(type) {
+	case *syntax.StringLit:
+		return e.Value, true
+	case *syntax.Ident:
+		if sym := c.scope.lookup(e.Name); sym != nil && sym.Key != "" {
+			return sym.Key, true
+		}
+	}
+	return "", false
+}
+
+// checkConstraints reports type arguments outside their constraint where
+// it is keys, as K extends keyof T bound to a name T does not have.
+func (c *Checker) checkConstraints(args []syntax.Expr, g *npmGeneric, bind map[string]*Type) {
+	for _, tp := range g.typeParams {
+		got := bind[tp.Name]
+		if tp.Constraint == nil || got == nil || !mentionsKeyof(tp.Constraint) {
+			continue
+		}
+		var want *Type
+		c.inModule(g.module, bind, func() { want = c.resolveType(tp.Constraint) })
+		if want.Kind != KString || want.Keys == nil || Assignable(got, want) {
+			continue
+		}
+		pos := g.pos
+		for i, a := range args {
+			if i < len(g.params) && mentionsVar(g.params[i].Type, map[string]bool{tp.Name: true}) {
+				pos = a.ExprPos()
+				break
+			}
+		}
+		if got.Keys == nil {
+			c.errorf(pos, "GODE_TYPE_002", "expected a property name, %s, got %s; write the name as a string literal", want, got)
+		} else {
+			c.errorf(pos, "GODE_TYPE_002", "%s is not a property: expected %s", got, want)
+		}
+	}
 }

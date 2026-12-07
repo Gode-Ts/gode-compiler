@@ -45,6 +45,9 @@ type Symbol struct {
 	// Overloads lists every signature of an npm function, Func among them;
 	// a call picks one by its number of arguments.
 	Overloads []*FuncInfo
+	// Key is the value of a const initialized with a string literal,
+	// which can name a property as the literal does.
+	Key string
 }
 
 // FuncInfo describes a top-level function.
@@ -411,7 +414,19 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 	}
 	switch te.Kind {
 	case syntax.TypeName:
+		if c.typeModule != "" {
+			switch {
+			case te.Name == "keyof" && len(te.Args) == 1, (te.Name == "Pick" || te.Name == "Omit") && len(te.Args) == 2:
+				return c.keyType(te)
+			}
+		}
 		return c.namedTypeRef(te)
+	case syntax.TypeIndex:
+		if c.typeModule != "" && len(te.Args) == 1 {
+			return c.indexType(te)
+		}
+		c.errorf(te.Pos, "GODE_TYPE_001", "indexed access types are not supported")
+		return Invalid
 	case syntax.TypeArray:
 		return ArrayOf(c.resolveType(te.Elem))
 	case syntax.TypeObject:
@@ -439,8 +454,18 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 				continue
 			}
 			t := c.resolveType(m)
-			if !slices.ContainsFunc(rest, func(r *Type) bool { return Identical(r, t) }) {
-				rest = append(rest, t)
+			members := []*Type{t}
+			if t.Kind == KOneOf {
+				members = t.Members // a union inside a union
+			}
+			for _, t := range members {
+				if t.Kind == KFunc && fn == nil {
+					fn = t
+					continue
+				}
+				if !slices.ContainsFunc(rest, func(r *Type) bool { return Identical(r, t) }) {
+					rest = append(rest, t)
+				}
 			}
 		}
 		if c.typeModule != "" && (fn != nil && len(rest) > 0 || len(rest) > 1) {
@@ -972,6 +997,9 @@ func (c *Checker) localVar(v *syntax.VarStmt) {
 	}
 	typ := c.varType(v)
 	sym := &Symbol{Name: v.Name, GoName: goLocal(v.Name), Kind: SymLocal, Type: typ, Const: v.Const}
+	if lit, ok := v.Value.(*syntax.StringLit); ok && v.Const && v.Type == nil {
+		sym.Key = lit.Value
+	}
 	c.define(v.Pos, sym)
 	c.Info.Defs[v] = []*Symbol{sym}
 }
@@ -1195,8 +1223,16 @@ func (c *Checker) narrowing(cond syntax.Expr, want bool) []*Symbol {
 		case "!==", "!=", "===", "==":
 			notEqual := e.Op == "!==" || e.Op == "!="
 			if notEqual != want {
+				// typeof x === "string" holds: x is a string.
+				if sym := c.narrowTypeof(e.X, e.Y); sym != nil {
+					return []*Symbol{sym}
+				}
+				if sym := c.narrowTypeof(e.Y, e.X); sym != nil {
+					return []*Symbol{sym}
+				}
 				return nil
 			}
+			// x !== null holds: x is not null.
 			if id, ok := e.X.(*syntax.Ident); ok && isNullLit(e.Y) {
 				return c.narrowIdent(id)
 			}
@@ -1206,6 +1242,42 @@ func (c *Checker) narrowing(cond syntax.Expr, want bool) []*Symbol {
 		}
 	}
 	return nil
+}
+
+// narrowTypeof reads typeof x === "string" on an unknown x: where it
+// holds, x is a string, number or boolean.
+func (c *Checker) narrowTypeof(op, name syntax.Expr) *Symbol {
+	u, ok := op.(*syntax.UnaryExpr)
+	lit, isLit := name.(*syntax.StringLit)
+	if !ok || u.Op != "typeof" || !isLit {
+		return nil
+	}
+	id, ok := u.X.(*syntax.Ident)
+	if !ok {
+		return nil
+	}
+	sym := c.scope.lookup(id.Name)
+	if sym == nil || sym.Type.Kind != KUnknown || sym.Kind != SymLocal && sym.Kind != SymParam {
+		return nil
+	}
+	var t *Type
+	switch lit.Value {
+	case "string":
+		t = String
+	case "number":
+		t = Number
+	case "boolean":
+		t = Bool
+	default:
+		return nil
+	}
+	view := *sym
+	view.Type = t
+	view.NarrowedFrom = sym
+	if sym.NarrowedFrom != nil {
+		view.NarrowedFrom = sym.NarrowedFrom
+	}
+	return &view
 }
 
 func (c *Checker) narrowIdent(id *syntax.Ident) []*Symbol {
@@ -1283,4 +1355,74 @@ func nilUndefined(te *syntax.TypeExpr) bool {
 		undefined = undefined || m.Kind == syntax.TypeName && m.Name == "undefined"
 	}
 	return undefined
+}
+
+// keyType resolves keyof X, Pick<X, K> and Omit<X, K> in the declarations
+// of a package, which are left for each call to resolve once it infers X
+// and K. Before then, while X or K is unknown, they are unknown too.
+func (c *Checker) keyType(te *syntax.TypeExpr) *Type {
+	x := NonNull(c.resolveType(te.Args[0]))
+	if te.Name == "keyof" {
+		if x.Kind != KStruct {
+			return String // any key of a record, or of an unknown type
+		}
+		keys := make([]string, len(x.Struct.Fields))
+		for i, f := range x.Struct.Fields {
+			keys[i] = f.Name
+		}
+		return KeysOf(keys...)
+	}
+	k := c.resolveType(te.Args[1])
+	if x.Kind != KStruct || k.Kind != KString || k.Keys == nil {
+		return Unknown
+	}
+	var fields []*Field
+	for _, f := range x.Struct.Fields {
+		if slices.Contains(k.Keys, f.Name) == (te.Name == "Pick") {
+			fields = append(fields, f)
+		}
+	}
+	return &Type{Kind: KStruct, Struct: &Struct{Fields: fields, Incomplete: x.Struct.Incomplete}}
+}
+
+// indexType resolves X[K] in the declarations of a package, as keyType
+// does: the type of the property K names, or of the element of an array or
+// record. Properties of different types are unknown.
+func (c *Checker) indexType(te *syntax.TypeExpr) *Type {
+	x := NonNull(c.resolveType(te.Elem))
+	k := c.resolveType(te.Args[0])
+	switch x.Kind {
+	case KArray, KRecord:
+		return x.Elem
+	case KStruct:
+		if k.Kind == KString && k.Keys == nil {
+			return Invalid // not a property name, which the call reports
+		}
+		if k.Kind != KString {
+			return Unknown
+		}
+		var t *Type
+		for _, key := range k.Keys {
+			var ft *Type
+			for _, f := range x.Struct.Fields {
+				if f.Name == key {
+					ft = f.Type
+					if f.Optional {
+						ft = NullableOf(ft)
+					}
+				}
+			}
+			if ft == nil {
+				return Invalid // not a property, which the call reports
+			}
+			if t != nil && !Identical(t, ft) {
+				return Unknown
+			}
+			t = ft
+		}
+		if t != nil {
+			return t
+		}
+	}
+	return Unknown
 }

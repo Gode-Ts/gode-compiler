@@ -30,6 +30,9 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 			return Invalid
 		}
 		c.useSymbol(e, sym)
+		if sym.Key != "" && expected != nil && NonNull(expected).Kind == KString && NonNull(expected).Keys != nil {
+			return KeysOf(sym.Key) // const k = "name" names a property
+		}
 		switch sym.Kind {
 		case SymNamespace, SymGlobalFunc:
 			c.errorf(e.Pos, "GODE_SUBSET_001", "%s can only be called or used as %s.member", e.Name, e.Name)
@@ -50,6 +53,9 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 	case *syntax.NumberLit:
 		return Number
 	case *syntax.StringLit:
+		if expected != nil && NonNull(expected).Kind == KString && NonNull(expected).Keys != nil {
+			return KeysOf(e.Value) // a property name
+		}
 		return String
 	case *syntax.BoolLit:
 		return Bool
@@ -327,6 +333,9 @@ func (c *Checker) binary(e *syntax.BinaryExpr, expected *Type) *Type {
 			if other.Kind != KNullable && other.Kind != KNull && !other.IsReference() {
 				c.errorf(e.Pos, "GODE_TYPE_002", "a %s is never null", other)
 			}
+		case x.Kind == KUnknown && isPrimitive(y), y.Kind == KUnknown && isPrimitive(x):
+			// value === "a": an unknown value is compared with a string,
+			// number or boolean as JavaScript does.
 		case Identical(NonNull(x), NonNull(y)):
 			switch NonNull(x).Kind {
 			case KArray, KRecord, KFunc:
@@ -1015,4 +1024,8 @@ func fieldNamed(st *Struct, name string) *Field {
 		}
 	}
 	return nil
+}
+
+func isPrimitive(t *Type) bool {
+	return t.Kind == KString || t.Kind == KNumber || t.Kind == KBool
 }

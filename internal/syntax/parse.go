@@ -672,6 +672,11 @@ func (c *converter) objectType(n *tree_sitter.Node) *TypeExpr {
 				c.typeAnnotation(value),
 			}}
 		}
+		if key != nil && c.text(key) == "number" && value != nil && c.decl {
+			// { [index: number]: T }, as lodash's NumericDictionary<T>, is
+			// what arrays are.
+			return &TypeExpr{Pos: c.pos(n), Kind: TypeName, Name: "ArrayLike", Args: []*TypeExpr{c.typeAnnotation(value)}}
+		}
 	}
 	t := &TypeExpr{Pos: c.pos(n), Kind: TypeObject}
 	for _, member := range namedChildren(n) {
