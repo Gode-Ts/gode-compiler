@@ -1037,6 +1037,9 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 			return &CallExpr{Pos: pos, Fn: c.expr(fn)}
 		}
 		call := &CallExpr{Pos: pos, Fn: c.expr(fn)}
+		for _, ta := range namedChildren(n.ChildByFieldName("type_arguments")) {
+			call.TypeArgs = append(call.TypeArgs, c.typeExpr(ta))
+		}
 		for _, arg := range namedChildren(args) {
 			if arg.Kind() == "spread_element" {
 				c.unsupported(arg, "spread argument")
@@ -1048,6 +1051,9 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 	case "new_expression":
 		ctor := n.ChildByFieldName("constructor")
 		e := &NewExpr{Pos: pos, Name: c.text(ctor)}
+		for _, ta := range namedChildren(n.ChildByFieldName("type_arguments")) {
+			e.TypeArgs = append(e.TypeArgs, c.typeExpr(ta))
+		}
 		if args := n.ChildByFieldName("arguments"); args != nil {
 			for _, arg := range namedChildren(args) {
 				e.Args = append(e.Args, c.expr(arg))

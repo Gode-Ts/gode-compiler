@@ -137,6 +137,19 @@ func TestLoad(t *testing.T) {
 			},
 			classes: map[string]string{"Tally": "Tally", "default": "Registry"},
 		},
+		// Generic interfaces and classes keep their type parameters, for
+		// the checker to instantiate by each use; a class merged with a
+		// namespace of option types is still the class.
+		"boxkit": {
+			funcs: []string{"box(value: T): Box<T>", "unbox(b: Box<T>): T", "zip(as: A[], bs: B[]): Pair<A, B>[]", "depth(t: Tree<T>): number", "listOf(items?: T, items2?: T, items3?: T, items4?: T): List<T>"},
+			types: []string{"Box", "Pair", "Tree", "Nest"},
+			handles: map[string][]string{
+				"List":  {"size: number", "get: (i: number) => T", "push: (x: T) => List<T>", "map: (fn: (x: T, i: number) => U) => List<U>", "first: () => Box<T> | undefined"},
+				"Stack": {"push: (x: T) => void", "pop: () => T | undefined"},
+				"Cache": {"set: (k: K, v: V) => Cache<K, V>", "get: (k: K) => V | undefined", "limit: number"},
+			},
+			classes: map[string]string{"List": "List", "Stack": "Stack", "Cache": "Cache"},
+		},
 	}
 	for module, want := range cases {
 		t.Run(module, func(t *testing.T) {
@@ -177,6 +190,9 @@ func TestLoad(t *testing.T) {
 				if td == nil || !td.Handle {
 					t.Errorf("%s is not a handle: %+v", name, td)
 					continue
+				}
+				if module == "boxkit" && len(td.TypeParams) == 0 {
+					t.Errorf("%s lost its type parameters", name)
 				}
 				var got []string
 				for _, f := range td.Type.Fields {

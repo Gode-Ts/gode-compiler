@@ -3,6 +3,7 @@ package dts
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -45,7 +46,10 @@ func lowered(t *syntax.TypeExpr) *binding { return &binding{done: t} }
 
 // export adds the export name, referring to e, to the module.
 func (l *loader) export(name string, e *entity) error {
-	if e.typ != nil && len(e.funcs) == 0 && e.vars == nil && e.ns == nil {
+	// A class merged with a namespace is still the class: the namespace
+	// holds types its members use, as LRUCache.Options.
+	isClass := e.typ != nil && e.typ.Kind == syntax.DeclType && e.typ.TypeDecl != nil && e.typ.TypeDecl.Class
+	if e.typ != nil && len(e.funcs) == 0 && e.vars == nil && (e.ns == nil || isClass) {
 		d := e.typ
 		if d.Kind != syntax.DeclType || d.Err != "" {
 			return errors.New(reason(d))
@@ -57,7 +61,13 @@ func (l *loader) export(name string, e *entity) error {
 			}
 			want = d.Name
 		}
-		typeName, err := l.typeName(d, e.scope, want, nil)
+		lower := l.typeName
+		if needsArgs(d.TypeDecl) {
+			lower = func(d *syntax.Decl, s *fileScope, want string, _ []*syntax.TypeExpr) (string, error) {
+				return l.genericDecl(d, s, want)
+			}
+		}
+		typeName, err := lower(d, e.scope, want, nil)
 		if err != nil {
 			return err
 		}
@@ -634,10 +644,14 @@ func (l *loader) lowerType(t *syntax.TypeExpr, s *fileScope, sub substs, m mode)
 		if err != nil {
 			return nil, err
 		}
-		for _, a := range as {
-			if containsTypeVar(a) {
-				return nil, fmt.Errorf("generic type %s with an inferred type argument is not supported", t.Name)
+		if slices.ContainsFunc(as, containsTypeVar) {
+			// Box<T> with T inferred by each call: the checker
+			// instantiates the generic declaration.
+			name, err := l.genericDecl(e.typ, e.scope, "")
+			if err != nil {
+				return nil, err
 			}
+			return &syntax.TypeExpr{Pos: t.Pos, Kind: syntax.TypeName, Name: name, Args: as}, nil
 		}
 		name, err := l.typeName(e.typ, e.scope, "", as)
 		if err != nil {
@@ -1646,8 +1660,53 @@ func (l *loader) typeName(d *syntax.Decl, s *fileScope, want string, args []*syn
 		l.out.Types = l.out.Types[:outMark]
 		return "", fmt.Errorf("type %s: %v", d.Name, err)
 	}
+	if isGeneric(td, sub) {
+		for _, tp := range td.TypeParams {
+			lp := &syntax.TypeParam{Name: tp.Name}
+			if tp.Default != nil {
+				lp.Default, _ = l.lowerType(tp.Default, s, sub, data)
+			}
+			if tp.Constraint != nil {
+				lp.Constraint, _ = l.lowerType(tp.Constraint, s, sub, data)
+			}
+			out.TypeParams = append(out.TypeParams, lp)
+		}
+	}
 	l.out.Types = append(l.out.Types, out)
 	return name, nil
+}
+
+// genericDecl adds a generic interface or class to the module with its
+// type parameters kept, for the checker to instantiate with the type
+// arguments of each use, and returns its name there.
+func (l *loader) genericDecl(d *syntax.Decl, s *fileScope, want string) (string, error) {
+	var args []*syntax.TypeExpr
+	for _, tp := range d.TypeDecl.TypeParams {
+		args = append(args, &syntax.TypeExpr{Pos: d.TypeDecl.Pos, Kind: syntax.TypeName, Name: tp.Name, TypeVar: true})
+	}
+	return l.typeName(d, s, want, args)
+}
+
+// isGeneric reports whether sub keeps the type parameters of td, as
+// genericDecl lowers it.
+func isGeneric(td *syntax.TypeDecl, sub substs) bool {
+	for _, tp := range td.TypeParams {
+		b := sub[tp.Name]
+		if b == nil || b.done == nil || !b.done.TypeVar || b.done.Name != tp.Name {
+			return false
+		}
+	}
+	return len(td.TypeParams) > 0
+}
+
+// needsArgs reports whether a type parameter of td has no default.
+func needsArgs(td *syntax.TypeDecl) bool {
+	for _, tp := range td.TypeParams {
+		if tp.Default == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // lowerDecl lowers a type declaration. Classes and interfaces with methods
@@ -1677,7 +1736,14 @@ func (l *loader) lowerDecl(td *syntax.TypeDecl, s *fileScope, sub substs, name s
 		out.Type = obj
 		return out, nil
 	}
-	self := lowered(named(name))
+	selfType := named(name)
+	if isGeneric(td, sub) {
+		// this is List<T>.
+		for _, tp := range td.TypeParams {
+			selfType.Args = append(selfType.Args, sub[tp.Name].done)
+		}
+	}
+	self := lowered(selfType)
 	out.Handle, out.Class = true, td.Class
 	l.handles[name] = true
 	out.Type = &syntax.TypeExpr{Pos: td.Pos, Kind: syntax.TypeObject}

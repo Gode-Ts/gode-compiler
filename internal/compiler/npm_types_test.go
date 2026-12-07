@@ -127,6 +127,19 @@ export function f(): string[] { return pluck([], 3) }`, `expected string | ((x: 
 export function f(): number[] { return rank([1, 2], (s: string) => 1) }`, `parameter "s" should be number`},
 		"fn or value generic member": {`import { rank } from "optkit"
 export function f(): number[] { return rank([1, 2], true) }`, `expected string | ((value: number) => unknown) | null, got boolean`},
+		"generic without arguments": {`import type { Box } from "boxkit"
+export function f(b: Box): number { return 1 }`, `Box needs 1 type argument(s)`},
+		"generic too many arguments": {`import { Stack } from "boxkit"
+export function f(): void { const s = new Stack<string, number>() }`, `new Stack takes 1 type argument(s), got 2`},
+		"generic instance mismatch": {`import { box } from "boxkit"
+import type { Box } from "boxkit"
+export function f(): void { const b: Box<string> = box(1) }`, `type Box<number> is not assignable to Box<string>`},
+		"generic method argument": {`import { List } from "boxkit"
+export function f(): void { new List([1]).push("x") }`, `expected number, got string`},
+		"type arguments on a plain function": {`import { encode } from "optkit"
+export function f(): string { return encode<string>("x") }`, `takes no type arguments`},
+		"generic nests itself": {`import { nest } from "boxkit"
+export function f(): void { nest(1) }`, `type Nest nests itself too deeply`},
 		"key misspelled": {`import { prop } from "keykit"
 interface U { name: string; age: number }
 export function f(u: U): string { return prop(u, "nmae") }`, `"nmae" is not a property: expected "name" | "age"`},

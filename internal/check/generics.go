@@ -29,7 +29,10 @@ func (c *Checker) npmTemplate(m *npmModule, ref *NPMRef, goName string, pos synt
 	g := &npmGeneric{module: m, ref: ref, goName: goName, pos: pos, name: name, params: params, result: result, async: async, typeParams: typeParams, insts: map[string]*FuncInfo{}}
 	fi := &FuncInfo{Name: name, GoName: goName, Declare: true, NPM: ref, path: m.path, checked: true, generic: g}
 	m.bound[goName] = fi
-	unknown := map[string]*Type{}
+	unknown := classArgs(ref, nil)
+	if unknown == nil {
+		unknown = map[string]*Type{}
+	}
 	for _, tp := range typeParams {
 		unknown[tp.Name] = Unknown
 	}
@@ -52,19 +55,50 @@ func (c *Checker) inModule(m *npmModule, typeArgs map[string]*Type, f func()) {
 // type. Arguments are typed once, here: first plain ones, then object and
 // array literals, which may need the types inferred so far, then arrows,
 // whose results may complete the inference.
-func (c *Checker) genericCall(pos syntax.Pos, args []syntax.Expr, tmpl *FuncInfo) (*FuncInfo, *Type) {
+func (c *Checker) genericCall(pos syntax.Pos, args []syntax.Expr, tmpl *FuncInfo, preset map[string]*Type) (*FuncInfo, *Type) {
 	g := tmpl.generic
 	bind := map[string]*Type{}
 	vars := map[string]bool{}
+	// The others are their defaults, their constraints or unknown.
+	fill := func() {
+		for _, tp := range g.typeParams {
+			if bind[tp.Name] != nil {
+				continue
+			}
+			bind[tp.Name] = Unknown
+			for _, d := range []*syntax.TypeExpr{tp.Default, tp.Constraint} {
+				if d != nil {
+					c.inModule(g.module, classArgs(g.ref, bind), func() { bind[tp.Name] = c.resolveType(d) })
+					break
+				}
+			}
+		}
+	}
 	for _, tp := range g.typeParams {
-		vars[tp.Name] = true
+		if t, ok := preset[tp.Name]; ok {
+			bind[tp.Name] = t // given, not inferred
+		} else if preset == nil {
+			vars[tp.Name] = true
+		}
+	}
+	if preset != nil {
+		// As in TypeScript, type arguments that are written are not
+		// inferred: those left out are their defaults.
+		fill()
 	}
 	if len(args) > len(g.params) {
 		c.errorf(pos, "GODE_TYPE_002", "expected %d argument(s), got %d", len(g.params), len(args))
 		c.args(args)
 		return nil, Invalid
 	}
+	savedIn := c.inferIn
+	c.inferIn = g.module.decl.Name
+	defer func() { c.inferIn = savedIn }()
 	types := make([]*Type, len(args))
+	// retype marks literals for a generic type of the package, as
+	// unbox({ value: 2 }) for Box<T>: typed first only to infer T, they
+	// are typed again as the instance.
+	retype := make([]bool, len(args))
 	phase := func(a syntax.Expr) int {
 		switch a.(type) {
 		case *syntax.ArrowFunc:
@@ -84,7 +118,14 @@ func (c *Checker) genericCall(pos syntax.Pos, args []syntax.Expr, tmpl *FuncInfo
 			if step == 2 || !unbound(p.Type, vars, bind) {
 				expected = c.expectedParam(g, p, bind, vars)
 			}
-			types[i] = c.expr(a, expected)
+			if expected == nil && step == 1 && c.isGenericRef(g, p.Type) && !hasArrow(a) {
+				retype[i] = true
+				mark := len(c.diags)
+				types[i] = c.expr(a, nil)
+				c.diags = c.diags[:mark]
+			} else {
+				types[i] = c.expr(a, expected)
+			}
 			if key, ok := c.literalKey(a); ok && types[i].Kind == KString && mentionsVar(p.Type, g.keyVars()) {
 				// A property name, as K in K extends keyof T.
 				types[i] = KeysOf(key)
@@ -93,18 +134,7 @@ func (c *Checker) genericCall(pos syntax.Pos, args []syntax.Expr, tmpl *FuncInfo
 			c.infer(pos, p.Type, types[i], bind, vars)
 		}
 	}
-	for _, tp := range g.typeParams {
-		if bind[tp.Name] != nil {
-			continue
-		}
-		bind[tp.Name] = Unknown
-		for _, d := range []*syntax.TypeExpr{tp.Default, tp.Constraint} {
-			if d != nil {
-				c.inModule(g.module, nil, func() { bind[tp.Name] = c.resolveType(d) })
-				break
-			}
-		}
-	}
+	fill()
 	c.checkConstraints(args, g, bind)
 	inst := c.instantiate(tmpl, bind)
 	if n := requiredArgs(inst.Type); len(args) < n {
@@ -112,6 +142,9 @@ func (c *Checker) genericCall(pos syntax.Pos, args []syntax.Expr, tmpl *FuncInfo
 	}
 	for i, a := range args {
 		param := inst.Type.Params[i]
+		if retype[i] {
+			types[i] = c.expr(a, param)
+		}
 		if f := NonNull(param); f.Kind == KFunc && f.Func.NPMCallback {
 			if !callbackFits(types[i], param) {
 				c.errorf(a.ExprPos(), "GODE_TYPE_002", "%s cannot be passed as a callback of type %s", types[i], f)
@@ -123,11 +156,67 @@ func (c *Checker) genericCall(pos syntax.Pos, args []syntax.Expr, tmpl *FuncInfo
 	return inst, inst.Type.Result
 }
 
+// isGenericRef reports whether te, a parameter's type, is a generic type
+// of the package, as Box<T>, maybe or null or undefined.
+func (c *Checker) isGenericRef(g *npmGeneric, te *syntax.TypeExpr) bool {
+	if te.Kind == syntax.TypeUnion {
+		var rest []*syntax.TypeExpr
+		for _, m := range te.Members {
+			if !(m.Kind == syntax.TypeName && (m.Name == "null" || m.Name == "undefined")) {
+				rest = append(rest, m)
+			}
+		}
+		if len(rest) != 1 {
+			return false
+		}
+		te = rest[0]
+	}
+	if te.Kind != syntax.TypeName || len(te.Args) == 0 {
+		return false
+	}
+	nt := c.named[npmTypeKey(g.module.decl.Name, te.Name)]
+	return nt != nil && len(nt.decl.TypeParams) > 0
+}
+
+// hasArrow reports whether a literal holds a function, which typing it
+// twice would declare twice.
+func hasArrow(e syntax.Expr) bool {
+	switch e := e.(type) {
+	case *syntax.ArrowFunc:
+		return true
+	case *syntax.ObjectLit:
+		return slices.ContainsFunc(e.Props, func(p *syntax.Prop) bool { return hasArrow(p.Value) })
+	case *syntax.ArrayLit:
+		return slices.ContainsFunc(e.Elems, hasArrow)
+	}
+	return false
+}
+
+// explicitArgs resolves the type arguments written in a call of the
+// generic g, as f<number>(x); nil when there are none.
+func (c *Checker) explicitArgs(pos syntax.Pos, g *npmGeneric, tes []*syntax.TypeExpr) map[string]*Type {
+	if len(tes) == 0 {
+		return nil
+	}
+	if len(tes) > len(g.typeParams) {
+		c.errorf(pos, "GODE_TYPE_002", "%s takes %d type argument(s), got %d", g.name, len(g.typeParams), len(tes))
+		return nil
+	}
+	out := map[string]*Type{}
+	for i, te := range tes {
+		out[g.typeParams[i].Name] = c.resolveType(te)
+	}
+	return out
+}
+
 // expectedParam resolves the type of parameter p for typing its argument:
 // type parameters not inferred yet are unknown, except in a callback's
 // result, which the callback then infers.
 func (c *Checker) expectedParam(g *npmGeneric, p *syntax.Param, bind map[string]*Type, vars map[string]bool) *Type {
-	args := map[string]*Type{}
+	args := classArgs(g.ref, map[string]*Type{})
+	for k, t := range bind {
+		args[k] = t
+	}
 	for v := range vars {
 		args[v] = Unknown
 		if bind[v] != nil {
@@ -249,6 +338,8 @@ func (c *Checker) infer(pos syntax.Pos, te *syntax.TypeExpr, t *Type, bind map[s
 			c.infer(pos, te.Args[0], t.Elem, bind, vars)
 		case te.Name == "Record" && len(te.Args) == 2 && t.Kind == KRecord:
 			c.infer(pos, te.Args[1], t.Elem, bind, vars)
+		case len(te.Args) > 0:
+			c.inferGeneric(pos, te, t, bind, vars)
 		}
 	case syntax.TypeArray:
 		if t.Kind == KArray {
@@ -291,6 +382,88 @@ func (c *Checker) infer(pos syntax.Pos, te *syntax.TypeExpr, t *Type, bind map[s
 			}
 		}
 	}
+}
+
+// inferGeneric infers from t the type arguments of te, a generic type of
+// the package, as T in Box<T>: from an instance of it, its own type
+// arguments; from another struct, its properties.
+func (c *Checker) inferGeneric(pos syntax.Pos, te *syntax.TypeExpr, t *Type, bind map[string]*Type, vars map[string]bool) {
+	nt := c.named[npmTypeKey(c.inferIn, te.Name)]
+	if nt == nil || len(nt.decl.TypeParams) == 0 {
+		return
+	}
+	var of *namedType
+	var args []*Type
+	switch t.Kind {
+	case KHandle:
+		of, args = t.Class.Of, t.Class.Args
+	case KStruct:
+		of, args = t.Struct.Of, t.Struct.Args
+	}
+	if of == nt {
+		for i, a := range te.Args {
+			if i < len(args) {
+				c.infer(pos, a, args[i], bind, vars)
+			}
+		}
+		return
+	}
+	decl := nt.decl.Type
+	if t.Kind != KStruct || nt.decl.Handle || decl == nil || decl.Kind != syntax.TypeObject || c.inferDepth > 8 {
+		return
+	}
+	sub := map[string]*syntax.TypeExpr{}
+	for i, tp := range nt.decl.TypeParams {
+		if i < len(te.Args) {
+			sub[tp.Name] = te.Args[i]
+		}
+	}
+	c.inferDepth++
+	defer func() { c.inferDepth-- }()
+	c.infer(pos, substTypeExpr(decl, sub), t, bind, vars)
+}
+
+// substTypeExpr returns t with the type names in sub replaced.
+func substTypeExpr(t *syntax.TypeExpr, sub map[string]*syntax.TypeExpr) *syntax.TypeExpr {
+	if t == nil {
+		return nil
+	}
+	if t.Kind == syntax.TypeName && len(t.Args) == 0 {
+		if r, ok := sub[t.Name]; ok {
+			return r
+		}
+	}
+	out := *t
+	out.Elem, out.Result = substTypeExpr(t.Elem, sub), substTypeExpr(t.Result, sub)
+	out.Args, out.Members = substList(t.Args, sub), substList(t.Members, sub)
+	if t.Params != nil {
+		out.Params = make([]*syntax.Param, len(t.Params))
+		for i, p := range t.Params {
+			q := *p
+			q.Type = substTypeExpr(p.Type, sub)
+			out.Params[i] = &q
+		}
+	}
+	if t.Fields != nil {
+		out.Fields = make([]*syntax.Field, len(t.Fields))
+		for i, f := range t.Fields {
+			g := *f
+			g.Type = substTypeExpr(f.Type, sub)
+			out.Fields[i] = &g
+		}
+	}
+	return &out
+}
+
+func substList(ts []*syntax.TypeExpr, sub map[string]*syntax.TypeExpr) []*syntax.TypeExpr {
+	if ts == nil {
+		return nil
+	}
+	out := make([]*syntax.TypeExpr, len(ts))
+	for i, t := range ts {
+		out[i] = substTypeExpr(t, sub)
+	}
+	return out
 }
 
 func shapeOf(te *syntax.TypeExpr) string {
@@ -409,7 +582,7 @@ func (c *Checker) checkConstraints(args []syntax.Expr, g *npmGeneric, bind map[s
 			continue
 		}
 		var want *Type
-		c.inModule(g.module, bind, func() { want = c.resolveType(tp.Constraint) })
+		c.inModule(g.module, classArgs(g.ref, bind), func() { want = c.resolveType(tp.Constraint) })
 		if want.Kind != KString || want.Keys == nil || Assignable(got, want) {
 			continue
 		}

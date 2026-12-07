@@ -261,7 +261,7 @@ func (c *Checker) npmCallable(m *npmModule, ref *NPMRef, goName string, pos synt
 // by typeArgs.
 func (c *Checker) npmInstance(m *npmModule, ref *NPMRef, goName string, pos syntax.Pos, name string, params []*syntax.Param, result *syntax.TypeExpr, async bool, typeArgs map[string]*Type) *FuncInfo {
 	saved, savedPath, savedArgs := c.typeModule, c.path, c.typeArgs
-	c.typeModule, c.path, c.typeArgs = m.decl.Name, m.path, typeArgs
+	c.typeModule, c.path, c.typeArgs = m.decl.Name, m.path, classArgs(ref, typeArgs)
 	defer func() { c.typeModule, c.path, c.typeArgs = saved, savedPath, savedArgs }()
 	fi := &FuncInfo{Name: name, GoName: goName, Declare: true, NPM: ref, path: m.path, checked: true}
 	m.bound[goName] = fi
@@ -283,6 +283,22 @@ func (c *Checker) npmInstance(m *npmModule, ref *NPMRef, goName string, pos synt
 	c.npmBoundary(pos, fi.Type.Result, true)
 	c.Info.NPMFuncs = append(c.Info.NPMFuncs, fi)
 	return fi
+}
+
+// classArgs adds the type arguments of the class ref belongs to, as T of
+// List<T> in its methods, to typeArgs, which win.
+func classArgs(ref *NPMRef, typeArgs map[string]*Type) map[string]*Type {
+	if ref == nil || ref.Class == nil || ref.Class.TypeArgs == nil {
+		return typeArgs
+	}
+	out := map[string]*Type{}
+	for k, v := range ref.Class.TypeArgs {
+		out[k] = v
+	}
+	for k, v := range typeArgs {
+		out[k] = v
+	}
+	return out
 }
 
 // npmObjectOf returns the callable view of `const x: { m(...): T }`.
@@ -516,6 +532,21 @@ func (c *Checker) classMembers(cls *JSClass) *npmModule {
 	cls.methods, cls.getters = map[string][]*FuncInfo{}, map[string]*FuncInfo{}
 	base := "npm" + strings.TrimPrefix(cls.GoName, "Npm")
 	counts := map[string]int{}
+	generic := len(cls.decl.TypeParams) > 0
+	if generic && cls.TypeArgs == nil {
+		// The generic class only constructs instances, inferring its
+		// type parameters from the constructor's arguments.
+		var self []*syntax.TypeExpr
+		for _, tp := range cls.decl.TypeParams {
+			self = append(self, &syntax.TypeExpr{Pos: cls.decl.Pos, Kind: syntax.TypeName, Name: tp.Name, TypeVar: true})
+		}
+		for i, ctor := range cls.decl.Ctors {
+			ref := &NPMRef{Module: cls.Module, Class: cls, New: true}
+			result := &syntax.TypeExpr{Pos: ctor.Pos, Kind: syntax.TypeName, Name: cls.decl.Name, Args: self}
+			cls.ctors = append(cls.ctors, c.npmCallable(m, ref, overloadName("npmNew"+strings.TrimPrefix(cls.GoName, "Npm"), i), ctor.Pos, "new "+cls.Name, ctor.Params, result, false, cls.decl.TypeParams...))
+		}
+		return m
+	}
 	for _, f := range cls.decl.Type.Fields {
 		if f.Type == nil || f.Type.Kind != syntax.TypeFunc {
 			continue
@@ -527,6 +558,9 @@ func (c *Checker) classMembers(cls *JSClass) *npmModule {
 		cls.methods[f.Name] = append(cls.methods[f.Name], fi)
 	}
 	for i, ctor := range cls.decl.Ctors {
+		if generic {
+			break // an instance is constructed through its generic class
+		}
 		ref := &NPMRef{Module: cls.Module, Class: cls, New: true}
 		result := &syntax.TypeExpr{Pos: ctor.Pos, Kind: syntax.TypeName, Name: cls.decl.Name}
 		cls.ctors = append(cls.ctors, c.npmCallable(m, ref, overloadName("npmNew"+strings.TrimPrefix(cls.GoName, "Npm"), i), ctor.Pos, "new "+cls.Name, ctor.Params, result, false))
@@ -590,9 +624,12 @@ func (c *Checker) handleProperty(e *syntax.MemberExpr, cls *JSClass) *Type {
 }
 
 // newHandle types new C(...) of an npm class.
-func (c *Checker) newHandle(e *syntax.NewExpr, sym *Symbol) *Type {
+func (c *Checker) newHandle(e *syntax.NewExpr, sym *Symbol, expected *Type) *Type {
 	cls := sym.Type.Class
 	c.classMembers(cls)
+	if len(e.TypeArgs) > 0 && len(cls.decl.TypeParams) == 0 {
+		c.errorf(e.Pos, "GODE_TYPE_002", "%s takes no type arguments", cls.Name)
+	}
 	if len(cls.ctors) == 0 {
 		c.errorf(e.Pos, "GODE_TYPE_002", "gode cannot call the constructor of %s", cls.Name)
 		c.args(e.Args)
@@ -602,6 +639,23 @@ func (c *Checker) newHandle(e *syntax.NewExpr, sym *Symbol) *Type {
 	if fi == nil {
 		c.args(e.Args)
 		return Invalid
+	}
+	if fi.generic != nil {
+		preset := c.explicitArgs(e.Pos, fi.generic, e.TypeArgs)
+		if preset == nil && expected != nil {
+			// const q: Queue<string> = new Queue()
+			if x := NonNull(expected); x.Kind == KHandle && x.Class.decl == cls.decl && x.Class.TypeArgs != nil {
+				preset = x.Class.TypeArgs
+			}
+		}
+		inst, t := c.genericCall(e.Pos, e.Args, fi, preset)
+		if inst == nil {
+			return t
+		}
+		c.Info.News[e] = inst
+		c.noteCall(e.Pos, inst)
+		c.sendable(e.Args, inst)
+		return t
 	}
 	c.Info.News[e] = fi
 	c.noteCall(e.Pos, fi)

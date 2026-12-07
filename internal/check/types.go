@@ -68,6 +68,13 @@ type JSClass struct {
 	Export string
 	decl   *syntax.TypeDecl
 	path   string
+	// A generic class is instantiated by each use, as List<number>: Of
+	// is the generic class and TypeArgs bind its type parameters, in
+	// order in Args. The generic class itself, without them, only
+	// serves to construct instances.
+	Of       *namedType
+	Args     []*Type
+	TypeArgs map[string]*Type
 	// Members are built when first used.
 	methods map[string][]*FuncInfo
 	getters map[string]*FuncInfo
@@ -88,6 +95,10 @@ type Struct struct {
 	// gode cannot represent: values of them come from the package, and the
 	// program can read them but not build them or send them back.
 	Incomplete bool
+	// Of and Args are set on an instance of a generic npm interface, as
+	// Box<number>.
+	Of   *namedType
+	Args []*Type
 }
 
 // Field is a struct property.

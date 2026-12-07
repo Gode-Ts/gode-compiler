@@ -138,7 +138,10 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 		return c.call(e, false)
 	case *syntax.NewExpr:
 		if sym := c.scope.lookup(e.Name); sym != nil && sym.Kind == SymNPMClass {
-			return c.newHandle(e, sym)
+			return c.newHandle(e, sym, expected)
+		}
+		if len(e.TypeArgs) > 0 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "type arguments are only supported on generic classes of npm packages")
 		}
 		if e.Name != "Error" {
 			c.errorf(e.Pos, "GODE_SUBSET_001", "new %s is not supported; only new Error(message)", e.Name)
@@ -590,7 +593,7 @@ func (c *Checker) noAwait(e *syntax.CallExpr, awaited bool) {
 
 func (c *Checker) userCall(e *syntax.CallExpr, fi *FuncInfo, awaited bool) *Type {
 	if fi.generic != nil {
-		inst, t := c.genericCall(e.Pos, e.Args, fi)
+		inst, t := c.genericCall(e.Pos, e.Args, fi, c.explicitArgs(e.Pos, fi.generic, e.TypeArgs))
 		if inst == nil {
 			return t
 		}
@@ -604,6 +607,9 @@ func (c *Checker) userCall(e *syntax.CallExpr, fi *FuncInfo, awaited bool) *Type
 		c.noteCall(e.Pos, inst)
 		c.sendable(e.Args, inst)
 		return t
+	}
+	if len(e.TypeArgs) > 0 {
+		c.errorf(e.Pos, "GODE_TYPE_002", "%s takes no type arguments", fi.Name)
 	}
 	c.Info.Calls[e] = &CallInfo{Kind: CallUser, Func: fi}
 	c.funcResult(fi)
@@ -657,13 +663,37 @@ func oneOfExpected(e syntax.Expr, t *Type) *Type {
 		}
 		return t
 	}
-	switch e.(type) {
+	switch e := e.(type) {
 	case *syntax.ArrowFunc:
 		return want(KFunc)
 	case *syntax.ObjectLit:
+		// Of several object types, the one with the literal's
+		// properties, all it requires among them.
+		for _, m := range NonNull(t).Members {
+			if m.Kind == KStruct && literalFits(e, m.Struct) {
+				return m
+			}
+		}
 		return want(KStruct)
 	}
 	return t
+}
+
+func literalFits(e *syntax.ObjectLit, st *Struct) bool {
+	has := map[string]bool{}
+	for _, p := range e.Props {
+		if p.Spread {
+			return false
+		}
+		has[p.Key] = true
+	}
+	for _, f := range st.Fields {
+		if !f.Optional && !has[f.Name] {
+			return false
+		}
+		delete(has, f.Name)
+	}
+	return len(has) == 0
 }
 
 func (c *Checker) oneOf(e syntax.Expr, t *Type) {

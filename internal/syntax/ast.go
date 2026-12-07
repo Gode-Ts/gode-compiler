@@ -323,11 +323,14 @@ type (
 		Pos  Pos
 		Fn   Expr
 		Args []Expr
+		// TypeArgs are explicit type arguments, as in f<number>(x).
+		TypeArgs []*TypeExpr
 	}
 	NewExpr struct {
-		Pos  Pos
-		Name string
-		Args []Expr
+		Pos      Pos
+		Name     string
+		Args     []Expr
+		TypeArgs []*TypeExpr
 	}
 	AwaitExpr struct {
 		Pos Pos

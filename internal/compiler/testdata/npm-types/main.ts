@@ -13,6 +13,8 @@ import { render as fill, encode, sortWith, Formatter, join, list, defaults, prin
 import type { EncodeOptions, Heading } from "optkit"
 import { twice, count as countChars, flat } from "augkit"
 import { prop, column, pick as pickKeys, omit, has, keysOf, where, patch, describe, settled, indexBy } from "keykit"
+import { box, unbox, zip, leaf, depth, List, listOf, Stack, Cache } from "boxkit"
+import type { Box as BoxOf } from "boxkit"
 import { first, map, groupBy, pair, identity, times as timesOf, maxBy, compact, wrap, Seq } from "gen"
 
 let seen = 0
@@ -220,4 +222,31 @@ export async function main(): Promise<void> {
   const older = patch(mem, { age: 40 })
   console.log(older.name, older.age, mem.age, describe("hi").text, describe(7).value + 1, settled())
   console.log(tag(1), tag(2, { label: "n" }), tag(3, { label: (n) => "<" + n * 2 + ">" }), tag(4, { label: null }))
+
+  // Generic interfaces and classes, instantiated by each use.
+  const bx = box(5)
+  const hi: BoxOf<string> = box("hi")
+  console.log(bx.value + 1, bx.history.length, unbox(hi).toUpperCase(), unbox(box(true)), unbox({ value: 2, history: [] }) * 3)
+  const zipped = zip([1, 2], ["a", "b"])
+  console.log(zipped[0].left + 1, zipped[1].right.toUpperCase(), JSON.stringify(zipped))
+  const tree = leaf("root", leaf("a"), leaf("b", leaf("c")))
+  console.log(depth(tree), tree.children[1].children[0].value)
+  const nlist = new List([1, 2, 3])
+  const labels = nlist.map((x) => "n" + x).push("end")
+  console.log(nlist.size, nlist.get(0) + 1, labels.toArray().join(","), labels.filter((s) => s.length > 2).size)
+  const head0 = nlist.first()
+  console.log(head0 !== undefined ? head0.value * 10 : -1, listOf("p", "q").map((s, i) => s + i).toArray().join(""))
+  const wstack = new Stack<string>()
+  wstack.push("x")
+  wstack.push("y")
+  const nstack: Stack<number> = new Stack()
+  nstack.push(7)
+  const top = wstack.pop()
+  const n7 = nstack.pop()
+  console.log(top !== undefined ? top.toUpperCase() : "", n7 !== undefined ? n7 + 1 : 0, wstack.size, nstack.pop() === undefined)
+  const lru = new Cache<string, number>({ max: 2 })
+  lru.set("a", 1).set("b", 2).set("c", 3)
+  const b2 = lru.get("b")
+  const aged = new Cache<number, boolean>({ ttl: 10 })
+  console.log(lru.get("a") === undefined, b2 !== undefined ? b2 * 2 : 0, lru.limit, aged.set(1, true).get(1), aged.limit)
 }

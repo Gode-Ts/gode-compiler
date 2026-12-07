@@ -151,8 +151,20 @@ filter(users, { age: 31, active: false })
 A misspelled property name is an error (`"nmae" is not a
 property: expected "name" | "age"`), and so is a name in a string variable,
 which could be any property. A type parameter that is not inferred is its
-default, its constraint or `unknown`; a generic interface or class used with
-an inferred type argument (`Box<T>`) makes the signature fall back to that. Exports it cannot
+default, its constraint or `unknown`.
+
+Generic interfaces and classes are instantiated by each use, as TypeScript
+does: `box(5)` returns a `Box<number>`, `new List([1, 2])` is a
+`List<number>` whose `map((x) => "n" + x)` gives a `List<string>`, and the
+program can name them (`const b: Box<string> = box("hi")`). Type arguments
+come from the arguments, from explicit ones (`new Queue<string>()`,
+`f<number>(...)`, the others then being their defaults) or from the
+declared type (`const q: Queue<number> = new Queue()`). Each instance is a
+Go struct, or a JavaScript object, of its own; optional properties an
+instance cannot pass to JavaScript are left out, and a type that nests
+itself with growing arguments (`Nest<T> { inner?: Nest<T[]> }`) is an
+error. A class merged with a namespace of option types (lru-cache's
+`LRUCache` and `LRUCache.Options`) is the class. Exports it cannot
 represent are left out with a reason, reported only if the program imports
 them.
 
@@ -276,9 +288,8 @@ without timers or I/O. Packages are bundled from their browser builds when
 they have one, and the runtime provides `crypto.getRandomValues` and
 `crypto.randomUUID` (from Go's crypto/rand).
 
-Not supported yet: generic
-interfaces and classes instantiated per call (`Box<T>`,
-`new Seq<T>()`), explicit type arguments (`f<string>(...)`), unions of different types
+Not supported yet: lodash's `chain` (overloads over intersections of
+interfaces merged across modules), unions of different types
 that a package returns or a callback receives (only those the program sends
 are), lodash's `[key, value]` shorthand, `infer` in conditional types,
 literal types outside property names (`type Dir = "up" | "down"` is a string), type guards (`value is S`), classes as values

@@ -1,10 +1,12 @@
 package check
 
 import (
+	"fmt"
 	"github.com/Gode-Ts/gode-compiler/internal/diagnostics"
 	"github.com/Gode-Ts/gode-compiler/internal/names"
 	"github.com/Gode-Ts/gode-compiler/internal/syntax"
 	"slices"
+	"strings"
 )
 
 // SymKind says what a name refers to.
@@ -216,6 +218,10 @@ type Checker struct {
 	// inMapped counts the mapped types being expanded, where a never
 	// property is left out rather than an error.
 	inMapped int
+	// inferIn is the package whose generic call infers type arguments;
+	// inferDepth bounds inferring through its generic types.
+	inferIn    string
+	inferDepth int
 }
 
 type callbackCall struct {
@@ -231,6 +237,10 @@ type namedType struct {
 	// Types declared in a declare module block carry their package, the
 	// name to show and the Go name.
 	module, display, goName string
+	// insts are the instances of a generic type, by type arguments;
+	// nesting counts those being built.
+	insts   map[string]*Type
+	nesting int
 }
 
 // Check type-checks the files of one package.
@@ -386,6 +396,130 @@ func (c *Checker) resolveNamed(name string, pos syntax.Pos) *Type {
 	}
 	nt.resolved = c.resolveType(nt.decl.Type)
 	return nt.resolved
+}
+
+// namedRef resolves a reference to the named type key: a generic one is
+// instantiated with the reference's type arguments.
+func (c *Checker) namedRef(key string, te *syntax.TypeExpr) *Type {
+	nt := c.named[key]
+	params := nt.decl.TypeParams
+	if len(params) == 0 {
+		return c.resolveNamed(key, te.Pos)
+	}
+	shown := nt.display
+	if shown == "" {
+		shown = te.Name
+	}
+	if len(te.Args) > len(params) {
+		c.errorf(te.Pos, "GODE_TYPE_001", "%s takes %d type argument(s), got %d", shown, len(params), len(te.Args))
+		return Invalid
+	}
+	args := make([]*Type, len(params))
+	for i, a := range te.Args {
+		args[i] = c.resolveType(a)
+		if args[i].Kind == KInvalid {
+			return Invalid
+		}
+	}
+	for i := len(te.Args); i < len(params); i++ {
+		if params[i].Default == nil {
+			c.errorf(te.Pos, "GODE_TYPE_001", "%s needs %d type argument(s)", shown, len(params))
+			return Invalid
+		}
+		c.inDecl(nt, bindParams(params[:i], args), func() { args[i] = c.resolveType(params[i].Default) })
+	}
+	return c.instance(nt, args, te.Pos)
+}
+
+func bindParams(params []*syntax.TypeParam, args []*Type) map[string]*Type {
+	out := map[string]*Type{}
+	for i, tp := range params {
+		out[tp.Name] = args[i]
+	}
+	return out
+}
+
+// inDecl runs f where the declaration of nt is, with its type
+// parameters bound by typeArgs.
+func (c *Checker) inDecl(nt *namedType, typeArgs map[string]*Type, f func()) {
+	saved, savedModule, savedArgs := c.path, c.typeModule, c.typeArgs
+	c.path, c.typeModule, c.typeArgs = nt.path, nt.module, typeArgs
+	defer func() { c.path, c.typeModule, c.typeArgs = saved, savedModule, savedArgs }()
+	f()
+}
+
+// instance returns the generic type nt instantiated with args, built once
+// per distinct set: a struct of its own, or a JavaScript class whose
+// members are typed with args.
+func (c *Checker) instance(nt *namedType, args []*Type, pos syntax.Pos) *Type {
+	ids := make([]string, len(args))
+	shown := make([]string, len(args))
+	for i, a := range args {
+		ids[i], shown[i] = typeID(a), a.String()
+	}
+	key := strings.Join(ids, ";")
+	if t, ok := nt.insts[key]; ok {
+		return t
+	}
+	name := nt.display
+	if name == "" {
+		name = nt.decl.Name
+	}
+	if nt.nesting >= 4 {
+		// Nest<T> { inner: Nest<T[]> }.
+		c.errorf(pos, "GODE_TYPE_001", "type %s nests itself too deeply", name)
+		return Invalid
+	}
+	if nt.insts == nil {
+		nt.insts = map[string]*Type{}
+	}
+	display := name + "<" + strings.Join(shown, ", ") + ">"
+	goName := fmt.Sprintf("%s_%d", nt.goName, len(nt.insts)+1)
+	bind := bindParams(nt.decl.TypeParams, args)
+	if nt.decl.Handle {
+		t := &Type{Kind: KHandle, Class: &JSClass{Name: display, GoName: goName, Module: nt.module, decl: nt.decl, path: nt.path, Of: nt, Args: args, TypeArgs: bind}}
+		nt.insts[key] = t
+		return t
+	}
+	nt.nesting++
+	defer func() { nt.nesting-- }()
+	var t *Type
+	c.inDecl(nt, bind, func() {
+		if te := nt.decl.Type; te != nil && te.Kind == syntax.TypeObject {
+			st := &Struct{Name: display, GoName: goName, Incomplete: te.Incomplete, Of: nt, Args: args}
+			t = &Type{Kind: KStruct, Struct: st}
+			nt.insts[key] = t
+			st.Fields = c.fields(te)
+			c.dropUnsendable(st, te.Pos)
+			c.Info.Structs = append(c.Info.Structs, st)
+			return
+		}
+		t = c.resolveType(nt.decl.Type)
+		nt.insts[key] = t
+	})
+	return t
+}
+
+// dropUnsendable leaves out the optional properties of an instance that
+// cannot cross to JavaScript with its type arguments, as the declaration
+// reader does for a type it instantiates: an options object's callback
+// that takes a JavaScript object inside data, say.
+func (c *Checker) dropUnsendable(st *Struct, pos syntax.Pos) {
+	var kept []*Field
+	for _, f := range st.Fields {
+		if f.Optional {
+			one := &Type{Kind: KStruct, Struct: &Struct{Fields: []*Field{f}}}
+			markCallbacks(one, map[*Struct]bool{})
+			mark := len(c.diags)
+			c.npmBoundary(pos, one, false)
+			if len(c.diags) > mark {
+				c.diags = c.diags[:mark]
+				continue
+			}
+		}
+		kept = append(kept, f)
+	}
+	st.Fields = kept
 }
 
 func (c *Checker) fields(te *syntax.TypeExpr) []*Field {
@@ -570,14 +704,14 @@ func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 	}
 	if c.typeModule != "" {
 		if key := npmTypeKey(c.typeModule, te.Name); c.named[key] != nil {
-			return c.resolveNamed(key, te.Pos)
+			return c.namedRef(key, te)
 		}
 	}
-	if _, ok := c.named[te.Name]; ok {
-		if len(te.Args) > 0 {
+	if nt, ok := c.named[te.Name]; ok {
+		if len(te.Args) > 0 && len(nt.decl.TypeParams) == 0 {
 			c.errorf(te.Pos, "GODE_TYPE_001", "generic types are not supported")
 		}
-		return c.resolveNamed(te.Name, te.Pos)
+		return c.namedRef(te.Name, te)
 	}
 	if c.usedLib != nil {
 		if t, ok := c.usedLib.TypeNamed(te.Name); ok {
