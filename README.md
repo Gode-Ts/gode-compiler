@@ -52,8 +52,20 @@ Generated Go keeps TypeScript semantics where the languages differ:
   constructor runs the parameter properties, then the field initializers,
   then its body, and may throw. `console.log` writes `Point { x: 1 }`,
   with declared optional properties as `undefined`, and `JSON.stringify`
-  leaves `#private` fields out. Inheritance (`extends`), abstract and
-  generic classes and `instanceof` are not supported yet.
+  leaves `#private` fields out. Generic classes are not supported yet.
+- Inheritance: `class B extends A`, `super(...)` (a statement of its own
+  in the constructor; a class without a constructor passes its
+  arguments on), `super.method()` and `super.getter`, overriding methods,
+  getters and setters, abstract classes and methods, and `instanceof`,
+  which narrows. A B is an A wherever one is expected; a call through an
+  A runs the instance's own method, also from A's constructor. The Go
+  struct of B embeds A's; `console.log` and `JSON.stringify` write an
+  instance as the class it was made of. An override must keep the type
+  of the member it overrides, and a class may declare an inherited
+  property again only to give it another initializer. Classes can only
+  extend classes of the program (not `Error` yet), and a property read
+  by A's constructor before B's initializer sets it is Go's zero value,
+  not `undefined`.
 - Default parameter values (`greeting = "Hello"`, `end = start + 5`,
   `opts: Options = { ... }`) in functions, methods and constructors:
   callers may leave the parameter out or pass `undefined`; the default,

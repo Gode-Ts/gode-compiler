@@ -79,7 +79,13 @@ func (g *gen) goType(t *check.Type) string {
 func (g *gen) structBody(st *check.Struct) string {
 	var b strings.Builder
 	b.WriteString("struct {\n")
-	for _, f := range st.Fields {
+	fields := st.Fields
+	if ci := st.Class; ci != nil && ci.Parent != nil {
+		// The properties of the class it extends come first.
+		b.WriteString(ci.Parent.GoName + "\n")
+		fields = fields[len(ci.Parent.Struct.Fields):]
+	}
+	for _, f := range fields {
 		tag := fmt.Sprintf("json:%q", jsonTag(f))
 		switch {
 		case f.Private:
@@ -90,6 +96,10 @@ func (g *gen) structBody(st *check.Struct) string {
 			tag += ` gode:"undef"`
 		}
 		fmt.Fprintf(&b, "%s %s `%s`\n", f.GoName, g.fieldType(st, f), tag)
+	}
+	if ci := st.Class; ci != nil && ci.Parent == nil && ci.Hierarchy() {
+		// The instance, as the class it was made of.
+		b.WriteString("godeSelf any\n")
 	}
 	b.WriteString("}")
 	return b.String()
@@ -146,6 +156,10 @@ func (g *gen) convert(expr string, from, to *check.Type) string {
 	if check.NonNull(to).Kind == check.KUnknown && from.Kind == check.KNumber {
 		// Numbers are float64 in an any too, not Go's int constants.
 		return g.typedConst(expr, from)
+	}
+	if fc, tc := check.ClassOf(from), check.ClassOf(to); fc != nil && tc != nil && fc != tc {
+		// An instance used as one of a class it extends.
+		return paren(expr) + ".godeTo" + tc.GoName + "()"
 	}
 	if o := check.NonNull(to); o.Kind == check.KOneOf {
 		// Go holds the member the value is set as.

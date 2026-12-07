@@ -9,6 +9,11 @@ import (
 )
 
 func (g *gen) call(e *syntax.CallExpr) string {
+	if p := g.info.Supers[e]; p != nil {
+		// super(...): the parent's constructor, on this instance.
+		args := g.args(e.Args, p.Type.Params)
+		return g.checkErr("this.godeInit"+p.Recv.GoName+"("+strings.Join(args, ", ")+")", &check.Func{Result: check.Void, Throws: p.Type.Throws})
+	}
 	ci := g.info.Calls[e]
 	if ci == nil {
 		panic(fmt.Sprintf("gen: unresolved call at %v", e.Pos))
@@ -51,7 +56,8 @@ func (g *gen) callParts(e *syntax.CallExpr) (string, string) {
 	var recv string
 	if fi.Recv != nil {
 		// A method of a class: recv.Method(args).
-		name = g.expr(e.Fn.(*syntax.MemberExpr).X) + "." + name
+		x := e.Fn.(*syntax.MemberExpr).X
+		name = g.classRecv(g.expr(x), x, fi) + "." + name
 	}
 	if fi.NPM != nil && fi.NPM.Class != nil {
 		// A method of a JavaScript object takes the object first.

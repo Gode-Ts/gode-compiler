@@ -402,6 +402,10 @@ func Assignable(src, dst *Type) bool {
 		// A property name: one of the keys, known as the program wrote it.
 		return src.Kind == KString && src.Keys != nil && subset(src.Keys, dst.Keys)
 	}
+	if s, d := classOf(src), classOf(dst); s != nil && d != nil {
+		// An instance of a class is an instance of the classes it extends.
+		return s.IsA(d)
+	}
 	return Identical(src, dst)
 }
 

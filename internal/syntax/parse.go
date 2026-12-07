@@ -1098,7 +1098,7 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 	case "binary_expression":
 		op := c.text(n.ChildByFieldName("operator"))
 		switch op {
-		case "+", "-", "*", "/", "%", "**", "==", "!=", "===", "!==", "<", "<=", ">", ">=", "&&", "||", "??":
+		case "+", "-", "*", "/", "%", "**", "==", "!=", "===", "!==", "<", "<=", ">", ">=", "&&", "||", "??", "instanceof":
 		default:
 			c.unsupported(n, "operator "+op)
 		}

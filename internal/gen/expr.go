@@ -278,6 +278,12 @@ func (g *gen) ident(e *syntax.Ident) string {
 	if g.builders[sym] {
 		return fmt.Sprintf("godeBuilderString(&%s, &%s)", sym.GoName, g.builderHint[sym])
 	}
+	if from := sym.NarrowedFrom; from != nil {
+		if fc, to := check.ClassOf(from.Type), check.ClassOf(sym.Type); fc != nil && to != nil && fc != to && to.IsA(fc) {
+			// x instanceof C: the instance's C.
+			return sym.GoName + ".godeSelf.(godeIs" + to.GoName + ").godeAs" + to.GoName + "()"
+		}
+	}
 	if sym.NarrowedFrom != nil && sym.NarrowedFrom.Type.Kind == check.KUnknown {
 		// typeof x === "string": the Go variable is an any.
 		return sym.GoName + ".(" + g.goType(sym.Type) + ")"
@@ -529,6 +535,30 @@ func (g *gen) operand(parent string, e syntax.Expr, right bool) string {
 func (g *gen) binary(e *syntax.BinaryExpr) string {
 	t := g.typeOf(e)
 	switch e.Op {
+	case "instanceof":
+		ci := g.info.InstanceOf[e]
+		x := g.expr(e.X)
+		xt := g.typeOf(e.X)
+		nullable := xt.Kind == check.KNullable
+		if check.ClassOf(xt).IsA(ci) {
+			// Always one, unless null.
+			if nullable {
+				return paren(x) + " != nil"
+			}
+			g.line("_ = %s", x)
+			return "true"
+		}
+		if !isSimple(x) {
+			tmp := g.temp()
+			g.line("%s := %s", tmp, x)
+			x = tmp
+		}
+		g.helper("godeInstOf")
+		test := "godeInstOf[godeIs" + ci.GoName + "](" + x + ".godeSelf)"
+		if nullable {
+			return "(" + x + " != nil && " + test + ")"
+		}
+		return test
 	case "&&", "||":
 		return g.logical(e, t)
 	case "??":
@@ -826,7 +856,7 @@ func (g *gen) memberOn(x string, e *syntax.MemberExpr) string {
 		return g.regexMember(x, info.Builtin)
 	}
 	if info.ClassGetter != nil {
-		return g.checkErr(paren(x)+"."+info.ClassGetter.GoName+"()", info.ClassGetter.Type)
+		return g.checkErr(g.classRecv(paren(x), e.X, info.ClassGetter)+"."+info.ClassGetter.GoName+"()", info.ClassGetter.Type)
 	}
 	switch info.Builtin {
 	case "string.length":

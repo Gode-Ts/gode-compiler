@@ -74,6 +74,10 @@ type FuncInfo struct {
 	// Defaults are the parameters with a default value.
 	Defaults []*ParamDefault
 	Recv     *ClassInfo
+	// Super is the name super in a method of a class that extends
+	// another; Abstract marks a method without a body.
+	Super    *Symbol
+	Abstract bool
 	// Owner is the class of any member, static ones too.
 	Owner   *ClassInfo
 	Ctor    bool
@@ -182,6 +186,10 @@ type Info struct {
 	NPMModules []string
 	// News maps new C(...) of npm classes to their constructors.
 	News map[*syntax.NewExpr]*FuncInfo
+	// Supers maps super(...) in a constructor to the parent's.
+	Supers map[*syntax.CallExpr]*FuncInfo
+	// InstanceOf maps x instanceof C to C.
+	InstanceOf map[*syntax.BinaryExpr]*ClassInfo
 }
 
 // ModuleVar is a top-level variable.
@@ -398,15 +406,17 @@ type namedType struct {
 func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 	c := &Checker{
 		Info: &Info{
-			Types:    map[syntax.Expr]*Type{},
-			Uses:     map[*syntax.Ident]*Symbol{},
-			Defs:     map[syntax.Stmt][]*Symbol{},
-			Calls:    map[*syntax.CallExpr]*CallInfo{},
-			Members:  map[*syntax.MemberExpr]*MemberInfo{},
-			Asserts:  map[*syntax.AssertExpr]string{},
-			Arrows:   map[*syntax.ArrowFunc]*ArrowInfo{},
-			Parallel: map[*syntax.VarStmt]bool{},
-			News:     map[*syntax.NewExpr]*FuncInfo{},
+			Types:      map[syntax.Expr]*Type{},
+			Uses:       map[*syntax.Ident]*Symbol{},
+			Defs:       map[syntax.Stmt][]*Symbol{},
+			Calls:      map[*syntax.CallExpr]*CallInfo{},
+			Members:    map[*syntax.MemberExpr]*MemberInfo{},
+			Asserts:    map[*syntax.AssertExpr]string{},
+			Arrows:     map[*syntax.ArrowFunc]*ArrowInfo{},
+			Parallel:   map[*syntax.VarStmt]bool{},
+			News:       map[*syntax.NewExpr]*FuncInfo{},
+			Supers:     map[*syntax.CallExpr]*FuncInfo{},
+			InstanceOf: map[*syntax.BinaryExpr]*ClassInfo{},
 		},
 		named:     map[string]*namedType{},
 		classes:   map[string]*ClassInfo{},
@@ -447,6 +457,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 			c.programClassMembers(c.classes[cd.Name], cd)
 		}
 	}
+	c.classOverrides()
 	for _, f := range files {
 		c.path = f.Path
 		for _, fd := range f.Funcs {
@@ -488,6 +499,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 			}
 		}
 	}
+	c.linkOverrides()
 	c.propagate()
 	if c.usedLib != nil {
 		c.usedLib.Finish(c)
@@ -1076,6 +1088,9 @@ func (c *Checker) funcBody(fi *FuncInfo) {
 	c.scope = &scope{parent: c.module, syms: map[string]*Symbol{}, fn: true}
 	if fi.This != nil {
 		c.scope.syms["this"] = fi.This
+	}
+	if fi.Super != nil {
+		c.scope.syms["super"] = fi.Super
 	}
 	c.fn = &funcCtx{result: fi.Type.Result, async: fi.Type.Async, canThrow: true, info: fi}
 	for _, p := range fi.Params {
@@ -1789,7 +1804,11 @@ func (c *Checker) assignStmt(s *syntax.AssignStmt) {
 		}
 		if info := c.Info.Members[t]; info != nil && info.ClassGetter != nil {
 			// p.x = v of a getter writes its setter.
-			if set := info.ClassGetter.Recv.Setters[t.Name]; set != nil {
+			owner := info.ClassGetter.Recv
+			if xt := c.Info.Types[t.X]; xt != nil && classOf(NonNull(xt)) != nil {
+				owner = classOf(NonNull(xt))
+			}
+			if set := owner.Setter(t.Name); set != nil {
 				info.ClassSetter = set
 				c.noteCall(t.Pos, set)
 				if len(set.Type.Params) == 1 {
@@ -2009,6 +2028,21 @@ func (c *Checker) narrowing(cond syntax.Expr, want bool) []*Symbol {
 	case *syntax.CallExpr:
 		return c.narrowGuard(e, want)
 	case *syntax.BinaryExpr:
+		if e.Op == "instanceof" && want {
+			// x instanceof C holds: x is a C.
+			if id, ok := e.X.(*syntax.Ident); ok && c.Info.InstanceOf[e] != nil {
+				if sym := c.scope.lookup(id.Name); sym != nil {
+					view := *sym
+					view.Type = c.Info.InstanceOf[e].Type
+					view.NarrowedFrom = sym
+					if sym.NarrowedFrom != nil {
+						view.NarrowedFrom = sym.NarrowedFrom
+					}
+					return []*Symbol{&view}
+				}
+			}
+			return nil
+		}
 		switch e.Op {
 		case "&&":
 			if want {

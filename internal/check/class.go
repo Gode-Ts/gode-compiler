@@ -1,6 +1,9 @@
 package check
 
 import (
+	"slices"
+	"strings"
+
 	"github.com/Gode-Ts/gode-compiler/internal/names"
 	"github.com/Gode-Ts/gode-compiler/internal/syntax"
 )
@@ -20,7 +23,116 @@ type ClassInfo struct {
 	Methods map[string]*FuncInfo
 	Getters map[string]*FuncInfo
 	Setters map[string]*FuncInfo
-	path    string
+	// Parent is the class it extends, and Children the classes that
+	// extend it.
+	Parent   *ClassInfo
+	Children []*ClassInfo
+	Abstract bool
+	// below holds the members ("method m", "get m", "set m") a class
+	// under this one declares: a call through this class runs the
+	// instance's own.
+	below           map[string]bool
+	membersDone     bool
+	membersChecking bool
+	path            string
+}
+
+// IsA reports whether instances of ci are instances of other.
+func (ci *ClassInfo) IsA(other *ClassInfo) bool {
+	for k := ci; k != nil; k = k.Parent {
+		if k == other {
+			return true
+		}
+	}
+	return false
+}
+
+// Root is the class at the top of ci's hierarchy.
+func (ci *ClassInfo) Root() *ClassInfo {
+	k := ci
+	for k.Parent != nil {
+		k = k.Parent
+	}
+	return k
+}
+
+// Hierarchy reports whether ci extends or is extended: its instances
+// then know their own class.
+func (ci *ClassInfo) Hierarchy() bool {
+	r := ci.Root()
+	return len(r.Children) > 0
+}
+
+// Dispatches reports whether a call of the member key ("method m",
+// "get m", "set m") through ci must find the instance's own: a class
+// under ci declares it.
+func (ci *ClassInfo) Dispatches(key string) bool {
+	return ci.below[key]
+}
+
+// Method, Getter and Setter find a member in ci or the classes it
+// extends.
+func (ci *ClassInfo) Method(name string) *FuncInfo {
+	for k := ci; k != nil; k = k.Parent {
+		if fi := k.Methods[name]; fi != nil {
+			return fi
+		}
+	}
+	return nil
+}
+
+// A getter and a setter come from the nearest class that declares
+// either: declaring only the getter again hides the setter.
+func (ci *ClassInfo) accessors(name string) *ClassInfo {
+	for k := ci; k != nil; k = k.Parent {
+		if k.Getters[name] != nil || k.Setters[name] != nil {
+			return k
+		}
+	}
+	return nil
+}
+
+func (ci *ClassInfo) Getter(name string) *FuncInfo {
+	if k := ci.accessors(name); k != nil {
+		return k.Getters[name]
+	}
+	return nil
+}
+
+func (ci *ClassInfo) Setter(name string) *FuncInfo {
+	if k := ci.accessors(name); k != nil {
+		return k.Setters[name]
+	}
+	return nil
+}
+
+// member finds the member key ("method m", "get m", "set m").
+func (ci *ClassInfo) member(key string) *FuncInfo {
+	kind, name, _ := strings.Cut(key, " ")
+	switch kind {
+	case "get":
+		return ci.Getter(name)
+	case "set":
+		return ci.Setter(name)
+	}
+	return ci.Method(name)
+}
+
+// own lists the members ci declares, by key, in order.
+func (ci *ClassInfo) own() ([]string, []*FuncInfo) {
+	var keys []string
+	var fis []*FuncInfo
+	for _, m := range ci.Decl.Methods {
+		if m.Static || m.Kind == "constructor" {
+			continue
+		}
+		key := m.Kind + " " + m.Name
+		if fi := ci.member(key); fi != nil && fi.Owner == ci && !slices.Contains(keys, key) {
+			keys = append(keys, key)
+			fis = append(fis, fi)
+		}
+	}
+	return keys, fis
 }
 
 // goMethodNames are the Go method names the runtime reads on values: a
@@ -67,12 +179,7 @@ func (c *Checker) declareClasses(files []*syntax.File) {
 			c.module.syms[cd.Name] = &Symbol{Name: cd.Name, GoName: ci.GoName, Kind: SymClass, Type: Invalid, Const: true}
 			c.Info.Structs = append(c.Info.Structs, ci.Struct)
 			c.Info.Classes = append(c.Info.Classes, ci)
-			if cd.Extends != "" {
-				c.errorf(cd.ExtendsPos, "GODE_SUBSET_001", "class inheritance (extends) is not supported yet")
-			}
-			if cd.Abstract {
-				c.errorf(cd.Pos, "GODE_SUBSET_001", "abstract classes are not supported yet")
-			}
+			ci.Abstract = cd.Abstract
 			set := map[string]bool{}
 			for _, fd := range cd.Fields {
 				if fd.Static {
@@ -86,6 +193,24 @@ func (c *Checker) declareClasses(files []*syntax.File) {
 			}
 			statics[cd.Name] = set
 		}
+	}
+	for _, ci := range c.Info.Classes {
+		cd := ci.Decl
+		if cd.Extends == "" {
+			continue
+		}
+		c.path = ci.path
+		p := c.classes[cd.Extends]
+		if p == nil {
+			c.errorf(cd.ExtendsPos, "GODE_SUBSET_001", "class %s can only extend a class of the program", cd.Name)
+			continue
+		}
+		if p.IsA(ci) {
+			c.errorf(cd.ExtendsPos, "GODE_TYPE_002", "class %s extends itself", cd.Name)
+			continue
+		}
+		ci.Parent = p
+		p.Children = append(p.Children, ci)
 	}
 	rewrite := func(e syntax.Expr) syntax.Expr {
 		if m, ok := e.(*syntax.MemberExpr); ok && !m.Optional {
@@ -111,11 +236,29 @@ func (c *Checker) declareClasses(files []*syntax.File) {
 // programClassMembers types the fields and declares the methods and constructor
 // of a class.
 func (c *Checker) programClassMembers(ci *ClassInfo, cd *syntax.ClassDecl) {
-	if ci == nil || ci.Decl != cd {
+	if ci == nil || ci.Decl != cd || ci.membersDone || ci.membersChecking {
 		return
 	}
+	ci.membersChecking = true
+	defer func() { ci.membersDone = true }()
+	if p := ci.Parent; p != nil {
+		saved := c.path
+		c.path = p.path
+		c.programClassMembers(p, p.Decl)
+		c.path = saved
+		// The instance has the parent's properties first.
+		ci.Struct.Fields = append(ci.Struct.Fields, p.Struct.Fields...)
+	}
 	seen := map[string]bool{}
+	inherited := map[string]*Field{}
+	for _, f := range ci.Struct.Fields {
+		inherited[f.Name] = f
+	}
 	this := &Symbol{Name: "this", GoName: "this", Kind: SymParam, Type: ci.Type, Const: true}
+	var super *Symbol
+	if ci.Parent != nil {
+		super = &Symbol{Name: "super", GoName: "this." + ci.Parent.GoName, Kind: SymParam, Type: ci.Parent.Type, Const: true}
+	}
 	for _, fd := range cd.Fields {
 		if fd.Static {
 			continue
@@ -125,6 +268,14 @@ func (c *Checker) programClassMembers(ci *ClassInfo, cd *syntax.ClassDecl) {
 			continue
 		}
 		seen[fd.Name] = true
+		if f := inherited[fd.Name]; f != nil {
+			// sound = "woof" again in the class that extends: the same
+			// property, set by this constructor.
+			if fd.Type != nil && !Identical(c.resolveType(fd.Type), f.Type) {
+				c.errorf(fd.Pos, "GODE_TYPE_002", "property %q must keep the type %s of the class it extends", fd.Name, f.Type)
+			}
+			continue
+		}
 		var t *Type
 		switch {
 		case fd.Type != nil:
@@ -146,11 +297,23 @@ func (c *Checker) programClassMembers(ci *ClassInfo, cd *syntax.ClassDecl) {
 		fi.Type = c.signature(m.Pos, name, m.Params, m.Result, m.Async, false)
 		c.params(fi, m.Params)
 		if !m.Static {
-			fi.Recv, fi.This = ci, this
+			fi.Recv, fi.This, fi.Super = ci, this, super
 		}
 		if m.Body == nil {
-			c.errorf(m.Pos, "GODE_SUBSET_001", "method %q needs a body", name)
+			switch {
+			case m.Abstract && !ci.Abstract:
+				c.errorf(m.Pos, "GODE_TYPE_002", "abstract method %q of a class that is not abstract", name)
+			case m.Abstract:
+				fi.Abstract = true
+				if m.Result == nil {
+					c.errorf(m.Pos, "GODE_TYPE_001", "abstract method %q needs a return type annotation", name)
+					fi.Type.Result = Invalid
+				}
+			default:
+				c.errorf(m.Pos, "GODE_SUBSET_001", "method %q needs a body", name)
+			}
 			decl.Body = &syntax.Block{Pos: m.Pos}
+			fi.checked = fi.Abstract
 		}
 		c.Info.Funcs = append(c.Info.Funcs, fi)
 		return fi
@@ -192,7 +355,45 @@ func (c *Checker) programClassMembers(ci *ClassInfo, cd *syntax.ClassDecl) {
 	if cd.Ctor != nil {
 		ctor = cd.Ctor
 	}
-	var body []syntax.Stmt
+	// before runs ahead of the properties: in a class that extends
+	// another, the statements up to super(...).
+	var before []syntax.Stmt
+	if p := ci.Parent; p != nil && p.Ctor != nil {
+		if cd.Ctor == nil {
+			// constructor(...args) { super(...args) }
+			call := &syntax.CallExpr{Pos: cd.Pos, Fn: &syntax.Ident{Pos: cd.Pos, Name: "super"}}
+			for _, pp := range p.Ctor.Decl.Params {
+				q := *pp
+				q.Property, q.Readonly = false, false
+				ctor.Params = append(ctor.Params, &q)
+				call.Args = append(call.Args, &syntax.Ident{Pos: cd.Pos, Name: pp.Name})
+			}
+			before = []syntax.Stmt{&syntax.ExprStmt{Pos: cd.Pos, X: call}}
+		} else {
+			at := -1
+			for i, s := range ctor.Body.Stmts {
+				if es, ok := s.(*syntax.ExprStmt); ok {
+					if call, ok := es.X.(*syntax.CallExpr); ok {
+						if id, ok := call.Fn.(*syntax.Ident); ok && id.Name == "super" {
+							at = i
+							break
+						}
+					}
+				}
+			}
+			if at < 0 {
+				c.errorf(ctor.Pos, "GODE_SUBSET_001", "the constructor of %s must call super(...) as a statement of its own", ci.Name)
+			} else {
+				before = ctor.Body.Stmts[:at+1]
+				rest := *ctor.Body
+				rest.Stmts = ctor.Body.Stmts[at+1:]
+				copied := *ctor
+				copied.Body = &rest
+				ctor = &copied
+			}
+		}
+	}
+	body := append([]syntax.Stmt(nil), before...)
 	set := func(pos syntax.Pos, name string, value syntax.Expr) {
 		body = append(body, &syntax.AssignStmt{Pos: pos, Op: "=", Target: &syntax.MemberExpr{Pos: pos, X: &syntax.Ident{Pos: pos, Name: "this"}, Name: name}, Value: value})
 	}
@@ -218,6 +419,118 @@ func (c *Checker) programClassMembers(ci *ClassInfo, cd *syntax.ClassDecl) {
 	fi.Ctor = true
 	fi.Type.Result = Void
 	ci.Ctor = fi
+}
+
+// classOverrides notes, for each class, the members a class under it
+// declares again, and checks that a class that is not abstract has a
+// body for every method.
+func (c *Checker) classOverrides() {
+	for _, ci := range c.Info.Classes {
+		if !ci.membersDone {
+			continue
+		}
+		keys, _ := ci.own()
+		for _, key := range keys {
+			for a := ci.Parent; a != nil; a = a.Parent {
+				if a.below == nil {
+					a.below = map[string]bool{}
+				}
+				a.below[key] = true
+			}
+		}
+	}
+	for _, ci := range c.Info.Classes {
+		if ci.Abstract || !ci.membersDone {
+			continue
+		}
+		for a := ci; a != nil; a = a.Parent {
+			_, fis := a.own()
+			for _, fi := range fis {
+				name := strings.TrimPrefix(fi.Name, a.Name+".")
+				if fi.Abstract && ci.Method(name).Abstract {
+					c.path = ci.path
+					c.errorf(ci.Decl.Pos, "GODE_TYPE_002", "class %s must implement the abstract method %s", ci.Name, name)
+				}
+			}
+		}
+	}
+}
+
+// linkOverrides checks that a member declared again keeps its type, and
+// joins the two in the call graph: a call of either may run the other,
+// so both throw, and lock, if either does.
+func (c *Checker) linkOverrides() {
+	for _, ci := range c.Info.Classes {
+		if ci.Parent == nil || !ci.membersDone {
+			continue
+		}
+		keys, fis := ci.own()
+		for i, key := range keys {
+			fi := fis[i]
+			base := ci.Parent.member(key)
+			if base == nil {
+				continue
+			}
+			c.path = ci.path
+			c.funcResult(base)
+			c.funcResult(fi)
+			if !Identical(&Type{Kind: KFunc, Func: fi.Type}, &Type{Kind: KFunc, Func: base.Type}) {
+				c.errorf(fi.Decl.Pos, "GODE_TYPE_002", "%s must have the type of %s, which it overrides: %s", fi.Name, base.Name, &Type{Kind: KFunc, Func: base.Type})
+				continue
+			}
+			base.calls = append(base.calls, fi)
+			base.throwCalls = append(base.throwCalls, fi)
+			fi.calls = append(fi.calls, base)
+			fi.throwCalls = append(fi.throwCalls, base)
+		}
+	}
+}
+
+// superCall checks super(...) in the constructor of a class that extends
+// another.
+func (c *Checker) superCall(e *syntax.CallExpr) *Type {
+	var fi *FuncInfo
+	if c.fn != nil && c.fn.arrow == nil {
+		fi = c.fn.info
+	}
+	if fi == nil || !fi.Ctor || fi.Recv.Parent == nil || fi.Recv.Parent.Ctor == nil {
+		c.errorf(e.Pos, "GODE_TYPE_002", "super(...) can only be called in the constructor of a class that extends another")
+		c.args(e.Args)
+		return Invalid
+	}
+	p := fi.Recv.Parent.Ctor
+	c.Info.Supers[e] = p
+	c.noteCall(e.Pos, p)
+	c.argsFor(e.Pos, e.Args, p.Type)
+	return Void
+}
+
+// instanceOf checks x instanceof C.
+func (c *Checker) instanceOf(e *syntax.BinaryExpr) *Type {
+	x := c.expr(e.X, nil)
+	id, ok := e.Y.(*syntax.Ident)
+	var ci *ClassInfo
+	if ok {
+		ci = c.classes[id.Name]
+		if sym := c.scope.lookup(id.Name); sym == nil || sym.Kind != SymClass {
+			ci = nil
+		}
+	}
+	if ci == nil {
+		c.errorf(e.Y.ExprPos(), "GODE_SUBSET_001", "instanceof needs a class of the program on the right")
+		return Bool
+	}
+	from := classOf(NonNull(x))
+	switch {
+	case x.Kind == KInvalid:
+	case from == nil:
+		c.errorf(e.Pos, "GODE_SUBSET_001", "instanceof needs an instance of a class of the program on the left, not %s", x)
+	case !ci.IsA(from) && !from.IsA(ci):
+		c.errorf(e.Pos, "GODE_TYPE_002", "a %s is never a %s", from.Name, ci.Name)
+	default:
+		c.Info.InstanceOf[e] = ci
+	}
+	return Bool
 }
 
 // staticFields declares the static fields of the classes of f as module
@@ -302,6 +615,32 @@ func (c *Checker) literalType(e syntax.Expr) *Type {
 	return nil
 }
 
+// ClassOf returns the class whose instances t, or t | null, holds.
+func ClassOf(t *Type) *ClassInfo {
+	return classOf(NonNull(t))
+}
+
+// MemberKey names a member for Dispatches: "method m", "get m", "set m".
+func (fi *FuncInfo) MemberKey() string {
+	name := fi.Name
+	if fi.Owner != nil {
+		name = strings.TrimPrefix(name, fi.Owner.Name+".")
+	}
+	switch {
+	case strings.HasPrefix(fi.GoName, "GodeGet"):
+		return "get " + name
+	case strings.HasPrefix(fi.GoName, "GodeSet"):
+		return "set " + name
+	}
+	return "method " + name
+}
+
+// Own lists the instance members ci declares.
+func (ci *ClassInfo) Own() []*FuncInfo {
+	_, fis := ci.own()
+	return fis
+}
+
 // classOf returns the class whose instances t holds.
 func classOf(t *Type) *ClassInfo {
 	if t.Kind == KStruct && t.Struct.Class != nil {
@@ -313,17 +652,17 @@ func classOf(t *Type) *ClassInfo {
 // classMember reads p.name of a class instance that is not a field: a
 // getter.
 func (c *Checker) classMember(e *syntax.MemberExpr, ci *ClassInfo) (*Type, bool) {
-	if g := ci.Getters[e.Name]; g != nil {
+	if g := ci.Getter(e.Name); g != nil {
 		c.Info.Members[e] = &MemberInfo{ClassGetter: g}
 		c.noteCall(e.Pos, g)
 		return c.funcResult(g), true
 	}
-	if ci.Setters[e.Name] != nil {
+	if ci.Setter(e.Name) != nil {
 		c.Info.Members[e] = &MemberInfo{}
 		c.errorf(e.Pos, "GODE_TYPE_002", "property %q of %s has a setter but no getter", e.Name, ci.Name)
 		return Invalid, true
 	}
-	if ci.Methods[e.Name] != nil {
+	if ci.Method(e.Name) != nil {
 		c.errorf(e.Pos, "GODE_SUBSET_001", "method %s.%s can only be called; wrap it in an arrow function to pass it", ci.Name, e.Name)
 		return Invalid, true
 	}
@@ -332,7 +671,7 @@ func (c *Checker) classMember(e *syntax.MemberExpr, ci *ClassInfo) (*Type, bool)
 
 // classMethodCall checks p.method(...) on a class instance.
 func (c *Checker) classMethodCall(e *syntax.CallExpr, fn *syntax.MemberExpr, ci *ClassInfo, awaited bool) (*Type, bool) {
-	fi := ci.Methods[fn.Name]
+	fi := ci.Method(fn.Name)
 	if fi == nil {
 		return nil, false
 	}
@@ -344,6 +683,9 @@ func (c *Checker) classMethodCall(e *syntax.CallExpr, fn *syntax.MemberExpr, ci 
 func (c *Checker) newClass(e *syntax.NewExpr, ci *ClassInfo) *Type {
 	if len(e.TypeArgs) > 0 {
 		c.errorf(e.Pos, "GODE_TYPE_002", "%s takes no type arguments", ci.Name)
+	}
+	if ci.Abstract {
+		c.errorf(e.Pos, "GODE_TYPE_002", "cannot create an instance of the abstract class %s", ci.Name)
 	}
 	c.Info.News[e] = ci.Ctor
 	c.noteCall(e.Pos, ci.Ctor)

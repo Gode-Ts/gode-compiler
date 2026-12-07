@@ -568,6 +568,14 @@ func godeJSDecode(v goja.Value, out any, what string, nullable bool) error {
 	"godePtr": {code: `
 func godePtr[T any](v T) *T { return &v }`},
 
+	"godeInstOf": {code: `
+// godeInstOf reports whether an instance, as the class it was made of,
+// is an I: x instanceof C.
+func godeInstOf[I any](v any) bool {
+	_, ok := v.(I)
+	return ok
+}`},
+
 	"godeNumStr": {imports: []string{"math", "strconv", "strings"}, code: `
 // godeNumStr converts a number to a string as JavaScript does.
 func godeNumStr(v float64) string {
@@ -975,9 +983,18 @@ func godeJSONValue(b []byte, v reflect.Value) []byte {
 func godeJSONStruct(b []byte, s reflect.Value) []byte {
 	b = append(b, '{')
 	first := true
+	b = godeJSONFields(b, s, &first)
+	return append(b, '}')
+}
+
+func godeJSONFields(b []byte, s reflect.Value, first *bool) []byte {
 	t := s.Type()
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
+		if f.Anonymous && f.Type.Kind() == reflect.Struct {
+			b = godeJSONFields(b, s.Field(i), first)
+			continue
+		}
 		if !f.IsExported() {
 			continue
 		}
@@ -992,15 +1009,15 @@ func godeJSONStruct(b []byte, s reflect.Value) []byte {
 		if fv.Kind() == reflect.Func || strings.Contains(opts, "omitempty") && (fv.Kind() == reflect.Pointer || fv.Kind() == reflect.Interface || fv.Kind() == reflect.Slice) && fv.IsNil() {
 			continue
 		}
-		if !first {
+		if !*first {
 			b = append(b, ',')
 		}
-		first = false
+		*first = false
 		b = godeAppendStr(b, name)
 		b = append(b, ':')
 		b = godeJSONValue(b, fv)
 	}
-	return append(b, '}')
+	return b
 }`},
 
 	"godeLog": {imports: []string{"os", "strings"}, code: `

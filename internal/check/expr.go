@@ -272,6 +272,8 @@ func (c *Checker) unify(pos syntax.Pos, a, b, expected *Type) *Type {
 
 func (c *Checker) binary(e *syntax.BinaryExpr, expected *Type) *Type {
 	switch e.Op {
+	case "instanceof":
+		return c.instanceOf(e)
 	case "&&", "||":
 		x := c.expr(e.X, nil)
 		c.truthyType(e.X.ExprPos(), x)
@@ -528,6 +530,9 @@ func (c *Checker) call(e *syntax.CallExpr, awaited bool) *Type {
 func (c *Checker) call0(e *syntax.CallExpr, awaited bool) *Type {
 	switch fn := e.Fn.(type) {
 	case *syntax.Ident:
+		if fn.Name == "super" {
+			return c.superCall(e)
+		}
 		if c.tdz(fn.Pos, fn.Name) {
 			c.args(e.Args)
 			return Invalid

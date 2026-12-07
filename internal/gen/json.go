@@ -151,6 +151,24 @@ func (g *gen) encodeValue(x string, t *check.Type, top bool) {
 		if !st.External {
 			g.line("if %s == nil {\nreturn append(b, \"null\"...)\n}", x)
 		}
+		if ci := st.Class; ci != nil && len(ci.Children) > 0 {
+			// An instance of a class under this one: its own properties.
+			var under []*check.ClassInfo
+			var walk func(k *check.ClassInfo)
+			walk = func(k *check.ClassInfo) {
+				for _, d := range k.Children {
+					under = append(under, d)
+					walk(d)
+				}
+			}
+			walk(ci)
+			g.line("switch v := %s.godeSelf.(type) {", x)
+			for _, d := range under {
+				g.line("case *%s:", d.GoName)
+				g.line("return %s(b, v)", g.jsonEncoder(d.Type))
+			}
+			g.line("}")
+		}
 		g.line("b = append(b, '{')")
 		// first tracks whether a comma is needed once optional fields can
 		// be left out. A class's #private fields are left out.

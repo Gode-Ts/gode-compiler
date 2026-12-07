@@ -100,7 +100,7 @@ func Generate(files []*syntax.File, info *check.Info, opts Options) (string, err
 		g.line("")
 	}
 	for _, fi := range info.Funcs {
-		if fi.UsesModuleState && !fi.Declare {
+		if fi.UsesModuleState && !fi.Declare && fi.Owner == nil {
 			g.impl[fi] = "impl" + fi.GoName
 		}
 	}
@@ -258,6 +258,12 @@ func (g *gen) function(fi *check.FuncInfo) {
 	if fi.Recv != nil {
 		sig = "func (this *" + fi.Recv.GoName + ") " + strings.TrimPrefix(sig, "func ")
 	}
+	if fi.Abstract {
+		// Each class that is not abstract has its own.
+		g.line("%s {\npanic(%q)\n}", sig, "abstract method "+fi.Name)
+		g.fn = nil
+		return
+	}
 	g.line("%s {", sig)
 	if fi.Recv != nil {
 		g.line("_ = this")
@@ -293,40 +299,96 @@ func (g *gen) defaults(fi *check.FuncInfo) {
 // body runs as a function of its own, whose return ends it.
 func (g *gen) constructor(fi *check.FuncInfo) {
 	ci := fi.Recv
-	g.fn = &fnState{result: check.Void, hasErr: fi.Type.Throws}
-	result := " *" + ci.GoName
-	if fi.Type.Throws {
-		result = " (*" + ci.GoName + ", error)"
-	}
-	var params []string
+	var params, args []string
 	for _, p := range fi.Params {
 		params = append(params, p.GoName+" "+g.goType(p.Type))
+		args = append(args, p.GoName)
 	}
-	g.line("func %s(%s)%s {", fi.GoName, strings.Join(params, ", "), result)
-	g.line("this := &%s{}", ci.GoName)
-	body := g.capture(func() {
-		g.defaults(fi)
-		g.stmts(fi.Decl.Body.Stmts)
-		if fi.Type.Throws && !endsInExit(fi.Decl.Body.Stmts) {
-			g.line("return nil")
-		}
-	})
+	// godeInitC runs the constructor on an instance: super(...) runs the
+	// parent's on the same one.
+	g.fn = &fnState{result: check.Void, hasErr: fi.Type.Throws}
+	errResult := ""
 	if fi.Type.Throws {
-		g.line("if err := func() error {")
-		g.out.WriteString(body)
-		g.line("}(); err != nil {\nreturn nil, err\n}")
-		g.line("return this, nil")
-	} else {
-		g.line("func() {")
-		g.out.WriteString(body)
-		g.line("}()")
-		g.line("return this")
+		errResult = " error"
+	}
+	g.line("func (this *%s) godeInit%s(%s)%s {", ci.GoName, ci.GoName, strings.Join(params, ", "), errResult)
+	g.defaults(fi)
+	g.stmts(fi.Decl.Body.Stmts)
+	if fi.Type.Throws && !endsInExit(fi.Decl.Body.Stmts) {
+		g.line("return nil")
 	}
 	g.line("}")
 	g.line("")
+	g.fn = nil
+	if !ci.Abstract {
+		result := " *" + ci.GoName
+		if fi.Type.Throws {
+			result = " (*" + ci.GoName + ", error)"
+		}
+		g.line("func %s(%s)%s {", fi.GoName, strings.Join(params, ", "), result)
+		g.line("this := &%s{}", ci.GoName)
+		if ci.Hierarchy() {
+			g.line("this.godeSelf = this")
+		}
+		init := fmt.Sprintf("this.godeInit%s(%s)", ci.GoName, strings.Join(args, ", "))
+		if fi.Type.Throws {
+			g.line("if err := %s; err != nil {\nreturn nil, err\n}", init)
+			g.line("return this, nil")
+		} else {
+			g.line("%s", init)
+			g.line("return this")
+		}
+		g.line("}")
+		g.line("")
+	}
 	// console.log writes the class name before the properties.
 	g.line("func (*%s) GodeClass() string { return %q }", ci.GoName, ci.Name)
-	g.fn = nil
+	if !ci.Hierarchy() {
+		return
+	}
+	// x instanceof C asks the instance for its C, which a class under C
+	// has embedded.
+	g.line("")
+	g.line("type godeIs%s interface{ godeAs%s() *%s }", ci.GoName, ci.GoName, ci.GoName)
+	g.line("")
+	g.line("func (this *%s) godeAs%s() *%s { return this }", ci.GoName, ci.GoName, ci.GoName)
+	if ci.Parent == nil {
+		g.line("")
+		g.line("func (this *%s) GodeSelf() any { return this.godeSelf }", ci.GoName)
+	}
+	for a := ci.Parent; a != nil; a = a.Parent {
+		// An instance used as one of a class it extends.
+		g.line("")
+		g.line("func (this *%s) godeTo%s() *%s {\nif this == nil {\nreturn nil\n}\nreturn &this.%s\n}", ci.GoName, a.GoName, a.GoName, a.GoName)
+	}
+	// A member that a class under this one declares again is called
+	// through the instance.
+	for _, m := range ci.Own() {
+		if ci.Dispatches(m.MemberKey()) {
+			g.line("")
+			g.line("type %s interface{ %s }", virtName(m), strings.TrimPrefix(g.signature(m, m.GoName), "func "))
+		}
+	}
+}
+
+// virtName names the interface a call of the member m through the
+// instance uses.
+func virtName(m *check.FuncInfo) string {
+	return "godeV" + m.Owner.GoName + "_" + m.GoName
+}
+
+// classRecv is the receiver of a call of the member fi on x, Go code
+// recv: the instance's own class's member, unless no class under x's
+// declares it again, or x is super.
+func (g *gen) classRecv(recv string, x syntax.Expr, fi *check.FuncInfo) string {
+	if id, ok := x.(*syntax.Ident); ok && id.Name == "super" {
+		return recv
+	}
+	ci := check.ClassOf(g.typeOf(x))
+	if ci == nil || !ci.Dispatches(fi.MemberKey()) {
+		return recv
+	}
+	return paren(recv) + ".godeSelf.(" + virtName(fi) + ")"
 }
 
 // lockedWrapper writes the exported entry point of a function that touches
@@ -589,9 +651,13 @@ func (g *gen) assign(s *syntax.AssignStmt) {
 				g.line("%s := %s", tmp, recv)
 				recv = tmp
 			}
+			getRecv, setRecv := recv, g.classRecv(recv, m.X, info.ClassSetter)
+			if info.ClassGetter != nil {
+				getRecv = g.classRecv(recv, m.X, info.ClassGetter)
+			}
 			value := g.valueAs(s.Value, info.ClassSetter.Type.Params[0])
 			if s.Op != "=" {
-				old := g.checkErr(recv+"."+info.ClassGetter.GoName+"()", info.ClassGetter.Type)
+				old := g.checkErr(getRecv+"."+info.ClassGetter.GoName+"()", info.ClassGetter.Type)
 				op := strings.TrimSuffix(s.Op, "=")
 				if op == "+" && targetType.Kind == check.KString {
 					value = old + " + " + g.str(s.Value)
@@ -599,7 +665,7 @@ func (g *gen) assign(s *syntax.AssignStmt) {
 					value = old + " " + op + " " + paren(value)
 				}
 			}
-			if call := g.checkErr(recv+"."+info.ClassSetter.GoName+"("+value+")", info.ClassSetter.Type); call != "" {
+			if call := g.checkErr(setRecv+"."+info.ClassSetter.GoName+"("+value+")", info.ClassSetter.Type); call != "" {
 				g.line("%s", call)
 			}
 			return

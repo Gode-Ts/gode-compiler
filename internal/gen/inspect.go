@@ -78,6 +78,13 @@ func (c *godeInspector) value(v reflect.Value, depth int) string {
 			return "null"
 		}
 	}
+	if v.Kind() == reflect.Pointer && v.CanInterface() {
+		// An instance used as one of a class it extends: written as the
+		// class it was made of.
+		if s, ok := v.Interface().(interface{ GodeSelf() any }); ok && s.GodeSelf() != nil {
+			v = reflect.ValueOf(s.GodeSelf())
+		}
+	}
 	if v.CanInterface() {
 		switch x := v.Interface().(type) {
 		case godeISOer:
@@ -152,30 +159,39 @@ func (c *godeInspector) object(v, s reflect.Value, depth int) string {
 		v    reflect.Value
 	}
 	var fields []field
-	t := s.Type()
-	for i := 0; i < t.NumField(); i++ {
-		f := t.Field(i)
-		if !f.IsExported() {
-			continue
+	var collect func(s reflect.Value)
+	collect = func(s reflect.Value) {
+		t := s.Type()
+		for i := 0; i < t.NumField(); i++ {
+			f := t.Field(i)
+			if f.Anonymous && f.Type.Kind() == reflect.Struct {
+				// The properties of the class a class extends.
+				collect(s.Field(i))
+				continue
+			}
+			if !f.IsExported() {
+				continue
+			}
+			name, opts, _ := strings.Cut(f.Tag.Get("json"), ",")
+			if name == "-" {
+				continue
+			}
+			if name == "" {
+				name = f.Name
+			}
+			fv := s.Field(i)
+			nilable := fv.Kind() == reflect.Pointer || fv.Kind() == reflect.Interface || fv.Kind() == reflect.Slice || fv.Kind() == reflect.Func
+			if f.Tag.Get("gode") == "undef" && nilable && fv.IsNil() {
+				fields = append(fields, field{name, reflect.Value{}})
+				continue
+			}
+			if strings.Contains(opts, "omitempty") && nilable && fv.IsNil() {
+				continue
+			}
+			fields = append(fields, field{name, fv})
 		}
-		name, opts, _ := strings.Cut(f.Tag.Get("json"), ",")
-		if name == "-" {
-			continue
-		}
-		if name == "" {
-			name = f.Name
-		}
-		fv := s.Field(i)
-		nilable := fv.Kind() == reflect.Pointer || fv.Kind() == reflect.Interface || fv.Kind() == reflect.Slice || fv.Kind() == reflect.Func
-		if f.Tag.Get("gode") == "undef" && nilable && fv.IsNil() {
-			fields = append(fields, field{name, reflect.Value{}})
-			continue
-		}
-		if strings.Contains(opts, "omitempty") && nilable && fv.IsNil() {
-			continue
-		}
-		fields = append(fields, field{name, fv})
 	}
+	collect(s)
 	name, open := "Object", "{"
 	if cl, ok := v.Interface().(interface{ GodeClass() string }); ok {
 		// An instance of a class: Point { x: 1 }.
