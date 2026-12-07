@@ -176,6 +176,9 @@ func (g *gen) expr(e syntax.Expr) string {
 		if e.Name == "Date" && g.info.News[e] == nil {
 			return g.newDate(e)
 		}
+		if (e.Name == "Map" || e.Name == "Set") && g.info.News[e] == nil {
+			return g.newCollection(e)
+		}
 		if fi := g.info.News[e]; fi != nil {
 			g.markNPMCallbacks(e.Args, fi)
 			return g.checkErr(g.npmName(fi)+"("+strings.Join(g.args(e.Args, fi.Type.Params), ", ")+")", fi.Type)
@@ -334,6 +337,12 @@ func (g *gen) strOf(x string, t *check.Type) string {
 		return `"Error: " + ` + x + ".Error()"
 	case check.KDate:
 		return paren(x) + ".String()"
+	case check.KMap, check.KSet:
+		// "" + m is [object Map].
+		if !isSimple(x) {
+			g.line("_ = %s", x)
+		}
+		return strconv.Quote("[object " + map[bool]string{true: "Map", false: "Set"}[t.Kind == check.KMap] + "]")
 	case check.KNullable:
 		g.helper("godeNullStr")
 		tmp := g.temp()
@@ -769,6 +778,8 @@ func (g *gen) memberOn(x string, e *syntax.MemberExpr) string {
 		return x + ".Error()"
 	case "record.key":
 		return fmt.Sprintf("%s.Get(%q)", x, e.Name)
+	case "collection.size":
+		return "float64(" + paren(x) + ".Len())"
 	case "Math.PI":
 		g.use("math")
 		return "math.Pi"

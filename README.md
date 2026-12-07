@@ -145,6 +145,17 @@ function describe(v: unknown): string {
 }
 ```
 
+`Map<K, V>` and `Set<T>` keep insertion order and compare keys as
+JavaScript does: strings, numbers and booleans by value (`NaN` is one key,
+`-0` is `0`) and objects and Dates by identity; other key types (arrays)
+are reported. `new Map(entries)`, `new Set(values)`, `get` (`undefined`
+when missing), `set`/`add` (chainable), `has`, `delete`, `clear`, `size`
+and `forEach` are supported, and `for...of`, spread and `Array.from` read
+them and their `keys()`, `values()` and `entries()` iterators live: an
+entry added during the loop is visited, one deleted is not, as in V8.
+`console.log` writes them as Node does (`Map(2) { 'a' => 1, 'b' => 2 }`,
+one entry a line when long); `JSON.stringify` gives `{}`.
+
 A `Record<string, T>` keeps JavaScript's key order: `Object.keys`,
 `Object.values` and JSON list array indexes (`"2"`, `"10"`) ascending and
 then the other keys as they were added; assigning an existing key keeps

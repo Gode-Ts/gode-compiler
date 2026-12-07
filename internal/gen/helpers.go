@@ -1553,6 +1553,14 @@ func godeForEach[T any](xs []T, f func(T, float64)) {
 	}
 }`},
 
+	"godeForEachR": {code: `
+// godeForEachR is forEach with a callback that returns a value.
+func godeForEachR[T, R any](xs []T, f func(T, float64) R) {
+	for i, x := range xs {
+		f(x, float64(i))
+	}
+}`},
+
 	"godeReduce": {code: `
 func godeReduce[T, A any](xs []T, acc A, f func(A, T, float64) A) A {
 	for i, x := range xs {

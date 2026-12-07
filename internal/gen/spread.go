@@ -27,11 +27,16 @@ func (g *gen) elemList(elems []syntax.Expr, elem *check.Type) string {
 		if !ok {
 			return g.valueAs(elems[i], elem)
 		}
-		if g.typeOf(sp.X).Kind == check.KString {
+		from := g.typeOf(sp.X)
+		switch from.Kind {
+		case check.KString:
 			g.helper("godeChars")
 			return "godeChars(" + g.expr(sp.X) + ")"
+		case check.KMap:
+			return g.collectionElems(g.expr(sp.X), from)
+		case check.KSet, check.KIter:
+			return g.collectionElems(g.expr(sp.X), from)
 		}
-		from := g.typeOf(sp.X)
 		xs := g.expr(sp.X)
 		if g.goType(from) == typ {
 			return xs

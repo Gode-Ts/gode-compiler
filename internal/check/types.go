@@ -39,12 +39,18 @@ const (
 	// types of their own. Go holds it as a *godeTupleN.
 	KTuple
 	KDate // a JavaScript Date (*godeDate)
+	KMap  // Map<Key, Elem> (*godeMap[K, V]), in insertion order
+	KSet  // Set<Elem> (*godeSet[T]), in insertion order
+	// KIter is the iterator of Map and Set keys(), values() and entries()
+	// (iter.Seq[Elem]), which for...of, spread and Array.from read live.
+	KIter
 )
 
 // Type is a TypeScript type the compiler understands.
 type Type struct {
 	Kind   Kind
 	Elem   *Type
+	Key    *Type // the keys of a KMap
 	Struct *Struct
 	Func   *Func
 	Lib    string
@@ -167,8 +173,11 @@ var (
 	DateT   = &Type{Kind: KDate}
 )
 
-func ArrayOf(elem *Type) *Type  { return &Type{Kind: KArray, Elem: elem} }
-func RecordOf(elem *Type) *Type { return &Type{Kind: KRecord, Elem: elem} }
+func ArrayOf(elem *Type) *Type    { return &Type{Kind: KArray, Elem: elem} }
+func RecordOf(elem *Type) *Type   { return &Type{Kind: KRecord, Elem: elem} }
+func MapOf(key, elem *Type) *Type { return &Type{Kind: KMap, Key: key, Elem: elem} }
+func SetOf(elem *Type) *Type      { return &Type{Kind: KSet, Elem: elem} }
+func IterOf(elem *Type) *Type     { return &Type{Kind: KIter, Elem: elem} }
 
 // NonNullIf is NonNull(t) when strip is set: an optional tuple element
 // read as its type.
@@ -206,7 +215,7 @@ func NonNull(t *Type) *Type {
 // itself, so t | null needs no extra pointer.
 func (t *Type) IsReference() bool {
 	switch t.Kind {
-	case KArray, KRecord, KFunc, KUnknown, KError, KLib, KHandle, KOneOf, KTuple, KDate:
+	case KArray, KRecord, KFunc, KUnknown, KError, KLib, KHandle, KOneOf, KTuple, KDate, KMap, KSet, KIter:
 		return true
 	case KStruct:
 		return !t.Struct.External
@@ -250,6 +259,12 @@ func (t *Type) String() string {
 		return t.Elem.String() + "[]"
 	case KRecord:
 		return "Record<string, " + t.Elem.String() + ">"
+	case KMap:
+		return "Map<" + t.Key.String() + ", " + t.Elem.String() + ">"
+	case KSet:
+		return "Set<" + t.Elem.String() + ">"
+	case KIter:
+		return "IterableIterator<" + t.Elem.String() + ">"
 	case KStruct:
 		if t.Struct.Name != "" {
 			return t.Struct.Name
@@ -309,8 +324,10 @@ func Identical(a, b *Type) bool {
 		return false
 	}
 	switch a.Kind {
-	case KArray, KRecord, KNullable:
+	case KArray, KRecord, KNullable, KSet, KIter:
 		return Identical(a.Elem, b.Elem)
+	case KMap:
+		return Identical(a.Key, b.Key) && Identical(a.Elem, b.Elem)
 	case KStruct:
 		if a.Struct == b.Struct {
 			return true

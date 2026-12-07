@@ -791,6 +791,16 @@ func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 			return Invalid
 		}
 		return ArrayOf(c.resolveType(te.Args[0]))
+	case "Map", "ReadonlyMap":
+		if !arity(2) {
+			return Invalid
+		}
+		return c.mapType(te.Pos, c.resolveType(te.Args[0]), c.resolveType(te.Args[1]))
+	case "Set", "ReadonlySet":
+		if !arity(1) {
+			return Invalid
+		}
+		return c.setType(te.Pos, c.resolveType(te.Args[0]))
 	case "Record":
 		if !arity(2) {
 			return Invalid
@@ -1049,7 +1059,7 @@ func (c *Checker) moduleVar(v *syntax.VarStmt) {
 		}
 	}
 	typ := c.varType(v)
-	mutable := !v.Const || typ.Kind == KArray || typ.Kind == KRecord || (typ.Kind == KStruct && !typ.Struct.External)
+	mutable := !v.Const || typ.Kind == KArray || typ.Kind == KRecord || typ.Kind == KMap || typ.Kind == KSet || (typ.Kind == KStruct && !typ.Struct.External)
 	sym := &Symbol{Name: v.Name, GoName: goModuleVar(v.Name), Kind: SymModuleVar, Type: typ, Const: v.Const, Mutable: mutable}
 	c.module.syms[v.Name] = sym
 	c.Info.Defs[v] = []*Symbol{sym}
@@ -1242,6 +1252,10 @@ func (c *Checker) stmt(s syntax.Stmt) {
 		switch {
 		case s.In && iter.Kind == KRecord:
 			elem = String // the keys
+		case !s.In && iter.Kind == KMap:
+			elem = TupleOf(iter.Key, iter.Elem)
+		case !s.In && (iter.Kind == KSet || iter.Kind == KIter):
+			elem = iter.Elem
 		case s.In && iter.Kind != KInvalid:
 			c.errorf(s.Iter.ExprPos(), "GODE_SUBSET_001", "for...in is supported over Record<string, T>, got %s; use for...of over an array", iter)
 		case iter.Kind == KArray:
@@ -2263,7 +2277,7 @@ func (c *Checker) extends(t *Type, target *syntax.TypeExpr) bool {
 		switch target.Name {
 		case "object":
 			switch t.Kind {
-			case KStruct, KArray, KRecord, KHandle, KFunc, KError, KDate:
+			case KStruct, KArray, KRecord, KHandle, KFunc, KError, KDate, KMap, KSet:
 				return true
 			}
 			return false

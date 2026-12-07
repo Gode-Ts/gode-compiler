@@ -89,6 +89,9 @@ func compileTyped(sources []sourceFile, cfg config.Config, srcDir string) (resul
 		// --emit-on-error it emits what it can. Otherwise a panic is a
 		// compiler bug, reported as such.
 		if r := recover(); r != nil {
+			if os.Getenv("GODE_PANIC") != "" {
+				panic(r) // GODE_PANIC=1 shows where a compiler bug is
+			}
 			result.Go = ""
 			if !result.Diagnostics.HasErrors() {
 				pos := diagnostics.Position{Line: 1, Column: 1}

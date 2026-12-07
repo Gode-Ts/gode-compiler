@@ -138,12 +138,16 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 		if sym := c.scope.lookup(e.Name); sym != nil && sym.Kind == SymNPMClass {
 			return c.newHandle(e, sym, expected)
 		}
+		if e.Name == "Map" || e.Name == "Set" {
+			return c.newCollection(e, expected)
+		}
 		if len(e.TypeArgs) > 0 {
 			c.errorf(e.Pos, "GODE_TYPE_002", "type arguments are only supported on generic classes of npm packages")
 		}
 		if e.Name == "Date" {
 			return c.newDate(e)
 		}
+
 		if e.Name != "Error" {
 			c.errorf(e.Pos, "GODE_SUBSET_001", "new %s is not supported; only new Error(message) and new Date(...)", e.Name)
 			return Invalid
@@ -440,6 +444,13 @@ func (c *Checker) memberOf(e *syntax.MemberExpr, x *Type) *Type {
 	case KRecord:
 		c.Info.Members[e] = &MemberInfo{Builtin: "record.key"}
 		return x.Elem
+	case KMap, KSet:
+		if e.Name == "size" {
+			c.Info.Members[e] = &MemberInfo{Builtin: "collection.size"}
+			return Number
+		}
+		c.notCalled(e, true)
+		return Invalid
 	case KDate:
 		c.notCalled(e, dateMethods[e.Name].result != nil)
 	case KError:
@@ -665,6 +676,9 @@ func (c *Checker) methodCall(e *syntax.CallExpr, fn *syntax.MemberExpr, recv *Ty
 		case KDate:
 			c.noAwait(e, awaited)
 			return c.dateCall(e, fn.Name)
+		case KMap, KSet:
+			c.noAwait(e, awaited)
+			return c.collectionCall(e, recv, fn.Name)
 		case KNumber:
 			c.noAwait(e, awaited)
 			return c.numberCall(e, fn.Name)
@@ -1080,8 +1094,10 @@ func (c *Checker) elemOf(x syntax.Expr, elem *Type) *Type {
 	c.Info.Types[sp] = t
 	var got *Type
 	switch t.Kind {
-	case KArray:
+	case KArray, KSet, KIter:
 		got = t.Elem
+	case KMap:
+		got = TupleOf(t.Key, t.Elem)
 	case KString:
 		got = String // its characters
 	case KInvalid:

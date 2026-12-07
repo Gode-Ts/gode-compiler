@@ -335,6 +335,10 @@ func (g *gen) stmt(s syntax.Stmt) {
 		g.forStmt(s)
 	case *syntax.ForOfStmt:
 		iter := g.expr(s.Iter)
+		if it := g.typeOf(s.Iter); !s.In && (it.Kind == check.KMap || it.Kind == check.KSet || it.Kind == check.KIter) {
+			g.forOfCollection(s, iter, it)
+			return
+		}
 		if s.In {
 			// for (const k in record): its keys, in order.
 			iter = paren(iter) + ".Keys()"

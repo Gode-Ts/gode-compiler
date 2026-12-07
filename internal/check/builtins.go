@@ -516,6 +516,10 @@ func (c *Checker) arrayFrom(e *syntax.CallExpr) *Type {
 	switch t := c.expr(e.Args[0], nil); t.Kind {
 	case KArray:
 		return t
+	case KSet, KIter:
+		return ArrayOf(t.Elem)
+	case KMap:
+		return ArrayOf(TupleOf(t.Key, t.Elem))
 	case KString:
 		return ArrayOf(String)
 	case KInvalid:

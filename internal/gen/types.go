@@ -27,6 +27,10 @@ func (g *gen) goType(t *check.Type) string {
 		return "[]" + g.goType(t.Elem)
 	case check.KTuple:
 		return "*" + g.tupleType(t)
+	case check.KMap, check.KSet:
+		return g.collectionType(t)
+	case check.KIter:
+		return "func() (" + g.goType(t.Elem) + ", bool)"
 	case check.KRecord:
 		g.helper("godeRecord")
 		return "*godeRecord[" + g.goType(t.Elem) + "]"

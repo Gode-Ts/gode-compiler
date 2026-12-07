@@ -210,7 +210,14 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 		return g.dateMethod(e, strings.TrimPrefix(name, "date."))
 	case strings.HasPrefix(name, "number."):
 		return g.numberMethod(e, strings.TrimPrefix(name, "number."))
-	case strings.HasPrefix(name, "array."):
+	case strings.HasPrefix(name, "array."), strings.HasPrefix(name, "map."), strings.HasPrefix(name, "set."):
+		kind, method, _ := strings.Cut(name, ".")
+		write := func() string {
+			if kind == "array" {
+				return g.arrayMethod(e, ci.Recv, method)
+			}
+			return g.collectionMethod(e, ci.Recv, method)
+		}
 		if panics(g.info, e) {
 			// A call in the callback can throw: it panics with the
 			// error, which the method's call recovers.
@@ -219,19 +226,19 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 			g.helper("godeCatch")
 			if t.Kind == check.KVoid {
 				g.line("if err := godeCatch(func() {")
-				g.line("%s", g.arrayMethod(e, ci.Recv, strings.TrimPrefix(name, "array.")))
+				g.line("%s", write())
 			} else {
 				x = g.temp()
 				g.line("var %s %s", x, g.goType(t))
 				g.line("if err := godeCatch(func() {")
-				g.line("%s = %s", x, g.arrayMethod(e, ci.Recv, strings.TrimPrefix(name, "array.")))
+				g.line("%s = %s", x, write())
 			}
 			g.line("}); err != nil {")
 			g.fail("err")
 			g.line("}")
 			return x
 		}
-		return g.arrayMethod(e, ci.Recv, strings.TrimPrefix(name, "array."))
+		return write()
 	}
 	arg := func(i int) string { return g.expr(e.Args[i]) }
 	numbers := func() string {
@@ -363,8 +370,11 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 			fn := g.arrow(arrow, &check.Func{Params: []*check.Type{check.Null, check.Number}, Result: g.typeOf(e).Elem})
 			return "godeFromLen(" + n + ", " + fn + ")"
 		}
-		if g.typeOf(e.Args[0]).Kind == check.KString {
+		switch at := g.typeOf(e.Args[0]); at.Kind {
+		case check.KString:
 			return "godeChars(" + arg(0) + ")"
+		case check.KMap, check.KSet, check.KIter:
+			return g.collectionElems(arg(0), at)
 		}
 		g.use("slices")
 		return "slices.Clone(" + arg(0) + ")"
@@ -398,7 +408,7 @@ func (g *gen) logStr(e syntax.Expr) string {
 		return g.str(e)
 	case check.KError:
 		return g.expr(e) + ".Error()"
-	case check.KDate:
+	case check.KDate, check.KMap, check.KSet:
 		return paren(g.expr(e)) + ".String()"
 	}
 	g.helper("godeJSON")
@@ -581,6 +591,10 @@ func (g *gen) arrayMethod(e *syntax.CallExpr, recvType *check.Type, method strin
 	case "every":
 		return helper("godeEvery", callback(0, elem, check.Number))
 	case "forEach":
+		if r := g.info.Arrows[e.Args[0].(*syntax.ArrowFunc)].Type.Result; r != nil && r.Kind != check.KVoid {
+			// The callback's result is dropped.
+			return helper("godeForEachR", callback(0, elem, check.Number))
+		}
 		return helper("godeForEach", callback(0, elem, check.Number))
 	case "reduce":
 		acc := g.typeOf(e)

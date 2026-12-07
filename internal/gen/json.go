@@ -37,7 +37,7 @@ func (g *gen) jsonEncoder(t *check.Type) string {
 // jsonStatic reports whether every part of t has a known shape.
 func jsonStatic(t *check.Type, seen map[*check.Struct]bool) bool {
 	switch t.Kind {
-	case check.KNumber, check.KString, check.KBool, check.KError, check.KDate:
+	case check.KNumber, check.KString, check.KBool, check.KError, check.KDate, check.KMap, check.KSet:
 		return true
 	case check.KArray, check.KRecord, check.KNullable:
 		return jsonStatic(t.Elem, seen)
@@ -76,7 +76,7 @@ func (g *gen) encodeValue(x string, t *check.Type, top bool) {
 	case check.KBool:
 		g.use("strconv")
 		g.line("b = strconv.AppendBool(b, %s)", x)
-	case check.KError:
+	case check.KError, check.KMap, check.KSet:
 		g.line(`b = append(b, "{}"...)`)
 	case check.KDate:
 		g.line("b = %s.AppendJSON(b)", paren(x))
