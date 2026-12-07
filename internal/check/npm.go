@@ -1,6 +1,7 @@
 package check
 
 import (
+	"github.com/Gode-Ts/gode-compiler/internal/diagnostics"
 	"sort"
 	"strconv"
 	"strings"
@@ -176,10 +177,29 @@ func (c *Checker) bindNPMValues() {
 			}
 			sym = &Symbol{Name: p.local, Kind: SymNPMClass, Type: t, Const: true}
 		} else if fds, ok := m.funcs[export]; ok {
+			// An overload gode cannot call, as lodash's identity(): undefined
+			// beside identity<T>(value: T): T, is left out while another
+			// remains.
 			var overloads []*FuncInfo
+			var firstErrs diagnostics.List
 			for i, fd := range fds {
 				exported = exported || fd.Exported
-				overloads = append(overloads, c.npmFunc(m, fd, []string{p.name}, i))
+				mark, funcs := len(c.diags), len(c.Info.NPMFuncs)
+				fi := c.npmFunc(m, fd, []string{p.name}, i)
+				if len(fds) > 1 && len(c.diags) > mark {
+					if i == 0 {
+						firstErrs = append(firstErrs, c.diags[mark:]...)
+					}
+					c.diags = c.diags[:mark]
+					c.Info.NPMFuncs = c.Info.NPMFuncs[:funcs]
+					continue
+				}
+				overloads = append(overloads, fi)
+			}
+			if len(overloads) == 0 {
+				c.diags = append(c.diags, firstErrs...)
+				c.poison(p.local)
+				continue
 			}
 			fi := overloads[0]
 			sym = &Symbol{Name: p.local, GoName: fi.GoName, Kind: SymFunc, Type: &Type{Kind: KFunc, Func: fi.Type}, Const: true, Func: fi, Overloads: overloads}

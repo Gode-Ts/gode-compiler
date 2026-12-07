@@ -65,7 +65,8 @@ Supported library surface: `String`, `Number`, `Boolean`, `parseInt`,
 `parseFloat`, `isNaN`, `Math.*`, `JSON.stringify`, `console.*`,
 `Date.now`, `Object.keys`/`values` on `Record<string, T>`, the common string
 methods, and the common array methods (`map`, `filter`, `find`, `reduce`, ...)
-with inline arrow callbacks.
+with inline arrow callbacks or functions passed by name (`xs.map(double)`,
+called with the arguments they take).
 
 A value of type `unknown` can be compared with a string, number or boolean
 (`v === "ada"`), and `typeof v === "string"` (or `"number"`, `"boolean"`)
@@ -122,7 +123,16 @@ parameters and elements (lodash's `partition` returns `[T[], T[]]`,
 `toPairs` `[string, T][]`, `zip` `[A | undefined, B | undefined][]`), so
 `const [adults, minors] = partition(users, (u) => u.age >= 18)` and the
 `[key, value]` shorthand (`find(users, ["age", 27])`) work; `Exclude<T, U>`
-over a type parameter is read as `T`.
+over a type parameter is read as `T`, and `Uppercase<T>` and its kin as
+`string`. An overload gode cannot call (lodash's `identity(): undefined`)
+is left out while others remain.
+
+npm functions can be passed by name, as JavaScript passes them:
+`filter(raw, isString)`, `partition(raw, isString)`, `map(words, kebabCase)`,
+`sortBy(xs, identity)`. Each use becomes an arrow that calls the function
+with as many of the callback's arguments as it takes, so overloads,
+generics and conversions work as in a call, and a type guard carries over
+(`filter(raw, isString)` is `string[]`).
 
 An object type with a required property gode cannot represent (such as
 marked's `tokens: Token[]`, a union of different objects) is read without
@@ -331,8 +341,9 @@ Not supported yet: lodash's `chain` (overloads over intersections of
 interfaces merged across modules), unions of different types
 that a package returns or a callback receives (only those the program sends
 are), tuples with rest elements (`[string, ...number[]]`) or JavaScript
-objects in them, npm functions passed as values
-(`filter(xs, isString)`; wrap them in an arrow), the built-in
+objects in them, functions an npm package returns (`negate(isString)`),
+a generic npm function stored without a type (`const up = toUpper`; give
+it one), the built-in
 `xs.filter` narrowing by a guard,
 literal types outside property names (`type Dir = "up" | "down"` is a string), classes as values
 (passing a class itself), packages that need Node built-in modules

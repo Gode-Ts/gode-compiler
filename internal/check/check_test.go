@@ -70,6 +70,7 @@ func TestCheckReportsErrorsWithPositions(t *testing.T) {
 		"typeof outside its branch": {"function f(v: unknown): number {\n  if (typeof v === \"number\") {\n    return v\n  }\n  return v\n}", "in.ts:5:10 GODE_TYPE_002 error: type unknown is not assignable to number"},
 		"typeof other kind":         {"function f(v: unknown): number {\n  return typeof v === \"string\" ? v * 2 : 0\n}", "expected number, got string"},
 		"unknown compared to array": {"function f(v: unknown, xs: number[]): boolean {\n  return v === xs\n}", "comparing unknown and number[] is always false"},
+		"callback needs more args":  {"function add(a: number, b: number, c: number): number {\n  return a + b + c\n}\nfunction f(xs: number[]): number[] {\n  return xs.map(add)\n}", `in.ts:5:17 GODE_TYPE_002 error: add needs 3 argument(s), but it is called with 2 here`},
 		"use before const":          {"const words: string[] = []\nfunction f(): number {\n  const n = words.length\n  const words = 3\n  return n + words\n}", `in.ts:3:13 GODE_BIND_005 error: "words" is used before its declaration`},
 		"const in its own value":    {"function f(): number {\n  const x = x + 1\n  return x\n}", `in.ts:2:13 GODE_BIND_005 error: "x" is used before its declaration`},
 		"use in an inner block":     {"function f(): number {\n  {\n    console.log(t)\n  }\n  const t = 5\n  return t\n}", `in.ts:3:17 GODE_BIND_005 error: "t"`},

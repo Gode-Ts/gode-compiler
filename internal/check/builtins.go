@@ -98,6 +98,13 @@ func (c *Checker) arrayCall(e *syntax.CallExpr, recv *Type, method string) *Type
 			c.errorf(e.Pos, "GODE_TYPE_002", "%s needs a callback", method)
 			return Invalid
 		}
+		if id, ok := e.Args[i].(*syntax.Ident); ok {
+			// xs.map(double): the function, called with the arguments it
+			// takes.
+			if sym := c.scope.lookup(id.Name); sym != nil && sym.Kind == SymFunc && sym.Func != nil {
+				e.Args[i] = &syntax.ArrowFunc{Pos: id.Pos, Ref: id}
+			}
+		}
 		arrow, ok := e.Args[i].(*syntax.ArrowFunc)
 		if !ok {
 			c.errorf(e.Args[i].ExprPos(), "GODE_SUBSET_001", "%s needs an inline arrow function", method)

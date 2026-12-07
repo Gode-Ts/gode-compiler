@@ -13,7 +13,7 @@ import { render as fill, encode, sortWith, Formatter, join, list, defaults, prin
 import type { EncodeOptions, Heading } from "optkit"
 import { twice, count as countChars, flat } from "augkit"
 import { prop, column, pick as pickKeys, omit, has, keysOf, where, patch, describe, settled, indexBy } from "keykit"
-import { partition, toPairs, fromPairs, zip as zipPairs, stats, span, findBy } from "pairkit"
+import { partition, toPairs, fromPairs, zip as zipPairs, stats, span, findBy, mapAll, initial, nth, blank } from "pairkit"
 import { isText, isCount, isNil, keep, head, unwrap, wrapIt, peel, must } from "guardkit"
 import { box, unbox, zip, leaf, depth, List, listOf, Stack, Cache } from "boxkit"
 import type { Box as BoxOf } from "boxkit"
@@ -323,4 +323,11 @@ export async function main(): Promise<void> {
   const byKey = findBy(members, ["age", 31])
   const byFn = findBy(members, (m) => m.name === "bo")
   console.log(byKey !== undefined ? byKey.name : "none", byFn !== undefined ? byFn.age : -1, findBy(members, ["name", "zed"]) === undefined)
+
+  // npm functions passed by name: called with the arguments they take, a
+  // guard carried over; and the overload of blank that returns undefined
+  // left out.
+  const [texts2, rest2] = partition(mixed, isText)
+  const counted = keep(mixed, isCount)
+  console.log(texts2.length, rest2.length, counted.join("+"), mapAll(["ana", "bo"], initial).join(""), mapAll(["ana", "bo"], nth).join(","), blank(5))
 }

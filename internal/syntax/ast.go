@@ -358,6 +358,10 @@ type (
 		Result *TypeExpr
 		Body   *Block
 		Expr   Expr
+		// Ref is set on an arrow the checker writes for a function used
+		// as a value, as filter(xs, isString): it calls Ref with the
+		// arguments it takes, and has no Params or Expr until checked.
+		Ref *Ident
 	}
 )
 

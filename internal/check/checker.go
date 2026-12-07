@@ -264,8 +264,9 @@ type Checker struct {
 }
 
 type callbackCall struct {
-	pos syntax.Pos
-	fn  *FuncInfo
+	path string
+	pos  syntax.Pos
+	fn   *FuncInfo
 }
 
 type namedType struct {
@@ -333,6 +334,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 		}
 	}
 	c.bindNPMValues()
+	c.wrapFuncValues(files)
 	// Module variables first: function bodies may use them wherever they are
 	// declared.
 	for _, f := range files {
@@ -971,9 +973,14 @@ func (c *Checker) propagate() {
 			}
 		}
 	}
+	seen := map[callbackCall]bool{}
 	for _, call := range c.callbackCalls {
-		if call.fn.Type.Throws || call.fn.Type.Async {
+		if (call.fn.Type.Throws || call.fn.Type.Async) && !seen[call] {
+			seen[call] = true
+			saved := c.path
+			c.path = call.path
 			c.errorf(call.pos, "GODE_SUBSET_001", "%s can raise an error, which a callback cannot pass on; use a for...of loop", call.fn.Name)
+			c.path = saved
 		}
 	}
 }

@@ -145,6 +145,9 @@ func (w *reader) expr(e syntax.Expr) {
 			w.expr(x)
 		}
 	case *syntax.ArrowFunc:
+		if e.Ref != nil && e.Expr == nil {
+			w.expr(e.Ref)
+		}
 		w.block(e.Body)
 		w.expr(e.Expr)
 	}
@@ -251,6 +254,9 @@ func (w *visitor) expr(e syntax.Expr) {
 			w.expr(x)
 		}
 	case *syntax.ArrowFunc:
+		if e.Ref != nil && e.Expr == nil {
+			w.expr(e.Ref)
+		}
 		w.block(e.Body)
 		w.expr(e.Expr)
 	}

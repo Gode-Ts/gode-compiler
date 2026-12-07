@@ -567,6 +567,12 @@ func (l *loader) lowerType(t *syntax.TypeExpr, s *fileScope, sub substs, m mode)
 				return nil, err
 			}
 			return named("Promise", as...), nil
+		case "Uppercase", "Lowercase", "Capitalize", "Uncapitalize":
+			// Intrinsic string types: a string, whose letters gode does
+			// not track.
+			if len(t.Args) == 1 {
+				return &syntax.TypeExpr{Pos: t.Pos, Kind: syntax.TypeName, Name: "string"}, nil
+			}
 		case "Exclude", "Extract":
 			if len(t.Args) == 2 {
 				return l.filterLiterals(t, s, sub)

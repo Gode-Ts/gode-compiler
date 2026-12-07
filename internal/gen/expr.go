@@ -148,6 +148,9 @@ func (g *gen) expr(e syntax.Expr) string {
 		elems := g.seq(len(e.Elems), func(i int) string { return g.valueAs(e.Elems[i], t.Elem) })
 		return g.goType(t) + "{" + strings.Join(elems, ", ") + "}"
 	case *syntax.ArrowFunc:
+		if e.Ref != nil && e.Expr == nil {
+			return g.expr(e.Ref) // a function value that is not npm's
+		}
 		return g.arrow(e, nil)
 	}
 	panic(fmt.Sprintf("gen: unexpected expression %T", e))

@@ -665,7 +665,7 @@ func (c *Checker) noteCall(pos syntax.Pos, fi *FuncInfo) {
 			}
 		}
 		if !c.fn.canThrow {
-			c.callbackCalls = append(c.callbackCalls, callbackCall{pos: pos, fn: fi})
+			c.callbackCalls = append(c.callbackCalls, callbackCall{path: c.path, pos: pos, fn: fi})
 		}
 	} else if fi.Type.Async {
 		c.errorf(pos, "GODE_SUBSET_001", "async functions cannot be called at the top level")
@@ -930,6 +930,22 @@ func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type
 	if expected != nil && NonNull(expected).Kind == KFunc {
 		want = NonNull(expected).Func
 	}
+	if e.Ref != nil {
+		own, ok := c.refArrow(e, want)
+		if !ok {
+			t := c.expr(e.Ref, expected)
+			c.Info.Types[e.Ref] = t
+			return t
+		}
+		if own == nil && e.Expr == nil {
+			// Reported: a function of no known shape, so that callers
+			// reading its result do not cascade.
+			return &Type{Kind: KFunc, Func: &Func{Result: Invalid}}
+		}
+		if want == nil {
+			want = own
+		}
+	}
 	fn := &Func{Async: e.Async}
 	info := &ArrowInfo{Type: fn, Handler: handler}
 	// A callback given to an npm package may throw: the error crosses
@@ -1001,6 +1017,13 @@ func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type
 	}
 	c.fn = savedFn
 	fn.Result = result
+	if e.Ref != nil {
+		// The guard of the function called carries over: its parameters
+		// are the arrow's.
+		if call := c.Info.Calls[e.Expr.(*syntax.CallExpr)]; call != nil && call.Func != nil && call.Func.Type.Guard != nil && call.Func.Type.Guard.Param < len(fn.Params) && call.Func.Type.Guard.Type.Kind != KNull {
+			fn.Guard = call.Func.Type.Guard
+		}
+	}
 	return &Type{Kind: KFunc, Func: fn}
 }
 

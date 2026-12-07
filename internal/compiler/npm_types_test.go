@@ -138,6 +138,8 @@ export function f(v: unknown): number { if (isText(v)) { return 1 } return v.len
 export function f(): number { return head(5) }`, `this conditional type is number here, which gode cannot represent`},
 		"guard callback narrows": {`import { keep } from "guardkit"
 export function f(xs: unknown[]): number { return keep(xs, (v): v is string => typeof v === "string")[0].length }`, ""},
+		"generic function as a value": {`import { blank } from "pairkit"
+export function f(): void { const g = blank }`, `blank is generic or overloaded, so its type needs a context`},
 		"tuple index not literal": {`import { stats } from "pairkit"
 export function f(i: number): number { return stats([1])[i] }`, `a tuple [number, number, number] is indexed by a number literal from 0 to 2`},
 		"tuple index out of range": {`import { stats } from "pairkit"
