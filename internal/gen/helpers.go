@@ -1357,6 +1357,65 @@ func godeConcat[T any](a, b []T) []T {
 	return append(append(out, a...), b...)
 }`},
 
+	"godeSort": {imports: []string{"sort"}, code: `
+// godeSort sorts xs in place, stably, as Array.prototype.sort does with a
+// compare function: a negative result puts a first, NaN is 0.
+func godeSort[T any](xs []T, cmp func(T, T) float64) []T {
+	sort.SliceStable(xs, func(i, j int) bool { return cmp(xs[i], xs[j]) < 0 })
+	return xs
+}`},
+
+	"godeSortBy": {deps: []string{"godeLessUTF16"}, imports: []string{"sort"}, code: `
+// godeSortBy sorts xs in place, stably, by the text of each element, as
+// Array.prototype.sort does without a compare function.
+func godeSortBy[T any](xs []T, text func(T) string) []T {
+	keys := make([]string, len(xs))
+	for i, x := range xs {
+		keys[i] = text(x)
+	}
+	idx := make([]int, len(xs))
+	for i := range idx {
+		idx[i] = i
+	}
+	sort.SliceStable(idx, func(i, j int) bool { return godeLessUTF16(keys[idx[i]], keys[idx[j]]) })
+	sorted := make([]T, len(xs))
+	for i, k := range idx {
+		sorted[i] = xs[k]
+	}
+	copy(xs, sorted)
+	return xs
+}`},
+
+	"godeLessUTF16": {imports: []string{"unicode/utf8"}, code: `
+// godeLessUTF16 compares strings by UTF-16 code units, as JavaScript does.
+func godeLessUTF16(a, b string) bool {
+	for a != "" && b != "" {
+		r1, n1 := utf8.DecodeRuneInString(a)
+		r2, n2 := utf8.DecodeRuneInString(b)
+		if r1 != r2 {
+			u1, u2 := r1, r2
+			if u1 >= 0x10000 {
+				u1 = 0xD800 + (u1-0x10000)>>10
+			}
+			if u2 >= 0x10000 {
+				u2 = 0xD800 + (u2-0x10000)>>10
+			}
+			if u1 != u2 {
+				return u1 < u2
+			}
+			return r1 < r2
+		}
+		a, b = a[n1:], b[n2:]
+	}
+	return a == "" && b != ""
+}`},
+
+	"godeReverse": {imports: []string{"slices"}, code: `
+func godeReverse[T any](xs []T) []T {
+	slices.Reverse(xs)
+	return xs
+}`},
+
 	"godeMap": {code: `
 func godeMap[T, R any](xs []T, f func(T, float64) R) []R {
 	out := make([]R, len(xs))

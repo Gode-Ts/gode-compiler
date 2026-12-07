@@ -91,6 +91,14 @@ guard narrow their elements as TypeScript does: `raw.filter(isText)` on an
 `unknown[]` is `string[]` (to a primitive), and
 `pets.filter((p): p is Pet => p !== null)` drops the `null`.
 
+`sort` and `reverse` change the array in place and return it, and
+`toSorted` and `toReversed` return a copy. Sorting is stable, as in V8;
+with a compare function (`(a, b) => a.age - b.age`, a function by name or
+an npm function such as date-fns's `compareAsc`) a negative result puts
+`a` first, and without one strings, numbers and booleans are ordered by
+their text in UTF-16 code units, as JavaScript does (`[10, 9, 1].sort()`
+is `[1, 10, 9]`).
+
 A value of type `unknown` can be compared with a string, number or boolean
 (`v === "ada"`), and `typeof v === "string"` (or `"number"`, `"boolean"`)
 makes it that type where the test holds:

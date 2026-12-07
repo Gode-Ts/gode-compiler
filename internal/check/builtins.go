@@ -55,7 +55,8 @@ var stringMethods = map[string]methodSig{
 var arrayMethods = map[string]bool{
 	"push": true, "pop": true, "includes": true, "indexOf": true, "join": true, "slice": true,
 	"map": true, "filter": true, "find": true, "findIndex": true, "some": true, "every": true,
-	"forEach": true, "reduce": true, "concat": true,
+	"forEach": true, "reduce": true, "concat": true, "sort": true, "toSorted": true,
+	"reverse": true, "toReversed": true,
 }
 
 func (c *Checker) fixedArgs(e *syntax.CallExpr, name string, sig methodSig) *Type {
@@ -208,6 +209,34 @@ func (c *Checker) arrayCall(e *syntax.CallExpr, recv *Type, method string) *Type
 		extra(1)
 		cb(0, nil)
 		return Void
+	case "sort", "toSorted":
+		extra(1)
+		if len(e.Args) == 0 {
+			switch elem.Kind {
+			case KString, KNumber, KBool, KInvalid:
+			default:
+				c.errorf(e.Pos, "GODE_SUBSET_001", "%s() without a compare function needs an array of strings, numbers or booleans; pass (a, b) => ...", method)
+			}
+			return recv
+		}
+		if id, ok := e.Args[0].(*syntax.Ident); ok {
+			if sym := c.scope.lookup(id.Name); sym != nil && sym.Kind == SymFunc && sym.Func != nil {
+				e.Args[0] = &syntax.ArrowFunc{Pos: id.Pos, Ref: id}
+			}
+		}
+		arrow, ok := e.Args[0].(*syntax.ArrowFunc)
+		if !ok {
+			c.errorf(e.Args[0].ExprPos(), "GODE_SUBSET_001", "%s needs an inline arrow function", method)
+			c.expr(e.Args[0], nil)
+			return recv
+		}
+		t := c.inlineArrow(arrow, &Type{Kind: KFunc, Func: &Func{Params: []*Type{elem, elem}, Result: Number}})
+		c.Info.Types[arrow] = t
+		c.want(arrow, t.Func.Result, Number)
+		return recv
+	case "reverse", "toReversed":
+		extra(0)
+		return recv
 	case "reduce":
 		if len(e.Args) != 2 {
 			c.errorf(e.Pos, "GODE_TYPE_002", "reduce needs a callback and an initial value")

@@ -472,6 +472,28 @@ func (g *gen) arrayMethod(e *syntax.CallExpr, recvType *check.Type, method strin
 		return helper("godeFindPtr", callback(0, elem, check.Number))
 	case "findIndex":
 		return helper("godeFindIndex", callback(0, elem, check.Number))
+	case "sort", "toSorted", "reverse", "toReversed":
+		if strings.HasPrefix(method, "to") {
+			// A sorted or reversed copy.
+			g.use("slices")
+			recv = "slices.Clone(" + recv + ")"
+		}
+		if strings.HasSuffix(method, "everse") || strings.HasSuffix(method, "eversed") {
+			return helper("godeReverse")
+		}
+		if len(e.Args) == 1 {
+			return helper("godeSort", callback(0, elem, elem))
+		}
+		g.helper("godeSortBy")
+		switch elem.Kind {
+		case check.KNumber:
+			g.helper("godeNumStr")
+			return "godeSortBy(" + recv + ", godeNumStr)"
+		case check.KBool:
+			g.use("strconv")
+			return "godeSortBy(" + recv + ", strconv.FormatBool)"
+		}
+		return "godeSortBy(" + recv + ", func(s string) string { return s })"
 	case "some":
 		return helper("godeSome", callback(0, elem, check.Number))
 	case "every":
