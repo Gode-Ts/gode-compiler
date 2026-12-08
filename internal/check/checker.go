@@ -1136,6 +1136,7 @@ func (c *Checker) funcBody(fi *FuncInfo) {
 		}
 	}
 	c.block(fi.Decl.Body, false)
+	c.checkAliases(fi.Decl.Body)
 	if fi.Type.Result == nil {
 		fi.Type.Result = c.inferResult(fi.Decl.Pos, c.fn.inferred)
 	}

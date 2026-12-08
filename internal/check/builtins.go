@@ -307,6 +307,10 @@ func (c *Checker) checkPushTarget(e *syntax.CallExpr) {
 		if sym := c.Info.Uses[id]; sym != nil && sym.Kind == SymParam {
 			c.errorf(e.Pos, "GODE_SUBSET_001", "cannot push to or pop from parameter %q: the caller would not see the change; return a new array instead", id.Name)
 		}
+		return
+	}
+	if !c.arrayPlace(m.X) {
+		c.errorf(e.Pos, "GODE_SUBSET_001", "push and pop need an array kept in a variable, a property, an element or a Map entry")
 	}
 }
 

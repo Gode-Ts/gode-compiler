@@ -201,26 +201,59 @@ func (g *gen) callStmt(e *syntax.CallExpr) bool {
 	if ci == nil || ci.Builtin != "array.push" {
 		return false
 	}
-	g.push(e)
+	g.push(e, false)
 	return true
 }
 
-func (g *gen) push(e *syntax.CallExpr) string {
+// push appends to the array; used says whether its new length is read.
+func (g *gen) push(e *syntax.CallExpr, used bool) string {
 	m := e.Fn.(*syntax.MemberExpr)
-	elem := g.typeOf(m.X).Elem
-	if hasSpread(e.Args) {
-		list := g.elemList(e.Args, elem)
-		target := g.lvalue(m.X)
-		g.line("%s = append(%s, %s...)", target, target, list)
-		return "float64(len(" + target + "))"
+	elem := check.NonNull(g.typeOf(m.X)).Elem
+	var n string
+	g.arrayPlace(m.X, func(target string) {
+		if hasSpread(e.Args) {
+			list := g.elemList(e.Args, elem)
+			g.line("%s = append(%s, %s...)", target, target, list)
+		} else {
+			vals := make([]string, len(e.Args))
+			for i, a := range e.Args {
+				vals[i] = g.valueAs(a, elem)
+			}
+			g.line("%s = append(%s, %s)", target, target, strings.Join(vals, ", "))
+		}
+		if used {
+			n = g.temp()
+			g.line("%s := float64(len(%s))", n, target)
+		}
+	})
+	return n
+}
+
+// arrayPlace runs f with the Go place that holds the array x, which f
+// may change: for m.get(k), a copy of the entry written back after.
+func (g *gen) arrayPlace(x syntax.Expr, f func(target string)) {
+	call, ok := check.MapEntry(x, g.info)
+	if !ok {
+		f(g.lvalue(x))
+		return
 	}
-	vals := make([]string, len(e.Args))
-	for i, a := range e.Args {
-		vals[i] = g.valueAs(a, elem)
+	mt := g.typeOf(call.Fn.(*syntax.MemberExpr).X)
+	recv := g.expr(call.Fn.(*syntax.MemberExpr).X)
+	if !isSimple(recv) {
+		tmp := g.temp()
+		g.line("%s := %s", tmp, recv)
+		recv = tmp
 	}
-	target := g.lvalue(m.X)
-	g.line("%s = append(%s, %s)", target, target, strings.Join(vals, ", "))
-	return "float64(len(" + target + "))"
+	key := g.typedConst(g.valueAs(call.Args[0], mt.Key), mt.Key)
+	if !isSimple(key) {
+		tmp := g.temp()
+		g.line("%s := %s", tmp, key)
+		key = tmp
+	}
+	entry := g.temp()
+	g.line("%s, _ := %s.Get(%s)", entry, paren(recv), key)
+	f(entry)
+	g.line("%s.Set(%s, %s)", paren(recv), key, entry)
 }
 
 func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
@@ -591,17 +624,18 @@ func (g *gen) arrayMethod(e *syntax.CallExpr, recvType *check.Type, method strin
 	m := e.Fn.(*syntax.MemberExpr)
 	elem := recvType.Elem
 	if method == "push" {
-		return g.push(e)
+		return g.push(e, true)
 	}
 	if method == "pop" {
-		target := g.lvalue(m.X)
 		t := g.typeOf(e)
 		tmp := g.temp()
 		g.line("var %s %s", tmp, g.goType(t))
-		g.line("if n := len(%s); n > 0 {", target)
-		g.line("%s = %s", tmp, g.convert(target+"[n-1]", elem, t))
-		g.line("%s = %s[:n-1]", target, target)
-		g.line("}")
+		g.arrayPlace(m.X, func(target string) {
+			g.line("if n := len(%s); n > 0 {", target)
+			g.line("%s = %s", tmp, g.convert(target+"[n-1]", elem, t))
+			g.line("%s = %s[:n-1]", target, target)
+			g.line("}")
+		})
 		return tmp
 	}
 	recv := g.expr(m.X)

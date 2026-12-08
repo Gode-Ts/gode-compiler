@@ -724,6 +724,9 @@ func (g *gen) assign(s *syntax.AssignStmt) {
 // lvalue spells an assignment target.
 func (g *gen) lvalue(e syntax.Expr) string {
 	switch e := e.(type) {
+	case *syntax.AssertExpr:
+		// xs! = ..., xs!.push(...): the same place
+		return g.lvalue(e.X)
 	case *syntax.Ident:
 		return g.info.Uses[e].GoName
 	case *syntax.MemberExpr:

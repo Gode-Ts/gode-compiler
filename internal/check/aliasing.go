@@ -1,0 +1,313 @@
+package check
+
+import (
+	"fmt"
+
+	"github.com/Gode-Ts/gode-compiler/internal/syntax"
+)
+
+// A JavaScript array is shared by every name that holds it; a Go slice
+// is not: push and pop on one copy of a slice change only that copy's
+// length. checkAliases rejects, in a function body, push and pop on a
+// local array that another name may hold: one read from a property,
+// element, Map entry or other variable, or one stored somewhere, or
+// passed to a function, before the call.
+
+// MapEntry returns m.get(k), maybe with !, that x is: push and pop on it
+// write the Map entry back.
+func MapEntry(x syntax.Expr, info *Info) (*syntax.CallExpr, bool) {
+	if a, ok := x.(*syntax.AssertExpr); ok && a.Op == "!" {
+		x = a.X
+	}
+	call, ok := x.(*syntax.CallExpr)
+	if !ok {
+		return nil, false
+	}
+	ci := info.Calls[call]
+	return call, ci != nil && ci.Builtin == "map.get"
+}
+
+// arrayPlace reports whether push and pop can change x where it is
+// kept: a variable, a property, an element or a Map entry.
+func (c *Checker) arrayPlace(x syntax.Expr) bool {
+	switch x := x.(type) {
+	case *syntax.Ident:
+		return true
+	case *syntax.MemberExpr:
+		info := c.Info.Members[x]
+		return !x.Optional && info != nil && (info.Field != nil || info.Builtin == "record.key") && c.arrayPlace(x.X)
+	case *syntax.IndexExpr:
+		return c.arrayPlace(x.X)
+	case *syntax.AssertExpr:
+		if _, ok := MapEntry(x, c.Info); ok {
+			return true
+		}
+		return x.Op == "!" && c.arrayPlace(x.X)
+	case *syntax.CallExpr:
+		_, ok := MapEntry(x, c.Info)
+		return ok
+	}
+	return false
+}
+
+type aliasEvent struct {
+	pos  syntax.Pos
+	node any
+}
+
+func before(a, b syntax.Pos) bool {
+	return a.Line < b.Line || a.Line == b.Line && a.Col < b.Col
+}
+
+// checkAliases runs on a function body once it is checked.
+func (c *Checker) checkAliases(body *syntax.Block) {
+	if body == nil {
+		return
+	}
+	shared := map[*Symbol]string{}          // why the array may be held elsewhere
+	escapes := map[*Symbol][]aliasEvent{}   // where it is stored or passed
+	mutations := map[*Symbol][]aliasEvent{} // push and pop on it
+	// fromEntry is the Map entry, m.get(k), a local was read from, and
+	// setBack where m.set(k, local) stores it again.
+	fromEntry := map[*Symbol]string{}
+	setBack := map[*Symbol][]aliasEvent{}
+	var loops []any
+	local := func(e syntax.Expr) *Symbol {
+		for {
+			a, ok := e.(*syntax.AssertExpr)
+			if !ok {
+				break
+			}
+			e = a.X
+		}
+		id, ok := e.(*syntax.Ident)
+		if !ok {
+			return nil
+		}
+		sym := c.Info.Uses[id]
+		if sym != nil && sym.NarrowedFrom != nil {
+			sym = sym.NarrowedFrom
+		}
+		if sym == nil || sym.Kind != SymLocal || NonNull(sym.Type).Kind != KArray {
+			return nil
+		}
+		return sym
+	}
+	// stored reports why the array e evaluates to may be held by another
+	// name, "" when it is a new one.
+	var stored func(e syntax.Expr) string
+	stored = func(e syntax.Expr) string {
+		switch e := e.(type) {
+		case *syntax.Ident:
+			if sym := c.Info.Uses[e]; sym != nil && NonNull(sym.Type).Kind == KArray {
+				return "it is the array " + e.Name + " holds"
+			}
+		case *syntax.MemberExpr:
+			if t := c.Info.Types[e]; t != nil && NonNull(t).Kind == KArray {
+				return "it is the array a property holds"
+			}
+		case *syntax.IndexExpr:
+			return "it is the array an element holds"
+		case *syntax.CallExpr:
+			if ci := c.Info.Calls[e]; ci != nil && (ci.Builtin == "map.get" || ci.Builtin == "array.find" || ci.Builtin == "array.at" || ci.Builtin == "array.pop" || ci.Builtin == "array.findLast") {
+				return "it is an array the collection holds"
+			}
+		case *syntax.AssertExpr:
+			return stored(e.X)
+		case *syntax.CondExpr:
+			if s := stored(e.Then); s != "" {
+				return s
+			}
+			return stored(e.Else)
+		case *syntax.BinaryExpr:
+			if e.Op == "??" || e.Op == "||" {
+				if s := stored(e.X); s != "" {
+					return s
+				}
+				return stored(e.Y)
+			}
+		}
+		return ""
+	}
+	escape := func(e syntax.Expr, pos syntax.Pos) {
+		if sym := local(e); sym != nil {
+			escapes[sym] = append(escapes[sym], aliasEvent{pos, loopsCopy(loops)})
+		}
+	}
+	var visit func(n any) bool
+	visit = func(n any) bool {
+		switch n := n.(type) {
+		case *syntax.ArrowFunc:
+			// Runs later, maybe: its pushes count where it is written.
+		case *syntax.ForStmt, *syntax.ForOfStmt, *syntax.WhileStmt:
+			loops = append(loops, n)
+			walkChildren(n, visit)
+			loops = loops[:len(loops)-1]
+			if fo, ok := n.(*syntax.ForOfStmt); ok && !fo.In {
+				// for (const row of grid): row is grid's element.
+				for _, sym := range c.Info.Defs[fo] {
+					if NonNull(sym.Type).Kind == KArray {
+						shared[sym] = "it is an element of the array it loops over"
+					}
+				}
+			}
+			return false
+		case *syntax.VarStmt:
+			if n.Value != nil {
+				escape(n.Value, n.Pos)
+				for _, sym := range c.Info.Defs[n] {
+					if why := stored(n.Value); why != "" && len(n.Names) == 0 {
+						shared[sym] = why
+						fromEntry[sym] = c.entryKey(n.Value)
+					}
+				}
+			}
+		case *syntax.AssignStmt:
+			if n.Op == "=" {
+				escape(n.Value, n.Pos)
+				if sym := local(n.Target); sym != nil {
+					if why := stored(n.Value); why != "" {
+						shared[sym] = why
+					}
+				}
+			}
+		case *syntax.ObjectLit:
+			for _, p := range n.Props {
+				if !p.Spread {
+					escape(p.Value, p.Value.ExprPos())
+				}
+			}
+		case *syntax.ArrayLit:
+			for _, el := range n.Elems {
+				if _, spread := el.(*syntax.SpreadExpr); !spread {
+					escape(el, el.ExprPos())
+				}
+			}
+		case *syntax.NewExpr:
+			for _, a := range n.Args {
+				escape(a, a.ExprPos())
+			}
+		case *syntax.CallExpr:
+			ci := c.Info.Calls[n]
+			if ci != nil && (ci.Builtin == "array.push" || ci.Builtin == "array.pop") {
+				if m, ok := n.Fn.(*syntax.MemberExpr); ok {
+					if sym := local(m.X); sym != nil {
+						mutations[sym] = append(mutations[sym], aliasEvent{n.Pos, loopsCopy(loops)})
+					}
+				}
+			}
+			if ci != nil && ci.Builtin == "map.set" && len(n.Args) == 2 {
+				if sym := local(n.Args[1]); sym != nil {
+					if k := c.entryKey(n); k != "" {
+						setBack[sym] = append(setBack[sym], aliasEvent{n.Pos, k})
+					}
+				}
+			}
+			retains := ci == nil || ci.Kind != CallBuiltin
+			switch {
+			case ci == nil:
+			case ci.Builtin == "array.push", ci.Builtin == "array.unshift", ci.Builtin == "map.set", ci.Builtin == "set.add":
+				retains = true
+			}
+			if retains {
+				for _, a := range n.Args {
+					escape(a, a.ExprPos())
+				}
+			}
+		}
+		return true
+	}
+	walkChildren(body, visit)
+	for sym, ms := range mutations {
+		for _, m := range ms {
+			why := shared[sym]
+			if why != "" && fromEntry[sym] != "" {
+				// m.get(k) ?? [], pushed to, then m.set(k, it): the entry
+				// is the array again.
+				for _, s := range setBack[sym] {
+					if s.node.(string) == fromEntry[sym] && before(m.pos, s.pos) {
+						why = ""
+						break
+					}
+				}
+				if why == "" {
+					continue
+				}
+			}
+			if why == "" {
+				for _, e := range escapes[sym] {
+					if before(e.pos, m.pos) || shareLoop(e.node.([]any), m.node.([]any)) {
+						why = "it was stored or passed before, and is the same array there"
+						break
+					}
+				}
+			}
+			if why != "" {
+				c.errorf(m.pos, "GODE_SUBSET_001", "push and pop on %s would not change the array other names hold (%s): Go arrays are values; change it where it is kept, or copy it with [...%s]", sym.Name, why, sym.Name)
+				break
+			}
+		}
+	}
+}
+
+// entryKey names the Map entry of m.get(k) or m.set(k, v), maybe within
+// m.get(k) ?? [], when m and k are names, properties or literals: "" for
+// anything else.
+func (c *Checker) entryKey(e syntax.Expr) string {
+	switch x := e.(type) {
+	case *syntax.BinaryExpr:
+		if x.Op == "??" || x.Op == "||" {
+			return c.entryKey(x.X)
+		}
+		return ""
+	case *syntax.AssertExpr:
+		return c.entryKey(x.X)
+	}
+	call, ok := e.(*syntax.CallExpr)
+	if !ok || len(call.Args) == 0 {
+		return ""
+	}
+	ci := c.Info.Calls[call]
+	m, ok := call.Fn.(*syntax.MemberExpr)
+	if ci == nil || !ok || ci.Builtin != "map.get" && ci.Builtin != "map.set" {
+		return ""
+	}
+	recv, key := PathKey(m.X), PathKey(call.Args[0])
+	switch k := call.Args[0].(type) {
+	case *syntax.StringLit:
+		key = "\"" + k.Value
+	case *syntax.NumberLit:
+		key = fmt.Sprint(k.Value)
+	}
+	if recv == "" || key == "" {
+		return ""
+	}
+	return recv + "\x00" + key
+}
+
+func loopsCopy(loops []any) []any {
+	return append([]any(nil), loops...)
+}
+
+func shareLoop(a, b []any) bool {
+	for _, x := range a {
+		for _, y := range b {
+			if x == y {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// walkChildren walks what is under n, not n itself.
+func walkChildren(n any, fn func(any) bool) {
+	first := true
+	syntax.Walk(n, func(x any) bool {
+		if first {
+			first = false
+			return true
+		}
+		return fn(x)
+	})
+}
