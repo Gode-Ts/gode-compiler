@@ -67,11 +67,12 @@ Generated Go keeps TypeScript semantics where the languages differ:
   by A's constructor before B's initializer sets it is Go's zero value,
   not `undefined`.
 - Default parameter values (`greeting = "Hello"`, `end = start + 5`,
-  `opts: Options = { ... }`) in functions, methods and constructors:
-  callers may leave the parameter out or pass `undefined`; the default,
-  which may read earlier parameters, is evaluated on each call. The type
-  comes from the annotation or a literal default. Arrow functions and
-  parameters that may be null cannot have defaults yet.
+  `opts: Options = { ... }`) in functions, methods, constructors and
+  arrows kept as values: callers may leave the parameter out or pass
+  `undefined`; the default, which may read earlier parameters, is
+  evaluated on each call. The type comes from the annotation or a
+  literal default. Callbacks given to methods, and parameters that may
+  be null, cannot have defaults yet.
 - Error classes: `class HttpError extends Error` can be thrown, caught
   and told apart with `catch (e) { if (e instanceof HttpError) ... }`,
   which narrows `e` to read its own properties and methods. Errors have

@@ -290,8 +290,12 @@ func (g *gen) function(fi *check.FuncInfo) {
 
 // defaults sets the parameters x = v: to the argument, or to v when it
 // was left out.
-func (g *gen) defaults(fi *check.FuncInfo) {
-	for _, d := range fi.Defaults {
+func (g *gen) defaults(fi *check.FuncInfo) { g.paramDefaults(fi.Defaults) }
+
+// paramDefaults sets each parameter with a default to its value or the
+// default.
+func (g *gen) paramDefaults(defaults []*check.ParamDefault) {
+	for _, d := range defaults {
 		local, arg := d.Local.GoName, d.Param.GoName
 		if d.Local.Type.IsReference() {
 			g.line("%s := %s", local, arg)

@@ -1265,11 +1265,23 @@ func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type
 	c.scope = &scope{parent: c.scope, syms: map[string]*Symbol{}, fn: true}
 	defer func() { c.scope = saved }()
 	for i, p := range e.Params {
-		if p.Default != nil {
-			c.errorf(p.Pos, "GODE_SUBSET_001", "default parameter values of arrow functions are not supported yet")
+		if p.Default != nil && want != nil {
+			c.errorf(p.Pos, "GODE_SUBSET_001", "default values of callback parameters are not supported")
 		}
 		var t *Type
 		switch {
+		case p.Default != nil && want == nil:
+			// (x = 1) or (x: T = v): optional, the value or the default.
+			if p.Type != nil {
+				t = c.resolveType(p.Type)
+			} else if t = c.literalType(p.Default); t == nil {
+				c.errorf(p.Pos, "GODE_TYPE_001", "parameter %q needs a type annotation", p.Name)
+				t = Invalid
+			}
+			if t.Kind == KNullable {
+				c.errorf(p.Pos, "GODE_SUBSET_001", "a default value for parameter %q, which may be null, is not supported", p.Name)
+			}
+			t = UndefOf(t)
 		case p.Type != nil:
 			t = c.resolveType(p.Type)
 			if want != nil && i < len(want.Params) && !Identical(t, want.Params[i]) {
@@ -1286,6 +1298,11 @@ func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type
 		sym := &Symbol{Name: p.Name, GoName: goLocal(p.Name), Kind: SymParam, Type: t}
 		c.scope.syms[p.Name] = sym
 		info.Params = append(info.Params, sym)
+		if p.Default != nil && want == nil {
+			sym.GoName += "_"
+			local := &Symbol{Name: p.Name, GoName: goLocal(p.Name), Kind: SymParam, Type: NonNull(t)}
+			info.Defaults = append(info.Defaults, &ParamDefault{Param: sym, Local: local, Value: p.Default})
+		}
 	}
 	if want != nil && len(e.Params) > len(want.Params) {
 		c.errorf(e.Pos, "GODE_TYPE_002", "the callback takes at most %d parameter(s)", len(want.Params))
@@ -1306,6 +1323,10 @@ func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type
 	if inline && savedFn != nil {
 		info.Inline = true
 		c.fn.outer = savedFn
+	}
+	for _, d := range info.Defaults {
+		c.want(d.Value, c.expr(d.Value, d.Local.Type), d.Local.Type)
+		c.scope.syms[d.Local.Name] = d.Local
 	}
 	if e.Expr != nil {
 		t := c.expr(e.Expr, result)

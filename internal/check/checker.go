@@ -121,6 +121,9 @@ type ArrowInfo struct {
 	// carries the error out of the callback as a panic the method's call
 	// recovers.
 	Inline, Panics bool
+	// Defaults are the parameters with a default value, as for a
+	// function.
+	Defaults []*ParamDefault
 	// Value marks an arrow used as a value, kept and called later: it
 	// throws as a panic too, which a call of a function value recovers.
 	Value           bool

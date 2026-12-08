@@ -1063,6 +1063,7 @@ func (g *gen) arrow(e *syntax.ArrowFunc, want *check.Func) string {
 		g.fn.ctx = saved.ctx
 	}
 	body := g.capture(func() {
+		g.paramDefaults(info.Defaults)
 		if e.Expr != nil {
 			g.returnStmt(&syntax.ReturnStmt{Pos: e.Pos, Value: e.Expr})
 			return
