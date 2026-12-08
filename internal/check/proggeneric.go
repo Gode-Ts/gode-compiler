@@ -1,0 +1,214 @@
+package check
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/Gode-Ts/gode-compiler/internal/names"
+	"github.com/Gode-Ts/gode-compiler/internal/syntax"
+)
+
+// progGeneric is a generic function of the program. Each call infers its
+// type parameters from the arguments, or takes them as written, and calls
+// the instance for those types: a copy of the function, checked and
+// written with the type parameters bound.
+type progGeneric struct {
+	decl  *syntax.FuncDecl
+	insts map[string]*FuncInfo
+	order []*FuncInfo
+}
+
+// maxInstances bounds the instances of one generic function, which a
+// function calling itself with ever larger types would not.
+const maxInstances = 64
+
+func (c *Checker) declareGeneric(fd *syntax.FuncDecl) {
+	if fd.Declare {
+		c.errorf(fd.Pos, "GODE_SUBSET_001", "generic declare function is not supported")
+		return
+	}
+	fi := &FuncInfo{Decl: fd, Name: fd.Name, GoName: names.Exported(fd.Name), path: c.path, checked: true,
+		progGeneric: &progGeneric{decl: fd, insts: map[string]*FuncInfo{}}}
+	unknown := map[string]*Type{}
+	for _, tp := range fd.TypeParams {
+		unknown[tp.Name] = Unknown
+	}
+	c.withTypeArgs(unknown, func() {
+		fi.Type = c.signature(fd.Pos, fd.Name, fd.Params, fd.Result, fd.Async, false)
+	})
+	if fi.Type.Result == nil {
+		fi.Type.Result = Unknown
+	}
+	c.funcs[fd.Name] = fi
+	c.module.syms[fd.Name] = &Symbol{Name: fd.Name, GoName: fi.GoName, Kind: SymFunc, Type: &Type{Kind: KFunc, Func: fi.Type}, Const: true, Func: fi}
+}
+
+func (c *Checker) withTypeArgs(args map[string]*Type, f func()) {
+	saved := c.typeArgs
+	c.typeArgs = args
+	defer func() { c.typeArgs = saved }()
+	f()
+}
+
+// progGenericCall checks a call of a generic function of the program:
+// first the arguments that are not arrows, from which it infers the type
+// parameters, then the arrows, given the parameter types inferred so far,
+// whose results may complete the inference.
+func (c *Checker) progGenericCall(e *syntax.CallExpr, tmpl *FuncInfo, awaited bool) *Type {
+	g := tmpl.progGeneric
+	fd := g.decl
+	vars := map[string]bool{}
+	bind := map[string]*Type{}
+	for _, tp := range fd.TypeParams {
+		vars[tp.Name] = true
+	}
+	if len(e.TypeArgs) > 0 {
+		if len(e.TypeArgs) > len(fd.TypeParams) {
+			c.errorf(e.Pos, "GODE_TYPE_002", "%s takes %d type argument(s)", fd.Name, len(fd.TypeParams))
+		}
+		for i, te := range e.TypeArgs {
+			if i < len(fd.TypeParams) {
+				bind[fd.TypeParams[i].Name] = c.resolveType(te)
+			}
+		}
+	}
+	if len(e.Args) > len(fd.Params) {
+		c.errorf(e.Pos, "GODE_TYPE_002", "expected %d argument(s), got %d", len(fd.Params), len(e.Args))
+		c.args(e.Args)
+		return Invalid
+	}
+	types := make([]*Type, len(e.Args))
+	// retype marks literals typed first only to infer from, as ["k", 2]
+	// for [A, B]: they are typed again for the instance.
+	retype := make([]bool, len(e.Args))
+	phase := func(a syntax.Expr) int {
+		switch a.(type) {
+		case *syntax.ArrowFunc:
+			return 2
+		case *syntax.ObjectLit, *syntax.ArrayLit:
+			return 1
+		}
+		return 0
+	}
+	for step := 0; step < 3; step++ {
+		for i, a := range e.Args {
+			if phase(a) != step {
+				continue
+			}
+			p := fd.Params[i]
+			var expected *Type
+			if p.Type != nil {
+				expected = c.paramExpected(p, bind, vars)
+			}
+			if expected == nil && step == 1 && p.Type != nil && !hasArrow(a) {
+				retype[i] = true
+				mark := len(c.diags)
+				types[i] = c.literalShape(a, p.Type)
+				c.diags = c.diags[:mark]
+			} else {
+				types[i] = c.expr(a, expected)
+			}
+			if p.Type != nil {
+				c.infer(a.ExprPos(), p.Type, types[i], bind, vars)
+			}
+		}
+	}
+	for _, tp := range fd.TypeParams {
+		if bind[tp.Name] != nil {
+			continue
+		}
+		switch {
+		case tp.Default != nil:
+			bind[tp.Name] = c.resolveType(tp.Default)
+		default:
+			c.errorf(e.Pos, "GODE_TYPE_001", "cannot infer the type parameter %s of %s; write it, as %s<...>(...)", tp.Name, fd.Name, fd.Name)
+			bind[tp.Name] = Invalid
+		}
+	}
+	inst := c.progInstance(e.Pos, tmpl, bind)
+	if inst == nil {
+		return Invalid
+	}
+	if n := requiredArgs(inst.Type); len(e.Args) < n {
+		c.errorf(e.Pos, "GODE_TYPE_002", "expected %d argument(s), got %d", len(inst.Type.Params), len(e.Args))
+	}
+	for i, a := range e.Args {
+		if retype[i] {
+			types[i] = c.expr(a, inst.Type.Params[i])
+		}
+		c.want(a, types[i], inst.Type.Params[i])
+	}
+	c.Info.Calls[e] = &CallInfo{Kind: CallUser, Func: inst}
+	t := c.funcResult(inst)
+	switch {
+	case inst.Type.Async && !awaited:
+		c.errorf(e.Pos, "GODE_TYPE_002", "async call %q must be awaited", inst.Name)
+	case !inst.Type.Async && awaited:
+		c.errorf(e.Pos, "GODE_TYPE_002", "await target %q must return Promise<T>", inst.Name)
+	}
+	c.noteCall(e.Pos, inst)
+	c.sendable(e.Args, inst)
+	return t
+}
+
+// paramExpected is the type an argument for p is checked against, given
+// the type parameters inferred so far: nil while its type needs one that
+// is not, except for a function, whose result may be the one missing.
+func (c *Checker) paramExpected(p *syntax.Param, bind map[string]*Type, vars map[string]bool) *Type {
+	te := p.Type
+	if !unbound(te, vars, bind) {
+		var t *Type
+		c.withTypeArgs(bind, func() { t = c.resolveType(te) })
+		if p.Optional || p.Default != nil {
+			t = UndefOf(t)
+		}
+		return t
+	}
+	if te.Kind != syntax.TypeFunc || unbound(&syntax.TypeExpr{Kind: syntax.TypeTuple, Params: te.Params}, vars, bind) {
+		return nil
+	}
+	fn := &Func{Result: Invalid} // inferred from the arrow
+	c.withTypeArgs(bind, func() {
+		for _, fp := range te.Params {
+			pt := c.resolveType(fp.Type)
+			if fp.Optional {
+				pt = UndefOf(pt)
+			}
+			fn.Params = append(fn.Params, pt)
+			fn.Names = append(fn.Names, fp.Name)
+		}
+	})
+	return &Type{Kind: KFunc, Func: fn}
+}
+
+// progInstance returns the instance of a generic function for bind,
+// making it the first time.
+func (c *Checker) progInstance(pos syntax.Pos, tmpl *FuncInfo, bind map[string]*Type) *FuncInfo {
+	g := tmpl.progGeneric
+	var key []string
+	for _, tp := range g.decl.TypeParams {
+		key = append(key, typeID(bind[tp.Name]))
+	}
+	k := strings.Join(key, ";")
+	if fi, ok := g.insts[k]; ok {
+		return fi
+	}
+	if len(g.insts) >= maxInstances {
+		c.errorf(pos, "GODE_SUBSET_001", "%s has too many instances: does it call itself with ever larger types?", tmpl.Name)
+		return nil
+	}
+	decl := syntax.Clone(g.decl)
+	decl.TypeParams = nil
+	fi := &FuncInfo{Decl: decl, Name: tmpl.Name, GoName: fmt.Sprintf("%s_%d", tmpl.GoName, len(g.insts)+1), path: tmpl.path, TypeArgs: bind}
+	saved := c.path
+	c.path = tmpl.path
+	c.withTypeArgs(bind, func() {
+		fi.Type = c.signature(decl.Pos, decl.Name, decl.Params, decl.Result, decl.Async, false)
+		c.params(fi, decl.Params)
+	})
+	c.path = saved
+	g.insts[k] = fi
+	g.order = append(g.order, fi)
+	c.Info.Funcs = append(c.Info.Funcs, fi)
+	return fi
+}

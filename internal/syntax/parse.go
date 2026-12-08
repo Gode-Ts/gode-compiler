@@ -415,9 +415,6 @@ func (c *converter) importStmt(n *tree_sitter.Node) *Import {
 func (c *converter) funcDecl(n *tree_sitter.Node, exported, declare bool) *FuncDecl {
 	fn := &FuncDecl{Pos: c.pos(n), Name: c.text(n.ChildByFieldName("name")), Exported: exported, Declare: declare, Async: hasToken(n, "async")}
 	if tp := n.ChildByFieldName("type_parameters"); tp != nil {
-		if !c.decl {
-			c.unsupported(n, "generic function")
-		}
 		fn.TypeParams = c.typeParams(tp)
 	}
 	fn.Params = c.params(n.ChildByFieldName("parameters"))

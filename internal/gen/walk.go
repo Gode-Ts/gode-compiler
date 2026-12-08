@@ -11,7 +11,7 @@ func (g *gen) countReads(files []*syntax.File) {
 	w := &reader{g: g, loopVars: map[*check.Symbol]bool{}}
 	for _, f := range files {
 		for _, fd := range f.Funcs {
-			if fd.Body != nil {
+			if fd.Body != nil && len(fd.TypeParams) == 0 {
 				w.stmts(fd.Body.Stmts)
 			}
 		}
@@ -19,9 +19,9 @@ func (g *gen) countReads(files []*syntax.File) {
 			w.stmt(s)
 		}
 	}
-	// The members of classes.
+	// The members of classes and the instances of generic functions.
 	for _, fi := range g.info.Funcs {
-		if fi.Owner != nil && fi.Decl.Body != nil {
+		if (fi.Owner != nil || fi.TypeArgs != nil) && fi.Decl.Body != nil {
 			w.stmts(fi.Decl.Body.Stmts)
 		}
 	}

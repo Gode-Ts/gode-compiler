@@ -95,7 +95,7 @@ type FuncDecl struct {
 	Params   []*Param
 	Result   *TypeExpr
 	Body     *Block
-	// TypeParams are only read in declaration files.
+	// TypeParams make a generic function: each call checks an instance.
 	TypeParams []*TypeParam
 }
 

@@ -49,6 +49,10 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 			c.errorf(e.Pos, "GODE_SUBSET_001", "class %s can only be used as new %s(...)", e.Name, e.Name)
 			return Invalid
 		case SymFunc:
+			if sym.Func.progGeneric != nil {
+				c.errorf(e.Pos, "GODE_SUBSET_001", "generic function %s can only be called; wrap it in an arrow function to pass it", e.Name)
+				return Invalid
+			}
 			c.funcResult(sym.Func)
 			if sym.Func.Type.Async || sym.Func.Declare {
 				c.errorf(e.Pos, "GODE_SUBSET_001", "%s can only be called, not used as a value", e.Name)
@@ -762,6 +766,9 @@ func (c *Checker) noAwait(e *syntax.CallExpr, awaited bool) {
 }
 
 func (c *Checker) userCall(e *syntax.CallExpr, fi *FuncInfo, awaited bool) *Type {
+	if fi.progGeneric != nil {
+		return c.progGenericCall(e, fi, awaited)
+	}
 	if fi.generic != nil {
 		inst, t := c.genericCall(e.Pos, e.Args, fi, c.explicitArgs(e.Pos, fi.generic, e.TypeArgs))
 		if inst == nil {

@@ -79,6 +79,13 @@ Generated Go keeps TypeScript semantics where the languages differ:
   `String(e)` and templates write `Name: message`. An instance is a Go
   `error`. `JSON.stringify` and `console.log` leave `message` and `name`
   out; Node would write a stack trace for `console.log`.
+- Generic functions: `function first<T>(xs: T[]): T | undefined`. Each
+  call infers the type arguments from its arguments (plain ones first,
+  then object and array literals, then arrows, whose results may complete
+  the inference) or takes them as written, `f<number>(...)`, and calls the
+  instance for those types: a copy of the function checked and written
+  with them, so a constraint such as `T extends { id: string }` lets the
+  body read `x.id`. A generic function can only be called, not passed.
 - Checks narrow properties too: after `if (this.parent !== null)` or in
   `user.address ? user.address.city : ""`, `a.b` is not null until
   something assigns `a.b` or `a`.
@@ -261,7 +268,7 @@ v is string` makes `v` a string inside `if (isText(v))`, and a guard of a
 `T | null` makes it a `T` (`if (!isItem(x)) return` too). An `unknown` is
 narrowed only to `string`, `number` or `boolean`, which Go can assert.
 
-Not supported yet: generic functions and classes, `any`, union types
+Not supported yet: generic classes and arrows, `any`, union types
 other than `T | null`, and callbacks that await or throw.
 
 ## npm packages

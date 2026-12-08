@@ -74,6 +74,10 @@ type FuncInfo struct {
 	// Defaults are the parameters with a default value.
 	Defaults []*ParamDefault
 	Recv     *ClassInfo
+	// TypeArgs bind the type parameters of an instance of a generic
+	// function of the program.
+	TypeArgs    map[string]*Type
+	progGeneric *progGeneric
 	// Super is the name super in a method of a class that extends
 	// another; Abstract marks a method without a body.
 	Super    *Symbol
@@ -518,7 +522,17 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 	if c.usedLib != nil {
 		c.usedLib.Finish(c)
 	}
-	return c.Info, c.diags
+	// The instances of a generic function report the same errors once.
+	seen := map[string]bool{}
+	diags := c.diags[:0]
+	for _, d := range c.diags {
+		k := fmt.Sprint(d)
+		if !seen[k] {
+			seen[k] = true
+			diags = append(diags, d)
+		}
+	}
+	return c.Info, diags
 }
 
 func fileOf(f *syntax.File, fd *syntax.FuncDecl) bool {
@@ -974,6 +988,10 @@ func (c *Checker) declareFunc(fd *syntax.FuncDecl) {
 		c.errorf(fd.Pos, "GODE_BIND_001", "duplicate symbol %q", fd.Name)
 		return
 	}
+	if len(fd.TypeParams) > 0 {
+		c.declareGeneric(fd)
+		return
+	}
 	fi := &FuncInfo{Decl: fd, Name: fd.Name, GoName: names.Exported(fd.Name), Declare: fd.Declare, path: c.path}
 	fi.Type = c.signature(fd.Pos, fd.Name, fd.Params, fd.Result, fd.Async, fd.Declare)
 	c.params(fi, fd.Params)
@@ -1081,10 +1099,10 @@ func (c *Checker) ensureBody(fi *FuncInfo) {
 		return
 	}
 	fi.checking = true
-	savedScope, savedFn, savedPath := c.scope, c.fn, c.path
-	c.path = fi.path
+	savedScope, savedFn, savedPath, savedArgs := c.scope, c.fn, c.path, c.typeArgs
+	c.path, c.typeArgs = fi.path, fi.TypeArgs
 	c.funcBody(fi)
-	c.scope, c.fn, c.path = savedScope, savedFn, savedPath
+	c.scope, c.fn, c.path, c.typeArgs = savedScope, savedFn, savedPath, savedArgs
 	fi.checking = false
 	fi.checked = true
 }
