@@ -386,6 +386,7 @@ type Checker struct {
 	// instances pendingClasses lists until their bodies are checked.
 	genericClasses map[string]*genericClass
 	enums          map[string]*enumInfo
+	numberFormat   *Type // Intl.NumberFormat, once used
 	// funcGoNames are the Go names of the program's functions, which a
 	// type of the same name, as Point for point(), keeps apart from.
 	funcGoNames map[string]bool
@@ -1045,6 +1046,8 @@ func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 		return DateT
 	case "RegExp":
 		return RegExpT
+	case "Intl.NumberFormat":
+		return c.numberFormatType()
 	case "RegExpMatchArray", "RegExpExecArray":
 		return MatchArray
 	case "any":

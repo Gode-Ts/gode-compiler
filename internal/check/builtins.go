@@ -1,6 +1,7 @@
 package check
 
 import (
+	"fmt"
 	"math"
 	"strings"
 
@@ -148,6 +149,7 @@ func (c *Checker) arrayCall(e *syntax.CallExpr, recv *Type, method string) *Type
 				e.Args[i] = &syntax.ArrowFunc{Pos: id.Pos, Ref: id}
 			}
 		}
+		c.wrapCallback(e, i, 2)
 		arrow, ok := e.Args[i].(*syntax.ArrowFunc)
 		if !ok {
 			c.errorf(e.Args[i].ExprPos(), "GODE_SUBSET_001", "%s needs an inline arrow function", method)
@@ -671,6 +673,13 @@ func (c *Checker) numberCall(e *syntax.CallExpr, method string) *Type {
 	case "toFixed", "toString", "toPrecision":
 		c.Info.Calls[e] = &CallInfo{Kind: CallBuiltin, Builtin: "number." + method, Recv: Number}
 		return c.fixedArgs(e, method, methodSig{[]*Type{Number}, 0, String})
+	case "toLocaleString":
+		c.Info.Calls[e] = &CallInfo{Kind: CallBuiltin, Builtin: "number." + method, Recv: Number}
+		if len(e.Args) > 2 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "toLocaleString takes locales and options")
+		}
+		c.numberFormatArgs(e.Args)
+		return String
 	}
 	c.errorf(e.Fn.ExprPos(), "GODE_SUBSET_001", "number method %s() is not supported", method)
 	c.args(e.Args)
@@ -716,3 +725,76 @@ func (c *Checker) localeCompare(e *syntax.CallExpr) *Type {
 // URIDecode stands for decodeURIComponent and decodeURI, which throw a
 // URIError on a malformed escape.
 var URIDecode = &FuncInfo{Name: "decodeURIComponent", GoName: "decodeURIComponent", Type: &Func{Result: String, Throws: true}}
+
+// numberFormatOptions are the options of toLocaleString and
+// Intl.NumberFormat supported, with their types.
+var numberFormatOptions = map[string]*Type{
+	"style": String, "currency": String, "useGrouping": Bool,
+	"minimumFractionDigits": Number, "maximumFractionDigits": Number, "minimumIntegerDigits": Number,
+	"minimumSignificantDigits": Number, "maximumSignificantDigits": Number,
+}
+
+// numberFormatArgs checks (locales?, options?) of a number's
+// toLocaleString or of new Intl.NumberFormat: locales a string, an array
+// of strings or undefined; options an object literal.
+func (c *Checker) numberFormatArgs(args []syntax.Expr) {
+	if len(args) > 0 {
+		if t := c.expr(args[0], nil); t.Kind != KString && t.Kind != KNull && !(t.Kind == KArray && t.Elem.Kind == KString) && t.Kind != KInvalid {
+			c.errorf(args[0].ExprPos(), "GODE_TYPE_002", "locales must be a string, an array of strings or undefined, got %s", t)
+		}
+	}
+	if len(args) > 1 {
+		lit, ok := args[1].(*syntax.ObjectLit)
+		if !ok {
+			c.errorf(args[1].ExprPos(), "GODE_SUBSET_001", "number format options must be an object literal")
+			c.expr(args[1], nil)
+			return
+		}
+		for _, p := range lit.Props {
+			want := numberFormatOptions[p.Key]
+			if want == nil || p.Spread {
+				c.errorf(p.Pos, "GODE_SUBSET_001", "number format option %s is not supported", p.Key)
+				continue
+			}
+			c.want(p.Value, c.expr(p.Value, want), want)
+			if s, ok := p.Value.(*syntax.StringLit); ok && p.Key == "style" && s.Value != "decimal" && s.Value != "percent" && s.Value != "currency" {
+				c.errorf(p.Value.ExprPos(), "GODE_SUBSET_001", "number format style %q is not supported", s.Value)
+			}
+		}
+	}
+}
+
+// wrapCallback makes a function value given to a built-in method, as
+// xs.map(fmt.format) or xs.map(f) of a variable f, the arrow calling it
+// with as many of the method's arguments as it takes (at most most).
+func (c *Checker) wrapCallback(e *syntax.CallExpr, i, most int) {
+	switch x := e.Args[i].(type) {
+	case *syntax.Ident:
+		if sym := c.scope.lookup(x.Name); sym == nil || sym.Kind == SymFunc {
+			return
+		}
+	case *syntax.MemberExpr:
+		if PathKey(x) == "" {
+			return
+		}
+	default:
+		return
+	}
+	mark := len(c.diags)
+	t := c.expr(e.Args[i], nil)
+	c.diags = c.diags[:mark]
+	if t.Kind != KFunc || t.Func.Async {
+		return
+	}
+	n := min(len(t.Func.Params), most)
+	pos := e.Args[i].ExprPos()
+	arrow := &syntax.ArrowFunc{Pos: pos}
+	call := &syntax.CallExpr{Pos: pos, Fn: e.Args[i]}
+	for k := 0; k < n; k++ {
+		name := fmt.Sprintf("gode_arg%d", k)
+		arrow.Params = append(arrow.Params, &syntax.Param{Pos: pos, Name: name})
+		call.Args = append(call.Args, &syntax.Ident{Pos: pos, Name: name})
+	}
+	arrow.Expr = call
+	e.Args[i] = arrow
+}

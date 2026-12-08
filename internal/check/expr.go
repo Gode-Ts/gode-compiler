@@ -175,6 +175,13 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 		if e.Name == "RegExp" {
 			return c.newRegExp(e)
 		}
+		if e.Name == "Intl.NumberFormat" {
+			if len(e.Args) > 2 {
+				c.errorf(e.Pos, "GODE_TYPE_002", "new Intl.NumberFormat takes locales and options")
+			}
+			c.numberFormatArgs(e.Args)
+			return c.numberFormatType()
+		}
 
 		if e.Name != "Error" {
 			c.errorf(e.Pos, "GODE_SUBSET_001", "new %s is not supported; only new Error(message) and new Date(...)", e.Name)
@@ -1600,4 +1607,16 @@ func (c *Checker) noteStringer(pos syntax.Pos, t *Type) {
 	if fi := Stringer(t); fi != nil {
 		c.noteCall(pos, fi)
 	}
+}
+
+// numberFormatType is Intl.NumberFormat: an object whose format writes a
+// number as the locales and options it was made with say.
+func (c *Checker) numberFormatType() *Type {
+	if c.numberFormat == nil {
+		format := &Type{Kind: KFunc, Func: &Func{Params: []*Type{Number}, Names: []string{"n"}, Result: String}}
+		st := &Struct{Name: "NumberFormat", GoName: "GodeIntlNumberFormat", Fields: []*Field{{Name: "format", GoName: "Format", Type: format}}}
+		c.numberFormat = &Type{Kind: KStruct, Struct: st}
+		c.Info.Structs = append(c.Info.Structs, st)
+	}
+	return c.numberFormat
 }

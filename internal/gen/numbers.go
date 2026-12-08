@@ -289,6 +289,16 @@ func godeIsArray(v any) bool {
 
 // numberMethod writes toFixed, toPrecision and toString on a number.
 func (g *gen) numberMethod(e *syntax.CallExpr, method string) string {
+	if method == "toLocaleString" {
+		x := g.expr(e.Fn.(*syntax.MemberExpr).X)
+		if len(e.Args) > 0 && !isSimple(x) {
+			tmp := g.temp()
+			g.line("%s := %s", tmp, x)
+			x = tmp
+		}
+		locales, opts := g.numberFormatArgs(e.Args)
+		return fmt.Sprintf("godeNumFormat(%s, %s, %s)", x, locales, opts)
+	}
 	all := append([]syntax.Expr{e.Fn.(*syntax.MemberExpr).X}, e.Args...)
 	v := g.seq(len(all), func(i int) string { return g.expr(all[i]) })
 	switch method {
@@ -317,4 +327,61 @@ func (g *gen) atMethod(recv, i string, recvType, result *check.Type) string {
 		return fmt.Sprintf("godeAtRef(%s, %s)", recv, i)
 	}
 	return fmt.Sprintf("godeAt(%s, %s)", recv, i)
+}
+
+// numberFormatArgs writes (locales?, options?) as Go: the locales a
+// []string, the options a godeNumOpts.
+func (g *gen) numberFormatArgs(args []syntax.Expr) (string, string) {
+	g.helper("godeNumFormat")
+	locales := "nil"
+	if len(args) > 0 {
+		switch t := g.typeOf(args[0]); t.Kind {
+		case check.KString:
+			locales = "[]string{" + g.expr(args[0]) + "}"
+		case check.KArray:
+			locales = g.expr(args[0])
+		default:
+			if v := g.expr(args[0]); !isSimple(v) && v != "nil" {
+				g.line("_ = %s", v)
+			}
+		}
+		if len(args) > 1 && !isSimple(locales) {
+			tmp := g.temp()
+			g.line("%s := %s", tmp, locales)
+			locales = tmp
+		}
+	}
+	fields := map[string]string{"MinFD": "-1", "MaxFD": "-1", "MinInt": "-1", "MinSig": "-1", "MaxSig": "-1"}
+	if len(args) > 1 {
+		names := map[string]string{
+			"style": "Style", "currency": "Currency", "useGrouping": "Grouping",
+			"minimumFractionDigits": "MinFD", "maximumFractionDigits": "MaxFD", "minimumIntegerDigits": "MinInt",
+			"minimumSignificantDigits": "MinSig", "maximumSignificantDigits": "MaxSig",
+		}
+		for _, p := range args[1].(*syntax.ObjectLit).Props {
+			v := g.expr(p.Value)
+			switch p.Key {
+			case "style", "currency":
+			case "useGrouping":
+				v = "godeBoolOpt(" + v + ")"
+				g.helper("godeBoolOpt")
+			default:
+				v = "int(" + v + ")"
+			}
+			if !isSimple(v) && !strings.HasPrefix(v, "int(") && !strings.HasPrefix(v, "godeBoolOpt(") {
+				tmp := g.temp()
+				g.line("%s := %s", tmp, v)
+				v = tmp
+			}
+			fields[names[p.Key]] = v
+		}
+	}
+	keys := []string{"Style", "Currency", "MinFD", "MaxFD", "MinInt", "MinSig", "MaxSig", "Grouping"}
+	var parts []string
+	for _, k := range keys {
+		if v, ok := fields[k]; ok {
+			parts = append(parts, k+": "+v)
+		}
+	}
+	return locales, "godeNumOpts{" + strings.Join(parts, ", ") + "}"
 }

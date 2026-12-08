@@ -230,6 +230,18 @@ func (g *gen) expr(e syntax.Expr) string {
 		if e.Name == "RegExp" && g.info.News[e] == nil {
 			return g.regexNew(e)
 		}
+		if e.Name == "Intl.NumberFormat" {
+			// The locales and options as they are now.
+			locales, opts := g.numberFormatArgs(e.Args)
+			if !isSimple(locales) {
+				tmp := g.temp()
+				g.line("%s := %s", tmp, locales)
+				locales = tmp
+			}
+			o := g.temp()
+			g.line("%s := %s", o, opts)
+			return fmt.Sprintf("(&GodeIntlNumberFormat{Format: func(n float64) string { return godeNumFormat(n, %s, %s) }})", locales, o)
+		}
 		if (e.Name == "Map" || e.Name == "Set") && g.info.News[e] == nil {
 			return g.newCollection(e)
 		}

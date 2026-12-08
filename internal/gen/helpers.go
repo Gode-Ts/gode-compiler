@@ -1972,6 +1972,15 @@ func godeGen[T any](next func() (T, bool), stop func()) func() (T, bool) {
 	}
 }`},
 
+	"godeBoolOpt": {code: `
+// godeBoolOpt is a boolean option of godeNumOpts: 1 for true, 2 for false.
+func godeBoolOpt(b bool) int {
+	if b {
+		return 1
+	}
+	return 2
+}`},
+
 	"godeI32": {imports: []string{"math"}, code: `
 // godeI32 is ToInt32: the 32-bit integer bitwise operators work on.
 func godeI32(x float64) int32 {

@@ -153,6 +153,23 @@ Generated Go keeps TypeScript semantics where the languages differ:
   the loop named, through inner loops and switches (not out of a `try`
   block yet). `key in obj` asks a Record for a key, and an object for a
   property named by a string: there when required, when set if optional.
+- `n.toLocaleString(locales?, options?)` and `new Intl.NumberFormat(locales?,
+  options?)` with `format` write numbers as Node's ICU does: rounding the
+  shortest decimal digits half away from zero, the locale's separators,
+  grouping (including `es`'s from five digits and `en-IN`'s), minus sign,
+  and percent and currency patterns (14 currencies). The options are
+  `style` (decimal, percent, currency), `currency`, `minimum`/`maximum`
+  `FractionDigits`, `SignificantDigits`, `minimumIntegerDigits` and
+  `useGrouping`. The formats of 67 locales are read from ICU (English,
+  Spanish of Spain and of each American country, Portuguese, German,
+  French, Italian, Dutch, Nordic and Slavic languages, Japanese, Chinese,
+  Korean, Hindi, Hebrew, Arabic and more); another locale is written as
+  its language, or else as the default one. As in Node, the default is
+  read from `LC_ALL`, `LC_MESSAGES` or `LANG`. An invalid locale tag does
+  not throw a RangeError as in JavaScript.
+- A function value passed to a built-in method (`xs.map(fmt.format)`,
+  `xs.filter(isValid)` of a variable) is called with as many arguments as
+  it takes.
 - `encodeURIComponent`, `encodeURI`, `decodeURIComponent` and `decodeURI`
   work on UTF-8 as JavaScript does; decoding a malformed escape throws
   `URI malformed`.

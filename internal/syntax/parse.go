@@ -638,7 +638,7 @@ func (c *converter) typeExpr(n *tree_sitter.Node) *TypeExpr {
 			return &TypeExpr{Pos: pos, Kind: TypeName, Name: "keyof", Args: []*TypeExpr{c.typeExpr(parts[0])}}
 		}
 	case "nested_type_identifier":
-		if c.decl {
+		if c.decl || c.text(n) == "Intl.NumberFormat" {
 			return &TypeExpr{Pos: pos, Kind: TypeName, Name: c.text(n)}
 		}
 	case "type_query":
