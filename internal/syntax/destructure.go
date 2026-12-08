@@ -286,3 +286,85 @@ func (c *converter) enumDecl(n *tree_sitter.Node, exported bool) *EnumDecl {
 	}
 	return d
 }
+
+// arrayAssign is [a, b] = [b, a]: every value computed into a temporary
+// before any target is set; from an array literal its values, else the
+// elements of the value.
+func (c *converter) arrayAssign(pos Pos, left, right *tree_sitter.Node) Stmt {
+	var targets []Expr // nil for a hole
+	targets = append(targets, nil)
+	for i := uint(0); i < left.ChildCount(); i++ {
+		child := left.Child(i)
+		switch child.Kind() {
+		case "[", "]", "comment":
+		case ",":
+			targets = append(targets, nil)
+		case "identifier", "member_expression", "subscript_expression":
+			targets[len(targets)-1] = c.expr(child)
+		default:
+			c.unsupported(child, "destructuring assignment element")
+			return nil
+		}
+	}
+	out := &Block{Pos: pos, Flat: true}
+	var values []Expr
+	if right.Kind() == "array" && len(namedChildren(right)) == len(targets) {
+		for _, v := range namedChildren(right) {
+			if v.Kind() == "spread_element" {
+				values = nil
+				break
+			}
+			values = append(values, c.expr(v))
+		}
+	}
+	if values == nil {
+		src := c.temp("d")
+		out.Stmts = append(out.Stmts, &VarStmt{Pos: pos, Const: true, Name: src, Value: c.expr(right)})
+		for i := range targets {
+			at := float64(i)
+			values = append(values, &IndexExpr{Pos: pos, X: &Ident{Pos: pos, Name: src}, Index: &NumberLit{Pos: pos, Text: strconv.Itoa(i), Value: at}})
+		}
+	} else {
+		for i, v := range values {
+			if targets[i] == nil {
+				out.Stmts = append(out.Stmts, &ExprStmt{Pos: pos, X: v})
+				continue
+			}
+			tmp := c.temp("d")
+			out.Stmts = append(out.Stmts, &VarStmt{Pos: pos, Const: true, Name: tmp, Value: v})
+			values[i] = &Ident{Pos: pos, Name: tmp}
+		}
+	}
+	for i, t := range targets {
+		if t != nil {
+			out.Stmts = append(out.Stmts, &AssignStmt{Pos: pos, Op: "=", Target: t, Value: values[i]})
+		}
+	}
+	return out
+}
+
+// literalDecls declares names from the values of an array literal, one
+// for each, when there is one value for each name and the holes hold
+// values without effects; nil otherwise.
+func (c *converter) literalDecls(pos Pos, names []string, arr *tree_sitter.Node, isConst bool) Stmt {
+	vals := namedChildren(arr)
+	if len(vals) != len(names) {
+		return nil
+	}
+	out := &Block{Pos: pos, Flat: true}
+	for i, v := range vals {
+		switch v.Kind() {
+		case "spread_element", "comment":
+			return nil
+		}
+		if names[i] == "" {
+			switch v.Kind() {
+			case "number", "string", "identifier", "true", "false", "null", "undefined":
+				continue
+			}
+			return nil
+		}
+		out.Stmts = append(out.Stmts, &VarStmt{Pos: c.pos(v), Const: isConst, Name: names[i], Value: c.expr(v)})
+	}
+	return out
+}

@@ -66,9 +66,10 @@ type gen struct {
 // fnState describes the function being written.
 type fnState struct {
 	result  *check.Type
-	hasErr  bool   // the Go function returns an error
-	ctx     string // name of the context.Context in scope, "" if none
-	tryDeep int    // inside try closures, which return only an error
+	yields  *check.Type // what a generator yields
+	hasErr  bool        // the Go function returns an error
+	ctx     string      // name of the context.Context in scope, "" if none
+	tryDeep int         // inside try closures, which return only an error
 	// tryExits names, for each try closure the code is in, the variable
 	// its return, break or continue sets before leaving it, "" when none
 	// does; retVar holds the value returned.
@@ -285,6 +286,12 @@ func (g *gen) function(fi *check.FuncInfo) {
 		g.line("_ = this")
 	}
 	g.defaults(fi)
+	if fi.Decl.Generator {
+		g.generatorBody(fi)
+		g.line("}")
+		g.fn = nil
+		return
+	}
 	g.stmts(fi.Decl.Body.Stmts)
 	if g.fn.hasErr && fi.Type.Result.Kind == check.KVoid && !endsInExit(fi.Decl.Body.Stmts) {
 		g.line("return nil")
@@ -485,6 +492,10 @@ func (g *gen) stmt(s syntax.Stmt) {
 		}
 		g.localVar(s, false)
 	case *syntax.ExprStmt:
+		if y, ok := s.X.(*syntax.YieldExpr); ok {
+			g.yield(y)
+			return
+		}
 		g.exprStmt(s.X)
 	case *syntax.AssignStmt:
 		g.assign(s)
@@ -1262,4 +1273,50 @@ func (g *gen) directCall(e syntax.Expr, want *check.Type) string {
 func isUndefined(e syntax.Expr) bool {
 	n, ok := e.(*syntax.NullLit)
 	return ok && n.Undefined
+}
+
+// generatorBody writes a function*'s body as an iterator Go pulls from:
+// it runs when the first value is asked for, and stops at each yield
+// until the next one is. godeGen frees an iterator left unfinished.
+func (g *gen) generatorBody(fi *check.FuncInfo) {
+	elem := g.goType(fi.Type.Result.Elem)
+	g.use("iter")
+	g.helper("godeGen")
+	g.fn.result, g.fn.yields = check.Void, fi.Type.Result.Elem
+	g.line("godeNext, godeStop := iter.Pull(func(godeYield func(%s) bool) {", elem)
+	g.stmts(fi.Decl.Body.Stmts)
+	g.line("})")
+	g.line("return godeGen(godeNext, godeStop)")
+}
+
+// yield writes yield x, or yield* xs: each value handed over, the body
+// ending when the iterator is dropped.
+func (g *gen) yield(y *syntax.YieldExpr) {
+	if !y.Delegate {
+		v := "nil"
+		if y.X != nil {
+			v = g.valueAs(y.X, g.fn.yields)
+		}
+		g.line("if !godeYield(%s) {\nreturn\n}", v)
+		return
+	}
+	xs := g.expr(y.X)
+	t := g.typeOf(y.X)
+	if !isSimple(xs) {
+		src := g.temp()
+		g.line("%s := %s", src, xs)
+		xs = src
+	}
+	tmp := g.temp()
+	switch t.Kind {
+	case check.KIter:
+		ok := g.temp()
+		g.line("for %s, %s := %s(); %s; %s, %s = %s() {", tmp, ok, paren(xs), ok, tmp, ok, paren(xs))
+	case check.KSet:
+		g.line("for _, %s := range %s.Values() {", tmp, paren(xs))
+	default:
+		g.line("for _, %s := range %s {", tmp, xs)
+	}
+	g.line("if !godeYield(%s) {\nreturn\n}", g.convert(tmp, t.Elem, g.fn.yields))
+	g.line("}")
 }

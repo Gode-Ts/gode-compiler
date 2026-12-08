@@ -111,6 +111,8 @@ type FuncDecl struct {
 	Params   []*Param
 	Result   *TypeExpr
 	Body     *Block
+	// Generator marks function*, whose body yields its values.
+	Generator bool
 	// TypeParams make a generic function: each call checks an instance.
 	TypeParams []*TypeParam
 }
@@ -504,3 +506,12 @@ func (e *ArrayLit) ExprPos() Pos    { return e.Pos }
 func (e *SpreadExpr) ExprPos() Pos  { return e.Pos }
 func (e *ObjectRest) ExprPos() Pos  { return e.Pos }
 func (e *ArrowFunc) ExprPos() Pos   { return e.Pos }
+
+// YieldExpr is yield x, or yield* xs (Delegate) in a generator.
+type YieldExpr struct {
+	Pos      Pos
+	X        Expr
+	Delegate bool
+}
+
+func (e *YieldExpr) ExprPos() Pos { return e.Pos }

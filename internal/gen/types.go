@@ -158,6 +158,13 @@ func (g *gen) convert(expr string, from, to *check.Type) string {
 		}
 		return "nil"
 	}
+	if to.Kind == check.KIter && (from.Kind == check.KArray || from.Kind == check.KSet) {
+		g.helper("godeIterOf")
+		if from.Kind == check.KSet {
+			expr = paren(expr) + ".Values()"
+		}
+		return "godeIterOf(" + expr + ")"
+	}
 	if check.NonNull(to).Kind == check.KUnknown && from.Kind == check.KNumber {
 		// Numbers are float64 in an any too, not Go's int constants.
 		return g.typedConst(expr, from)

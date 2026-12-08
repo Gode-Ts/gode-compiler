@@ -1931,6 +1931,47 @@ func godeRecordHas[T any](r *godeRecord[T], k string) bool {
 	return ok
 }`},
 
+	"godeIterOf": {code: `
+// godeIterOf iterates over xs, read as it is when each value is asked
+// for, as JavaScript's array iterator does.
+func godeIterOf[T any](xs []T) func() (T, bool) {
+	i := 0
+	return func() (T, bool) {
+		if i >= len(xs) {
+			var zero T
+			return zero, false
+		}
+		i++
+		return xs[i-1], true
+	}
+}`},
+
+	"godeGen": {imports: []string{"runtime"}, code: `
+// godeGenStop stops a generator's body when nothing can ask it for
+// values any more.
+type godeGenStop struct{ stop func() }
+
+// godeGen is the iterator of a generator: next as iter.Pull makes it, the
+// body stopped once it ends or once the iterator is unreachable.
+func godeGen[T any](next func() (T, bool), stop func()) func() (T, bool) {
+	h := &godeGenStop{stop}
+	runtime.SetFinalizer(h, func(h *godeGenStop) { h.stop() })
+	done := false
+	return func() (T, bool) {
+		if done {
+			var zero T
+			return zero, false
+		}
+		v, ok := next()
+		if !ok {
+			done = true
+			runtime.SetFinalizer(h, nil)
+			h.stop()
+		}
+		return v, ok
+	}
+}`},
+
 	"godeI32": {imports: []string{"math"}, code: `
 // godeI32 is ToInt32: the 32-bit integer bitwise operators work on.
 func godeI32(x float64) int32 {

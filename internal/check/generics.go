@@ -391,6 +391,8 @@ func (c *Checker) infer(pos syntax.Pos, te *syntax.TypeExpr, t *Type, bind map[s
 		switch {
 		case te.Name == "Array" && len(te.Args) == 1 && t.Kind == KArray:
 			c.infer(pos, te.Args[0], t.Elem, bind, vars)
+		case iterName(te.Name) && len(te.Args) >= 1 && (t.Kind == KIter || t.Kind == KArray || t.Kind == KSet):
+			c.infer(pos, te.Args[0], t.Elem, bind, vars)
 		case te.Name == "Record" && len(te.Args) == 2 && t.Kind == KRecord:
 			c.infer(pos, te.Args[1], t.Elem, bind, vars)
 		case len(te.Args) > 0 && c.genericClasses[te.Name] != nil:
@@ -688,4 +690,14 @@ func (c *Checker) checkConstraints(args []syntax.Expr, g *npmGeneric, bind map[s
 			c.errorf(pos, "GODE_TYPE_002", "%s is not a property: expected %s", got, want)
 		}
 	}
+}
+
+// iterName tells the names of the iterator types: Iterable<T> and the
+// others an iterator is.
+func iterName(name string) bool {
+	switch name {
+	case "Generator", "IterableIterator", "Iterable", "Iterator", "IteratorObject":
+		return true
+	}
+	return false
 }

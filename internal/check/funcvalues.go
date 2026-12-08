@@ -138,6 +138,8 @@ func (w *funcValues) expr(e syntax.Expr) {
 		w.expr(e.Y)
 	case *syntax.UnaryExpr:
 		w.expr(e.X)
+	case *syntax.YieldExpr:
+		w.expr(e.X)
 	case *syntax.CondExpr:
 		w.expr(e.Cond)
 		e.Then = w.value(e.Then)

@@ -100,6 +100,10 @@ func (c *converter) topLevel(file *File, n *tree_sitter.Node, exported bool) {
 		file.Types = append(file.Types, td)
 	case "function_declaration":
 		file.Funcs = append(file.Funcs, c.funcDecl(n, exported, false))
+	case "generator_function_declaration":
+		fd := c.funcDecl(n, exported, false)
+		fd.Generator = true
+		file.Funcs = append(file.Funcs, fd)
 	case "enum_declaration":
 		file.Enums = append(file.Enums, c.enumDecl(n, exported))
 	case "class_declaration", "abstract_class_declaration":
@@ -1061,6 +1065,12 @@ func (c *converter) varDeclarator(n *tree_sitter.Node, isConst bool) Stmt {
 			if !ok {
 				return nil
 			}
+			if v := n.ChildByFieldName("value"); v != nil && v.Kind() == "array" && n.ChildByFieldName("type") == nil {
+				// let [a, b] = [0, 1]: a declaration for each value.
+				if decls := c.literalDecls(s.Pos, names, v, isConst); decls != nil {
+					return decls
+				}
+			}
 			s.Names = names
 			break
 		}
@@ -1090,6 +1100,9 @@ func (c *converter) exprStmt(n *tree_sitter.Node) Stmt {
 	pos := c.pos(n)
 	switch n.Kind() {
 	case "assignment_expression":
+		if left := n.ChildByFieldName("left"); left.Kind() == "array_pattern" {
+			return c.arrayAssign(pos, left, n.ChildByFieldName("right"))
+		}
 		return &AssignStmt{Pos: pos, Op: "=", Target: c.expr(n.ChildByFieldName("left")), Value: c.expr(n.ChildByFieldName("right"))}
 	case "augmented_assignment_expression":
 		op := c.text(n.ChildByFieldName("operator"))
@@ -1219,6 +1232,12 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 		return e
 	case "await_expression":
 		return &AwaitExpr{Pos: pos, X: c.expr(namedChildren(n)[0])}
+	case "yield_expression":
+		y := &YieldExpr{Pos: pos, Delegate: hasToken(n, "*")}
+		if args := namedChildren(n); len(args) > 0 {
+			y.X = c.expr(args[0])
+		}
+		return y
 	case "object":
 		obj := &ObjectLit{Pos: pos}
 		for _, prop := range namedChildren(n) {

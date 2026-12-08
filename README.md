@@ -136,6 +136,17 @@ Generated Go keeps TypeScript semantics where the languages differ:
   ties (`"a" < "A" < "á"`), with the options `numeric` and `sensitivity`;
   the locale is not used. The order is ICU's for Latin text; other
   scripts are ordered by code point.
+- Generators: `function* range(a: number, b: number): Generator<number>`
+  with `yield x` and `yield* xs` (an array, a Set or another iterator)
+  as statements. Go runs the body on demand, with `iter.Pull`: it starts
+  when the first value is asked for and stops at each `yield`, so an
+  endless generator is fine; one left unfinished is stopped when nothing
+  can reach it. A generator's type, written, is `Generator<T>`,
+  `IterableIterator<T>` or `Iterable<T>`, and parameters of these types
+  take iterators, arrays and Sets. Not yet: `yield` inside `try`, the
+  value of a `yield`, generators that may throw, generator methods.
+- `[a, b] = [b, a + b]` computes every value before it sets any target;
+  `let [a, b] = [0, 1]` declares each name with its value's type.
 - Labeled loops: `break outer` and `continue outer` leave or go on with
   the loop named, through inner loops and switches (not out of a `try`
   block yet). `key in obj` asks a Record for a key, and an object for a

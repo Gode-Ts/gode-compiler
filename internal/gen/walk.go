@@ -135,6 +135,8 @@ func (w *reader) expr(e syntax.Expr) {
 		w.expr(e.Y)
 	case *syntax.UnaryExpr:
 		w.expr(e.X)
+	case *syntax.YieldExpr:
+		w.expr(e.X)
 	case *syntax.CondExpr:
 		w.expr(e.Cond)
 		w.expr(e.Then)
@@ -263,6 +265,8 @@ func (w *visitor) expr(e syntax.Expr) {
 		w.expr(e.X)
 		w.expr(e.Y)
 	case *syntax.UnaryExpr:
+		w.expr(e.X)
+	case *syntax.YieldExpr:
 		w.expr(e.X)
 	case *syntax.CondExpr:
 		w.expr(e.Cond)

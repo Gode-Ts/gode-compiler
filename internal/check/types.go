@@ -417,6 +417,11 @@ func Assignable(src, dst *Type) bool {
 		}
 		return true
 	}
+	if dst.Kind == KIter && (src.Kind == KArray || src.Kind == KSet) && Identical(src.Elem, dst.Elem) {
+		// An array or a Set where an Iterable<T> is expected: Go
+		// iterates over it.
+		return true
+	}
 	if dst.Kind == KString && dst.Keys != nil {
 		// A property name: one of the keys, known as the program wrote it.
 		return src.Kind == KString && src.Keys != nil && subset(src.Keys, dst.Keys)

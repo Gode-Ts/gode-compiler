@@ -366,7 +366,9 @@ type funcCtx struct {
 	// switchDepth counts the switches among loopDepth, which break may
 	// leave but continue may not.
 	switchDepth int
-	loopAtTry   []int
+	// yields is the type a generator yields.
+	yields    *Type
+	loopAtTry []int
 	// labels are the labeled loops around, innermost last.
 	labels     []loopLabel
 	info       *FuncInfo
@@ -585,6 +587,12 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 	}
 	c.checkUnions()
 	c.propagate()
+	for _, fi := range c.Info.Funcs {
+		if fi.Decl != nil && fi.Decl.Generator && fi.Type.Throws && !fi.Type.Async {
+			c.path = fi.path
+			c.errorf(fi.Decl.Pos, "GODE_SUBSET_001", "a generator whose body may throw is not supported yet")
+		}
+	}
 	if c.usedLib != nil {
 		c.usedLib.Finish(c)
 	}
@@ -1047,6 +1055,13 @@ func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 			return Invalid
 		}
 		return ArrayOf(c.resolveType(te.Args[0]))
+	case "Generator", "IterableIterator", "Iterable", "Iterator", "IteratorObject":
+		// What a generator returns, and what it takes: an iterator.
+		if len(te.Args) < 1 || len(te.Args) > 3 {
+			c.errorf(te.Pos, "GODE_TYPE_001", "%s needs the type of its values", te.Name)
+			return Invalid
+		}
+		return IterOf(c.resolveType(te.Args[0]))
 	case "Map", "ReadonlyMap":
 		if !arity(2) {
 			return Invalid
@@ -1124,6 +1139,15 @@ func (c *Checker) declareFunc(fd *syntax.FuncDecl) {
 	}
 	fi := &FuncInfo{Decl: fd, Name: fd.Name, GoName: names.Exported(fd.Name), Declare: fd.Declare, path: c.path}
 	fi.Type = c.signature(fd.Pos, fd.Name, fd.Params, fd.Result, fd.Async, fd.Declare)
+	if fd.Generator {
+		switch {
+		case fd.Async:
+			c.errorf(fd.Pos, "GODE_SUBSET_001", "async generators are not supported yet")
+		case fi.Type.Result == nil || fi.Type.Result.Kind != KIter:
+			c.errorf(fd.Pos, "GODE_TYPE_001", "generator %q needs its type, as Generator<T>", fd.Name)
+			fi.Type.Result = IterOf(Invalid)
+		}
+	}
 	c.params(fi, fd.Params)
 	c.funcs[fd.Name] = fi
 	c.Info.Funcs = append(c.Info.Funcs, fi)
@@ -1255,6 +1279,10 @@ func (c *Checker) funcBody(fi *FuncInfo) {
 		c.scope.syms["super"] = fi.Super
 	}
 	c.fn = &funcCtx{result: fi.Type.Result, async: fi.Type.Async, canThrow: true, info: fi}
+	if fi.Decl.Generator && fi.Type.Result != nil && fi.Type.Result.Kind == KIter {
+		// Its body returns nothing; it yields.
+		c.fn.result, c.fn.yields = Void, fi.Type.Result.Elem
+	}
 	for _, p := range fi.Params {
 		c.scope.syms[p.Name] = p
 		for _, d := range fi.Defaults {
@@ -1270,7 +1298,7 @@ func (c *Checker) funcBody(fi *FuncInfo) {
 	if fi.Type.Result == nil {
 		fi.Type.Result = c.inferResult(fi.Decl.Pos, c.fn.inferred)
 	}
-	if fi.Type.Result.Kind != KVoid && fi.Type.Result.Kind != KInvalid && !alwaysExits(fi.Decl.Body.Stmts) {
+	if fi.Type.Result.Kind != KVoid && fi.Type.Result.Kind != KInvalid && !fi.Decl.Generator && !alwaysExits(fi.Decl.Body.Stmts) {
 		c.errorf(fi.Decl.Pos, "GODE_TYPE_002", "function %q must return a %s on every path", fi.Name, fi.Type.Result)
 	}
 }
@@ -1663,6 +1691,10 @@ func (c *Checker) stmt(s syntax.Stmt) {
 	case *syntax.VarStmt:
 		c.localVar(s)
 	case *syntax.ExprStmt:
+		if y, ok := s.X.(*syntax.YieldExpr); ok {
+			c.yield(y)
+			break
+		}
 		t := c.expr(s.X, nil)
 		if _, isCall := s.X.(*syntax.CallExpr); !isCall {
 			if _, isAwait := s.X.(*syntax.AwaitExpr); !isAwait {
@@ -3165,3 +3197,39 @@ func (c *Checker) labeledJump(s syntax.Stmt, label string, isContinue bool) {
 // LabelUse tells whether a label is broken out of or continued, and of a
 // do...while, whose continue Go writes as goto to its condition.
 type LabelUse struct{ Break, Continue, Do bool }
+
+// yield checks yield x, or yield* xs, in a generator: a statement of its
+// own, outside try blocks.
+func (c *Checker) yield(y *syntax.YieldExpr) {
+	if c.fn == nil || c.fn.yields == nil {
+		c.errorf(y.Pos, "GODE_SUBSET_001", "yield is only supported in a function* declaration")
+		if y.X != nil {
+			c.expr(y.X, nil)
+		}
+		return
+	}
+	if c.fn.tryDepth > 0 || c.fn.finallyDepth > 0 {
+		c.errorf(y.Pos, "GODE_SUBSET_001", "yield inside try is not supported yet")
+	}
+	want := c.fn.yields
+	if y.X == nil {
+		if want.Kind != KNullable && want.Kind != KInvalid {
+			c.errorf(y.Pos, "GODE_TYPE_002", "yield needs a %s", want)
+		}
+		return
+	}
+	if y.Delegate {
+		t := c.expr(y.X, nil)
+		switch t.Kind {
+		case KArray, KSet, KIter:
+			if !Assignable(t.Elem, want) {
+				c.errorf(y.X.ExprPos(), "GODE_TYPE_002", "yield* needs values of type %s, got %s", want, t)
+			}
+		case KInvalid:
+		default:
+			c.errorf(y.X.ExprPos(), "GODE_SUBSET_001", "yield* needs an array, a Set or an iterator, got %s", t)
+		}
+		return
+	}
+	c.want(y.X, c.expr(y.X, want), want)
+}

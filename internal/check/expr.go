@@ -76,6 +76,12 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 		return c.assignExpr(e)
 	case *syntax.AssertExpr:
 		return c.assertExpr(e, expected)
+	case *syntax.YieldExpr:
+		c.errorf(e.Pos, "GODE_SUBSET_001", "the value of yield is not supported; yield as a statement of its own")
+		if e.X != nil {
+			c.expr(e.X, nil)
+		}
+		return Invalid
 	case *syntax.TemplateLit:
 		for _, x := range e.Exprs {
 			t := c.expr(x, nil)
