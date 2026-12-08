@@ -25,8 +25,9 @@ type godeRxInfo struct {
 }
 
 // godeRxTranslate turns a JavaScript pattern and its flags into Go regexp
-// syntax. It reports what Go cannot run: backreferences, lookaround, the
-// sticky flag and the v flag.
+// syntax. It reports what Go cannot run: backreferences and lookaround,
+// with godeRxErrBacktrack, for the backtracking matcher, and the sticky
+// flag and the v flag.
 func godeRxTranslate(pattern, flags string) (godeRxInfo, error) {
 	var info godeRxInfo
 	seen := map[rune]bool{}
@@ -80,7 +81,7 @@ func godeRxTranslate(pattern, flags string) (godeRxInfo, error) {
 				b.WriteString("(?:")
 				i += 3
 			case strings.HasPrefix(rest, "?=") || strings.HasPrefix(rest, "?!") || strings.HasPrefix(rest, "?<=") || strings.HasPrefix(rest, "?<!"):
-				return info, errors.New("lookahead and lookbehind (?= ?! ?<= ?<!) are not supported")
+				return info, godeRxErrBacktrack
 			case strings.HasPrefix(rest, "?<"):
 				end := strings.IndexByte(rest, '>')
 				if end < 0 {
@@ -274,12 +275,12 @@ func godeRxEscape(s string, inClass, unicode bool) (string, int, bool, error) {
 		return `\` + string(c) + "{" + name + "}", end + 1, false, nil
 	case 'k':
 		if len(s) > 2 && s[2] == '<' {
-			return "", 0, false, errors.New("backreferences are not supported")
+			return "", 0, false, godeRxErrBacktrack
 		}
 		return "k", n, false, nil
 	}
 	if c >= '1' && c <= '9' {
-		return "", 0, false, errors.New("backreferences are not supported")
+		return "", 0, false, godeRxErrBacktrack
 	}
 	if c < utf8.RuneSelf && !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_') {
 		// Punctuation: itself, escaped.

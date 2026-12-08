@@ -19,7 +19,10 @@ import (
 func init() {
 	src := jsregex.Source
 	src = src[strings.Index(src, "\n)\n")+3:]
-	helperDefs["godeRxTranslate"] = helperDef{imports: []string{"errors", "strconv", "strings", "unicode/utf8"}, code: src}
+	bt := jsregex.BacktrackSource
+	bt = bt[strings.Index(bt, "\n)\n")+3:]
+	helperDefs["godeRxTranslate"] = helperDef{imports: []string{"errors", "strconv", "strings", "unicode/utf8"}, deps: []string{"godeRxBacktrack"}, code: src}
+	helperDefs["godeRxBacktrack"] = helperDef{imports: []string{"errors", "regexp", "strconv", "strings", "unicode/utf8"}, code: bt}
 	helperDefs["godeReplaceStr"] = helperDef{imports: []string{"strings", "unicode/utf8"}, deps: []string{"godeRxExpand", "godeU16Len"}, code: godeReplaceStrCode}
 	helperDefs["godeRxExpand"] = helperDef{imports: []string{"strings"}, deps: []string{"godeRecord"}, code: godeRxExpandCode}
 	helperDefs["godeU16Len"] = helperDef{imports: []string{"unicode/utf8"}, code: godeU16LenCode}
@@ -185,6 +188,7 @@ const godeRegExpCode = `
 // object made from it.
 type godeRxCompiled struct {
 	re      *regexp.Regexp
+	bt      *godeRxBT
 	ctx     bool
 	once    sync.Once
 	wrap    *regexp.Regexp
@@ -215,6 +219,19 @@ func godeRxCompile(pattern, flags string) (*godeRxCompiled, error) {
 		return c.(*godeRxCompiled), nil
 	}
 	info, err := godeRxTranslate(pattern, flags)
+	if err == godeRxErrBacktrack {
+		// Lookaround or backreferences: the backtracking matcher.
+		bt, err := godeRxParseBT(pattern, flags)
+		if err != nil {
+			return nil, err
+		}
+		c := &godeRxCompiled{bt: bt, ctx: true, names: bt.names, global: strings.Contains(flags, "g"), unicode: strings.Contains(flags, "u")}
+		for _, n := range c.names {
+			c.named = c.named || n != ""
+		}
+		godeRxCache.Store(key, c)
+		return c, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -402,6 +419,12 @@ func (r *godeRegExp) u16At(s string, b int) int {
 // as byte offsets of the match and its groups, or nil.
 func (r *godeRegExp) find(s string, off int) []int {
 	c := r.c
+	if c.bt != nil {
+		if off > len(s) {
+			return nil
+		}
+		return c.bt.find(s, off)
+	}
 	switch {
 	case off > len(s):
 		return nil

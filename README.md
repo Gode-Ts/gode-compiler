@@ -419,12 +419,18 @@ a function), `split` and `search`. Match arrays carry `index`, `input` and
 `groups`; indices count UTF-16 code units, global loops step past empty
 matches as JavaScript does, `\s` and `.` follow JavaScript's line
 terminators and whitespace, and `console.log`/`JSON.stringify` write
-matches as Node does, groups that did not take part as `undefined`. The
-compiler rejects what RE2 cannot run: lookahead and lookbehind,
-backreferences, and the `y` and `v` flags. Two differences remain: in a
-repeated group, Go keeps the captures of earlier iterations and accepts an
-iteration that matches nothing, where JavaScript resets the captures and
-rejects the empty iteration (`/(?:(a)|b)+/` on `"ab"`); and without the
+matches as Node does, groups that did not take part as `undefined`.
+Patterns with lookahead or lookbehind (`(?=`, `(?!`, `(?<=`, `(?<!`) or
+backreferences (`\1`, `\k<name>`), which RE2 cannot run, run on a
+backtracking matcher built into the program (internal/jsregex), with
+JavaScript's semantics: thousands separators with
+`/\B(?=(\d{3})+(?!\d))/g`, password rules, `split(/(?=[A-Z])/)`. Each
+character test there is still the RE2 translation of its atom. The
+compiler rejects the `y` and `v` flags. Two differences remain: in a
+repeated group of a pattern RE2 runs, Go keeps the captures of earlier
+iterations and accepts an iteration that matches nothing, where JavaScript
+resets the captures and rejects the empty iteration (`/(?:(a)|b)+/` on
+`"ab"`; the backtracking matcher does as JavaScript); and without the
 `u` flag JavaScript matches UTF-16 code units, so `.` takes half of an
 emoji where Go takes all of it. A `string.replace(text, ...)` with a
 string pattern now also expands the `$` patterns.

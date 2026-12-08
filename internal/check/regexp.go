@@ -40,12 +40,12 @@ var RegExpThrows = &FuncInfo{Name: "RegExp", GoName: "RegExp", Type: &Func{Resul
 // regexType checks a pattern and its flags, known when the program is
 // compiled, and returns the type of a RegExp of them.
 func (c *Checker) regexType(pos syntax.Pos, pattern, flags string) *Type {
-	re, _, err := jsregex.Compile(pattern, flags)
+	groups, names, err := jsregex.Compile(pattern, flags)
 	if err != nil {
 		c.errorf(pos, "GODE_SUBSET_001", "regular expression /%s/%s: %v", pattern, flags, err)
 		return RegExpT
 	}
-	rx := &RxInfo{Groups: re.NumSubexp(), Names: re.SubexpNames()}
+	rx := &RxInfo{Groups: groups, Names: names}
 	for _, f := range flags {
 		rx.Global = rx.Global || f == 'g'
 	}

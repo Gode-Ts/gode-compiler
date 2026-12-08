@@ -4,6 +4,7 @@ package jsregex
 
 import (
 	_ "embed"
+	"errors"
 	"regexp"
 )
 
@@ -11,6 +12,12 @@ import (
 //
 //go:embed translate.go
 var Source string
+
+// BacktrackSource is backtrack.go, the matcher programs get for the
+// patterns Go's regexp cannot run.
+//
+//go:embed backtrack.go
+var BacktrackSource string
 
 // Info is what translating a pattern learns about it.
 type Info = godeRxInfo
@@ -20,13 +27,23 @@ func Translate(pattern, flags string) (Info, error) {
 	return godeRxTranslate(pattern, flags)
 }
 
-// Compile translates and compiles a pattern; the error says why Go cannot
-// run it.
-func Compile(pattern, flags string) (*regexp.Regexp, Info, error) {
+// Compile checks a pattern and returns the number of its capturing
+// groups and their names (SubexpNames); the error says why it cannot run.
+func Compile(pattern, flags string) (int, []string, error) {
 	info, err := Translate(pattern, flags)
+	if errors.Is(err, godeRxErrBacktrack) {
+		bt, err := godeRxParseBT(pattern, flags)
+		if err != nil {
+			return 0, nil, err
+		}
+		return bt.groups, bt.names, nil
+	}
 	if err != nil {
-		return nil, info, err
+		return 0, nil, err
 	}
 	re, err := regexp.Compile(info.Go)
-	return re, info, err
+	if err != nil {
+		return 0, nil, err
+	}
+	return re.NumSubexp(), re.SubexpNames(), nil
 }
