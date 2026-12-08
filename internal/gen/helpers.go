@@ -601,6 +601,35 @@ func godeErrString(err error) string {
 	return name + ": " + msg
 }`},
 
+	"godeSplice": {imports: []string{"math"}, code: `
+// godeSplice is xs.splice(start, deleteCount, ...items): it removes
+// deleteCount elements from start, all of them when hasDel is false,
+// puts items there, and returns the removed ones.
+func godeSplice[T any](xs *[]T, start, del float64, hasDel bool, items []T) []T {
+	n := float64(len(*xs))
+	if start != start {
+		start = 0
+	}
+	start = math.Trunc(start)
+	if start < 0 {
+		start = max(n+start, 0)
+	} else {
+		start = min(start, n)
+	}
+	s := int(start)
+	d := len(*xs) - s
+	if hasDel {
+		if del != del {
+			del = 0
+		}
+		d = int(min(max(math.Trunc(del), 0), float64(d)))
+	}
+	removed := append([]T{}, (*xs)[s:s+d]...)
+	rest := append(append(append([]T{}, (*xs)[:s]...), items...), (*xs)[s+d:]...)
+	*xs = rest
+	return removed
+}`},
+
 	"godeInstOf": {code: `
 // godeInstOf reports whether an instance, as the class it was made of,
 // is an I: x instanceof C.

@@ -128,10 +128,11 @@ Generated Go keeps TypeScript semantics where the languages differ:
   `Math.max(...xs)`, `Math.min(...xs)` and `Math.hypot(...xs)` take them as
   arguments. Spreading into other calls or into a tuple is not supported.
 - Arrays are Go slices: elements written through one name are seen
-  through the others, but `push` and `pop` change the length only where
-  they run. So they run where the array is kept: a variable, a property,
+  through the others, but `push`, `pop`, `shift`, `unshift` and `splice`
+  change the length only where they run. So they run where the array is
+  kept: a variable, a property,
   an element, or a Map entry (`m.get(k)!.push(x)` writes the entry back).
-  `push` or `pop` on a parameter, or on a local that holds an array kept
+  Any of them on a parameter, or on a local that holds an array kept
   elsewhere too (read from a property, element, Map entry or other
   variable, or stored or passed to a function before the call), is
   reported, since the other names would not see it; `const list =

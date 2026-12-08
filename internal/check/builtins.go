@@ -166,10 +166,40 @@ func (c *Checker) arrayCall(e *syntax.CallExpr, recv *Type, method string) *Type
 		}
 		c.checkPushTarget(e)
 		return Number
-	case "pop":
+	case "pop", "shift":
 		extra(0)
 		c.checkPushTarget(e)
 		return UndefOf(elem)
+	case "unshift":
+		for _, a := range e.Args {
+			if _, ok := a.(*syntax.SpreadExpr); ok {
+				c.errorf(a.ExprPos(), "GODE_SUBSET_001", "unshift(...xs) is not supported")
+				c.expr(a, nil)
+				continue
+			}
+			c.elemOf(a, elem)
+		}
+		c.checkPushTarget(e)
+		return Number
+	case "splice":
+		// splice(start, deleteCount?, ...items): the removed elements.
+		if len(e.Args) == 0 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "splice needs a start index")
+		}
+		for i, a := range e.Args {
+			if _, ok := a.(*syntax.SpreadExpr); ok {
+				c.errorf(a.ExprPos(), "GODE_SUBSET_001", "splice(...xs) is not supported")
+				c.expr(a, nil)
+				continue
+			}
+			if i < 2 {
+				c.want(a, c.expr(a, Number), Number)
+			} else {
+				c.elemOf(a, elem)
+			}
+		}
+		c.checkPushTarget(e)
+		return recv
 	case "includes", "indexOf":
 		extra(1)
 		if len(e.Args) == 0 {

@@ -189,7 +189,7 @@ func (c *Checker) checkAliases(body *syntax.Block) {
 			}
 		case *syntax.CallExpr:
 			ci := c.Info.Calls[n]
-			if ci != nil && (ci.Builtin == "array.push" || ci.Builtin == "array.pop") {
+			if ci != nil && lengthChanging[ci.Builtin] {
 				if m, ok := n.Fn.(*syntax.MemberExpr); ok {
 					if sym := local(m.X); sym != nil {
 						mutations[sym] = append(mutations[sym], aliasEvent{n.Pos, loopsCopy(loops)})
@@ -206,7 +206,7 @@ func (c *Checker) checkAliases(body *syntax.Block) {
 			retains := ci == nil || ci.Kind != CallBuiltin
 			switch {
 			case ci == nil:
-			case ci.Builtin == "array.push", ci.Builtin == "array.unshift", ci.Builtin == "map.set", ci.Builtin == "set.add":
+			case ci.Builtin == "array.push", ci.Builtin == "array.unshift", ci.Builtin == "array.splice", ci.Builtin == "map.set", ci.Builtin == "set.add":
 				retains = true
 			}
 			if retains {
@@ -243,7 +243,7 @@ func (c *Checker) checkAliases(body *syntax.Block) {
 				}
 			}
 			if why != "" {
-				c.errorf(m.pos, "GODE_SUBSET_001", "push and pop on %s would not change the array other names hold (%s): Go arrays are values; change it where it is kept, or copy it with [...%s]", sym.Name, why, sym.Name)
+				c.errorf(m.pos, "GODE_SUBSET_001", "push, pop, shift, unshift and splice on %s would not change the array other names hold (%s): Go arrays are values; change it where it is kept, or copy it with [...%s]", sym.Name, why, sym.Name)
 				break
 			}
 		}
@@ -284,6 +284,9 @@ func (c *Checker) entryKey(e syntax.Expr) string {
 	}
 	return recv + "\x00" + key
 }
+
+// lengthChanging are the array methods that change its length.
+var lengthChanging = map[string]bool{"array.push": true, "array.pop": true, "array.shift": true, "array.unshift": true, "array.splice": true}
 
 func loopsCopy(loops []any) []any {
 	return append([]any(nil), loops...)

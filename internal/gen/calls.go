@@ -626,6 +626,51 @@ func (g *gen) arrayMethod(e *syntax.CallExpr, recvType *check.Type, method strin
 	if method == "push" {
 		return g.push(e, true)
 	}
+	if method == "shift" {
+		t := g.typeOf(e)
+		tmp := g.temp()
+		g.line("var %s %s", tmp, g.goType(t))
+		g.arrayPlace(m.X, func(target string) {
+			g.line("if len(%s) > 0 {", target)
+			g.line("%s = %s", tmp, g.convert(target+"[0]", elem, t))
+			g.line("%s = %s[1:]", target, target)
+			g.line("}")
+		})
+		return tmp
+	}
+	if method == "unshift" {
+		vals := make([]string, len(e.Args))
+		for i, a := range e.Args {
+			vals[i] = g.valueAs(a, elem)
+		}
+		n := g.temp()
+		g.arrayPlace(m.X, func(target string) {
+			if len(vals) > 0 {
+				g.line("%s = append(%s{%s}, %s...)", target, g.goType(recvType), strings.Join(vals, ", "), target)
+			}
+			g.line("%s := float64(len(%s))", n, target)
+		})
+		return n
+	}
+	if method == "splice" {
+		args := g.seq(len(e.Args), func(i int) string {
+			if i < 2 {
+				return g.expr(e.Args[i])
+			}
+			return g.valueAs(e.Args[i], elem)
+		})
+		g.helper("godeSplice")
+		removed := g.temp()
+		g.arrayPlace(m.X, func(target string) {
+			del := "-1"
+			if len(args) > 1 {
+				del = args[1]
+			}
+			items := g.goType(recvType) + "{" + strings.Join(args[min(2, len(args)):], ", ") + "}"
+			g.line("%s := godeSplice(&%s, %s, %s, %v, %s)", removed, target, args[0], del, len(args) > 1, items)
+		})
+		return removed
+	}
 	if method == "pop" {
 		t := g.typeOf(e)
 		tmp := g.temp()
