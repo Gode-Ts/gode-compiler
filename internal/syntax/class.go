@@ -14,6 +14,9 @@ type ClassDecl struct {
 	Fields     []*ClassField
 	Ctor       *ClassMethod
 	Methods    []*ClassMethod
+	// TypeParams make a generic class: each use with type arguments,
+	// Stack<number>, checks an instance.
+	TypeParams []*TypeParam
 }
 
 // ClassField is a property declared in a class body, or by a parameter
@@ -51,8 +54,8 @@ func (c *converter) programClass(n *tree_sitter.Node, exported bool) *ClassDecl 
 	if name := n.ChildByFieldName("name"); name != nil {
 		cd.Name = c.text(name)
 	}
-	if n.ChildByFieldName("type_parameters") != nil {
-		c.unsupported(n, "generic class")
+	if tp := n.ChildByFieldName("type_parameters"); tp != nil {
+		cd.TypeParams = c.typeParams(tp)
 	}
 	for _, child := range namedChildren(n) {
 		if child.Kind() != "class_heritage" {

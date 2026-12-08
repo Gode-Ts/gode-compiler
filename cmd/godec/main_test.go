@@ -14,7 +14,7 @@ func TestRunCheckReturnsDiagnosticsWithoutWritingOutput(t *testing.T) {
 	if err := os.MkdirAll(src, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(src, "bad.ts"), []byte(`export class User<T> {}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(src, "bad.ts"), []byte(`export class User { id<T>(x: T): T { return x } }`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 

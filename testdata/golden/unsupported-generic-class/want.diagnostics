@@ -1,1 +1,0 @@
-../../testdata/golden/unsupported-generic-class/input.ts:1:8 GODE_SUBSET_001 error: unsupported generic class: class User<T> {}

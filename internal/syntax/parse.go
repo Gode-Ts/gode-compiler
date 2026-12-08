@@ -606,9 +606,7 @@ func (c *converter) typeExpr(n *tree_sitter.Node) *TypeExpr {
 			return c.typeExpr(parts[0])
 		}
 	case "this_type":
-		if c.decl {
-			return &TypeExpr{Pos: pos, Kind: TypeName, Name: "this"}
-		}
+		return &TypeExpr{Pos: pos, Kind: TypeName, Name: "this"}
 	case "lookup_type":
 		if parts := namedChildren(n); c.decl && len(parts) == 2 {
 			return &TypeExpr{Pos: pos, Kind: TypeIndex, Elem: c.typeExpr(parts[0]), Args: []*TypeExpr{c.typeExpr(parts[1])}}

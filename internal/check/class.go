@@ -15,10 +15,12 @@ import (
 type ClassInfo struct {
 	Name   string
 	GoName string
-	Decl   *syntax.ClassDecl
-	Struct *Struct
-	Type   *Type
-	Ctor   *FuncInfo
+	// generic is the generic class this is an instance of.
+	generic *genericClass
+	Decl    *syntax.ClassDecl
+	Struct  *Struct
+	Type    *Type
+	Ctor    *FuncInfo
 	// Methods, Getters and Setters are the instance members by name.
 	Methods map[string]*FuncInfo
 	Getters map[string]*FuncInfo
@@ -179,6 +181,10 @@ func (c *Checker) declareClasses(files []*syntax.File) {
 				c.errorf(cd.Pos, "GODE_BIND_001", "duplicate symbol %q", cd.Name)
 				continue
 			}
+			if len(cd.TypeParams) > 0 {
+				c.declareGenericClass(f.Path, cd)
+				continue
+			}
 			ci := &ClassInfo{Name: cd.Name, GoName: names.Exported(goLocal(cd.Name)), Decl: cd, path: f.Path,
 				Methods: map[string]*FuncInfo{}, Getters: map[string]*FuncInfo{}, Setters: map[string]*FuncInfo{}}
 			ci.Struct = &Struct{Name: cd.Name, GoName: ci.GoName, Class: ci}
@@ -252,7 +258,9 @@ func (c *Checker) programClassMembers(ci *ClassInfo, cd *syntax.ClassDecl) {
 		return
 	}
 	ci.membersChecking = true
-	defer func() { ci.membersDone = true }()
+	savedThis := c.thisClass
+	c.thisClass = ci
+	defer func() { ci.membersDone, c.thisClass = true, savedThis }()
 	if p := ci.Parent; p != nil {
 		saved := c.path
 		c.path = p.path
@@ -728,7 +736,7 @@ func (c *Checker) classMethodCall(e *syntax.CallExpr, fn *syntax.MemberExpr, ci 
 
 // newClass checks new C(...).
 func (c *Checker) newClass(e *syntax.NewExpr, ci *ClassInfo) *Type {
-	if len(e.TypeArgs) > 0 {
+	if len(e.TypeArgs) > 0 && ci.generic == nil {
 		c.errorf(e.Pos, "GODE_TYPE_002", "%s takes no type arguments", ci.Name)
 	}
 	if ci.Abstract {

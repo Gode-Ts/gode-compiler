@@ -373,6 +373,12 @@ type funcCtx struct {
 // Checker type-checks a program.
 type Checker struct {
 	classes map[string]*ClassInfo
+	// genericClasses are the generic classes of the program, whose
+	// instances pendingClasses lists until their bodies are checked.
+	genericClasses map[string]*genericClass
+	// thisClass is the class whose members are being typed.
+	thisClass      *ClassInfo
+	pendingClasses []*ClassInfo
 	// callExpected is the type expected of the call being checked.
 	callExpected *Type
 	Info         *Info
@@ -465,13 +471,14 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 			ErrorSupers: map[*syntax.CallExpr]bool{},
 			Escapes:     map[syntax.Stmt]int{},
 		},
-		named:       map[string]*namedType{},
-		classes:     map[string]*ClassInfo{},
-		funcs:       map[string]*FuncInfo{},
-		guardErrs:   map[*syntax.CallExpr]bool{},
-		valueCallee: &FuncInfo{Name: "a function value", Type: &Func{Result: Invalid}, checked: true},
-		libs:        libs,
-		modules:     map[string]*npmModule{},
+		named:          map[string]*namedType{},
+		classes:        map[string]*ClassInfo{},
+		genericClasses: map[string]*genericClass{},
+		funcs:          map[string]*FuncInfo{},
+		guardErrs:      map[*syntax.CallExpr]bool{},
+		valueCallee:    &FuncInfo{Name: "a function value", Type: &Func{Result: Invalid}, checked: true},
+		libs:           libs,
+		modules:        map[string]*npmModule{},
 	}
 	c.module = &scope{parent: universe(), syms: map[string]*Symbol{}}
 	c.scope = c.module
@@ -549,6 +556,9 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 		}
 	}
 	c.linkOverrides()
+	for i := 0; i < len(c.pendingClasses); i++ {
+		c.classBodies(c.pendingClasses[i])
+	}
 	c.checkUnions()
 	c.propagate()
 	if c.usedLib != nil {
@@ -958,6 +968,14 @@ func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 	if t, ok := c.typeArgs[te.Name]; ok && len(te.Args) == 0 {
 		return t
 	}
+	if te.Name == "this" && c.typeModule == "" {
+		// A method returning this: an instance of its class.
+		if c.thisClass != nil {
+			return c.thisClass.Type
+		}
+		c.errorf(te.Pos, "GODE_TYPE_001", "the type this is only supported in the methods of a class")
+		return Invalid
+	}
 	arity := func(n int) bool {
 		if len(te.Args) != n {
 			c.errorf(te.Pos, "GODE_TYPE_001", "%s needs %d type argument(s)", te.Name, n)
@@ -1023,6 +1041,16 @@ func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 	}
 	if ci := c.classes[te.Name]; ci != nil && len(te.Args) == 0 {
 		return ci.Type
+	}
+	if gc := c.genericClasses[te.Name]; gc != nil && c.typeModule == "" {
+		args := make([]*Type, len(te.Args))
+		for i, a := range te.Args {
+			args[i] = c.resolveType(a)
+		}
+		if ci := c.classInstance(te.Pos, gc, args); ci != nil {
+			return ci.Type
+		}
+		return Invalid
 	}
 	if nt, ok := c.named[te.Name]; ok {
 		if len(te.Args) > 0 && len(nt.decl.TypeParams) == 0 {

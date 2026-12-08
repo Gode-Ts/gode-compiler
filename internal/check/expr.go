@@ -151,6 +151,9 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 			return c.newHandle(e, sym, expected)
 		}
 		if sym := c.scope.lookup(e.Name); sym != nil && sym.Kind == SymClass {
+			if gc := c.genericClasses[e.Name]; gc != nil {
+				return c.newGeneric(e, gc, expected)
+			}
 			return c.newClass(e, c.classes[e.Name])
 		}
 		if e.Name == "Map" || e.Name == "Set" {
