@@ -1736,6 +1736,17 @@ func godeCatch(f func()) (err error) {
 	return nil
 }`},
 
+	"godeCallV": {deps: []string{"godeCatch"}, code: `
+// godeCallV calls a function value, returning the error it threw.
+func godeCallV[R any](f func() R) (r R, err error) {
+	err = godeCatch(func() { r = f() })
+	return r, err
+}
+
+func godeCallV0(f func()) error {
+	return godeCatch(f)
+}`},
+
 	"godeAssertAll": {code: `
 // godeAssertAll converts values a type guard has checked to their type.
 func godeAssertAll[T any](xs []any) []T {

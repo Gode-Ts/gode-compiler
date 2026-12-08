@@ -79,6 +79,13 @@ Generated Go keeps TypeScript semantics where the languages differ:
   `String(e)` and templates write `Name: message`. An instance is a Go
   `error`. `JSON.stringify` and `console.log` leave `message` and `name`
   out; Node would write a stack trace for `console.log`.
+- Arrows kept as values (in variables, properties, Maps, parameters) may
+  throw, directly or through what they call: the error leaves them as a
+  Go panic, and each call of a function value recovers it as an error
+  that `try`/`catch` and the caller's error result carry on, as for the
+  callbacks of built-in methods. Calls of a function kept in a property,
+  `r.check(v)`, or returned by an expression, `handlers.get(k)!(x)`, are
+  supported.
 - Generic functions: `function first<T>(xs: T[]): T | undefined`. Each
   call infers the type arguments from its arguments (plain ones first,
   then object and array literals, then arrows, whose results may complete
@@ -280,7 +287,7 @@ v is string` makes `v` a string inside `if (isText(v))`, and a guard of a
 narrowed only to `string`, `number` or `boolean`, which Go can assert.
 
 Not supported yet: generic classes and arrows, `any`, union types
-other than `T | null`, and callbacks that await or throw.
+other than `T | null`, and async callbacks.
 
 ## npm packages
 

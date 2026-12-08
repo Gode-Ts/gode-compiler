@@ -83,7 +83,7 @@ func TestCheckReportsErrorsWithPositions(t *testing.T) {
 		"missing property":          {"type U = { a: string, b: number }\nfunction f(): U {\n  return { a: \"x\" }\n}", `property "b" is missing in U`},
 		"npm import":                {"import { v4 } from \"uuid\"", `cannot import "uuid": declare the package's types`},
 		"push to param":             {"function f(xs: string[]): number {\n  return xs.push(\"a\")\n}", `cannot push to or pop from parameter "xs"`},
-		"callback throws":           {"function g(n: number): number {\n  if (n > 1) {\n    throw new Error(\"x\")\n  }\n  return n\n}\nfunction f(xs: number[]): number[] {\n  const h = (x: number): number => g(x)\n  return xs.map((x) => h(x))\n}", "g can raise an error, which a callback cannot pass on"},
+		"async callback":            {"function f(xs: number[]): number {\n  const h = async (x: number): Promise<number> => x\n  return xs.length\n}", "async callbacks are not supported"},
 		"const assign":              {"function f(): number {\n  const a = 1\n  a = 2\n  return a\n}", `cannot assign to "a" because it is a constant`},
 		"continue in switch":        {"function f(n: number): number {\n  switch (n) {\n    case 1:\n      continue\n  }\n  return n\n}", "break and continue must be inside a loop"},
 		"for in array":              {"function f(xs: number[]): number {\n  for (const k in xs) {\n    return 1\n  }\n  return 0\n}", "for...in is supported over Record<string, T>"},

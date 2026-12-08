@@ -934,6 +934,7 @@ func (g *gen) fail(err string) {
 	case fn == nil:
 		g.line("panic(%s)", err)
 	case fn.panics && fn.tryDeep == 0:
+		g.helper("godeCatch")
 		g.line("panic(godeThrown{%s})", err)
 	case fn.tryDeep > 0 || fn.result.Kind == check.KVoid:
 		g.line("return %s", err)

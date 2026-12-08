@@ -587,9 +587,7 @@ func (c *Checker) call0(e *syntax.CallExpr, awaited bool) *Type {
 			}
 			if sym.Type.Kind == KFunc {
 				c.Info.Types[fn] = sym.Type
-				c.Info.Calls[e] = &CallInfo{Kind: CallValue}
-				c.noAwait(e, awaited)
-				return c.callArgs(e, sym.Type.Func)
+				return c.valueCall(e, sym.Type, awaited)
 			}
 		}
 		c.errorf(fn.Pos, "GODE_TYPE_002", "%s is not a function", fn.Name)
@@ -638,6 +636,22 @@ func (c *Checker) call0(e *syntax.CallExpr, awaited bool) *Type {
 			return Invalid
 		}
 		return c.methodCall(e, fn, recv, awaited)
+	}
+	switch e.Fn.(type) {
+	case *syntax.CallExpr, *syntax.AssertExpr, *syntax.IndexExpr:
+		// handlers.get(k)!(x), makers[i](x), f(a)(b): a function value.
+		t := c.expr(e.Fn, nil)
+		switch {
+		case t.Kind == KFunc:
+			return c.valueCall(e, t, awaited)
+		case t.Kind == KInvalid:
+		case NonNull(t).Kind == KFunc:
+			c.errorf(e.Pos, "GODE_TYPE_002", "%s may be null; check it first", describe(e.Fn))
+		default:
+			c.errorf(e.Pos, "GODE_TYPE_002", "%s is not a function", t)
+		}
+		c.args(e.Args)
+		return Invalid
 	}
 	c.errorf(e.Pos, "GODE_SUBSET_001", "only named functions and methods can be called")
 	c.args(e.Args)
@@ -743,6 +757,13 @@ func (c *Checker) methodCall(e *syntax.CallExpr, fn *syntax.MemberExpr, recv *Ty
 					return t
 				}
 			}
+			for _, f := range recv.Struct.Fields {
+				if f.Name == fn.Name && f.Type.Kind == KFunc && !f.Optional {
+					// r.check(v): a function kept in a property.
+					c.Info.Types[fn] = c.memberOf(fn, recv)
+					return c.valueCall(e, f.Type, awaited)
+				}
+			}
 			c.errorf(fn.Pos, "GODE_SUBSET_001", "method %s() on %s is not supported", fn.Name, recv)
 		case KInvalid:
 		default:
@@ -751,6 +772,14 @@ func (c *Checker) methodCall(e *syntax.CallExpr, fn *syntax.MemberExpr, recv *Ty
 		c.args(e.Args)
 		return Invalid
 	}
+}
+
+// valueCall checks a call of a function value of type ft.
+func (c *Checker) valueCall(e *syntax.CallExpr, ft *Type, awaited bool) *Type {
+	c.Info.Calls[e] = &CallInfo{Kind: CallValue}
+	c.noteCall(e.Pos, c.valueCallee)
+	c.noAwait(e, awaited)
+	return c.callArgs(e, ft.Func)
 }
 
 func (c *Checker) args(args []syntax.Expr) {
@@ -1203,8 +1232,11 @@ func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type
 	fn := &Func{Async: e.Async}
 	info := &ArrowInfo{Type: fn, Handler: handler}
 	// A callback given to an npm package may throw: the error crosses
-	// JavaScript as an exception.
-	canThrow := handler || want != nil && want.NPMCallback
+	// JavaScript as an exception. So may an arrow kept as a value, as a
+	// panic that its callers recover.
+	npm := want != nil && want.NPMCallback
+	info.Value = !handler && !npm && !inline
+	canThrow := handler || npm || info.Value
 	c.Info.Arrows[e] = info
 	saved := c.scope
 	c.scope = &scope{parent: c.scope, syms: map[string]*Symbol{}, fn: true}

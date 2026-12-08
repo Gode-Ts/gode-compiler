@@ -120,7 +120,10 @@ type ArrowInfo struct {
 	// which runs within the call; Panics when a call in it can throw: Go
 	// carries the error out of the callback as a panic the method's call
 	// recovers.
-	Inline, Panics  bool
+	Inline, Panics bool
+	// Value marks an arrow used as a value, kept and called later: it
+	// throws as a panic too, which a call of a function value recovers.
+	Value           bool
 	UsesModuleState bool
 	calls           []*FuncInfo
 	throwCalls      []*FuncInfo
@@ -190,6 +193,9 @@ type Info struct {
 	NPMModules []string
 	// News maps new C(...) of npm classes to their constructors.
 	News map[*syntax.NewExpr]*FuncInfo
+	// ValuesThrow is set when a function value may throw: every call of
+	// a function value then recovers the error.
+	ValuesThrow bool
 	// Supers maps super(...) in a constructor to the parent's.
 	Supers map[*syntax.CallExpr]*FuncInfo
 	// InstanceOf maps x instanceof C to C.
@@ -378,6 +384,9 @@ type Checker struct {
 	// callbackCalls are calls made inside callbacks, which cannot propagate
 	// errors; they are validated once throwing functions are known.
 	callbackCalls []callbackCall
+	// valueCallee stands for every function value in the call graph: it
+	// throws when one of them may.
+	valueCallee *FuncInfo
 	// modules are the declare module blocks, by package name.
 	modules    map[string]*npmModule
 	pendingNPM []npmImport
@@ -436,12 +445,13 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 			ErrorSupers: map[*syntax.CallExpr]bool{},
 			Escapes:     map[syntax.Stmt]int{},
 		},
-		named:     map[string]*namedType{},
-		classes:   map[string]*ClassInfo{},
-		funcs:     map[string]*FuncInfo{},
-		guardErrs: map[*syntax.CallExpr]bool{},
-		libs:      libs,
-		modules:   map[string]*npmModule{},
+		named:       map[string]*namedType{},
+		classes:     map[string]*ClassInfo{},
+		funcs:       map[string]*FuncInfo{},
+		guardErrs:   map[*syntax.CallExpr]bool{},
+		valueCallee: &FuncInfo{Name: "a function value", Type: &Func{Result: Invalid}, checked: true},
+		libs:        libs,
+		modules:     map[string]*npmModule{},
 	}
 	c.module = &scope{parent: universe(), syms: map[string]*Symbol{}}
 	c.scope = c.module
@@ -1182,42 +1192,54 @@ func (c *Checker) inferResult(pos syntax.Pos, returns []*Type) *Type {
 // propagate computes which functions throw and touch module state, through
 // the call graph.
 func (c *Checker) propagate() {
-	for _, fi := range c.Info.Funcs {
-		fi.Type.Throws = fi.throwsDirectly && !fi.Declare
-	}
-	for changed := true; changed; {
-		changed = false
+	for {
 		for _, fi := range c.Info.Funcs {
-			for _, callee := range fi.throwCalls {
-				if callee.Type.Throws && !fi.Type.Throws {
-					fi.Type.Throws = true
-					changed = true
+			fi.Type.Throws = fi.throwsDirectly && !fi.Declare
+		}
+		for changed := true; changed; {
+			changed = false
+			for _, fi := range c.Info.Funcs {
+				for _, callee := range fi.throwCalls {
+					if callee.Type.Throws && !fi.Type.Throws {
+						fi.Type.Throws = true
+						changed = true
+					}
 				}
-			}
-			for _, callee := range fi.calls {
-				if callee.UsesModuleState && !fi.UsesModuleState {
-					fi.UsesModuleState = true
-					changed = true
+				for _, callee := range fi.calls {
+					if callee.UsesModuleState && !fi.UsesModuleState {
+						fi.UsesModuleState = true
+						changed = true
+					}
 				}
 			}
 		}
+		valuesThrow := false
+		for _, arrow := range c.Info.Arrows {
+			for _, callee := range arrow.calls {
+				if callee.UsesModuleState {
+					arrow.UsesModuleState = true
+				}
+			}
+			for _, callee := range arrow.throwCalls {
+				if callee.Type.Throws {
+					switch {
+					case arrow.Inline, arrow.Value:
+						arrow.Panics = true
+					default:
+						arrow.Type.Throws = true
+					}
+				}
+			}
+			valuesThrow = valuesThrow || arrow.Value && arrow.Panics
+		}
+		// A function value that throws makes every call of one throw,
+		// which may make more of them throw.
+		if valuesThrow == c.valueCallee.Type.Throws {
+			break
+		}
+		c.valueCallee.Type.Throws = valuesThrow
 	}
-	for _, arrow := range c.Info.Arrows {
-		for _, callee := range arrow.calls {
-			if callee.UsesModuleState {
-				arrow.UsesModuleState = true
-			}
-		}
-		for _, callee := range arrow.throwCalls {
-			if callee.Type.Throws {
-				if arrow.Inline {
-					arrow.Panics = true
-				} else {
-					arrow.Type.Throws = true
-				}
-			}
-		}
-	}
+	c.Info.ValuesThrow = c.valueCallee.Type.Throws
 	seen := map[callbackCall]bool{}
 	for _, call := range c.callbackCalls {
 		if (call.fn.Type.Throws || call.fn.Type.Async) && !seen[call] {
@@ -1972,7 +1994,11 @@ func (c *Checker) markThrow(pos syntax.Pos) {
 		fn.info.throwsDirectly = true
 	}
 	if fn.arrow != nil {
-		fn.arrow.Type.Throws = true
+		if fn.arrow.Value {
+			fn.arrow.Panics = true
+		} else {
+			fn.arrow.Type.Throws = true
+		}
 	}
 }
 

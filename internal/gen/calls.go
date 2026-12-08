@@ -47,7 +47,18 @@ func (g *gen) call(e *syntax.CallExpr) string {
 		if ft.Async {
 			args = append([]string{g.ctx()}, args...)
 		}
-		return g.checkErr(f+"("+strings.Join(args, ", ")+")", ft)
+		call := f + "(" + strings.Join(args, ", ") + ")"
+		if g.info.ValuesThrow && !ft.Async && !ft.Throws {
+			// The function may throw as a panic: recover it as an error.
+			g.helper("godeCallV")
+			if ft.Result.Kind == check.KVoid {
+				call = "godeCallV0(func() {\n" + call + "\n})"
+			} else {
+				call = "godeCallV(func() " + g.goType(ft.Result) + " {\nreturn " + call + "\n})"
+			}
+			return g.checkErr(call, &check.Func{Result: ft.Result, Throws: true})
+		}
+		return g.checkErr(call, ft)
 	case check.CallBuiltin:
 		return g.builtin(e, ci)
 	case check.CallLib:
