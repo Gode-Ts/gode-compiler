@@ -256,7 +256,10 @@ Generated Go keeps TypeScript semantics where the languages differ:
   through the others, but `push`, `pop`, `shift`, `unshift` and `splice`
   change the length only where they run. So they run where the array is
   kept: a variable, a property,
-  an element, or a Map entry (`m.get(k)!.push(x)` writes the entry back).
+  an element, or a Map entry (`m.get(k)!.push(x)` writes the entry back,
+  and so does `const list = m.get(k); if (list) list.push(x)` when the
+  Map and the key are consts, literals or their properties and each
+  change is a statement of its own).
   Any of them on a parameter, or on a local that holds an array kept
   elsewhere too (read from a property, element, Map entry or other
   variable, or stored or passed to a function before the call), is

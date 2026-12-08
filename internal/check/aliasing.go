@@ -68,10 +68,15 @@ func (c *Checker) checkAliases(body *syntax.Block) {
 	shared := map[*Symbol]string{}          // why the array may be held elsewhere
 	escapes := map[*Symbol][]aliasEvent{}   // where it is stored or passed
 	mutations := map[*Symbol][]aliasEvent{} // push and pop on it
+	mutationCalls := map[*Symbol][]*syntax.CallExpr{}
 	// fromEntry is the Map entry, m.get(k), a local was read from, and
 	// setBack where m.set(k, local) stores it again.
 	fromEntry := map[*Symbol]string{}
 	setBack := map[*Symbol][]aliasEvent{}
+	// fromGet is the m.get(k) a const was set to, when m and k do not
+	// change, and statements the calls that are statements of their own.
+	fromGet := map[*Symbol]*syntax.CallExpr{}
+	statements := map[*syntax.CallExpr]bool{}
 	// declLoops are the loops a local is declared in: each of their
 	// iterations has an array of its own.
 	declLoops := map[*Symbol][]any{}
@@ -171,8 +176,15 @@ func (c *Checker) checkAliases(body *syntax.Block) {
 					if why := stored(n.Value); why != "" && len(n.Names) == 0 {
 						shared[sym] = why
 						fromEntry[sym] = c.entryKey(n.Value)
+						if get, ok := MapEntry(n.Value, c.Info); ok && sym.Const && c.stablePath(get.Fn.(*syntax.MemberExpr).X) && c.stablePath(get.Args[0]) {
+							fromGet[sym] = get
+						}
 					}
 				}
+			}
+		case *syntax.ExprStmt:
+			if call, ok := n.X.(*syntax.CallExpr); ok {
+				statements[call] = true
 			}
 		case *syntax.AssignStmt:
 			if sym := local(n.Value); sym != nil && n.Op == "=" {
@@ -211,6 +223,7 @@ func (c *Checker) checkAliases(body *syntax.Block) {
 				if m, ok := n.Fn.(*syntax.MemberExpr); ok {
 					if sym := local(m.X); sym != nil {
 						mutations[sym] = append(mutations[sym], aliasEvent{n.Pos, loopsCopy(loops)})
+						mutationCalls[sym] = append(mutationCalls[sym], n)
 					}
 				}
 			}
@@ -237,8 +250,17 @@ func (c *Checker) checkAliases(body *syntax.Block) {
 	}
 	walkChildren(body, visit)
 	for sym, ms := range mutations {
+		writeBack := fromGet[sym] != nil
+		for i := range ms {
+			if !statements[mutationCalls[sym][i]] {
+				writeBack = false
+			}
+		}
 		for _, m := range ms {
 			why := shared[sym]
+			if writeBack {
+				why = "" // written back below
+			}
 			if why != "" && fromEntry[sym] != "" {
 				// m.get(k) ?? [], pushed to, then m.set(k, it): the entry
 				// is the array again.
@@ -262,10 +284,43 @@ func (c *Checker) checkAliases(body *syntax.Block) {
 			}
 			if why != "" {
 				c.errorf(m.pos, "GODE_SUBSET_001", "push, pop, shift, unshift and splice on %s would not change the array other names hold (%s): Go arrays are values; change it where it is kept, or copy it with [...%s]", sym.Name, why, sym.Name)
+				writeBack = false
 				break
 			}
 		}
+		if writeBack {
+			// const list = m.get(k); ...; list.push(x): m.set(k, list)
+			// after each change.
+			get := fromGet[sym]
+			fn := get.Fn.(*syntax.MemberExpr)
+			for _, call := range mutationCalls[sym] {
+				recv := call.Fn.(*syntax.MemberExpr).X
+				set := &syntax.CallExpr{Pos: call.Pos, Fn: &syntax.MemberExpr{Pos: fn.Pos, X: fn.X, Name: "set"}, Args: []syntax.Expr{get.Args[0], recv}}
+				c.Info.Calls[set] = &CallInfo{Kind: CallBuiltin, Builtin: "map.set", Recv: c.Info.Calls[get].Recv}
+				c.Info.Types[set] = c.Info.Types[fn.X]
+				c.Info.WriteBacks[call] = set
+			}
+		}
 	}
+}
+
+// stablePath reports whether e names the same thing all through a
+// function: a literal, a const, or a property of one, as this.groups (which the function is not expected to replace).
+func (c *Checker) stablePath(e syntax.Expr) bool {
+	switch e := e.(type) {
+	case *syntax.StringLit, *syntax.NumberLit:
+		return true
+	case *syntax.Ident:
+		sym := c.Info.Uses[e]
+		if sym != nil && sym.NarrowedFrom != nil {
+			sym = sym.NarrowedFrom
+		}
+		return sym != nil && (sym.Const || e.Name == "this")
+	case *syntax.MemberExpr:
+		info := c.Info.Members[e]
+		return !e.Optional && info != nil && info.Field != nil && c.stablePath(e.X)
+	}
+	return false
 }
 
 // entryKey names the Map entry of m.get(k) or m.set(k, v), maybe within

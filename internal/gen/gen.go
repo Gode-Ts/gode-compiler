@@ -693,6 +693,10 @@ func (g *gen) exprStmt(e syntax.Expr) {
 		g.line("_ = %s", g.expr(e))
 		return
 	}
+	if set := g.info.WriteBacks[call]; set != nil {
+		// list.push(x) on an entry of a Map: the entry is list again.
+		defer g.line(g.expr(set))
+	}
 	if g.callStmt(call) {
 		return
 	}

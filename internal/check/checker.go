@@ -210,6 +210,10 @@ type Info struct {
 	ValuesThrow bool
 	// Labels tells how break and continue use each label.
 	Labels map[*syntax.LabeledStmt]LabelUse
+	// WriteBacks are the m.set(k, list) written after a push, pop, shift,
+	// unshift or splice statement on const list = m.get(k): the Map entry
+	// is the array again, as it is in JavaScript.
+	WriteBacks map[*syntax.CallExpr]*syntax.CallExpr
 	// BoxedAssign marks x += v of a narrowed nullable number or string,
 	// written x = godePtr(*x + v).
 	BoxedAssign map[*syntax.AssignStmt]bool
@@ -486,6 +490,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 			Sleeps:      map[*syntax.NewExpr]syntax.Expr{},
 			BoxedAssign: map[*syntax.AssignStmt]bool{},
 			Labels:      map[*syntax.LabeledStmt]LabelUse{},
+			WriteBacks:  map[*syntax.CallExpr]*syntax.CallExpr{},
 			News:        map[*syntax.NewExpr]*FuncInfo{},
 			Supers:      map[*syntax.CallExpr]*FuncInfo{},
 			InstanceOf:  map[*syntax.BinaryExpr]*ClassInfo{},
