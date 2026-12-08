@@ -47,6 +47,20 @@ Generated Go keeps TypeScript semantics where the languages differ:
 - A non-null assertion binds as in TypeScript: `1 - d!.getTime()` and
   `1 + m.get(k)! * 2` (tree-sitter's grammar reads them as `(1 - d)!...`;
   the parser puts the `!` back on its operand).
+- Iterators driven by hand: `it.next()` on a generator or an iterator
+  gives `{ value, done }` (after the last element, `value` reads as the
+  zero value of its type rather than `undefined`), and
+  `xs[Symbol.iterator]()` on arrays, Sets, Maps and iterators.
+- Private methods and accessors, `#bump()` and `get #next()`.
+- Unions of object types may be recursive, `type Tree = { kind: "leaf";
+  v: number } | { kind: "pair"; l: Tree; r: Tree }`.
+- Function types with a rest parameter, `Record<string, (...xs:
+  number[]) => number>`: arrows given there may take the rest, `(...xs)
+  => ...`, or name its first elements, `(a, b) => ...` (an element not
+  passed reads as the zero value).
+- `const f = rec[k]` or `xs[i]` of objects or functions, tested as `if
+  (!f)`, may be undefined, as for comparisons with `undefined`.
+- `ok ? n : "none"`, of two primitive types, is a union of them.
 - `<`, `<=`, `>` and `>=` on unions of primitives (`number | string`)
   compare as JavaScript does: two strings by their characters, anything
   else as numbers (`Number(s)`), false with NaN.

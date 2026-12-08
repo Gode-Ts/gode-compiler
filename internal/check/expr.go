@@ -340,6 +340,19 @@ func (c *Checker) unify(pos syntax.Pos, a, b, expected *Type) *Type {
 		}
 		c.errorf(pos, "GODE_TYPE_002", "expected %s, got %s", expected, bad)
 		return Invalid
+	case expected == nil || NonNull(expected).Kind == KUnknown:
+		// ok ? n : "none": number | string.
+		var ms []*Type
+		for _, t := range []*Type{a, b} {
+			if isPrimUnion(t) {
+				ms = append(ms, t.Members...)
+			} else {
+				ms = append(ms, t)
+			}
+		}
+		if u := primUnion(ms, false); u != nil {
+			return u
+		}
 	}
 	c.errorf(pos, "GODE_TYPE_002", "both branches must have the same type, got %s and %s", a, b)
 	return Invalid
@@ -651,6 +664,9 @@ func (c *Checker) call(e *syntax.CallExpr, awaited bool) *Type {
 }
 
 func (c *Checker) call0(e *syntax.CallExpr, awaited bool) *Type {
+	if t, ok := c.symbolIterator(e); ok {
+		return t
+	}
 	switch fn := e.Fn.(type) {
 	case *syntax.Ident:
 		if fn.Name == "super" {
@@ -865,6 +881,13 @@ func (c *Checker) methodCall(e *syntax.CallExpr, fn *syntax.MemberExpr, recv *Ty
 			c.errorf(fn.Pos, "GODE_SUBSET_001", "%s.%s() is not supported", recv, fn.Name)
 		case KHandle:
 			return c.handleMethod(e, recv.Class, fn.Name, awaited)
+		case KIter:
+			if fn.Name == "next" && len(e.Args) == 0 {
+				// it.next(): { value, done }; value is the element.
+				c.Info.Calls[e] = &CallInfo{Kind: CallBuiltin, Builtin: "iter.next", Recv: recv}
+				return IterResultOf(recv.Elem)
+			}
+			c.errorf(fn.Pos, "GODE_SUBSET_001", "method %s() on %s is not supported", fn.Name, recv)
 		case KStruct:
 			if ci := classOf(recv); ci != nil {
 				if t, ok := c.classMethodCall(e, fn, ci, awaited); ok {
@@ -1064,7 +1087,7 @@ func (c *Checker) oneOf(e syntax.Expr, t *Type) {
 	if src.Kind == KNull && t.Kind == KNullable {
 		return
 	}
-	if OneOfMember(src, o) == nil {
+	if OneOfMember(src, o) == nil && !(src.Kind == KOneOf && Assignable(src, o)) {
 		c.errorf(e.ExprPos(), "GODE_TYPE_002", "%s cannot be set as %s", src, o)
 	}
 }
@@ -1408,12 +1431,36 @@ func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type
 	saved := c.scope
 	c.scope = &scope{parent: c.scope, syms: map[string]*Symbol{}, fn: true}
 	defer func() { c.scope = saved }()
+	// restAt is where the expected function's rest parameter is,
+	// (...xs: number[]) => number: a rest parameter there is its array,
+	// and plain ones there and after are its elements (RestPicks).
+	restAt := -1
+	if want != nil && want.Rest && len(want.Params) > 0 {
+		restAt = len(want.Params) - 1
+	}
 	for i, p := range e.Params {
 		if p.Default != nil && want != nil {
 			c.errorf(p.Pos, "GODE_SUBSET_001", "default values of callback parameters are not supported")
 		}
 		var t *Type
 		switch {
+		case p.Rest && restAt == i && i == len(e.Params)-1:
+			fn.Rest = true
+			t = want.Params[i]
+			if p.Type != nil {
+				if t = c.resolveType(p.Type); !Identical(t, want.Params[i]) {
+					c.errorf(p.Pos, "GODE_TYPE_002", "parameter %q should be %s", p.Name, want.Params[i])
+				}
+			}
+		case restAt >= 0 && i >= restAt && !p.Rest:
+			elem := want.Params[restAt].Elem
+			t = elem
+			if p.Type != nil {
+				if t = c.resolveType(p.Type); !Identical(t, elem) {
+					c.errorf(p.Pos, "GODE_TYPE_002", "parameter %q should be %s", p.Name, elem)
+				}
+			}
+			info.RestPicks = true
 		case p.Rest:
 			// (...xs: T[]) => ...: only as a value of its own type.
 			if want != nil || i != len(e.Params)-1 {
@@ -1464,10 +1511,17 @@ func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type
 			info.Defaults = append(info.Defaults, &ParamDefault{Param: sym, Local: local, Value: p.Default})
 		}
 	}
-	if want != nil && len(e.Params) > len(want.Params) {
+	if want != nil && len(e.Params) > len(want.Params) && restAt < 0 {
 		c.errorf(e.Pos, "GODE_TYPE_002", "the callback takes at most %d parameter(s)", len(want.Params))
 	}
-	if want != nil && info.Value && len(e.Params) < len(want.Params) {
+	if info.RestPicks {
+		// Its type is the expected one: Go calls it with the rest.
+		fn.Params, fn.Names, fn.Rest = slices.Clone(want.Params), slices.Clone(want.Names), true
+		for len(fn.Names) < len(fn.Params) {
+			fn.Names = append(fn.Names, "_")
+		}
+	}
+	if want != nil && info.Value && len(e.Params) < len(want.Params) && !info.RestPicks {
 		// (req) => ... where (req, params) => ... is expected: it is
 		// one, which leaves the rest unused.
 		for _, p := range want.Params[len(e.Params):] {
@@ -1740,3 +1794,44 @@ func spreadFits(src, dst *Type) bool {
 
 // isPrimUnion reports whether t is a union of string, number and boolean.
 func isPrimUnion(t *Type) bool { return t.Kind == KUnknown && len(t.Members) > 0 }
+
+// IterResultOf is the type of it.next() for an iterator of elem.
+func IterResultOf(elem *Type) *Type {
+	return &Type{Kind: KStruct, Struct: &Struct{Fields: []*Field{
+		{Name: "value", GoName: "Value", Type: elem},
+		{Name: "done", GoName: "Done", Type: Bool},
+	}}}
+}
+
+// symbolIterator checks xs[Symbol.iterator](): an iterator over an
+// array, Set or Map, as xs.values() (a Map's entries()), or the iterator
+// itself.
+func (c *Checker) symbolIterator(e *syntax.CallExpr) (*Type, bool) {
+	ix, ok := e.Fn.(*syntax.IndexExpr)
+	if !ok || len(e.Args) != 0 {
+		return nil, false
+	}
+	m, ok := ix.Index.(*syntax.MemberExpr)
+	if !ok || m.Name != "iterator" {
+		return nil, false
+	}
+	if id, ok := m.X.(*syntax.Ident); !ok || id.Name != "Symbol" || c.scope.lookup("Symbol") != nil {
+		return nil, false
+	}
+	t := c.expr(ix.X, nil)
+	switch NonNull(t).Kind {
+	case KArray, KSet:
+		e.Fn = &syntax.MemberExpr{Pos: ix.Pos, X: ix.X, Name: "values"}
+	case KMap:
+		e.Fn = &syntax.MemberExpr{Pos: ix.Pos, X: ix.X, Name: "entries"}
+	case KIter:
+		c.Info.Calls[e] = &CallInfo{Kind: CallBuiltin, Builtin: "iter.self", Recv: t}
+		return t, true
+	case KInvalid:
+		return Invalid, true
+	default:
+		c.errorf(ix.Pos, "GODE_SUBSET_001", "[Symbol.iterator]() is supported on arrays, Sets, Maps and iterators, got %s", t)
+		return Invalid, true
+	}
+	return c.methodCall(e, e.Fn.(*syntax.MemberExpr), NonNull(t), false), true
+}

@@ -302,6 +302,12 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 	case name == "string.at":
 		v := g.seq(2, func(i int) string { return g.expr([]syntax.Expr{e.Fn.(*syntax.MemberExpr).X, e.Args[0]}[i]) })
 		return g.atMethod(v[0], v[1], check.String, g.typeOf(e))
+	case name == "iter.self":
+		return g.expr(e.Fn.(*syntax.IndexExpr).X)
+	case name == "iter.next":
+		it := g.expr(e.Fn.(*syntax.MemberExpr).X)
+		st := strings.TrimPrefix(g.goType(g.typeOf(e)), "*")
+		return fmt.Sprintf("func() *%s { v, ok := %s(); return &%s{Value: v, Done: !ok} }()", st, paren(it), st)
 	case strings.HasPrefix(name, "regexp."), strings.HasPrefix(name, "rx."), strings.HasPrefix(name, "string.replace"):
 		return g.regexCall(e, name)
 	case strings.HasPrefix(name, "string."):

@@ -1164,6 +1164,7 @@ func (g *gen) arrow(e *syntax.ArrowFunc, want *check.Func) string {
 		want = fn
 	}
 	params := make([]string, len(want.Params))
+	var picks []string
 	for i, p := range want.Params {
 		name := "_"
 		if i < len(info.Params) {
@@ -1171,6 +1172,14 @@ func (g *gen) arrow(e *syntax.ArrowFunc, want *check.Func) string {
 		}
 		params[i] = name + " " + g.goType(p)
 		if want.Rest && i == len(want.Params)-1 {
+			if info.RestPicks {
+				// (x, y) => ... called with a rest: each its element.
+				name = "gode_rest"
+				for k, sym := range info.Params[min(i, len(info.Params)):] {
+					picks = append(picks, fmt.Sprintf("var %s %s", sym.GoName, g.goType(sym.Type)),
+						fmt.Sprintf("if len(gode_rest) > %d { %s = gode_rest[%d] }", k, sym.GoName, k))
+				}
+			}
 			params[i] = name + " ..." + g.goType(p.Elem)
 		}
 	}
@@ -1184,6 +1193,9 @@ func (g *gen) arrow(e *syntax.ArrowFunc, want *check.Func) string {
 		g.fn.ctx = saved.ctx
 	}
 	body := g.capture(func() {
+		for _, l := range picks {
+			g.line("%s", l)
+		}
 		g.paramDefaults(info.Defaults)
 		if e.Expr != nil {
 			g.returnStmt(&syntax.ReturnStmt{Pos: e.Pos, Value: e.Expr})

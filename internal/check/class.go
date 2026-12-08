@@ -155,6 +155,9 @@ var goMethodNames = map[string]bool{
 }
 
 func methodGoName(name string) string {
+	if len(name) > 0 && name[0] == '#' {
+		return fieldGoName(name)
+	}
 	n := names.Exported(goLocal(name))
 	if goMethodNames[n] {
 		n += "_"
@@ -377,12 +380,12 @@ func (c *Checker) programClassMembers(ci *ClassInfo, cd *syntax.ClassDecl) {
 			if len(m.Params) != 0 {
 				c.errorf(m.Pos, "GODE_TYPE_002", "a getter takes no parameters")
 			}
-			ci.Getters[m.Name] = method(m, display, "GodeGet"+names.Exported(goLocal(m.Name)))
+			ci.Getters[m.Name] = method(m, display, "GodeGet"+fieldGoName(m.Name))
 		case m.Kind == "set":
 			if len(m.Params) != 1 {
 				c.errorf(m.Pos, "GODE_TYPE_002", "a setter takes one parameter")
 			}
-			fi := method(m, display, "GodeSet"+names.Exported(goLocal(m.Name)))
+			fi := method(m, display, "GodeSet"+fieldGoName(m.Name))
 			fi.Type.Result = Void
 			ci.Setters[m.Name] = fi
 		case len(m.TypeParams) > 0:

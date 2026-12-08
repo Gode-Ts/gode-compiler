@@ -5,6 +5,7 @@ package check
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -244,12 +245,16 @@ func (t *Type) IsReference() bool {
 	return false
 }
 
-func (t *Type) String() string {
+func (t *Type) String() string { return t.str(nil) }
+
+// str writes t; seen holds the anonymous members of unions being written,
+// which a recursive type, type Node = { left: Node } | ..., meets again.
+func (t *Type) str(seen map[*Struct]bool) string {
 	switch t.Kind {
 	case KTuple:
 		parts := make([]string, len(t.Members))
 		for i, m := range t.Members {
-			parts[i] = m.String()
+			parts[i] = m.str(seen)
 		}
 		return "[" + strings.Join(parts, ", ") + "]"
 	case KInvalid:
@@ -275,28 +280,39 @@ func (t *Type) String() string {
 		if len(t.Members) > 0 {
 			parts := make([]string, len(t.Members))
 			for i, m := range t.Members {
-				parts[i] = m.String()
+				parts[i] = m.str(seen)
 			}
 			return strings.Join(parts, " | ")
 		}
 		return "unknown"
 	case KArray:
 		if t.Elem.Kind == KNullable || t.Elem.Kind == KFunc {
-			return "(" + t.Elem.String() + ")[]"
+			return "(" + t.Elem.str(seen) + ")[]"
 		}
-		return t.Elem.String() + "[]"
+		return t.Elem.str(seen) + "[]"
 	case KRecord:
-		return "Record<string, " + t.Elem.String() + ">"
+		return "Record<string, " + t.Elem.str(seen) + ">"
 	case KMap:
-		return "Map<" + t.Key.String() + ", " + t.Elem.String() + ">"
+		return "Map<" + t.Key.str(seen) + ", " + t.Elem.str(seen) + ">"
 	case KSet:
-		return "Set<" + t.Elem.String() + ">"
+		return "Set<" + t.Elem.str(seen) + ">"
 	case KIter:
-		return "IterableIterator<" + t.Elem.String() + ">"
+		return "IterableIterator<" + t.Elem.str(seen) + ">"
 	case KStruct:
 		if t.Struct.Name != "" && !t.Struct.Variant {
 			return t.Struct.Name
 		}
+		if seen[t.Struct] {
+			if t.Struct.Name != "" {
+				return t.Struct.Name
+			}
+			return "{ ... }"
+		}
+		seen = maps.Clone(seen)
+		if seen == nil {
+			seen = map[*Struct]bool{}
+		}
+		seen[t.Struct] = true
 		parts := make([]string, 0, len(t.Struct.Fields))
 		for _, f := range t.Struct.Fields {
 			opt := ""
@@ -307,11 +323,11 @@ func (t *Type) String() string {
 				parts = append(parts, fmt.Sprintf("%s%s: %s", f.Name, opt, strconv.Quote(f.Literal)))
 				continue
 			}
-			parts = append(parts, fmt.Sprintf("%s%s: %s", f.Name, opt, f.Type))
+			parts = append(parts, fmt.Sprintf("%s%s: %s", f.Name, opt, f.Type.str(seen)))
 		}
 		return "{ " + strings.Join(parts, ", ") + " }"
 	case KNullable:
-		return t.Elem.String() + " | null"
+		return t.Elem.str(seen) + " | null"
 	case KFunc:
 		params := make([]string, 0, len(t.Func.Params))
 		for i, p := range t.Func.Params {
@@ -322,9 +338,9 @@ func (t *Type) String() string {
 			if t.Func.Rest && i == len(t.Func.Params)-1 {
 				name = "..." + name
 			}
-			params = append(params, name+": "+p.String())
+			params = append(params, name+": "+p.str(seen))
 		}
-		result := t.Func.Result.String()
+		result := t.Func.Result.str(seen)
 		if t.Func.Async {
 			result = "Promise<" + result + ">"
 		}
@@ -342,7 +358,7 @@ func (t *Type) String() string {
 	case KOneOf:
 		parts := make([]string, len(t.Members))
 		for i, m := range t.Members {
-			parts[i] = m.String()
+			parts[i] = m.str(seen)
 			if m.Kind == KFunc {
 				parts[i] = "(" + parts[i] + ")"
 			}

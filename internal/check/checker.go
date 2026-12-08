@@ -123,6 +123,10 @@ type ArrowInfo struct {
 	// carries the error out of the callback as a panic the method's call
 	// recovers.
 	Inline, Panics bool
+	// RestPicks marks plain parameters where a rest one is expected,
+	// (x) => ... as a (...xs: number[]) => number: each takes its element
+	// of the rest, or the zero value.
+	RestPicks bool
 	// Defaults are the parameters with a default value, as for a
 	// function.
 	Defaults []*ParamDefault
@@ -409,7 +413,10 @@ type Checker struct {
 	// nullChecked are the names the program compares with null or
 	// undefined: a const set to rec[k] may then be undefined.
 	nullChecked map[string]bool
-	hoists      int
+	// truthChecked are the names the program tests as conditions, if (!f):
+	// a lookup of an object or function there may be undefined too.
+	truthChecked map[string]bool
+	hoists       int
 	// funcGoNames are the Go names of the program's functions, which a
 	// type of the same name, as Point for point(), keeps apart from.
 	funcGoNames map[string]bool
@@ -539,7 +546,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 		}
 	}
 	c.declareEnums(files)
-	c.nullChecked = nullCheckedNames(files)
+	c.nullChecked, c.truthChecked = nullCheckedNames(files)
 	c.collectModules(files)
 	for _, f := range files {
 		c.path = f.Path
@@ -1025,6 +1032,7 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 		for _, p := range te.Params {
 			fn.Params = append(fn.Params, c.resolveType(p.Type))
 			fn.Names = append(fn.Names, p.Name)
+			fn.Rest = p.Rest
 		}
 		fn.Result = c.resolveType(te.Result)
 		if fn.Result.Kind == KStruct && fn.Result.Struct == nil {
@@ -1549,7 +1557,8 @@ func (c *Checker) varType(v *syntax.VarStmt) *Type {
 		return Invalid
 	}
 	t := c.expr(v.Value, nil)
-	if _, ix := v.Value.(*syntax.IndexExpr); ix && c.nullChecked[v.Name] && t.Kind != KNullable && t.Kind != KInvalid && (IsRecordLookup(c.Info, v.Value) || IsArrayLookup(c.Info, v.Value)) {
+	checked := c.nullChecked[v.Name] || c.truthChecked[v.Name] && !isPrimitive(t) && t.Kind != KUnknown
+	if _, ix := v.Value.(*syntax.IndexExpr); ix && checked && t.Kind != KNullable && t.Kind != KInvalid && (IsRecordLookup(c.Info, v.Value) || IsArrayLookup(c.Info, v.Value)) {
 		// const v = rec[k]; if (v === undefined) ...: v may be undefined.
 		t = UndefOf(t)
 		c.Info.Lookups[v.Value] = true
@@ -3422,8 +3431,8 @@ func (c *Checker) yield(y *syntax.YieldExpr) {
 // nullCheckedNames are the names compared with null or undefined (===,
 // !==, ==, !=), tested with typeof x === "undefined", or the left side
 // of ??, anywhere in the files.
-func nullCheckedNames(files []*syntax.File) map[string]bool {
-	out := map[string]bool{}
+func nullCheckedNames(files []*syntax.File) (map[string]bool, map[string]bool) {
+	out, truth := map[string]bool{}, map[string]bool{}
 	name := func(e syntax.Expr) string {
 		if u, ok := e.(*syntax.UnaryExpr); ok && u.Op == "typeof" {
 			e = u.X
@@ -3442,6 +3451,16 @@ func nullCheckedNames(files []*syntax.File) map[string]bool {
 	}
 	for _, f := range files {
 		syntax.Walk(f, func(n any) bool {
+			switch n := n.(type) {
+			case *syntax.UnaryExpr:
+				if id, ok := n.X.(*syntax.Ident); ok && n.Op == "!" {
+					truth[id.Name] = true
+				}
+			case *syntax.IfStmt:
+				if id, ok := n.Cond.(*syntax.Ident); ok {
+					truth[id.Name] = true
+				}
+			}
 			b, ok := n.(*syntax.BinaryExpr)
 			if !ok {
 				return true
@@ -3462,7 +3481,7 @@ func nullCheckedNames(files []*syntax.File) map[string]bool {
 			return true
 		})
 	}
-	return out
+	return out, truth
 }
 
 // Hoist is a value computed once into a variable of its own.

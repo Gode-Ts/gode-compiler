@@ -653,7 +653,7 @@ func (g *gen) localVar(v *syntax.VarStmt, simple bool) {
 	} else {
 		val := g.valueAs(v.Value, t)
 		valType := g.info.Types[v.Value]
-		if t.Kind == check.KUnknown || (valType != nil && valType.Kind == check.KNull) {
+		if t.Kind == check.KUnknown || t.Kind == check.KOneOf && valType != nil && valType.Kind != check.KOneOf || (valType != nil && valType.Kind == check.KNull) {
 			g.line("var %s %s = %s", sym.GoName, g.goType(t), val)
 		} else {
 			g.line("%s := %s", sym.GoName, g.typedConst(val, t))
