@@ -230,7 +230,7 @@ func (c *Checker) arrayCall(e *syntax.CallExpr, recv *Type, method string) *Type
 		if elem.Kind == KStruct && elem.Struct.External {
 			c.errorf(e.Pos, "GODE_SUBSET_001", "%s on arrays of %s is not supported", method, elem)
 		}
-		if k := NonNull(elem).Kind; k == KFunc || k == KOneOf && slices.ContainsFunc(NonNull(elem).Members, func(m *Type) bool { return m.Kind == KFunc }) {
+		if k := NonNull(elem).Kind; k == KOneOf && slices.ContainsFunc(NonNull(elem).Members, func(m *Type) bool { return m.Kind == KFunc }) {
 			c.errorf(e.Pos, "GODE_SUBSET_001", "%s on an array of functions is not supported: Go cannot compare functions; keep an id with each, or remove it by its index", method)
 		}
 		c.want(e.Args[0], c.expr(e.Args[0], elem), elem)

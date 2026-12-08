@@ -895,10 +895,20 @@ func (g *gen) arrayMethod(e *syntax.CallExpr, recvType *check.Type, method strin
 			args = append(args, g.expr(a))
 		}
 		return helper("godeFill", args...)
-	case "includes":
-		g.use("slices")
-		return fmt.Sprintf("slices.Contains(%s, %s)", recv, g.typedConst(g.valueAs(e.Args[0], elem), elem))
-	case "indexOf":
+	case "includes", "indexOf":
+		if check.NonNull(elem).Kind == check.KFunc {
+			// Functions are the same when they are one closure.
+			g.helper("godeSameFunc")
+			fn := fmt.Sprintf("godeIndexFunc(%s, %s)", recv, g.valueAs(e.Args[0], elem))
+			if method == "includes" {
+				return fn + " >= 0"
+			}
+			return "float64(" + fn + ")"
+		}
+		if method == "includes" {
+			g.use("slices")
+			return fmt.Sprintf("slices.Contains(%s, %s)", recv, g.typedConst(g.valueAs(e.Args[0], elem), elem))
+		}
 		g.use("slices")
 		return fmt.Sprintf("float64(slices.Index(%s, %s))", recv, g.typedConst(g.valueAs(e.Args[0], elem), elem))
 	case "join":

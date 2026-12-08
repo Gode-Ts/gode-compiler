@@ -518,7 +518,7 @@ func (c *Checker) binary(e *syntax.BinaryExpr, expected *Type) *Type {
 			// number or boolean as JavaScript does.
 		case Identical(NonNull(x), NonNull(y)):
 			switch NonNull(x).Kind {
-			case KArray, KRecord, KFunc:
+			case KArray, KRecord:
 				c.errorf(e.Pos, "GODE_SUBSET_001", "comparing %s values by reference is not supported", x)
 			case KStruct:
 				if NonNull(x).Struct.External {
@@ -970,6 +970,16 @@ func (c *Checker) methodCall(e *syntax.CallExpr, fn *syntax.MemberExpr, recv *Ty
 					c.errorf(fn.Pos, "GODE_TYPE_002", "%s may be undefined; check it first or call it with ?.()", describe(fn))
 					c.args(e.Args)
 					return Invalid
+				}
+			}
+			c.errorf(fn.Pos, "GODE_SUBSET_001", "method %s() on %s is not supported", fn.Name, recv)
+		case KRecord:
+			if recv.Elem.Kind == KFunc {
+				// handlers.save(x): a function kept in a Record.
+				t := c.memberOf(fn, recv)
+				c.Info.Types[fn] = t
+				if t := NonNull(t); t.Kind == KFunc {
+					return c.valueCall(e, t, awaited)
 				}
 			}
 			c.errorf(fn.Pos, "GODE_SUBSET_001", "method %s() on %s is not supported", fn.Name, recv)

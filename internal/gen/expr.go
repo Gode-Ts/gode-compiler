@@ -710,6 +710,14 @@ func (g *gen) equality(e *syntax.BinaryExpr) string {
 	if y.Kind == check.KNull {
 		return paren(g.expr(e.X)) + " " + op + " nil"
 	}
+	if check.NonNull(x).Kind == check.KFunc && check.NonNull(y).Kind == check.KFunc {
+		v := g.seq(2, func(i int) string { return g.expr([]syntax.Expr{e.X, e.Y}[i]) })
+		g.helper("godeSameFunc")
+		if negate {
+			return "!godeSameFunc(" + v[0] + ", " + v[1] + ")"
+		}
+		return "godeSameFunc(" + v[0] + ", " + v[1] + ")"
+	}
 	if x.Kind == check.KNull {
 		return paren(g.expr(e.Y)) + " " + op + " nil"
 	}

@@ -2,6 +2,7 @@ package gen
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/Gode-Ts/gode-compiler/internal/check"
@@ -174,6 +175,21 @@ func (g *gen) zero(t *check.Type) string {
 func (g *gen) convert(expr string, from, to *check.Type) string {
 	if to == nil || from == nil {
 		return expr
+	}
+	if f, t := check.NonNull(from), check.NonNull(to); f.Kind == check.KFunc && t.Kind == check.KFunc && !check.Identical(f, t) && check.FewerParams(f.Func, t.Func) {
+		return g.fewerParams(expr, f.Func, t)
+	}
+	if from.Kind == check.KStruct && to.Kind == check.KRecord && check.RecordFields(from.Struct, to.Elem) {
+		// A plain object read as a Record: a copy of its properties.
+		keys := make([]string, len(from.Struct.Fields))
+		vals := make([]string, len(from.Struct.Fields))
+		for i, f := range from.Struct.Fields {
+			keys[i] = strconv.Quote(f.Name)
+			vals[i] = g.convert("v."+f.GoName, f.Type, to.Elem)
+		}
+		g.helper("godeRecord")
+		et := g.goType(to.Elem)
+		return fmt.Sprintf("func(v %s) %s {\nreturn godeRecordFrom([]string{%s}, []%s{%s})\n}(%s)", g.goType(from), g.goType(to), strings.Join(keys, ", "), et, strings.Join(vals, ", "), expr)
 	}
 	if from.Kind == check.KNull {
 		if to.Kind == check.KStruct && to.Struct.External {
@@ -360,4 +376,34 @@ func (g *gen) adapter(ci *check.ClassInfo, st *check.Struct) string {
 	g.out = saved
 	g.encoderSrc.WriteString("\n" + body.String())
 	return name
+}
+
+// fewerParams writes a function taking fewer parameters as one of type
+// to: a closure calling it with the first ones. One function gives one
+// closure, so that it is still the same function to === and indexOf.
+func (g *gen) fewerParams(expr string, from *check.Func, to *check.Type) string {
+	var params, args []string
+	for i, p := range to.Func.Params {
+		params = append(params, fmt.Sprintf("p%d %s", i, g.goType(p)))
+		if i < len(from.Params) {
+			args = append(args, fmt.Sprintf("p%d", i))
+		}
+	}
+	call := "f(" + strings.Join(args, ", ") + ")"
+	body := "return " + call
+	if to.Func.Result.Kind == check.KVoid && from.Result.Kind != check.KVoid {
+		body = call
+	}
+	g.helper("godeAdapt")
+	gt := g.goType(to)
+	return fmt.Sprintf("godeAdapt(%s, %q, func(f %s) %s {\nreturn func(%s)%s {\n%s\n}\n})", expr, gt, g.goType(&check.Type{Kind: check.KFunc, Func: from}), gt, strings.Join(params, ", "), strings.TrimPrefix(gt, "func("+g.paramTypes(to.Func)+")"), body)
+}
+
+// paramTypes writes the Go parameter types of a function type.
+func (g *gen) paramTypes(fn *check.Func) string {
+	out := make([]string, len(fn.Params))
+	for i, p := range fn.Params {
+		out[i] = g.goType(p)
+	}
+	return strings.Join(out, ", ")
 }

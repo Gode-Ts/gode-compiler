@@ -524,7 +524,43 @@ func Assignable(src, dst *Type) bool {
 		// Person[] as Named[]: a new array of the same objects.
 		return true
 	}
+	if src.Kind == KFunc && dst.Kind == KFunc && FewerParams(src.Func, dst.Func) {
+		return true
+	}
+	if src.Kind == KStruct && dst.Kind == KRecord && RecordFields(src.Struct, dst.Elem) {
+		return true
+	}
 	return Identical(src, dst)
+}
+
+// RecordFields reports a plain object that can be read as a Record of
+// elem: its properties, all required, are elems. It is copied.
+func RecordFields(st *Struct, elem *Type) bool {
+	if st.Class != nil || st.External || st.Implemented || st.Embeds != nil {
+		return false
+	}
+	for _, f := range st.Fields {
+		if f.Optional || f.Private || !Assignable(f.Type, elem) {
+			return false
+		}
+	}
+	return true
+}
+
+// FewerParams reports a function src that can stand for dst taking fewer
+// parameters, the first ones of dst, as TypeScript allows; its result is
+// dst's or dropped where dst returns nothing.
+func FewerParams(src, dst *Func) bool {
+	if len(src.Params) >= len(dst.Params) || src.Rest || dst.Rest || src.Async != dst.Async ||
+		src.NPMCallback || dst.NPMCallback || src.Guard != nil {
+		return false
+	}
+	for i, p := range src.Params {
+		if !Identical(p, dst.Params[i]) {
+			return false
+		}
+	}
+	return Identical(src.Result, dst.Result) || dst.Result.Kind == KVoid && !dst.Async
 }
 
 // OneOfMember returns the member of a KOneOf that src is set as: the

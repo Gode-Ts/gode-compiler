@@ -217,8 +217,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
   written as a string); `xs[i] = v` past the end of an array kept in a
   variable or property makes it longer, as in JavaScript (the elements
   between are zero values, not holes); `(groups[k] ??= []).push(x)` as a
-  statement. `indexOf` and `includes` on arrays of functions are rejected:
-  Go cannot compare functions.
+  statement.
+- Functions compare by identity: `f === g`, and `indexOf`/`includes` on
+  arrays of functions, as for removing a listener.
 - `xs.flat()` (or `flat(n)`, also of an array of tuples whose elements
   have one type or are primitives), `xs.flatMap(f)`, and `Object.fromEntries`
   of a Map, of `[key, value]` pairs or of an iterator of them. Template
@@ -309,7 +310,14 @@ Generated Go keeps TypeScript semantics where the languages differ:
   work on UTF-8 as JavaScript does; decoding a malformed escape throws
   `URI malformed`.
 - An arrow may take fewer parameters than the function type expected of
-  it (`(req) => ...` for `(req: Request, params: P) => Response`).
+  it (`(req) => ...` for `(req: Request, params: P) => Response`); so may
+  a named function or a function value, and one returning a value where
+  the type returns nothing. Such a function is wrapped once, so it stays
+  the same function to `===` and `indexOf`.
+- A function kept in a Record is called as `handlers.save(x)`.
+- A plain object whose properties are all required and of type `T` can
+  be passed or assigned where a `Record<string, T>` is expected. It is
+  copied: changing the Record afterwards does not change the object.
 - `xs.reduce(f)` without an initial value starts from the first element
   and throws a TypeError on an empty array.
 - `console.log` evaluates all its arguments before it writes any, so an

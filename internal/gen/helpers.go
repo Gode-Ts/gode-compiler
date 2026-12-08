@@ -1840,6 +1840,52 @@ func godeCloneInto(dst, src reflect.Value, seen map[uintptr]reflect.Value) {
 		godeCloneInto(godeSettable(dst.Field(i)), src.Field(i), seen)
 	}
 }`},
+	"godeSameFunc": {imports: []string{"unsafe"}, code: `
+// godeSameFunc is f === g of functions: one closure. A Go func value
+// points to its closure, made where the function expression ran.
+func godeSameFunc[F any](f, g F) bool {
+	return *(*unsafe.Pointer)(unsafe.Pointer(&f)) == *(*unsafe.Pointer)(unsafe.Pointer(&g))
+}
+
+// godeIndexFunc is fs.indexOf(f) of functions.
+func godeIndexFunc[F any](fs []F, f F) int {
+	for i, x := range fs {
+		if godeSameFunc(x, f) {
+			return i
+		}
+	}
+	return -1
+}`},
+	"godeAdapt": {imports: []string{"sync", "unsafe"}, code: `
+type godeAdaptKey struct {
+	fn   unsafe.Pointer
+	kind string
+}
+
+var (
+	godeAdaptMu sync.Mutex
+	godeAdapted = map[godeAdaptKey]any{}
+)
+
+// godeAdapt gives wrap(f), made once for each function f and type kind,
+// so that a function stays the same function where it takes fewer
+// parameters than its type.
+func godeAdapt[F, G any](f F, kind string, wrap func(F) G) G {
+	p := *(*unsafe.Pointer)(unsafe.Pointer(&f))
+	if p == nil {
+		var zero G
+		return zero
+	}
+	k := godeAdaptKey{p, kind}
+	godeAdaptMu.Lock()
+	defer godeAdaptMu.Unlock()
+	if g, ok := godeAdapted[k]; ok {
+		return g.(G)
+	}
+	g := wrap(f)
+	godeAdapted[k] = g
+	return g
+}`},
 	"godeMapSlice": {code: `
 // godeMapSlice is a new slice of f of each element of xs, nil for nil.
 func godeMapSlice[T, U any](xs []T, f func(T) U) []U {
