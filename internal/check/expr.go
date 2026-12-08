@@ -92,7 +92,7 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 		case "!":
 			c.truthyType(e.X.ExprPos(), x)
 			return Bool
-		case "-":
+		case "-", "~":
 			c.want(e.X, x, Number)
 			return Number
 		case "+":
@@ -374,7 +374,7 @@ func (c *Checker) binary(e *syntax.BinaryExpr, expected *Type) *Type {
 		}
 		c.errorf(e.Pos, "GODE_TYPE_002", "operator + needs numbers or a string, got %s and %s", x, y)
 		return Invalid
-	case "-", "*", "/", "%", "**":
+	case "-", "*", "/", "%", "**", "<<", ">>", ">>>", "&", "|", "^":
 		c.want(e.X, x, Number)
 		c.want(e.Y, y, Number)
 		return Number

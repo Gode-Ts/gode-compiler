@@ -737,6 +737,8 @@ func (g *gen) assign(s *syntax.AssignStmt) {
 	case "**=":
 		g.helper(mathHelper("Pow"))
 		g.line("%s = %s(%s, %s)", target, mathHelper("Pow"), target, g.expr(s.Value))
+	case "<<=", ">>=", ">>>=", "&=", "|=", "^=":
+		g.line("%s = %s", target, g.bitwiseOp(strings.TrimSuffix(s.Op, "="), target, g.expr(s.Value)))
 	default:
 		g.line("%s %s %s", target, s.Op, g.expr(s.Value))
 	}

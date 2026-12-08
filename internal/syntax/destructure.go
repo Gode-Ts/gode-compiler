@@ -237,3 +237,29 @@ func simpleArrayPattern(n *tree_sitter.Node) bool {
 
 // isTemp reports whether name is one destructuring made.
 func isTemp(name string) bool { return len(name) > 5 && name[:5] == "gode_" }
+
+// enumDecl reads enum E { A, B = 2, C = "c" }.
+func (c *converter) enumDecl(n *tree_sitter.Node, exported bool) *EnumDecl {
+	d := &EnumDecl{Pos: c.pos(n), Name: c.text(n.ChildByFieldName("name")), Exported: exported}
+	body := n.ChildByFieldName("body")
+	if body == nil {
+		return d
+	}
+	for _, m := range namedChildren(body) {
+		switch m.Kind() {
+		case "comment":
+		case "property_identifier":
+			d.Members = append(d.Members, &EnumMember{Pos: c.pos(m), Name: c.text(m)})
+		case "enum_assignment":
+			name := m.ChildByFieldName("name")
+			if name == nil || name.Kind() != "property_identifier" {
+				c.unsupported(m, "enum member")
+				continue
+			}
+			d.Members = append(d.Members, &EnumMember{Pos: c.pos(m), Name: c.text(name), Value: c.expr(m.ChildByFieldName("value"))})
+		default:
+			c.unsupported(m, "enum member")
+		}
+	}
+	return d
+}

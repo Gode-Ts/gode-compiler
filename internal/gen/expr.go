@@ -351,6 +351,8 @@ func constNumber(e syntax.Expr) (float64, bool) {
 			return math.Mod(x, y), true
 		case "**":
 			return v8math.Pow(x, y), true
+		case "<<", ">>", ">>>", "&", "|", "^":
+			return bitwise(e.Op, x, y), true
 		}
 	}
 	return 0, false
@@ -592,6 +594,9 @@ func (g *gen) binary(e *syntax.BinaryExpr) string {
 		g.use("math")
 		v := g.seq(2, func(i int) string { return g.expr([]syntax.Expr{e.X, e.Y}[i]) })
 		return fmt.Sprintf("math.Mod(%s, %s)", v[0], v[1])
+	case "<<", ">>", ">>>", "&", "|", "^":
+		v := g.seq(2, func(i int) string { return g.expr([]syntax.Expr{e.X, e.Y}[i]) })
+		return g.bitwiseOp(e.Op, v[0], v[1])
 	case "**":
 		g.helper(mathHelper("Pow"))
 		v := g.seq(2, func(i int) string { return g.expr([]syntax.Expr{e.X, e.Y}[i]) })
@@ -772,6 +777,9 @@ func (g *gen) unary(e *syntax.UnaryExpr) string {
 		return "!" + paren(c)
 	case "-":
 		return "-" + paren(g.expr(e.X))
+	case "~":
+		g.helper("godeI32")
+		return "float64(^godeI32(" + g.expr(e.X) + "))"
 	case "+":
 		x := g.expr(e.X)
 		switch g.typeOf(e.X).Kind {
@@ -1146,4 +1154,46 @@ func (g *gen) indexOn(x string, xt *check.Type, e *syntax.IndexExpr) string {
 		return g.libIndex(e, x)
 	}
 	return fmt.Sprintf("%s[int(%s)]", x, g.expr(e.Index))
+}
+
+// bitwiseOp writes a bitwise operator as JavaScript computes it, on the
+// 32-bit integers its operands convert to.
+func (g *gen) bitwiseOp(op, x, y string) string {
+	g.helper("godeI32")
+	switch op {
+	case "<<":
+		return fmt.Sprintf("float64(godeI32(%s) << (uint32(godeI32(%s)) & 31))", x, y)
+	case ">>":
+		return fmt.Sprintf("float64(godeI32(%s) >> (uint32(godeI32(%s)) & 31))", x, y)
+	case ">>>":
+		return fmt.Sprintf("float64(uint32(godeI32(%s)) >> (uint32(godeI32(%s)) & 31))", x, y)
+	case "&^":
+		panic("gen: no &^ in JavaScript")
+	}
+	return fmt.Sprintf("float64(godeI32(%s) %s godeI32(%s))", x, op, y)
+}
+
+// bitwise folds a bitwise operator on constants.
+func bitwise(op string, x, y float64) float64 {
+	a, b := toInt32(x), toInt32(y)
+	switch op {
+	case "<<":
+		return float64(a << (uint32(b) & 31))
+	case ">>":
+		return float64(a >> (uint32(b) & 31))
+	case ">>>":
+		return float64(uint32(a) >> (uint32(b) & 31))
+	case "&":
+		return float64(a & b)
+	case "|":
+		return float64(a | b)
+	}
+	return float64(a ^ b)
+}
+
+func toInt32(x float64) int32 {
+	if math.IsNaN(x) || math.IsInf(x, 0) {
+		return 0
+	}
+	return int32(uint32(int64(math.Mod(math.Trunc(x), 4294967296))))
 }

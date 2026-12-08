@@ -96,6 +96,8 @@ func (c *converter) topLevel(file *File, n *tree_sitter.Node, exported bool) {
 		file.Types = append(file.Types, &TypeDecl{Pos: c.pos(n), Name: c.text(n.ChildByFieldName("name")), Exported: exported, Type: c.objectType(body)})
 	case "function_declaration":
 		file.Funcs = append(file.Funcs, c.funcDecl(n, exported, false))
+	case "enum_declaration":
+		file.Enums = append(file.Enums, c.enumDecl(n, exported))
 	case "class_declaration", "abstract_class_declaration":
 		file.Classes = append(file.Classes, c.programClass(n, exported))
 	case "ambient_declaration":
@@ -1077,7 +1079,7 @@ func (c *converter) exprStmt(n *tree_sitter.Node) Stmt {
 	case "augmented_assignment_expression":
 		op := c.text(n.ChildByFieldName("operator"))
 		switch op {
-		case "+=", "-=", "*=", "/=", "%=", "**=":
+		case "+=", "-=", "*=", "/=", "%=", "**=", "<<=", ">>=", ">>>=", "&=", "|=", "^=":
 		case "||=", "&&=", "??=":
 			// a ??= b is a = a ?? b: a is read again, as JavaScript does
 			// to test it.
@@ -1144,7 +1146,8 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 	case "binary_expression":
 		op := c.text(n.ChildByFieldName("operator"))
 		switch op {
-		case "+", "-", "*", "/", "%", "**", "==", "!=", "===", "!==", "<", "<=", ">", ">=", "&&", "||", "??", "instanceof":
+		case "+", "-", "*", "/", "%", "**", "==", "!=", "===", "!==", "<", "<=", ">", ">=", "&&", "||", "??", "instanceof",
+			"<<", ">>", ">>>", "&", "|", "^":
 		default:
 			c.unsupported(n, "operator "+op)
 		}
@@ -1152,7 +1155,7 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 	case "unary_expression":
 		op := c.text(n.ChildByFieldName("operator"))
 		switch op {
-		case "!", "-", "+", "typeof":
+		case "!", "-", "+", "typeof", "~":
 		default:
 			c.unsupported(n, "operator "+op)
 		}

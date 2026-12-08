@@ -73,6 +73,16 @@ Generated Go keeps TypeScript semantics where the languages differ:
   evaluated on each call. The type comes from the annotation or a
   literal default. Callbacks given to methods, and parameters that may
   be null, cannot have defaults yet.
+- Enums: `enum Level { Debug, Info, Warn = 5 }` (values counting up, or
+  constant arithmetic on numbers and earlier members, as `1 << 2` or
+  `Read | Write`) and `enum Color { Red = "red" }`. A member is its value,
+  the enum as a type is `number` or `string`, `Level[n]` is the name of a
+  value (`""` for none, where JavaScript gives undefined), and a string
+  enum used as a value is a record of its members (`Object.values(Color)`).
+- Bitwise operators `& | ^ ~ << >> >>>` and their assignments work on
+  32-bit integers, as JavaScript converts numbers. `charCodeAt`,
+  `codePointAt`, `String.fromCharCode` and `String.fromCodePoint` work on
+  UTF-16 code units, as JavaScript strings are.
 - Generic classes, `class Stack<T>`, `class Cache<K, V = number>`: each
   use with type arguments (`Stack<number>`, `new Stack<string>()`, or
   `new Box(5)` and `const s: Stack<Point> = new Stack()`, which tell

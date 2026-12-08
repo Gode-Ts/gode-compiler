@@ -499,6 +499,12 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 		g.line("%s = append(%s, %s)", out, out, g.tupleLit([]string{"k", r + ".Get(k)"}, t))
 		g.line("}")
 		return out
+	case "String.fromCharCode", "String.fromCodePoint":
+		g.helper("godeFromCodes")
+		if hasSpread(e.Args) {
+			return fmt.Sprintf("godeFromCodes(%v, %s...)", name == "String.fromCodePoint", g.elemList(e.Args, check.Number))
+		}
+		return fmt.Sprintf("godeFromCodes(%v, %s)", name == "String.fromCodePoint", numbers())
 	case "Object.keys":
 		if t := g.typeOf(e.Args[0]); t.Kind == check.KStruct {
 			// The properties it has: optional ones when set.
@@ -651,6 +657,10 @@ func (g *gen) stringMethod(e *syntax.CallExpr, method string) string {
 		return helper("godePadEnd")
 	case "charAt":
 		return helper("godeCharAt")
+	case "charCodeAt":
+		return helper("godeCharCodeAt")
+	case "codePointAt":
+		return helper("godeCodePointAt")
 	}
 	panic("gen: unsupported string method " + method)
 }

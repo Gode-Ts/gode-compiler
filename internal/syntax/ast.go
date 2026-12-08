@@ -24,6 +24,22 @@ type File struct {
 	// packages.
 	Modules []*ModuleDecl
 	Classes []*ClassDecl
+	Enums   []*EnumDecl
+}
+
+// EnumDecl is enum Level { Debug, Info = 2 } or enum Color { Red = "red" }.
+type EnumDecl struct {
+	Pos      Pos
+	Name     string
+	Exported bool
+	Members  []*EnumMember
+}
+
+// EnumMember is a member of an enum, Value nil when it has none written.
+type EnumMember struct {
+	Pos   Pos
+	Name  string
+	Value Expr
 }
 
 // Import is `import def, { a, b as c } from "source"`.

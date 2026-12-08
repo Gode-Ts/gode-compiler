@@ -24,7 +24,7 @@ func universe() *scope {
 // isNamespace reports whether sym, named name, is used as name.member:
 // Math, JSON, ... and Number, also a function.
 func isNamespace(sym *Symbol, name string) bool {
-	return sym != nil && (sym.Kind == SymNamespace || sym.Kind == SymGlobalFunc && name == "Number")
+	return sym != nil && (sym.Kind == SymNamespace || sym.Kind == SymGlobalFunc && (name == "Number" || name == "String"))
 }
 
 // mathFuncs are the Math functions of one number besides those with a
@@ -71,6 +71,7 @@ var stringMethods = map[string]methodSig{
 	"padStart":    {[]*Type{Number, String}, 1, String},
 	"padEnd":      {[]*Type{Number, String}, 1, String},
 	"charAt":      {[]*Type{Number}, 1, String},
+	"charCodeAt":  {[]*Type{Number}, 1, Number},
 }
 
 var arrayMethods = map[string]bool{
@@ -95,8 +96,12 @@ func (c *Checker) fixedArgs(e *syntax.CallExpr, name string, sig methodSig) *Typ
 }
 
 func (c *Checker) stringCall(e *syntax.CallExpr, method string) *Type {
-	if method == "at" {
-		c.Info.Calls[e] = &CallInfo{Kind: CallBuiltin, Builtin: "string.at", Recv: String}
+	if method == "at" || method == "codePointAt" {
+		c.Info.Calls[e] = &CallInfo{Kind: CallBuiltin, Builtin: "string." + method, Recv: String}
+		if method == "codePointAt" {
+			c.fixedArgs(e, method, methodSig{[]*Type{Number}, 1, Number})
+			return UndefOf(Number)
+		}
 		c.fixedArgs(e, method, methodSig{[]*Type{Number}, 1, String})
 		return UndefOf(String)
 	}
@@ -476,6 +481,15 @@ func (c *Checker) namespaceCall(e *syntax.CallExpr, ns, method string) *Type {
 			}
 		}
 		return Void
+	case "String.fromCharCode", "String.fromCodePoint":
+		for _, a := range e.Args {
+			if isSpread(a) {
+				c.elemOf(a, Number)
+				continue
+			}
+			c.want(a, c.expr(a, Number), Number)
+		}
+		return String
 	case "Object.keys", "Object.values":
 		if len(e.Args) != 1 {
 			c.errorf(e.Pos, "GODE_TYPE_002", "%s takes one object", key)

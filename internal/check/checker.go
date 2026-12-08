@@ -376,6 +376,7 @@ type Checker struct {
 	// genericClasses are the generic classes of the program, whose
 	// instances pendingClasses lists until their bodies are checked.
 	genericClasses map[string]*genericClass
+	enums          map[string]*enumInfo
 	// thisClass is the class whose members are being typed.
 	thisClass      *ClassInfo
 	pendingClasses []*ClassInfo
@@ -484,6 +485,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 	c.scope = c.module
 
 	asyncArrowFuncs(files)
+	c.declareEnums(files)
 	c.collectModules(files)
 	for _, f := range files {
 		c.path = f.Path
@@ -967,6 +969,12 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 	if t, ok := c.typeArgs[te.Name]; ok && len(te.Args) == 0 {
 		return t
+	}
+	if ei := c.enums[te.Name]; ei != nil && c.typeModule == "" && len(te.Args) == 0 {
+		if ei.str {
+			return String
+		}
+		return Number
 	}
 	if te.Name == "this" && c.typeModule == "" {
 		// A method returning this: an instance of its class.

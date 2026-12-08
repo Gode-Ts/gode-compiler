@@ -1739,6 +1739,89 @@ func godeCatch(f func()) (err error) {
 	return nil
 }`},
 
+	"godeCharCodeAt": {imports: []string{"math"}, deps: []string{"godeUnits"}, code: `
+// godeCharCodeAt is s.charCodeAt(i): the UTF-16 code unit at i, NaN
+// past the end.
+func godeCharCodeAt(s string, i float64) float64 {
+	if i != i {
+		i = 0
+	}
+	i = math.Trunc(i)
+	if i < 0 {
+		return math.NaN()
+	}
+	if i < float64(len(s)) {
+		n, ascii := int(i), true
+		for k := 0; k <= n; k++ {
+			if s[k] >= 0x80 {
+				ascii = false
+				break
+			}
+		}
+		if ascii {
+			return float64(s[n])
+		}
+	}
+	u := godeUnits(s)
+	if i >= float64(len(u)) {
+		return math.NaN()
+	}
+	return float64(u[int(i)])
+}`},
+
+	"godeCodePointAt": {imports: []string{"math", "unicode/utf16"}, deps: []string{"godeUnits"}, code: `
+// godeCodePointAt is s.codePointAt(i): the code point starting at the
+// UTF-16 unit i, undefined past the end.
+func godeCodePointAt(s string, i float64) *float64 {
+	if i != i {
+		i = 0
+	}
+	i = math.Trunc(i)
+	u := godeUnits(s)
+	if i < 0 || i >= float64(len(u)) {
+		return nil
+	}
+	n := int(i)
+	v := float64(u[n])
+	if utf16.IsSurrogate(rune(u[n])) && n+1 < len(u) {
+		if r := utf16.DecodeRune(rune(u[n]), rune(u[n+1])); r != 0xFFFD {
+			v = float64(r)
+		}
+	}
+	return &v
+}`},
+
+	"godeFromCodes": {imports: []string{"fmt", "math", "unicode/utf16"}, code: `
+// godeFromCodes is String.fromCharCode(...units), or with points
+// String.fromCodePoint(...points).
+func godeFromCodes(points bool, codes ...float64) string {
+	var u []uint16
+	for _, c := range codes {
+		if points {
+			r := rune(c)
+			if c != math.Trunc(c) || c < 0 || c > 0x10FFFF {
+				panic("RangeError: Invalid code point " + fmt.Sprint(c))
+			}
+			u = append(u, utf16.Encode([]rune{r})...)
+			continue
+		}
+		if c != c || math.IsInf(c, 0) {
+			c = 0
+		}
+		u = append(u, uint16(int64(math.Mod(math.Trunc(c), 65536))))
+	}
+	return string(utf16.Decode(u))
+}`},
+
+	"godeI32": {imports: []string{"math"}, code: `
+// godeI32 is ToInt32: the 32-bit integer bitwise operators work on.
+func godeI32(x float64) int32 {
+	if math.IsNaN(x) || math.IsInf(x, 0) {
+		return 0
+	}
+	return int32(uint32(int64(math.Mod(math.Trunc(x), 4294967296))))
+}`},
+
 	"godeElem": {code: `
 // godeElem is xs[i] of const [a, b] = xs: the zero value past the end.
 func godeElem[T any](xs []T, i int) T {
