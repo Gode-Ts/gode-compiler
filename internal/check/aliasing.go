@@ -54,6 +54,21 @@ func (c *Checker) arrayPlace(x syntax.Expr) bool {
 type aliasEvent struct {
 	pos  syntax.Pos
 	node any
+	// exits are the blocks ending in return or throw the event is in:
+	// what happens there is over for code after them.
+	exits []*syntax.Block
+}
+
+// exitsBlock reports a block that ends in return or throw.
+func exitsBlock(b *syntax.Block) bool {
+	if len(b.Stmts) == 0 {
+		return false
+	}
+	switch b.Stmts[len(b.Stmts)-1].(type) {
+	case *syntax.ReturnStmt, *syntax.ThrowStmt:
+		return true
+	}
+	return false
 }
 
 func before(a, b syntax.Pos) bool {
@@ -138,14 +153,22 @@ func (c *Checker) checkAliases(body *syntax.Block) {
 		}
 		return ""
 	}
+	var exits []*syntax.Block
 	escape := func(e syntax.Expr, pos syntax.Pos) {
 		if sym := local(e); sym != nil {
-			escapes[sym] = append(escapes[sym], aliasEvent{pos, loopsCopy(loops)})
+			escapes[sym] = append(escapes[sym], aliasEvent{pos, loopsCopy(loops), slices.Clone(exits)})
 		}
 	}
 	var visit func(n any) bool
 	visit = func(n any) bool {
 		switch n := n.(type) {
+		case *syntax.Block:
+			if exitsBlock(n) {
+				exits = append(exits, n)
+				walkChildren(n, visit)
+				exits = exits[:len(exits)-1]
+				return false
+			}
 		case *syntax.ArrowFunc:
 			// Runs later, maybe: its pushes count where it is written.
 		case *syntax.ForStmt, *syntax.ForOfStmt, *syntax.WhileStmt:
@@ -190,7 +213,7 @@ func (c *Checker) checkAliases(body *syntax.Block) {
 			if sym := local(n.Value); sym != nil && n.Op == "=" {
 				// rec[k] = list: list stored again where it was read.
 				if k := c.entryKey(n.Target); k != "" {
-					setBack[sym] = append(setBack[sym], aliasEvent{n.Pos, k})
+					setBack[sym] = append(setBack[sym], aliasEvent{pos: n.Pos, node: k})
 				}
 			}
 			if n.Op == "=" {
@@ -222,7 +245,7 @@ func (c *Checker) checkAliases(body *syntax.Block) {
 			if ci != nil && lengthChanging[ci.Builtin] {
 				if m, ok := n.Fn.(*syntax.MemberExpr); ok {
 					if sym := local(m.X); sym != nil {
-						mutations[sym] = append(mutations[sym], aliasEvent{n.Pos, loopsCopy(loops)})
+						mutations[sym] = append(mutations[sym], aliasEvent{n.Pos, loopsCopy(loops), slices.Clone(exits)})
 						mutationCalls[sym] = append(mutationCalls[sym], n)
 					}
 				}
@@ -230,7 +253,7 @@ func (c *Checker) checkAliases(body *syntax.Block) {
 			if ci != nil && ci.Builtin == "map.set" && len(n.Args) == 2 {
 				if sym := local(n.Args[1]); sym != nil {
 					if k := c.entryKey(n); k != "" {
-						setBack[sym] = append(setBack[sym], aliasEvent{n.Pos, k})
+						setBack[sym] = append(setBack[sym], aliasEvent{pos: n.Pos, node: k})
 					}
 				}
 			}
@@ -276,6 +299,9 @@ func (c *Checker) checkAliases(body *syntax.Block) {
 			}
 			if why == "" {
 				for _, e := range escapes[sym] {
+					if len(e.exits) > 0 && !slices.Contains(m.exits, e.exits[len(e.exits)-1]) {
+						continue // stored on a way out the push is not on
+					}
 					if before(e.pos, m.pos) || shareLoop(e.node.([]any), m.node.([]any), declLoops[sym]) {
 						why = "it was stored or passed before, and is the same array there"
 						break

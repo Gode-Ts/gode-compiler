@@ -943,6 +943,14 @@ func typeofName(t *check.Type) string {
 // ---- members ----
 
 func (g *gen) member(e *syntax.MemberExpr) string {
+	if info := g.info.Members[e]; info != nil && info.NarrowedTo != nil {
+		// a.b of a union of primitives, which typeof narrowed.
+		return paren(g.memberRaw(e)) + ".(" + g.goType(info.NarrowedTo) + ")"
+	}
+	return g.memberRaw(e)
+}
+
+func (g *gen) memberRaw(e *syntax.MemberExpr) string {
 	if info := g.info.Members[e]; info != nil && info.Builtin == "class.name" {
 		x := e.X.(*syntax.MemberExpr).X
 		ci := check.ClassOf(g.typeOf(x))

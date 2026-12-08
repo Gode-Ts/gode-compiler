@@ -315,6 +315,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
   the type returns nothing. Such a function is wrapped once, so it stays
   the same function to `===` and `indexOf`.
 - A function kept in a Record is called as `handlers.save(x)`.
+- `typeof o.v === "number"` narrows a property or a Record key of a union
+  of primitives, and its negation narrows to the one other member, until
+  the path is assigned.
 - A plain object whose properties are all required and of type `T` can
   be passed or assigned where a `Record<string, T>` is expected. It is
   copied: changing the Record afterwards does not change the object.

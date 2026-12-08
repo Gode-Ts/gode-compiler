@@ -168,7 +168,10 @@ type MemberInfo struct {
 	ClassGetter, ClassSetter *FuncInfo
 	// Narrowed marks a.b read where a check made it not null.
 	Narrowed bool
-	Field    *Field // struct field
+	// NarrowedTo is the primitive typeof narrowed a.b of a union of
+	// primitives to, read with a type assertion.
+	NarrowedTo *Type
+	Field      *Field // struct field
 	// Union is set when Field is read on a value of a union of object
 	// types, which has it on every member.
 	Union   *Type
@@ -2353,6 +2356,11 @@ func (c *Checker) assignStmt(s *syntax.AssignStmt) {
 			c.errorf(t.Pos, "GODE_SUBSET_001", "property %q cannot be set on a union, %s; narrow %s to one member first", t.Name, info.Union, describe(t.X))
 			target = Invalid
 		}
+		if info := c.Info.Members[t]; info != nil && info.NarrowedTo != nil {
+			// a.b = v writes the property as declared.
+			info.NarrowedTo = nil
+			target = c.memberOf(t, c.Info.Types[t.X])
+		}
 		if info := c.Info.Members[t]; info != nil && info.Narrowed {
 			// a.b = v writes the property as declared, null or not.
 			info.Narrowed = false
@@ -2765,6 +2773,24 @@ func (c *Checker) narrowTypeofElse(op, name syntax.Expr) *Symbol {
 	if !ok || u.Op != "typeof" || !isLit {
 		return nil
 	}
+	if m, ok := u.X.(*syntax.MemberExpr); ok {
+		// typeof r.qty !== "number": the one other primitive.
+		key, t := PathKey(m), c.Info.Types[m]
+		if key == "" || t == nil || t.Kind != KUnknown || len(t.Members) == 0 {
+			return nil
+		}
+		var rest []*Type
+		for _, mt := range t.Members {
+			if typeofName(mt) != lit.Value {
+				rest = append(rest, mt)
+			}
+		}
+		if len(rest) != 1 || !isPrimitive(rest[0]) || len(rest) == len(t.Members) {
+			return nil
+		}
+		orig := &Symbol{Name: key, Kind: SymLocal, Type: t}
+		return &Symbol{Name: key, Kind: SymLocal, Type: rest[0], NarrowedFrom: orig}
+	}
 	id, ok := u.X.(*syntax.Ident)
 	if !ok {
 		return nil
@@ -2823,6 +2849,20 @@ func (c *Checker) narrowTypeof(op, name syntax.Expr) *Symbol {
 	u, ok := op.(*syntax.UnaryExpr)
 	lit, isLit := name.(*syntax.StringLit)
 	if !ok || u.Op != "typeof" || !isLit {
+		return nil
+	}
+	if m, ok := u.X.(*syntax.MemberExpr); ok {
+		// typeof r.qty === "number", of a union of primitives.
+		key, t := PathKey(m), c.Info.Types[m]
+		if key == "" || t == nil || t.Kind != KUnknown || len(t.Members) == 0 {
+			return nil
+		}
+		for _, mt := range t.Members {
+			if mt.Kind == KString && lit.Value == "string" || mt.Kind == KNumber && lit.Value == "number" || mt.Kind == KBool && lit.Value == "boolean" {
+				orig := &Symbol{Name: key, Kind: SymLocal, Type: t}
+				return &Symbol{Name: key, Kind: SymLocal, Type: mt, NarrowedFrom: orig}
+			}
+		}
 		return nil
 	}
 	id, ok := u.X.(*syntax.Ident)
@@ -2958,6 +2998,17 @@ func (c *Checker) narrowPath(m *syntax.MemberExpr) []*Symbol {
 
 // narrowedMember reads a.b where a check narrowed it.
 func (c *Checker) narrowedMember(e *syntax.MemberExpr, t *Type) *Type {
+	if t.Kind == KUnknown && len(t.Members) > 0 {
+		if key := PathKey(e); key != "" {
+			if sym := c.scope.lookup(key); sym != nil && sym.NarrowedFrom != nil && isPrimitive(sym.Type) && Identical(sym.NarrowedFrom.Type, t) {
+				if info := c.Info.Members[e]; info != nil {
+					info.NarrowedTo = sym.Type
+					return sym.Type
+				}
+			}
+		}
+		return t
+	}
 	if t.Kind != KNullable {
 		return t
 	}
