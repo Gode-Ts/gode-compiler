@@ -23,4 +23,12 @@ function main2(): void {
 export function main(): void {
   main1()
   main2()
+  main3()
+}
+function main3(): void {
+  const h = [{ prio: 3 }, { prio: 1 }]
+  const l = 0
+  const m = 1
+  const n = 2
+  console.log(l < n && h[l]!.prio < h[m]!.prio, l < n && h[m]!.prio < h[l]!.prio, -(h[0]!.prio + h[1]!.prio) * 2, !(h[0]! === h[1]!))
 }

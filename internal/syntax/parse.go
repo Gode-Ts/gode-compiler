@@ -60,6 +60,8 @@ type converter struct {
 	// operators that follow: a - b! * c is a - (b! * c), but tree-sitter
 	// reads ((a - b)!) * c.
 	loose map[Expr]bool
+	// parens marks the expressions written in parentheses.
+	parens map[Expr]bool
 }
 
 // binaryPrec is the precedence of JavaScript's binary operators.
@@ -79,7 +81,7 @@ func (c *converter) binary(pos Pos, op string, x, y Expr) Expr {
 	cur := &x
 	for {
 		b, ok := (*cur).(*BinaryExpr)
-		if !ok || !(binaryPrec[op] > binaryPrec[b.Op] || op == "**" && b.Op == "**") {
+		if !ok || c.parens[b] || !(binaryPrec[op] > binaryPrec[b.Op] || op == "**" && b.Op == "**") {
 			break
 		}
 		cur = &b.Y
@@ -89,29 +91,22 @@ func (c *converter) binary(pos Pos, op string, x, y Expr) Expr {
 	return x
 }
 
-// rightmost is where the last operand of x, n converted, is: the right
-// operand of a binary expression, the argument of a unary one, nil for
-// other expressions.
-func rightmost(x Expr, n *tree_sitter.Node) *Expr {
+// rightmost is where the last operand of x is: down the right operands
+// of binary expressions and the arguments of unary ones not written in
+// parentheses; nil when x is neither.
+func (c *converter) rightmost(x Expr) *Expr {
 	var slot *Expr
-	for {
-		switch n.Kind() {
-		case "binary_expression":
-			b, ok := x.(*BinaryExpr)
-			if !ok {
-				return slot
-			}
-			slot, x, n = &b.Y, b.Y, n.ChildByFieldName("right")
-		case "unary_expression":
-			u, ok := x.(*UnaryExpr)
-			if !ok {
-				return slot
-			}
-			slot, x, n = &u.X, u.X, n.ChildByFieldName("argument")
+	for !c.parens[x] {
+		switch b := x.(type) {
+		case *BinaryExpr:
+			slot, x = &b.Y, b.Y
+		case *UnaryExpr:
+			slot, x = &b.X, b.X
 		default:
 			return slot
 		}
 	}
+	return slot
 }
 
 // postfix applies a postfix part (x!, x.name, x[i], x(...)) to x: to
@@ -969,10 +964,10 @@ func (c *converter) stmt(n *tree_sitter.Node) Stmt {
 		return s
 	case "for_statement":
 		s := &ForStmt{Pos: pos, Body: c.block(n.ChildByFieldName("body"))}
-		if init := n.ChildByFieldName("initializer"); init != nil {
+		if init := n.ChildByFieldName("initializer"); init != nil && init.Kind() != "empty_statement" {
 			s.Init = c.stmt(init)
 		}
-		if cond := n.ChildByFieldName("condition"); cond != nil {
+		if cond := n.ChildByFieldName("condition"); cond != nil && cond.Kind() != "empty_statement" {
 			if cond.Kind() == "expression_statement" {
 				cond = namedChildren(cond)[0]
 			}
@@ -1213,6 +1208,10 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 		x := c.expr(namedChildren(n)[0])
 		delete(c.tails, x) // (a - b!).c is as written
 		delete(c.loose, x)
+		if c.parens == nil {
+			c.parens = map[Expr]bool{}
+		}
+		c.parens[x] = true
 		return x
 	case "identifier", "shorthand_property_identifier":
 		if c.text(n) == "undefined" {
@@ -1380,7 +1379,8 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 	case "non_null_expression":
 		inner := namedChildren(n)[0]
 		x := c.expr(inner)
-		if slot := rightmost(x, inner); slot != nil && c.tails[x] == nil {
+		k := inner.Kind()
+		if slot := c.rightmost(x); slot != nil && (k == "binary_expression" || k == "unary_expression") && c.tails[x] == nil {
 			// a - b!: tree-sitter reads (a - b)!, TypeScript a - (b!).
 			*slot = &AssertExpr{Pos: (*slot).ExprPos(), X: *slot, Op: "!"}
 			if c.tails == nil {
