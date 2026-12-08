@@ -200,8 +200,9 @@ func widen(t *Type) *Type {
 // whose calls make instances, as those of a generic function, with the
 // type parameters of ci's generic class bound as they are in ci.
 func (c *Checker) genericMethod(ci *ClassInfo, m *syntax.ClassMethod, display string, this, super *Symbol) *FuncInfo {
-	if m.Static || m.Kind != "method" || m.Abstract || m.Body == nil {
-		c.errorf(m.Pos, "GODE_SUBSET_001", "only methods with a body can be generic")
+	abstract := m.Abstract && m.Body == nil && ci.Abstract && m.Result != nil
+	if m.Static || m.Kind != "method" || (m.Abstract || m.Body == nil) && !abstract {
+		c.errorf(m.Pos, "GODE_SUBSET_001", "only methods with a body, or abstract ones with a return type, can be generic")
 	}
 	decl := &syntax.FuncDecl{Pos: m.Pos, Name: display, Async: m.Async, Params: m.Params, Result: m.Result, Body: m.Body, TypeParams: m.TypeParams}
 	if decl.Body == nil {
@@ -210,7 +211,7 @@ func (c *Checker) genericMethod(ci *ClassInfo, m *syntax.ClassMethod, display st
 	outer := c.typeArgs
 	fi := &FuncInfo{Decl: decl, Name: display, GoName: methodGoName(m.Name), path: c.path, checked: true, Owner: ci,
 		Recv: ci, This: this, Super: super,
-		progGeneric: &progGeneric{decl: decl, insts: map[string]*FuncInfo{}, outer: outer}}
+		progGeneric: &progGeneric{decl: decl, insts: map[string]*FuncInfo{}, outer: outer}, Abstract: abstract}
 	unknown := map[string]*Type{}
 	for name, t := range outer {
 		unknown[name] = t

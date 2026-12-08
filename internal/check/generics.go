@@ -484,6 +484,15 @@ func (c *Checker) inferGeneric(pos syntax.Pos, te *syntax.TypeExpr, t *Type, bin
 		of, args = t.Class.Of, t.Class.Args
 	case KStruct:
 		of, args = t.Struct.Of, t.Struct.Args
+		// An instance of a class that implements I<X>.
+		for ci := classOf(t); ci != nil && of != nt; ci = ci.Parent {
+			for _, st := range ci.Interfaces {
+				if st.Of == nt {
+					of, args = st.Of, st.Args
+					break
+				}
+			}
+		}
 	}
 	if of == nt {
 		for i, a := range te.Args {

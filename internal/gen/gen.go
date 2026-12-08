@@ -440,10 +440,12 @@ func (g *gen) constructor(fi *check.FuncInfo) {
 	}
 	// A member that a class under this one declares again is called
 	// through the instance.
-	for _, m := range ci.Own() {
-		if ci.Dispatches(m.MemberKey()) {
-			g.line("")
-			g.line("type %s interface{ %s }", virtName(m), strings.TrimPrefix(g.signature(m, m.GoName), "func "))
+	for _, own := range ci.Own() {
+		for _, m := range own.Instances() {
+			if ci.Dispatches(m.MemberKey()) {
+				g.line("")
+				g.line("type %s interface{ %s }", virtName(m), strings.TrimPrefix(g.signature(m, m.GoName), "func "))
+			}
 		}
 	}
 }

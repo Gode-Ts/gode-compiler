@@ -436,9 +436,13 @@ type Checker struct {
 	// genericClasses are the generic classes of the program, whose
 	// instances pendingClasses lists until their bodies are checked.
 	genericClasses map[string]*genericClass
-	enums          map[string]*enumInfo
-	numberFormat   *Type // Intl.NumberFormat, once used
-	condCtx        map[*syntax.BinaryExpr]bool
+	// methodInstIDs numbers the instances of a generic method across the
+	// classes that declare it again, so an override's instance has the
+	// Go name of the one it overrides.
+	methodInstIDs map[string]map[string]int
+	enums         map[string]*enumInfo
+	numberFormat  *Type // Intl.NumberFormat, once used
+	condCtx       map[*syntax.BinaryExpr]bool
 	// nullChecked are the names the program compares with null or
 	// undefined: a const set to rec[k] may then be undefined.
 	nullChecked map[string]bool

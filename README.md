@@ -315,6 +315,11 @@ Generated Go keeps TypeScript semantics where the languages differ:
   the type returns nothing. Such a function is wrapped once, so it stays
   the same function to `===` and `indexOf`.
 - A function kept in a Record is called as `handlers.save(x)`.
+- Generic methods can be abstract and overridden (the visitor pattern's
+  `accept<R>(v: Visitor<R>): R`): each instance of the base method makes
+  the same instance of every override under it, with one Go name, so a
+  call through the base dispatches. A type argument is also inferred from
+  a class that `implements Visitor<number>`.
 - `typeof o.v === "number"` narrows a property or a Record key of a union
   of primitives, and its negation narrows to the one other member, until
   the path is assigned.

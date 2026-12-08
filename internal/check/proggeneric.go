@@ -258,8 +258,12 @@ func (c *Checker) progInstance(pos syntax.Pos, tmpl *FuncInfo, bind map[string]*
 	}
 	decl := syntax.Clone(g.decl)
 	decl.TypeParams = nil
-	fi := &FuncInfo{Decl: decl, Name: tmpl.Name, GoName: fmt.Sprintf("%s_%d", tmpl.GoName, len(g.insts)+1), path: tmpl.path, TypeArgs: bind,
-		Recv: tmpl.Recv, This: tmpl.This, Super: tmpl.Super, Owner: tmpl.Owner}
+	goName := fmt.Sprintf("%s_%d", tmpl.GoName, len(g.insts)+1)
+	if tmpl.Recv != nil {
+		goName = fmt.Sprintf("%s_%d", tmpl.GoName, c.methodInstID(tmpl, k))
+	}
+	fi := &FuncInfo{Decl: decl, Name: tmpl.Name, GoName: goName, path: tmpl.path, TypeArgs: bind,
+		Recv: tmpl.Recv, This: tmpl.This, Super: tmpl.Super, Owner: tmpl.Owner, Abstract: tmpl.Abstract, checked: tmpl.Abstract}
 	saved := c.path
 	c.path = tmpl.path
 	c.withTypeArgs(bind, func() {
@@ -270,7 +274,73 @@ func (c *Checker) progInstance(pos syntax.Pos, tmpl *FuncInfo, bind map[string]*
 	g.insts[k] = fi
 	g.order = append(g.order, fi)
 	c.Info.Funcs = append(c.Info.Funcs, fi)
+	if tmpl.Recv != nil {
+		c.overrideInstances(pos, tmpl, fi, bind)
+	}
 	return fi
+}
+
+// methodName is the name of a method of a class, without the class's.
+func methodName(fi *FuncInfo) string {
+	return strings.TrimPrefix(fi.Name, fi.Owner.Name+".")
+}
+
+// methodInstID numbers the instance of the generic method tmpl for the
+// type arguments key, the same in each class declaring it again.
+func (c *Checker) methodInstID(tmpl *FuncInfo, key string) int {
+	name := methodName(tmpl)
+	root := tmpl.Owner
+	for a := root.Parent; a != nil; a = a.Parent {
+		if m := a.Methods[name]; m != nil && m.progGeneric != nil {
+			root = a
+		}
+	}
+	if c.methodInstIDs == nil {
+		c.methodInstIDs = map[string]map[string]int{}
+	}
+	ids := c.methodInstIDs[root.GoName+"."+name]
+	if ids == nil {
+		ids = map[string]int{}
+		c.methodInstIDs[root.GoName+"."+name] = ids
+	}
+	if ids[key] == 0 {
+		ids[key] = len(ids) + 1
+	}
+	return ids[key]
+}
+
+// overrideInstances makes, for the instance fi of a generic method,
+// the instances of the methods declaring it again in the classes under
+// its class: a call through the instance may run any of them.
+func (c *Checker) overrideInstances(pos syntax.Pos, tmpl, fi *FuncInfo, bind map[string]*Type) {
+	name := methodName(tmpl)
+	params := tmpl.progGeneric.decl.TypeParams
+	for _, d := range c.Info.Classes {
+		if d == tmpl.Owner || !d.IsA(tmpl.Owner) {
+			continue
+		}
+		sub := d.Methods[name]
+		if sub == nil || sub.progGeneric == nil || sub.Owner != d {
+			continue
+		}
+		b := map[string]*Type{}
+		for n, t := range sub.progGeneric.outer {
+			b[n] = t
+		}
+		for i, tp := range sub.progGeneric.decl.TypeParams {
+			if i < len(params) {
+				b[tp.Name] = bind[params[i].Name]
+			}
+		}
+		inst := c.progInstance(pos, sub, b)
+		if inst == nil {
+			continue
+		}
+		fi.calls = append(fi.calls, inst)
+		fi.throwCalls = append(fi.throwCalls, inst)
+		inst.calls = append(inst.calls, fi)
+		inst.throwCalls = append(inst.throwCalls, fi)
+	}
 }
 
 // keyofParam reports whether the type parameter name is constrained to
@@ -282,4 +352,13 @@ func keyofParam(params []*syntax.TypeParam, name string) bool {
 		}
 	}
 	return false
+}
+
+// Instances lists the instances of a generic function or method made so
+// far; of another function, the function itself.
+func (fi *FuncInfo) Instances() []*FuncInfo {
+	if fi.progGeneric == nil {
+		return []*FuncInfo{fi}
+	}
+	return fi.progGeneric.order
 }
