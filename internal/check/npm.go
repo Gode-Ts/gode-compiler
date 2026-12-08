@@ -831,7 +831,7 @@ func markCallbacks(t *Type, seen map[*Struct]bool) {
 // a callback for a package, or a union with one.
 func SetOnly(t *Type) bool {
 	t = NonNull(t)
-	return t.Kind == KFunc && t.Func.NPMCallback || t.Kind == KOneOf && !IsObjectUnion(t)
+	return t.Kind == KFunc && t.Func.NPMCallback || t.Kind == KOneOf && !IsObjectUnion(t) && !IsMixedUnion(t)
 }
 
 // incomplete reports whether values of t hold an incomplete struct.

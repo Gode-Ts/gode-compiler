@@ -453,10 +453,19 @@ func Assignable(src, dst *Type) bool {
 	if dst.Kind == KNullable {
 		return src.Kind == KNull || Assignable(NonNull(src), dst.Elem)
 	}
+	if dst.Kind == KOneOf && src.Kind == KUnknown && len(src.Members) > 0 && IsMixedUnion(dst) {
+		// Some of the primitives of a mixed union.
+		for _, m := range src.Members {
+			if OneOfMember(m, dst) == nil {
+				return false
+			}
+		}
+		return true
+	}
 	if dst.Kind == KOneOf && src.Kind != KOneOf {
 		return OneOfMember(src, dst) != nil
 	}
-	if dst.Kind == KOneOf && src.Kind == KOneOf && IsObjectUnion(dst) && IsObjectUnion(src) {
+	if dst.Kind == KOneOf && src.Kind == KOneOf && (IsObjectUnion(dst) || IsMixedUnion(dst)) && (IsObjectUnion(src) || IsMixedUnion(src)) {
 		// Some of the members of a union, as a union of them.
 		for _, m := range src.Members {
 			if OneOfMember(m, dst) == nil {

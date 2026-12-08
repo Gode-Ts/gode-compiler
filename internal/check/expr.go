@@ -1082,6 +1082,12 @@ func oneOfExpected(e syntax.Expr, t *Type) *Type {
 	case *syntax.ObjectLit:
 		// Of a union of object types, the member the literal's
 		// discriminant names.
+		if o := ObjectPart(NonNull(t)); o != nil {
+			if o.Kind == KStruct {
+				return o
+			}
+			t = o
+		}
 		if disc := Discriminant(NonNull(t)); disc != "" {
 			for _, p := range e.Props {
 				if lit, ok := p.Value.(*syntax.StringLit); ok && p.Key == disc && !p.Spread {

@@ -299,3 +299,113 @@ func (c *Checker) switchUnion(s *syntax.SwitchStmt) [][]*Symbol {
 	}
 	return out
 }
+
+// mixedUnion makes number | Leaf | Node, primitives and object types the
+// program tells apart (by a discriminant, when there are several): Go
+// holds it as any, and typeof x === "number" picks the primitives or
+// the objects. nil when members has anything else.
+func (c *Checker) mixedUnion(pos syntax.Pos, members []*Type) *Type {
+	var prims, objs []*Type
+	for _, m := range members {
+		switch m.Kind {
+		case KString, KNumber, KBool:
+			p := &Type{Kind: m.Kind}
+			if !slices.ContainsFunc(prims, func(q *Type) bool { return q.Kind == m.Kind }) {
+				prims = append(prims, p)
+			}
+		case KStruct:
+			if m.Struct.External {
+				return nil
+			}
+			objs = append(objs, m)
+		default:
+			return nil
+		}
+	}
+	if len(prims) == 0 || len(objs) == 0 {
+		return nil
+	}
+	if len(objs) > 1 {
+		if !c.objectUnion(objs) {
+			return nil
+		}
+		c.newUnion(pos, objs)
+	}
+	return &Type{Kind: KOneOf, Members: append(prims, objs...)}
+}
+
+// IsMixedUnion reports whether t is a union of primitives and object
+// types of the program, as number | Closure.
+func IsMixedUnion(t *Type) bool {
+	if t.Kind != KOneOf || IsObjectUnion(t) {
+		return false
+	}
+	prim, obj := false, false
+	for _, m := range t.Members {
+		switch m.Kind {
+		case KString, KNumber, KBool:
+			prim = true
+		case KStruct:
+			if m.Struct.External {
+				return false
+			}
+			obj = true
+		default:
+			return false
+		}
+	}
+	return prim && obj
+}
+
+// ObjectPart is the object types of a mixed union, as a union of them,
+// the one, or nil.
+func ObjectPart(t *Type) *Type {
+	if !IsMixedUnion(t) {
+		return nil
+	}
+	var objs []*Type
+	for _, m := range t.Members {
+		if m.Kind == KStruct {
+			objs = append(objs, m)
+		}
+	}
+	return unionOf(objs)
+}
+
+// unionOf is the type of a value of one of ts, members of a mixed union.
+func unionOf(ts []*Type) *Type {
+	if len(ts) == 1 {
+		return ts[0]
+	}
+	allPrim := !slices.ContainsFunc(ts, func(t *Type) bool { return t.Kind == KStruct })
+	if allPrim {
+		return &Type{Kind: KUnknown, Members: ts}
+	}
+	return &Type{Kind: KOneOf, Members: ts}
+}
+
+// typeofView narrows the name of a mixed union for typeof x === name:
+// where it holds (eq), to the members typeof gives name for, and where
+// it does not, to the others.
+func typeofView(sym *Symbol, name string, eq bool) *Symbol {
+	var in []*Type
+	for _, m := range sym.Type.Members {
+		got := typeofName(m)
+		if m.Kind == KStruct {
+			got = "object"
+		}
+		if (got == name) == eq {
+			in = append(in, m)
+		}
+	}
+	if len(in) == 0 || len(in) == len(sym.Type.Members) {
+		return nil
+	}
+	view := *sym
+	view.Type = unionOf(in)
+	view.NarrowedFrom = sym
+	if sym.NarrowedFrom != nil {
+		view.NarrowedFrom = sym.NarrowedFrom
+	}
+	return &view
+}

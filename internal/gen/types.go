@@ -121,7 +121,7 @@ func (g *gen) fieldType(st *check.Struct, f *check.Field) string {
 }
 
 func jsonTag(f *check.Field) string {
-	if t := check.NonNull(f.Type); t.Kind == check.KFunc || t.Kind == check.KOneOf && !check.IsObjectUnion(t) {
+	if t := check.NonNull(f.Type); t.Kind == check.KFunc || t.Kind == check.KOneOf && !check.IsObjectUnion(t) && !check.IsMixedUnion(t) {
 		// A callback for an npm package; JSON has no functions.
 		return "-"
 	}

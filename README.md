@@ -535,9 +535,16 @@ compare with `===` to literals, and log and serialize as Node does. A
 value is assignable to the union when its type is a member, or a union
 of members.
 
+Primitives and object types mix, as `type Tree = number | string |
+Leaf | Pair` or `string | { formula: string } | null` (several object
+types need a discriminant). Go holds the union as an `any`; `typeof t
+=== "number"` narrows to the primitives and `typeof t === "object"` (or
+the narrowing away of every primitive) to the objects, which `t.kind`
+then tells apart as in any discriminated union.
+
 Not supported yet: generic arrows, `any`, unions of other
-types besides `T | null`, primitive unions, literal unions and
-discriminated unions, and
+types besides `T | null`, primitive unions, literal unions,
+discriminated unions and their mixes with primitives, and
 async callbacks of built-in methods other than in `Promise.all(xs.map(...))`.
 
 ## npm packages

@@ -1034,6 +1034,12 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 			if t := primUnion(rest, nullable); t != nil {
 				return t
 			}
+			if t := c.mixedUnion(te.Pos, rest); t != nil {
+				if nullable {
+					return NullableOf(t)
+				}
+				return t
+			}
 		}
 		if len(rest) > 1 {
 			c.errorf(te.Pos, "GODE_TYPE_001", "union types are only supported as T | null, unions of string, number and boolean, unions of literals of one type, or unions of object types told apart by a property, as { kind: \"a\" } | { kind: \"b\" }")
@@ -2684,6 +2690,9 @@ func (c *Checker) narrowTypeofElse(op, name syntax.Expr) *Symbol {
 		return nil
 	}
 	sym := c.scope.lookup(id.Name)
+	if sym != nil && IsMixedUnion(sym.Type) && (sym.Kind == SymLocal || sym.Kind == SymParam) {
+		return typeofView(sym, lit.Value, false)
+	}
 	if sym == nil || sym.Type.Kind != KUnknown || len(sym.Type.Members) == 0 || sym.Kind != SymLocal && sym.Kind != SymParam {
 		return nil
 	}
@@ -2741,6 +2750,9 @@ func (c *Checker) narrowTypeof(op, name syntax.Expr) *Symbol {
 		return nil
 	}
 	sym := c.scope.lookup(id.Name)
+	if sym != nil && IsMixedUnion(sym.Type) && (sym.Kind == SymLocal || sym.Kind == SymParam) {
+		return typeofView(sym, lit.Value, true)
+	}
 	if sym == nil || sym.Type.Kind != KUnknown || sym.Kind != SymLocal && sym.Kind != SymParam {
 		return nil
 	}

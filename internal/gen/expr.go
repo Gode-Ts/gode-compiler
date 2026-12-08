@@ -316,7 +316,7 @@ func (g *gen) ident(e *syntax.Ident) string {
 			// catch (e) { if (e instanceof HttpError) ... }
 			return sym.GoName + ".(godeIs" + to.GoName + ").godeAs" + to.GoName + "()"
 		}
-		if check.IsObjectUnion(check.NonNull(from.Type)) && sym.Type.Kind == check.KStruct {
+		if f := check.NonNull(from.Type); (check.IsObjectUnion(f) || check.IsMixedUnion(f)) && sym.Type.Kind != check.KOneOf && sym.Type.Kind != check.KUnknown {
 			// s.kind === "circle": the member's struct.
 			return sym.GoName + ".(" + g.goType(sym.Type) + ")"
 		}
@@ -886,7 +886,7 @@ func (g *gen) unary(e *syntax.UnaryExpr) string {
 	case "typeof":
 		x := g.expr(e.X)
 		t := g.typeOf(e.X)
-		if t.Kind == check.KUnknown {
+		if t.Kind == check.KUnknown || check.IsMixedUnion(t) {
 			g.helper("godeTypeof")
 			return "godeTypeof(" + x + ")"
 		}
