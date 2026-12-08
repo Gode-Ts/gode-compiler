@@ -1224,11 +1224,30 @@ func (c *Checker) object(e *syntax.ObjectLit, expected *Type) *Type {
 	if target != nil {
 		target = NonNull(target)
 	}
+	computed := false
+	for _, p := range e.Props {
+		computed = computed || p.KeyExpr != nil
+	}
+	if computed && (target == nil || target.Kind != KRecord) {
+		c.errorf(e.Pos, "GODE_SUBSET_001", "an object with computed property names, { [k]: v }, needs a Record<string, T> type; annotate it")
+		for _, p := range e.Props {
+			if p.KeyExpr != nil {
+				c.expr(p.KeyExpr, nil)
+			}
+			c.expr(p.Value, nil)
+		}
+		return Invalid
+	}
 	if target != nil && target.Kind == KStruct {
 		return c.structLiteral(e, target)
 	}
 	if target != nil && target.Kind == KRecord {
 		for _, p := range e.Props {
+			if p.KeyExpr != nil {
+				if kt := c.expr(p.KeyExpr, nil); kt.Kind != KString && kt.Kind != KNumber && kt.Kind != KInvalid {
+					c.errorf(p.KeyExpr.ExprPos(), "GODE_TYPE_002", "a property name must be a string or a number, not %s", kt)
+				}
+			}
 			if p.Spread {
 				c.want(p.Value, c.expr(p.Value, target), target)
 				continue

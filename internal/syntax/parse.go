@@ -1175,6 +1175,43 @@ func (c *converter) varDeclarator(n *tree_sitter.Node, isConst bool) Stmt {
 // updates become AssignStmt; everything else is an ExprStmt.
 func (c *converter) exprStmt(n *tree_sitter.Node) Stmt {
 	pos := c.pos(n)
+	if n.Kind() == "call_expression" && !optionalCall(n) {
+		// (groups[k] ??= []).push(x): the assignment, then the call on
+		// its target, read again.
+		if fn := n.ChildByFieldName("function"); fn != nil && fn.Kind() == "member_expression" {
+			obj := fn.ChildByFieldName("object")
+			for obj != nil && obj.Kind() == "parenthesized_expression" && len(namedChildren(obj)) == 1 {
+				obj = namedChildren(obj)[0]
+			}
+			if obj != nil && (obj.Kind() == "augmented_assignment_expression" || obj.Kind() == "assignment_expression") {
+				left := obj.ChildByFieldName("left")
+				target := c.expr(left)
+				var pre []Stmt
+				if ix, ok := target.(*IndexExpr); ok && !ix.Optional && isPlace(ix.X) && !isPlace(target) {
+					// groups[key(x)] ??= []: the key once, in a constant.
+					name := c.temp("key")
+					pre = append(pre, &VarStmt{Pos: pos, Const: true, Name: name, Value: ix.Index})
+					ix.Index = &Ident{Pos: pos, Name: name}
+				}
+				if left.Kind() != "array_pattern" && left.Kind() != "object_pattern" && isPlace(target) {
+					first := c.exprStmt(obj)
+					if a, ok := first.(*AssignStmt); ok && len(pre) > 0 {
+						// The assignment reads and sets the same place.
+						a.Target = Clone(target)
+						if b, ok := a.Value.(*BinaryExpr); ok && (b.Op == "??" || b.Op == "||" || b.Op == "&&") {
+							b.X = Clone(target)
+						}
+					}
+					if call, ok := c.expr(n).(*CallExpr); ok {
+						if m, ok := call.Fn.(*MemberExpr); ok {
+							m.X = target
+							return &Block{Pos: pos, Flat: true, Stmts: append(pre, first, &ExprStmt{Pos: pos, X: call})}
+						}
+					}
+				}
+			}
+		}
+	}
 	if n.Kind() == "call_expression" && optionalCall(n) {
 		// f?.(x) as a statement: if (f != null) f(x).
 		if ce, ok := c.expr(n).(*CondExpr); ok {
@@ -1348,7 +1385,18 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 		for _, prop := range namedChildren(n) {
 			switch prop.Kind() {
 			case "pair":
-				obj.Props = append(obj.Props, &Prop{Pos: c.pos(prop), Key: c.propertyName(prop.ChildByFieldName("key")), Value: c.expr(prop.ChildByFieldName("value"))})
+				key := prop.ChildByFieldName("key")
+				if key.Kind() == "computed_property_name" && len(namedChildren(key)) == 1 {
+					inner := namedChildren(key)[0]
+					switch inner.Kind() {
+					case "string", "number":
+						obj.Props = append(obj.Props, &Prop{Pos: c.pos(prop), Key: c.propertyName(inner), Value: c.expr(prop.ChildByFieldName("value"))})
+					default:
+						obj.Props = append(obj.Props, &Prop{Pos: c.pos(prop), KeyExpr: c.expr(inner), Value: c.expr(prop.ChildByFieldName("value"))})
+					}
+					continue
+				}
+				obj.Props = append(obj.Props, &Prop{Pos: c.pos(prop), Key: c.propertyName(key), Value: c.expr(prop.ChildByFieldName("value"))})
 			case "shorthand_property_identifier":
 				obj.Props = append(obj.Props, &Prop{Pos: c.pos(prop), Key: c.text(prop), Value: &Ident{Pos: c.pos(prop), Name: c.text(prop)}})
 			case "spread_element":
@@ -1635,6 +1683,23 @@ func isPathExpr(e Expr) bool {
 		return true
 	case *MemberExpr:
 		return !e.Optional && isPathExpr(e.X)
+	}
+	return false
+}
+
+// isPlace reports whether e is a name, a property path or an element of
+// one with a name or literal index: reading it again has no effects.
+func isPlace(e Expr) bool {
+	switch e := e.(type) {
+	case *Ident:
+		return true
+	case *MemberExpr:
+		return !e.Optional && isPlace(e.X)
+	case *IndexExpr:
+		switch e.Index.(type) {
+		case *Ident, *StringLit, *NumberLit:
+			return !e.Optional && isPlace(e.X)
+		}
 	}
 	return false
 }

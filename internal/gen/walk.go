@@ -159,6 +159,9 @@ func (w *reader) expr(e syntax.Expr) {
 		w.expr(e.X)
 	case *syntax.ObjectLit:
 		for _, p := range e.Props {
+			if p.KeyExpr != nil {
+				w.expr(p.KeyExpr)
+			}
 			w.expr(p.Value)
 		}
 	case *syntax.ArrayLit:
@@ -290,6 +293,9 @@ func (w *visitor) expr(e syntax.Expr) {
 		w.expr(e.X)
 	case *syntax.ObjectLit:
 		for _, p := range e.Props {
+			if p.KeyExpr != nil {
+				w.expr(p.KeyExpr)
+			}
 			w.expr(p.Value)
 		}
 	case *syntax.ArrayLit:

@@ -1062,6 +1062,9 @@ func (g *gen) object(e *syntax.ObjectLit) string {
 	if t.Kind == check.KRecord {
 		g.goType(t) // the helper
 		elem := g.goType(t.Elem)
+		for _, p := range e.Props {
+			spread = spread || p.KeyExpr != nil
+		}
 		if !spread {
 			if len(e.Props) == 0 {
 				return "godeNewRecord[" + elem + "]()"
@@ -1080,6 +1083,18 @@ func (g *gen) object(e *syntax.ObjectLit) string {
 				src := g.temp()
 				g.line("%s := %s", src, g.expr(p.Value))
 				g.line("for _, k := range %s.Keys() {\n%s.Set(k, %s.Get(k))\n}", src, tmp, src)
+				continue
+			}
+			if p.KeyExpr != nil {
+				// { [k]: v }: the key, then the value.
+				key := g.expr(p.KeyExpr)
+				if g.typeOf(p.KeyExpr).Kind == check.KNumber {
+					g.helper("godeNumStr")
+					key = "godeNumStr(" + key + ")"
+				}
+				k := g.temp()
+				g.line("%s := %s", k, key)
+				g.line("%s.Set(%s, %s)", tmp, k, g.valueAs(p.Value, t.Elem))
 				continue
 			}
 			g.line("%s.Set(%q, %s)", tmp, p.Key, g.valueAs(p.Value, t.Elem))

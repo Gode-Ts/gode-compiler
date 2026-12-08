@@ -876,7 +876,19 @@ func (g *gen) lvalue(e syntax.Expr) string {
 		if t := g.info.Types[e.X]; t != nil && t.Kind == check.KTuple {
 			return fmt.Sprintf("%s.V%d", x, int(e.Index.(*syntax.NumberLit).Value))
 		}
-		return fmt.Sprintf("%s[int(%s)]", x, g.expr(e.Index))
+		idx := g.expr(e.Index)
+		if t := g.info.Types[e.X]; t != nil && t.Kind == check.KArray && g.growable(e.X) {
+			// xs[i] = v past the end makes the array longer, as in
+			// JavaScript.
+			if !isSimple(idx) {
+				tmp := g.temp()
+				g.line("%s := %s", tmp, idx)
+				idx = tmp
+			}
+			g.helper("godeGrow")
+			g.line("godeGrow(&%s, %s)", x, idx)
+		}
+		return fmt.Sprintf("%s[int(%s)]", x, idx)
 	}
 	panic(fmt.Sprintf("gen: unexpected assignment target %T", e))
 }
@@ -1369,4 +1381,19 @@ func (g *gen) yield(y *syntax.YieldExpr) {
 	}
 	g.line("if !godeYield(%s) {\nreturn\n}", g.convert(tmp, t.Elem, g.fn.yields))
 	g.line("}")
+}
+
+// growable reports whether the array x is kept where Go can make it
+// longer: a local or module variable, a property, or an element of one.
+// A parameter's array is the caller's too, which would not see it.
+func (g *gen) growable(x syntax.Expr) bool {
+	switch x := x.(type) {
+	case *syntax.Ident:
+		sym := g.info.Uses[x]
+		return sym != nil && (sym.Kind == check.SymLocal || sym.Kind == check.SymModuleVar) && sym.NarrowedFrom == nil && !g.builders[sym]
+	case *syntax.MemberExpr:
+		info := g.info.Members[x]
+		return info != nil && info.Field != nil && !x.Optional && !info.Field.Optional
+	}
+	return false
 }

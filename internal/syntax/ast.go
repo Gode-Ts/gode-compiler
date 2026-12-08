@@ -485,6 +485,8 @@ type Prop struct {
 	Key    string
 	Value  Expr
 	Spread bool
+	// KeyExpr is the key of { [k]: v }, computed; Key is then "".
+	KeyExpr Expr
 }
 
 func (e *Ident) ExprPos() Pos       { return e.Pos }

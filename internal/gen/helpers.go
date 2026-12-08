@@ -1719,6 +1719,14 @@ func godeFlatMap[T, R any](xs []T, f func(T, float64) []R) []R {
 	return out
 }`},
 
+	"godeGrow": {code: `
+// godeGrow makes *xs long enough to set element i, as setting past the
+// end of a JavaScript array does.
+func godeGrow[T any](xs *[]T, i float64) {
+	if n := int(i); n >= len(*xs) && i == float64(n) && n < 1<<30 {
+		*xs = append(*xs, make([]T, n+1-len(*xs))...)
+	}
+}`},
 	"godeMapSlice": {code: `
 // godeMapSlice is a new slice of f of each element of xs, nil for nil.
 func godeMapSlice[T, U any](xs []T, f func(T) U) []U {

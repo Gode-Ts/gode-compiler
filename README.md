@@ -195,6 +195,12 @@ Generated Go keeps TypeScript semantics where the languages differ:
   parameters only its result mentions, `fail<T>(e: string): Result<T>`,
   takes them from the type expected of the call. A type or class named
   as a function (`type Point` and `function point`) is `PointT` in Go.
+- `{ [key]: value }` in a `Record<string, T>` literal (a number key is
+  written as a string); `xs[i] = v` past the end of an array kept in a
+  variable or property makes it longer, as in JavaScript (the elements
+  between are zero values, not holes); `(groups[k] ??= []).push(x)` as a
+  statement. `indexOf` and `includes` on arrays of functions are rejected:
+  Go cannot compare functions.
 - `xs.flat()` (or `flat(n)`, also of an array of tuples whose elements
   have one type or are primitives), `xs.flatMap(f)`, and `Object.fromEntries`
   of a Map, of `[key, value]` pairs or of an iterator of them. Template
