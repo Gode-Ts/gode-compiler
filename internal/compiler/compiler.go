@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -22,7 +23,17 @@ type Result struct {
 	// NPMModules are the npm packages the program imports; the generated
 	// Go embeds them bundled as gen.NPMBundle.
 	NPMModules []string
+	// GoRequires are Go modules the generated code imports besides the
+	// framework's, by version.
+	GoRequires map[string]string
 }
+
+// SQLiteGoModule is the SQLite driver of gode:sqlite, pure Go; this version
+// builds with Go 1.23.
+const (
+	SQLiteGoModule  = "modernc.org/sqlite"
+	SQLiteGoVersion = "v1.38.2"
+)
 
 func CompileFile(path string, src []byte, cfg config.Config) Result {
 	if isGopressSource(src, cfg) && cfg.Compiler == "legacy" {
@@ -72,6 +83,14 @@ func compileTyped(sources []sourceFile, cfg config.Config, srcDir string) (resul
 	if result.Diagnostics.HasErrors() {
 		return result
 	}
+	if importsModule(files, check.SQLiteModule) {
+		// gode:sqlite is TypeScript of its own, added to the program.
+		file, diags := syntax.Parse(filepath.Join(srcDir, check.SQLiteFile), []byte(check.SQLiteSource))
+		if diags.HasErrors() {
+			panic(fmt.Sprintf("gode:sqlite does not parse: %v", diags))
+		}
+		files = append(files, file)
+	}
 	if typings, diags := packageTypings(files, cfg, srcDir); len(typings) > 0 || len(diags) > 0 {
 		files = append(files, typings...)
 		result.Diagnostics = append(result.Diagnostics, diags...)
@@ -107,6 +126,9 @@ func compileTyped(sources []sourceFile, cfg config.Config, srcDir string) (resul
 	}
 	result.Go = goSrc
 	result.NPMModules = info.NPMModules
+	if info.UsesSQLite {
+		result.GoRequires = map[string]string{SQLiteGoModule: SQLiteGoVersion}
+	}
 	if _, ok := info.Lib.(*check.GopressLib); ok {
 		result.Metadata = typedRouteMetadata(files, info)
 	}
@@ -116,7 +138,7 @@ func compileTyped(sources []sourceFile, cfg config.Config, srcDir string) (resul
 // packageTypings reads the declarations of imported npm packages that the
 // program does not declare itself.
 func packageTypings(files []*syntax.File, cfg config.Config, srcDir string) ([]*syntax.File, diagnostics.List) {
-	declared := map[string]bool{"gopress": true}
+	declared := map[string]bool{"gopress": true, "gonext": true, check.SQLiteModule: true}
 	for _, f := range files {
 		for _, m := range f.Modules {
 			declared[m.Name] = true
@@ -188,4 +210,16 @@ func collectTSFiles(root string) ([]string, error) {
 	})
 	sort.Strings(files)
 	return files, err
+}
+
+// importsModule reports whether a file imports the module name.
+func importsModule(files []*syntax.File, name string) bool {
+	for _, f := range files {
+		for _, imp := range f.Imports {
+			if imp.Source == name {
+				return true
+			}
+		}
+	}
+	return false
 }

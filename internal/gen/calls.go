@@ -560,6 +560,15 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 		}
 		g.use("slices")
 		return "slices.Clone(" + arg(0) + ")"
+	case "__godeSqliteOpen", "__godeSqliteExec", "__godeSqliteQuery":
+		g.helper("godeSqlite")
+		args := g.seq(len(e.Args), func(i int) string { return g.expr(e.Args[i]) })
+		fn := strings.Replace(name, "__godeSqlite", "godeSqlite", 1)
+		result := check.String
+		if name == "__godeSqliteOpen" {
+			result = check.Number
+		}
+		return g.checkErr(fn+"("+strings.Join(args, ", ")+")", &check.Func{Result: result, Throws: true})
 	case "structuredClone":
 		g.helper("godeClone")
 		return "godeClone(" + arg(0) + ")"

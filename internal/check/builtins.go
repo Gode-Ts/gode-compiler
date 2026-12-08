@@ -17,7 +17,8 @@ func universe() *scope {
 		s.syms[ns] = &Symbol{Name: ns, Kind: SymNamespace, Type: Invalid, Const: true}
 	}
 	for _, fn := range []string{"String", "Number", "Boolean", "parseInt", "parseFloat", "isNaN", "isFinite",
-		"encodeURIComponent", "encodeURI", "decodeURIComponent", "decodeURI", "structuredClone"} {
+		"encodeURIComponent", "encodeURI", "decodeURIComponent", "decodeURI", "structuredClone",
+		"__godeSqliteOpen", "__godeSqliteExec", "__godeSqliteQuery"} {
 		s.syms[fn] = &Symbol{Name: fn, Kind: SymGlobalFunc, Type: Invalid, Const: true}
 	}
 	s.syms["NaN"] = &Symbol{Name: "NaN", GoName: "math.NaN()", Kind: SymGlobalConst, Type: Number, Const: true}
@@ -488,6 +489,8 @@ func (c *Checker) globalCall(e *syntax.CallExpr, name string) *Type {
 		return c.expr(e.Args[0], nil)
 	}
 	switch name {
+	case "__godeSqliteOpen", "__godeSqliteExec", "__godeSqliteQuery":
+		return c.sqliteCall(e, name)
 	case "structuredClone":
 		// A deep copy of data: objects, arrays, Maps, Sets, Dates.
 		t := one()

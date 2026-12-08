@@ -183,9 +183,16 @@ func Generate(files []*syntax.File, info *check.Info, opts Options) (string, err
 		sort.Strings(paths)
 		file.WriteString("import (\n")
 		third := false
+		// An import may name the package, as "_ modernc.org/sqlite".
+		spec := func(p string) (string, string) {
+			if name, path, ok := strings.Cut(p, " "); ok {
+				return name + " ", path
+			}
+			return "", p
+		}
 		for _, p := range paths {
-			if !strings.Contains(strings.Split(p, "/")[0], ".") {
-				fmt.Fprintf(&file, "%q\n", p)
+			if name, path := spec(p); !strings.Contains(strings.Split(path, "/")[0], ".") {
+				fmt.Fprintf(&file, "%s%q\n", name, path)
 			} else {
 				third = true
 			}
@@ -193,8 +200,8 @@ func Generate(files []*syntax.File, info *check.Info, opts Options) (string, err
 		if third {
 			file.WriteString("\n")
 			for _, p := range paths {
-				if strings.Contains(strings.Split(p, "/")[0], ".") {
-					fmt.Fprintf(&file, "%q\n", p)
+				if name, path := spec(p); strings.Contains(strings.Split(path, "/")[0], ".") {
+					fmt.Fprintf(&file, "%s%q\n", name, path)
 				}
 			}
 		}

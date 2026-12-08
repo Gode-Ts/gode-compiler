@@ -315,6 +315,24 @@ Generated Go keeps TypeScript semantics where the languages differ:
   the type returns nothing. Such a function is wrapped once, so it stays
   the same function to `===` and `indexOf`.
 - A function kept in a Record is called as `handlers.save(x)`.
+- `unknown ?? d`, as `req.body.notes ?? ""`, gives `d` when the value is
+  missing or null (it used to keep the value as it was).
+- The files of a program import each other by name,
+  `import { listTasks } from "./lib/db"`: they share one namespace, so an
+  import may not rename a name, and a file has no default import.
+- `gode:sqlite`: `import { Database } from "gode:sqlite"`, then
+  `new Database("app.db")` (or `":memory:"`), `db.exec(sql)`,
+  `db.run(sql, ...params)` giving `{ changes, lastInsertRowid }`,
+  `db.all<T>(sql, ...params)` and `db.get<T>(sql, ...params)` (undefined
+  when there is no row). Rows are objects named by their columns, so a
+  type for them names the columns; SQLite has no booleans, so a flag is a
+  `number`. Its Go uses database/sql with modernc.org/sqlite (pure Go, no
+  cgo), which godec lists in `gode_npm.json` for the build. SQL errors are
+  thrown as `Error`s.
+- In a gopress app, a top-level call of a function of the program, such as
+  `initDb()`, runs once as the app is built, before it serves requests.
+- `import { Request, Response } from "gonext"` gives the types of gonext
+  pages and API routes (gode-server's file-routed framework on gopress).
 - Generic methods can be abstract and overridden (the visitor pattern's
   `accept<R>(v: Visitor<R>): R`): each instance of the base method makes
   the same instance of every override under it, with one Go name, so a

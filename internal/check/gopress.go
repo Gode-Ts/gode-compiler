@@ -58,6 +58,20 @@ var routeMethods = map[string]bool{
 }
 
 func (Gopress) Bind(c *Checker, imp *syntax.Import) bool {
+	if imp.Source == "gonext" {
+		// gonext pages and API routes take gopress's requests.
+		if imp.Default != "" {
+			c.errorf(imp.Pos, "GODE_BIND_003", "gonext has no default export; import its types, as import { Request } from \"gonext\"")
+		}
+		for _, name := range imp.Names {
+			switch name {
+			case "Request", "Response", "NextFunction", "Handler":
+			default:
+				c.errorf(imp.Pos, "GODE_BIND_003", "gonext has no export %q", name)
+			}
+		}
+		return true
+	}
 	if imp.Source != "gopress" {
 		return false
 	}
@@ -417,15 +431,18 @@ func (Gopress) TopLevel(c *Checker, stmt syntax.Stmt) bool {
 	if !ok {
 		return false
 	}
-	m, ok := call.Fn.(*syntax.MemberExpr)
-	if !ok {
-		return false
+	c.expr(call, nil)
+	if m, ok := call.Fn.(*syntax.MemberExpr); ok {
+		if recv := c.Info.Types[m.X]; recv != nil && recv.Kind == KLib {
+			return true // a route, a middleware
+		}
 	}
-	t := c.expr(call, nil)
-	if recv := c.Info.Types[m.X]; recv == nil || recv.Kind != KLib {
-		c.errorf(stmt.StmtPos(), "GODE_SUBSET_001", "top-level statements can only set up routes; move this into a handler")
+	if ci := c.Info.Calls[call]; ci == nil || ci.Kind != CallUser || ci.Func == nil {
+		c.errorf(stmt.StmtPos(), "GODE_SUBSET_001", "top-level statements can set up routes or call a function of the program, such as initDb(); move this into a handler")
+		return true
 	}
-	_ = t
+	// Set-up code, as initDb(), run once when the app is built.
+	c.Info.SetupCalls = append(c.Info.SetupCalls, call)
 	return true
 }
 

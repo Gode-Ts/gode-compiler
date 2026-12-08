@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -110,6 +111,15 @@ func runCompileLike(args []string, stdout, stderr io.Writer, emit bool) int {
 			return 1
 		}
 	}
+	if len(result.NPMModules) == 0 && len(result.GoRequires) > 0 {
+		// Go modules the generated code needs, as the npm manifest lists
+		// them.
+		b, _ := json.MarshalIndent(npm.Manifest{Modules: []string{}, Require: result.GoRequires}, "", "  ")
+		if err := os.WriteFile(filepath.Join(cfg.Out, "gode_npm.json"), append(b, '\n'), 0o644); err != nil {
+			fmt.Fprintf(stderr, "failed to write the module manifest: %v\n", err)
+			return 1
+		}
+	}
 	if len(result.NPMModules) > 0 {
 		bundle, err := npm.Bundle(result.NPMModules, cfg.NPMRoot, gen.NPMGlobal)
 		if err != nil {
@@ -120,7 +130,17 @@ func runCompileLike(args []string, stdout, stderr io.Writer, emit bool) int {
 			fmt.Fprintf(stderr, "failed to write npm bundle: %v\n", err)
 			return 1
 		}
-		if err := os.WriteFile(filepath.Join(cfg.Out, "gode_npm.json"), npm.ManifestJSON(result.NPMModules), 0o644); err != nil {
+		manifest := npm.ManifestJSON(result.NPMModules)
+		if len(result.GoRequires) > 0 {
+			var m npm.Manifest
+			_ = json.Unmarshal(manifest, &m)
+			for k, v := range result.GoRequires {
+				m.Require[k] = v
+			}
+			b, _ := json.MarshalIndent(m, "", "  ")
+			manifest = append(b, '\n')
+		}
+		if err := os.WriteFile(filepath.Join(cfg.Out, "gode_npm.json"), manifest, 0o644); err != nil {
 			fmt.Fprintf(stderr, "failed to write npm manifest: %v\n", err)
 			return 1
 		}

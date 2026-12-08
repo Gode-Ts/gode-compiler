@@ -819,7 +819,11 @@ func (g *gen) coalesce(e *syntax.BinaryExpr, t *check.Type) string {
 		}
 		elem := g.typeOf(e.X)
 		g.line("var %s %s", tmp, g.goType(t))
-		g.line("if v, ok := %s.Lookup(%s); ok {", m, key)
+		present := "ok"
+		if elem.Kind == check.KNullable || elem.Kind == check.KUnknown && len(elem.Members) == 0 {
+			present = "ok && v != nil" // a key set to null takes the default too
+		}
+		g.line("if v, ok := %s.Lookup(%s); %s {", m, key, present)
 		g.line("%s = %s", tmp, g.convert("v", elem, t))
 		g.line("} else {")
 		g.line("%s = %s", tmp, g.valueAs(e.Y, t))
@@ -850,6 +854,22 @@ func (g *gen) coalesce(e *syntax.BinaryExpr, t *check.Type) string {
 		return tmp
 	}
 	xt := g.typeOf(e.X)
+	if xt.Kind == check.KUnknown && len(xt.Members) == 0 {
+		// An unknown value, Go's any: nil is null or undefined.
+		x := g.expr(e.X)
+		if !isSimple(x) {
+			tx := g.temp()
+			g.line("%s := %s", tx, x)
+			x = tx
+		}
+		g.line("var %s %s", tmp, g.goType(t))
+		g.line("if %s != nil {", x)
+		g.line("%s = %s", tmp, g.convert(x, xt, t))
+		g.line("} else {")
+		g.line("%s = %s", tmp, g.valueAs(e.Y, t))
+		g.line("}")
+		return tmp
+	}
 	if xt.Kind != check.KNullable {
 		return g.expr(e.X) // never null: the default is never used
 	}

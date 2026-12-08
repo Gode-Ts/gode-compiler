@@ -204,6 +204,12 @@ type Info struct {
 	// ModuleVars are top-level variables in declaration order, with their
 	// statements.
 	ModuleVars []*ModuleVar
+	// UsesSQLite is set when the program uses gode:sqlite, whose Go needs
+	// modernc.org/sqlite.
+	UsesSQLite bool
+	// SetupCalls are calls of functions of the program at the top level
+	// of a gopress app, run as it is built.
+	SetupCalls []*syntax.CallExpr
 	// StaticInits are the static blocks of classes, run in order once
 	// the module variables are set.
 	StaticInits []*FuncInfo
@@ -703,6 +709,27 @@ func (c *Checker) errorf(pos syntax.Pos, code, format string, args ...any) {
 }
 
 func (c *Checker) bindImport(imp *syntax.Import) {
+	if strings.HasPrefix(imp.Source, "./") || strings.HasPrefix(imp.Source, "../") {
+		// Another file of the program, which shares its names: what it
+		// exports is there already.
+		if imp.Default != "" {
+			c.errorf(imp.Pos, "GODE_SUBSET_001", "import a file of the program by its names, as import { name } from %q", imp.Source)
+		}
+		for i, name := range imp.Names {
+			if i < len(imp.Locals) && imp.Locals[i] != name {
+				c.errorf(imp.Pos, "GODE_SUBSET_001", "renaming %s on import is not supported: the files of a program share their names", name)
+			}
+		}
+		return
+	}
+	if imp.Source == "gode:sqlite" {
+		for _, name := range imp.Names {
+			if !sqliteExports[name] {
+				c.errorf(imp.Pos, "GODE_BIND_003", "gode:sqlite has no export %q", name)
+			}
+		}
+		return
+	}
 	for _, lib := range c.libs {
 		if lib.Bind(c, imp) {
 			c.usedLib = lib
