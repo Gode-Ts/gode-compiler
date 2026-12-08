@@ -700,6 +700,12 @@ func (g *gen) logStrOf(x string, t *check.Type) string {
 }
 
 func (g *gen) logStr(e syntax.Expr) string {
+	if n, ok := e.(*syntax.NullLit); ok {
+		if n.Undefined {
+			return `"undefined"`
+		}
+		return `"null"`
+	}
 	t := g.typeOf(e)
 	switch t.Kind {
 	case check.KNumber:

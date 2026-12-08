@@ -1,6 +1,11 @@
 package syntax
 
-import tree_sitter "github.com/tree-sitter/go-tree-sitter"
+import (
+	"fmt"
+	"strings"
+
+	tree_sitter "github.com/tree-sitter/go-tree-sitter"
+)
 
 // ClassDecl is a class of the program.
 type ClassDecl struct {
@@ -49,9 +54,11 @@ type ClassMethod struct {
 	Abstract bool
 	// Generator marks *name(), whose body yields its values.
 	Generator bool
-	Params    []*Param
-	Result    *TypeExpr
-	Body      *Block
+	// StaticBlock marks the method a static { ... } block is.
+	StaticBlock bool
+	Params      []*Param
+	Result      *TypeExpr
+	Body        *Block
 	// TypeParams make a generic method, instantiated by each call as a
 	// generic function is.
 	TypeParams []*TypeParam
@@ -90,6 +97,7 @@ func (c *converter) programClass(n *tree_sitter.Node, exported bool) *ClassDecl 
 			}
 		}
 	}
+	statics := 0
 	body := n.ChildByFieldName("body")
 	if body == nil {
 		return cd
@@ -110,7 +118,16 @@ func (c *converter) programClass(n *tree_sitter.Node, exported bool) *ClassDecl 
 			}
 			cd.Methods = append(cd.Methods, cm)
 		case "class_static_block":
-			c.unsupported(m, "static block")
+			// static { ... }: a static method run once the module's
+			// variables are set.
+			statics++
+			body := m.ChildByFieldName("body")
+			if body == nil {
+				c.unsupported(m, "static block")
+				continue
+			}
+			cd.Methods = append(cd.Methods, &ClassMethod{Pos: c.pos(m), Name: fmt.Sprintf("#godeStatic%d", statics), Kind: "method", Static: true, StaticBlock: true,
+				Result: &TypeExpr{Pos: c.pos(m), Kind: TypeName, Name: "void"}, Body: c.block(body)})
 		case "index_signature":
 			c.unsupported(m, "index signature in a class")
 		default:
@@ -162,6 +179,12 @@ func (c *converter) classMethod(m *tree_sitter.Node) *ClassMethod {
 	cm := &ClassMethod{Pos: c.pos(m), Kind: "method", Static: hasToken(m, "static"), Async: hasToken(m, "async"), Abstract: m.Kind() == "abstract_method_signature"}
 	if nameNode.Kind() == "private_property_identifier" {
 		cm.Name = c.text(nameNode)
+	} else if nameNode.Kind() == "computed_property_name" {
+		// *[Symbol.iterator](): the class is iterable.
+		if strings.Join(strings.Fields(c.text(nameNode)), "") != "[Symbol.iterator]" {
+			c.unsupported(nameNode, "computed method name")
+		}
+		cm.Name = IteratorMethod
 	} else {
 		cm.Name = c.propertyName(nameNode)
 	}
@@ -189,3 +212,6 @@ func (c *converter) classMethod(m *tree_sitter.Node) *ClassMethod {
 	}
 	return cm
 }
+
+// IteratorMethod names the method [Symbol.iterator] of a class.
+const IteratorMethod = "@@iterator"

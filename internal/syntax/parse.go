@@ -1317,6 +1317,13 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 		op := c.text(n.ChildByFieldName("operator"))
 		switch op {
 		case "!", "-", "+", "typeof", "~", "delete":
+		case "void":
+			// void 0: undefined.
+			switch arg := n.ChildByFieldName("argument"); arg.Kind() {
+			case "number", "string", "true", "false", "null", "undefined":
+				return &NullLit{Pos: pos, Undefined: true}
+			}
+			c.unsupported(n, "operator "+op)
 		default:
 			c.unsupported(n, "operator "+op)
 		}

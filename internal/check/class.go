@@ -400,6 +400,9 @@ func (c *Checker) programClassMembers(ci *ClassInfo, cd *syntax.ClassDecl) {
 			c.errorf(m.Pos, "GODE_TYPE_002", "a getter takes no parameters")
 		case m.Static:
 			fi := method(m, display, ci.GoName+"_"+names.Exported(goLocal(m.Name)))
+			if m.StaticBlock {
+				c.Info.StaticInits = append(c.Info.StaticInits, fi)
+			}
 			c.funcs[display] = fi
 			c.module.syms[display] = &Symbol{Name: display, GoName: fi.GoName, Kind: SymFunc, Type: &Type{Kind: KFunc, Func: fi.Type}, Const: true, Func: fi}
 		case m.Kind == "get":

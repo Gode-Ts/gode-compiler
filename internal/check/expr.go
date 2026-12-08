@@ -1471,6 +1471,7 @@ func (c *Checker) elemOf(x syntax.Expr, elem *Type) *Type {
 		want = ArrayOf(elem)
 	}
 	t := c.expr(sp.X, want)
+	sp.X, t = c.iterable(sp.X, t)
 	c.Info.Types[sp] = t
 	var got *Type
 	switch t.Kind {
@@ -1983,6 +1984,13 @@ func (c *Checker) symbolIterator(e *syntax.CallExpr) (*Type, bool) {
 	case KIter:
 		c.Info.Calls[e] = &CallInfo{Kind: CallBuiltin, Builtin: "iter.self", Recv: t}
 		return t, true
+	case KStruct:
+		if ci := classOf(NonNull(t)); ci != nil && ci.Method(syntax.IteratorMethod) != nil {
+			e.Fn = &syntax.MemberExpr{Pos: ix.Pos, X: ix.X, Name: syntax.IteratorMethod}
+			break
+		}
+		c.errorf(ix.Pos, "GODE_SUBSET_001", "[Symbol.iterator]() is supported on arrays, Sets, Maps, iterators and iterable classes, got %s", t)
+		return Invalid, true
 	case KInvalid:
 		return Invalid, true
 	default:
@@ -1996,3 +2004,20 @@ func (c *Checker) symbolIterator(e *syntax.CallExpr) (*Type, bool) {
 // argument of new Map(...) or Object.fromEntries(...): an array literal
 // [k, v] there is a pair, [K, V], and xs.map(x => [k, v]) pairs.
 var pairHint = &Type{Kind: KTuple}
+
+// iterable turns x, of type t, an instance of a class with a method
+// [Symbol.iterator], into the call of that method, for for...of, a
+// spread and Array.from; other values stay as they are.
+func (c *Checker) iterable(x syntax.Expr, t *Type) (syntax.Expr, *Type) {
+	ci := classOf(t)
+	if t.Kind != KStruct || ci == nil || ci.Method(syntax.IteratorMethod) == nil {
+		return x, t
+	}
+	call := &syntax.CallExpr{Pos: x.ExprPos(), Fn: &syntax.MemberExpr{Pos: x.ExprPos(), X: x, Name: syntax.IteratorMethod}}
+	it := c.expr(call, nil)
+	if it.Kind != KIter && it.Kind != KInvalid {
+		c.errorf(x.ExprPos(), "GODE_SUBSET_001", "[Symbol.iterator]() of %s must be a generator method", t)
+		return x, Invalid
+	}
+	return call, it
+}

@@ -201,6 +201,9 @@ type Info struct {
 	// ModuleVars are top-level variables in declaration order, with their
 	// statements.
 	ModuleVars []*ModuleVar
+	// StaticInits are the static blocks of classes, run in order once
+	// the module variables are set.
+	StaticInits []*FuncInfo
 	// Lib holds what a library binding (gopress) recorded.
 	Lib any
 	// NPMFuncs are the npm functions and methods the program uses, and
@@ -1914,6 +1917,9 @@ func (c *Checker) stmt(s syntax.Stmt) {
 		c.pop()
 	case *syntax.ForOfStmt:
 		iter := c.expr(s.Iter, nil)
+		if !s.In {
+			s.Iter, iter = c.iterable(s.Iter, iter)
+		}
 		elem := Invalid
 		switch {
 		case s.In && iter.Kind == KRecord:
@@ -1926,6 +1932,8 @@ func (c *Checker) stmt(s syntax.Stmt) {
 			c.errorf(s.Iter.ExprPos(), "GODE_SUBSET_001", "for...in is supported over Record<string, T>, got %s; use for...of over an array", iter)
 		case iter.Kind == KArray:
 			elem = iter.Elem
+		case iter.Kind == KString:
+			elem = String // its code points
 		case iter.Kind == KInvalid:
 		default:
 			c.errorf(s.Iter.ExprPos(), "GODE_TYPE_002", "for...of needs an array, got %s", iter)
@@ -3007,6 +3015,9 @@ var goReserved = map[string]bool{
 
 // goLocal turns a TypeScript identifier into a Go local name.
 func goLocal(name string) string {
+	if name == syntax.IteratorMethod {
+		return "godeIterator"
+	}
 	out := make([]byte, 0, len(name))
 	for i := 0; i < len(name); i++ {
 		if name[i] == '$' {
@@ -3564,6 +3575,7 @@ func (c *Checker) yield(y *syntax.YieldExpr) {
 	}
 	if y.Delegate {
 		t := c.expr(y.X, nil)
+		y.X, t = c.iterable(y.X, t)
 		switch t.Kind {
 		case KArray, KSet, KIter:
 			if !Assignable(t.Elem, want) {

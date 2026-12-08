@@ -132,6 +132,15 @@ func Generate(files []*syntax.File, info *check.Info, opts Options) (string, err
 	if len(info.ModuleVars) > 0 {
 		g.line("")
 	}
+	for _, fi := range info.StaticInits {
+		// static { ... } of a class.
+		if fi.Type.Throws {
+			g.line("var _ = func() bool {\nif err := %s(); err != nil {\npanic(err)\n}\nreturn true\n}()", fi.GoName)
+		} else {
+			g.line("var _ = func() bool {\n%s()\nreturn true\n}()", fi.GoName)
+		}
+		g.line("")
+	}
 	for _, fi := range info.Funcs {
 		if fi.UsesModuleState && !fi.Declare && fi.Owner == nil {
 			g.impl[fi] = "impl" + fi.GoName
@@ -556,6 +565,10 @@ func (g *gen) stmt(s syntax.Stmt) {
 		if s.In {
 			// for (const k in record): its keys, in order.
 			iter = paren(iter) + ".Keys()"
+		} else if g.typeOf(s.Iter).Kind == check.KString {
+			// for (const ch of s): its code points.
+			g.helper("godeChars")
+			iter = "godeChars(" + iter + ")"
 		}
 		if s.Names != nil {
 			tmp := g.temp()

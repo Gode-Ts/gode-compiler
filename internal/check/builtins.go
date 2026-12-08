@@ -813,7 +813,9 @@ func (c *Checker) arrayFrom(e *syntax.CallExpr) *Type {
 		c.args(e.Args)
 		return Invalid
 	}
-	switch t := c.expr(e.Args[0], nil); t.Kind {
+	t := c.expr(e.Args[0], nil)
+	e.Args[0], t = c.iterable(e.Args[0], t)
+	switch t.Kind {
 	case KArray:
 		return t
 	case KSet, KIter:
