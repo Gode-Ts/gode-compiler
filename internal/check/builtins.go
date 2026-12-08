@@ -14,7 +14,8 @@ func universe() *scope {
 	for _, ns := range []string{"Math", "JSON", "console", "Object", "Date", "Promise", "performance", "Array"} {
 		s.syms[ns] = &Symbol{Name: ns, Kind: SymNamespace, Type: Invalid, Const: true}
 	}
-	for _, fn := range []string{"String", "Number", "Boolean", "parseInt", "parseFloat", "isNaN", "isFinite"} {
+	for _, fn := range []string{"String", "Number", "Boolean", "parseInt", "parseFloat", "isNaN", "isFinite",
+		"encodeURIComponent", "encodeURI", "decodeURIComponent", "decodeURI"} {
 		s.syms[fn] = &Symbol{Name: fn, Kind: SymGlobalFunc, Type: Invalid, Const: true}
 	}
 	s.syms["NaN"] = &Symbol{Name: "NaN", GoName: "math.NaN()", Kind: SymGlobalConst, Type: Number, Const: true}
@@ -419,6 +420,17 @@ func (c *Checker) globalCall(e *syntax.CallExpr, name string) *Type {
 	case "isNaN", "isFinite":
 		c.want(e, one(), Number)
 		return Bool
+	case "encodeURIComponent", "encodeURI", "decodeURIComponent", "decodeURI":
+		if len(e.Args) != 1 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "%s takes one string", name)
+			c.args(e.Args)
+			return String
+		}
+		c.want(e.Args[0], c.expr(e.Args[0], String), String)
+		if strings.HasPrefix(name, "decode") {
+			c.noteCall(e.Pos, URIDecode)
+		}
+		return String
 	case "parseInt":
 		if len(e.Args) < 1 || len(e.Args) > 2 {
 			c.errorf(e.Pos, "GODE_TYPE_002", "parseInt takes a string and an optional radix")
@@ -699,3 +711,7 @@ func (c *Checker) localeCompare(e *syntax.CallExpr) *Type {
 	}
 	return Number
 }
+
+// URIDecode stands for decodeURIComponent and decodeURI, which throw a
+// URIError on a malformed escape.
+var URIDecode = &FuncInfo{Name: "decodeURIComponent", GoName: "decodeURIComponent", Type: &Func{Result: String, Throws: true}}

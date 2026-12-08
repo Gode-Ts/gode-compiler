@@ -351,6 +351,19 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 		return x
 	case "Boolean":
 		return g.cond(e.Args[0])
+	case "encodeURIComponent":
+		g.helper("godeEncodeURI")
+		return fmt.Sprintf("godeEncodeURI(%s, %q)", arg(0), "-_.!~*'()")
+	case "encodeURI":
+		g.helper("godeEncodeURI")
+		return fmt.Sprintf("godeEncodeURI(%s, %q)", arg(0), "-_.!~*'();/?:@&=+$,#")
+	case "decodeURIComponent", "decodeURI":
+		g.helper("godeDecodeURI")
+		reserved := ""
+		if name == "decodeURI" {
+			reserved = "#$&+,/:;=?@"
+		}
+		return g.checkErr(fmt.Sprintf("godeDecodeURI(%s, %q)", arg(0), reserved), &check.Func{Result: check.String, Throws: true})
 	case "parseInt":
 		return helperCall("godeParseInt")
 	case "parseFloat":

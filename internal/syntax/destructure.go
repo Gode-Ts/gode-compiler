@@ -2,6 +2,7 @@ package syntax
 
 import (
 	"fmt"
+	"strconv"
 
 	tree_sitter "github.com/tree-sitter/go-tree-sitter"
 )
@@ -109,13 +110,22 @@ func (c *converter) destructure(pattern *tree_sitter.Node, value Expr, isConst b
 			}
 		}
 	case "array_pattern":
-		names, nested := c.arrayElems(pattern)
-		if names == nil {
+		names, nested, rest, restAt := c.arrayElems(pattern)
+		if names == nil && rest == nil {
 			return nil
 		}
-		out = append(out, &VarStmt{Pos: pos, Const: isConst, Names: names, Value: src})
+		if len(names) > 0 {
+			out = append(out, &VarStmt{Pos: pos, Const: isConst, Names: names, Value: src})
+		}
 		for _, n := range nested {
-			out = append(out, c.destructure(n.pattern, &Ident{Pos: pos, Name: n.name}, isConst)...)
+			out = append(out, c.bindPattern(n.pattern, &Ident{Pos: pos, Name: n.name}, isConst)...)
+		}
+		if rest != nil {
+			// [a, ...rest]: the elements after, a new array.
+			at := float64(restAt)
+			slice := &CallExpr{Pos: c.pos(rest), Fn: &MemberExpr{Pos: c.pos(rest), X: &Ident{Pos: pos, Name: src.(*Ident).Name}, Name: "slice"},
+				Args: []Expr{&NumberLit{Pos: c.pos(rest), Text: strconv.FormatFloat(at, 'f', -1, 64), Value: at}}}
+			out = append(out, c.bindPattern(rest, slice, isConst)...)
 		}
 	default:
 		c.unsupported(pattern, "destructuring pattern")
@@ -150,9 +160,11 @@ type nestedPattern struct {
 
 // arrayElems reads [a, , { b }]: the names by position, "" for a hole,
 // with a temporary for each element that is a pattern of its own.
-func (c *converter) arrayElems(n *tree_sitter.Node) ([]string, []nestedPattern) {
+func (c *converter) arrayElems(n *tree_sitter.Node) ([]string, []nestedPattern, *tree_sitter.Node, int) {
 	names := []string{""}
 	var nested []nestedPattern
+	var rest *tree_sitter.Node
+	restAt := 0
 	for i := uint(0); i < n.ChildCount(); i++ {
 		child := n.Child(i)
 		switch child.Kind() {
@@ -161,19 +173,30 @@ func (c *converter) arrayElems(n *tree_sitter.Node) ([]string, []nestedPattern) 
 			names = append(names, "")
 		case "identifier":
 			names[len(names)-1] = c.text(child)
-		case "object_pattern", "array_pattern":
+		case "object_pattern", "array_pattern", "assignment_pattern":
+			// A pattern, or a name with a default: bound from a
+			// temporary.
 			name := c.temp("d")
 			names[len(names)-1] = name
 			nested = append(nested, nestedPattern{name, child})
+		case "rest_pattern":
+			inner := namedChildren(child)
+			if len(inner) != 1 {
+				c.unsupported(child, "destructuring element")
+				return nil, nil, nil, 0
+			}
+			rest = inner[0]
+			names = names[:len(names)-1]
+			restAt = len(names)
 		default:
 			c.unsupported(child, "destructuring element")
-			return nil, nil
+			return nil, nil, nil, 0
 		}
 	}
-	if names[len(names)-1] == "" {
-		names = names[:len(names)-1] // [a, b,] or []
+	for len(names) > 0 && names[len(names)-1] == "" {
+		names = names[:len(names)-1] // [a, b,], [] or [, ...rest]
 	}
-	return names, nested
+	return names, nested, rest, restAt
 }
 
 // patternParams puts the destructuring of each destructured parameter

@@ -136,6 +136,11 @@ Generated Go keeps TypeScript semantics where the languages differ:
   ties (`"a" < "A" < "á"`), with the options `numeric` and `sensitivity`;
   the locale is not used. The order is ICU's for Latin text; other
   scripts are ordered by code point.
+- `encodeURIComponent`, `encodeURI`, `decodeURIComponent` and `decodeURI`
+  work on UTF-8 as JavaScript does; decoding a malformed escape throws
+  `URI malformed`.
+- An arrow may take fewer parameters than the function type expected of
+  it (`(req) => ...` for `(req: Request, params: P) => Response`).
 - `xs.reduce(f)` without an initial value starts from the first element
   and throws a TypeError on an empty array.
 - `console.log` evaluates all its arguments before it writes any, so an
@@ -190,7 +195,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
   ...rest } = user`, is the property reads it stands for (`...rest` is a
   copy of the other properties), in declarations, parameters
   (`function f({ lines }: Order)`, `({ qty, price }) => ...`), and
-  `for (const { id } of users)`; array patterns may hold object patterns.
+  `for (const { id } of users)`; array patterns may hold object patterns,
+  defaults (`const [k = "", v = ""] = part.split("=")`) and a rest
+  (`const [first, ...others] = xs`, a new array).
   `let a = 1, b = 2` declares both. `a ||= b`, `a &&= b` and `a ??= b` are
   `a = a || b` and so on, `a` being read again. `Object.keys(obj)` lists
   an object's properties, optional ones when set.

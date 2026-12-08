@@ -1833,6 +1833,98 @@ func godeFromCodes(points bool, codes ...float64) string {
 	return string(utf16.Decode(u))
 }`},
 
+	"godeEncodeURI": {imports: []string{"strings"}, code: `
+// godeEncodeURI is encodeURIComponent (or encodeURI, keeping more): the
+// UTF-8 bytes of every other character as %XX.
+func godeEncodeURI(s, keep string) string {
+	const hex = "0123456789ABCDEF"
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c < 0x80 && strings.IndexByte(keep, c) >= 0 {
+			b.WriteByte(c)
+			continue
+		}
+		b.WriteByte('%')
+		b.WriteByte(hex[c>>4])
+		b.WriteByte(hex[c&15])
+	}
+	return b.String()
+}`},
+
+	"godeDecodeURI": {imports: []string{"errors", "strings", "unicode/utf8"}, code: `
+// godeDecodeURI is decodeURIComponent, or decodeURI keeping the escapes
+// of reserved characters: a URIError on a malformed escape.
+func godeDecodeURI(s, reserved string) (string, error) {
+	if strings.IndexByte(s, '%') < 0 {
+		return s, nil
+	}
+	malformed := errors.New("URI malformed")
+	unhex := func(i int) (byte, bool) {
+		if i+3 > len(s) || s[i] != '%' {
+			return 0, false
+		}
+		var v byte
+		for _, c := range []byte{s[i+1], s[i+2]} {
+			switch {
+			case '0' <= c && c <= '9':
+				c -= '0'
+			case 'a' <= c && c <= 'f':
+				c -= 'a' - 10
+			case 'A' <= c && c <= 'F':
+				c -= 'A' - 10
+			default:
+				return 0, false
+			}
+			v = v<<4 | c
+		}
+		return v, true
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		if s[i] != '%' {
+			b.WriteByte(s[i])
+			i++
+			continue
+		}
+		c, ok := unhex(i)
+		if !ok {
+			return "", malformed
+		}
+		if c < 0x80 {
+			if strings.IndexByte(reserved, c) >= 0 {
+				b.WriteString(s[i : i+3])
+			} else {
+				b.WriteByte(c)
+			}
+			i += 3
+			continue
+		}
+		n := 0
+		for c<<n&0x80 != 0 {
+			n++
+		}
+		if n < 2 || n > 4 {
+			return "", malformed
+		}
+		buf := []byte{c}
+		i += 3
+		for k := 1; k < n; k++ {
+			d, ok := unhex(i)
+			if !ok || d&0xC0 != 0x80 {
+				return "", malformed
+			}
+			buf = append(buf, d)
+			i += 3
+		}
+		if r, size := utf8.DecodeRune(buf); r == utf8.RuneError || size != n {
+			return "", malformed
+		}
+		b.Write(buf)
+	}
+	return b.String(), nil
+}`},
+
 	"godeI32": {imports: []string{"math"}, code: `
 // godeI32 is ToInt32: the 32-bit integer bitwise operators work on.
 func godeI32(x float64) int32 {

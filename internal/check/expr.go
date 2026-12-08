@@ -1370,6 +1370,14 @@ func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type
 	if want != nil && len(e.Params) > len(want.Params) {
 		c.errorf(e.Pos, "GODE_TYPE_002", "the callback takes at most %d parameter(s)", len(want.Params))
 	}
+	if want != nil && info.Value && len(e.Params) < len(want.Params) {
+		// (req) => ... where (req, params) => ... is expected: it is
+		// one, which leaves the rest unused.
+		for _, p := range want.Params[len(e.Params):] {
+			fn.Params = append(fn.Params, p)
+			fn.Names = append(fn.Names, "_")
+		}
+	}
 	var result *Type
 	switch {
 	case e.Result != nil && e.Async && e.Result.Kind == syntax.TypeName && e.Result.Name == "Promise" && len(e.Result.Args) == 1:
