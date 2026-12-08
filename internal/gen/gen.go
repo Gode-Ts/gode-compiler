@@ -722,6 +722,33 @@ func (g *gen) assign(s *syntax.AssignStmt) {
 		return
 	}
 	target := g.lvalue(s.Target)
+	if g.info.BoxedAssign[s] {
+		// x += v of a narrowed nullable: a new box, the old one may be
+		// shared.
+		g.helper("godePtr")
+		old := "*" + target
+		var value string
+		switch op := strings.TrimSuffix(s.Op, "="); op {
+		case "+":
+			if targetType.Kind == check.KString {
+				value = old + " + " + g.str(s.Value)
+			} else {
+				value = old + " + " + paren(g.expr(s.Value))
+			}
+		case "%":
+			g.use("math")
+			value = fmt.Sprintf("math.Mod(%s, %s)", old, g.expr(s.Value))
+		case "**":
+			g.helper(mathHelper("Pow"))
+			value = fmt.Sprintf("%s(%s, %s)", mathHelper("Pow"), old, g.expr(s.Value))
+		case "<<", ">>", ">>>", "&", "|", "^":
+			value = g.bitwiseOp(op, old, g.expr(s.Value))
+		default:
+			value = old + " " + op + " " + paren(g.expr(s.Value))
+		}
+		g.line("%s = godePtr(%s)", target, value)
+		return
+	}
 	switch s.Op {
 	case "=":
 		g.line("%s = %s", target, g.valueAs(s.Value, targetType))

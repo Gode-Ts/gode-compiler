@@ -42,7 +42,10 @@ Generated Go keeps TypeScript semantics where the languages differ:
   them, and so does the condition of `while` and `for` in the loop body:
   `for (let n = head; n !== null; n = n.next)` and `while (node !== null)
   { ...; node = node.next }`, where an assignment makes the name nullable
-  again until the next check. `xs[i]` read as `T | undefined` is
+  again until the next check. Assignments narrow as in TypeScript:
+  after `x = 1`, `x += 1`, or `if (!x) x = new Cache()` (also
+  `if (x === undefined) { ...; x = v; ... }`), `x`, a name or a property
+  path, is not null. `xs[i]` read as `T | undefined` is
   `undefined` past the end, as in JavaScript.
 - Classes: fields (typed, or inferred from a literal initializer),
   parameter properties (`constructor(public x: number)`), `#private`
@@ -117,6 +120,13 @@ Generated Go keeps TypeScript semantics where the languages differ:
 - Checks narrow properties too: after `if (this.parent !== null)` or in
   `user.address ? user.address.city : ""`, `a.b` is not null until
   something assigns `a.b` or `a`.
+- `a.localeCompare(b)` compares as Node does with ICU's root collation:
+  punctuation, then digits, then letters, accents and then case breaking
+  ties (`"a" < "A" < "á"`), with the options `numeric` and `sensitivity`;
+  the locale is not used. The order is ICU's for Latin text; other
+  scripts are ordered by code point.
+- `xs.reduce(f)` without an initial value starts from the first element
+  and throws a TypeError on an empty array.
 - `console.log` evaluates all its arguments before it writes any, so an
   object a later argument changes is written as it is then.
 - Type assertions: `x!` strips `null` and `undefined`; `x as T` is a

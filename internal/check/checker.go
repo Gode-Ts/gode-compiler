@@ -206,6 +206,9 @@ type Info struct {
 	// ValuesThrow is set when a function value may throw: every call of
 	// a function value then recovers the error.
 	ValuesThrow bool
+	// BoxedAssign marks x += v of a narrowed nullable number or string,
+	// written x = godePtr(*x + v).
+	BoxedAssign map[*syntax.AssignStmt]bool
 	// Supers maps super(...) in a constructor to the parent's.
 	Supers map[*syntax.CallExpr]*FuncInfo
 	// InstanceOf maps x instanceof C to C.
@@ -466,6 +469,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 			Parallel:    map[*syntax.VarStmt]bool{},
 			PromiseAll:  map[*syntax.CallExpr]*PromiseAllInfo{},
 			Sleeps:      map[*syntax.NewExpr]syntax.Expr{},
+			BoxedAssign: map[*syntax.AssignStmt]bool{},
 			News:        map[*syntax.NewExpr]*FuncInfo{},
 			Supers:      map[*syntax.CallExpr]*FuncInfo{},
 			InstanceOf:  map[*syntax.BinaryExpr]*ClassInfo{},
@@ -1479,6 +1483,7 @@ func (c *Checker) block(b *syntax.Block, newScope bool) {
 				}
 			}
 		}
+		assignNarrowed := c.assignNarrowing(stmt)
 		// A narrowed name or path that the statement assigns may be null
 		// again, and so may the paths through it.
 		for _, name := range assignedNames(stmt) {
@@ -1488,7 +1493,73 @@ func (c *Checker) block(b *syntax.Block, newScope bool) {
 				c.scope.syms[sym.Name] = sym.NarrowedFrom
 			}
 		}
+		if len(assignNarrowed) > 0 {
+			c.push()
+			defer c.pop()
+			for _, sym := range assignNarrowed {
+				c.scope.syms[sym.Name] = sym
+			}
+		}
 	}
+}
+
+// assignNarrowing is what an assignment narrows after it: x = v, v not
+// null, narrows x, and if (!x) x = v narrows x when the condition being
+// false narrows it and the branch ends assigning it so.
+func (c *Checker) assignNarrowing(stmt syntax.Stmt) []*Symbol {
+	if a, ok := stmt.(*syntax.AssignStmt); ok && nonNullAssign(c, a) {
+		switch t := a.Target.(type) {
+		case *syntax.Ident:
+			if sym := c.scope.lookup(t.Name); sym != nil && sym.NarrowedFrom != nil {
+				// Still narrowed, once the assignment has made it null
+				// again.
+				return []*Symbol{sym}
+			}
+			return c.narrowIdent(t)
+		case *syntax.MemberExpr:
+			info := c.Info.Members[t]
+			key := PathKey(t)
+			if info == nil || info.Field == nil || key == "" {
+				return nil
+			}
+			ft := info.Field.Type
+			if info.Field.Optional && ft.Kind != KNullable {
+				ft = NullableOf(ft)
+			}
+			if ft.Kind != KNullable {
+				return nil
+			}
+			return []*Symbol{{Name: key, Kind: SymLocal, Type: ft.Elem, NarrowedFrom: &Symbol{Name: key, Kind: SymLocal, Type: ft}}}
+		}
+		return nil
+	}
+	ifs, ok := stmt.(*syntax.IfStmt)
+	if !ok || ifs.Else != nil {
+		return nil
+	}
+	var out []*Symbol
+	for _, sym := range c.narrowing(ifs.Cond, false) {
+		if setsNonNull(c, ifs.Then.Stmts, sym.Name) {
+			out = append(out, sym)
+		}
+	}
+	return out
+}
+
+// setsNonNull tells whether stmts assign key a value that is not null,
+// and nothing after that assigns it again.
+func setsNonNull(c *Checker, stmts []syntax.Stmt, key string) bool {
+	for i := len(stmts) - 1; i >= 0; i-- {
+		if a, ok := stmts[i].(*syntax.AssignStmt); ok && PathKey(a.Target) == key {
+			return nonNullAssign(c, a)
+		}
+		for _, name := range assignedNames(stmts[i]) {
+			if name == key || strings.HasPrefix(key, name+".") {
+				return false
+			}
+		}
+	}
+	return false
 }
 
 // assignedNames lists the names and paths s assigns, anywhere in it.
@@ -1969,15 +2040,21 @@ func (c *Checker) assignStmt(s *syntax.AssignStmt) {
 			return
 		}
 		c.useSymbol(t, sym)
-		if sym.NarrowedFrom != nil && sym.Type.IsReference() {
-			// Go holds it as it is: the assignment may make it null
-			// again, and the statements after it see it so.
+		if sym.NarrowedFrom != nil && (sym.Type.IsReference() || s.Op == "=") {
+			// The assignment writes the variable as declared: it may
+			// make it null again, and the statements after it see it
+			// so, unless the value is not null (see assignedNonNull).
 			sym = sym.NarrowedFrom
 			c.useSymbol(t, sym)
 		}
 		switch {
 		case sym.NarrowedFrom != nil:
-			c.errorf(t.Pos, "GODE_SUBSET_001", "cannot assign to %q inside a block that checked it for null", t.Name)
+			// x += 1 of a narrowed number or string: Go boxes the
+			// result anew.
+			c.Info.BoxedAssign[s] = true
+			if sym.NarrowedFrom.Const {
+				c.errorf(t.Pos, "GODE_TYPE_002", "cannot assign to %q because it is a constant", t.Name)
+			}
 		case sym.Const:
 			c.errorf(t.Pos, "GODE_TYPE_002", "cannot assign to %q because it is a constant", t.Name)
 		case sym.Kind != SymLocal && sym.Kind != SymParam && sym.Kind != SymModuleVar:
@@ -2975,4 +3052,14 @@ func (c *Checker) extends(t *Type, target *syntax.TypeExpr) bool {
 	}
 	want := c.resolveType(target)
 	return want.Kind != KInvalid && Assignable(t, want)
+}
+
+// nonNullAssign tells whether a leaves its target not null: x = v with v
+// not null, or x += v.
+func nonNullAssign(c *Checker, a *syntax.AssignStmt) bool {
+	if a.Op != "=" {
+		return true
+	}
+	t := c.Info.Types[a.Value]
+	return t != nil && t.Kind != KNullable && t.Kind != KNull && t.Kind != KInvalid && t.Kind != KUnknown
 }

@@ -96,6 +96,9 @@ func (c *Checker) fixedArgs(e *syntax.CallExpr, name string, sig methodSig) *Typ
 }
 
 func (c *Checker) stringCall(e *syntax.CallExpr, method string) *Type {
+	if method == "localeCompare" {
+		return c.localeCompare(e)
+	}
 	if method == "at" || method == "codePointAt" {
 		c.Info.Calls[e] = &CallInfo{Kind: CallBuiltin, Builtin: "string." + method, Recv: String}
 		if method == "codePointAt" {
@@ -313,12 +316,16 @@ func (c *Checker) arrayCall(e *syntax.CallExpr, recv *Type, method string) *Type
 		extra(0)
 		return recv
 	case "reduce":
-		if len(e.Args) != 2 {
-			c.errorf(e.Pos, "GODE_TYPE_002", "reduce needs a callback and an initial value")
+		if len(e.Args) != 1 && len(e.Args) != 2 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "reduce needs a callback and maybe an initial value")
 			c.args(e.Args)
 			return Invalid
 		}
-		init := c.expr(e.Args[1], nil)
+		// Without an initial value the first element is one.
+		init := elem
+		if len(e.Args) == 2 {
+			init = c.expr(e.Args[1], nil)
+		}
 		arrow, ok := e.Args[0].(*syntax.ArrowFunc)
 		if !ok {
 			c.errorf(e.Args[0].ExprPos(), "GODE_SUBSET_001", "reduce needs an inline arrow function")
@@ -598,4 +605,40 @@ func (c *Checker) numberCall(e *syntax.CallExpr, method string) *Type {
 	c.errorf(e.Fn.ExprPos(), "GODE_SUBSET_001", "number method %s() is not supported", method)
 	c.args(e.Args)
 	return Invalid
+}
+
+// localeCompare checks a.localeCompare(b, locales?, options?): the
+// locales are taken and not used, the options are numeric and
+// sensitivity, written in an object literal.
+func (c *Checker) localeCompare(e *syntax.CallExpr) *Type {
+	c.Info.Calls[e] = &CallInfo{Kind: CallBuiltin, Builtin: "string.localeCompare", Recv: String}
+	if len(e.Args) < 1 || len(e.Args) > 3 {
+		c.errorf(e.Pos, "GODE_TYPE_002", "localeCompare expects 1 to 3 argument(s), got %d", len(e.Args))
+		c.args(e.Args)
+		return Number
+	}
+	c.want(e.Args[0], c.expr(e.Args[0], String), String)
+	if len(e.Args) > 1 {
+		if t := c.expr(e.Args[1], nil); t.Kind != KString && t.Kind != KNull && !(t.Kind == KArray && t.Elem.Kind == KString) {
+			c.errorf(e.Args[1].ExprPos(), "GODE_TYPE_002", "locales must be a string, an array of strings or undefined, got %s", t)
+		}
+	}
+	if len(e.Args) > 2 {
+		lit, ok := e.Args[2].(*syntax.ObjectLit)
+		if !ok {
+			c.errorf(e.Args[2].ExprPos(), "GODE_SUBSET_001", "localeCompare options must be an object literal")
+			return Number
+		}
+		for _, p := range lit.Props {
+			switch p.Key {
+			case "numeric":
+				c.want(p.Value, c.expr(p.Value, Bool), Bool)
+			case "sensitivity":
+				c.want(p.Value, c.expr(p.Value, String), String)
+			default:
+				c.errorf(p.Pos, "GODE_SUBSET_001", "localeCompare option %s is not supported; numeric and sensitivity are", p.Key)
+			}
+		}
+	}
+	return Number
 }

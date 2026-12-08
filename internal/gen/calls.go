@@ -600,6 +600,9 @@ func (g *gen) logStr(e syntax.Expr) string {
 }
 
 func (g *gen) stringMethod(e *syntax.CallExpr, method string) string {
+	if method == "localeCompare" {
+		return g.localeCompare(e)
+	}
 	all := append([]syntax.Expr{e.Fn.(*syntax.MemberExpr).X}, e.Args...)
 	args := g.seq(len(all), func(i int) string { return g.expr(all[i]) })
 	recv := args[0]
@@ -832,8 +835,57 @@ func (g *gen) arrayMethod(e *syntax.CallExpr, recvType *check.Type, method strin
 		return helper("godeForEach", callback(0, elem, check.Number))
 	case "reduce":
 		acc := g.typeOf(e)
+		if len(e.Args) == 1 {
+			return helper("godeReduce1", callback(0, acc, elem, check.Number))
+		}
 		init := g.typedConst(g.valueAs(e.Args[1], acc), acc)
 		return helper("godeReduce", init, callback(0, acc, elem, check.Number))
 	}
 	panic("gen: unsupported array method " + method)
+}
+
+// localeCompare writes a.localeCompare(b, locales?, options?): the
+// locales are evaluated and dropped.
+func (g *gen) localeCompare(e *syntax.CallExpr) string {
+	exprs := []syntax.Expr{e.Fn.(*syntax.MemberExpr).X, e.Args[0]}
+	locales := -1
+	if len(e.Args) > 1 && !isSimpleLiteral(e.Args[1]) {
+		locales = len(exprs)
+		exprs = append(exprs, e.Args[1])
+	}
+	numeric, sensitivity := -1, -1
+	if len(e.Args) > 2 {
+		for _, p := range e.Args[2].(*syntax.ObjectLit).Props {
+			switch p.Key {
+			case "numeric":
+				numeric = len(exprs)
+			case "sensitivity":
+				sensitivity = len(exprs)
+			}
+			exprs = append(exprs, p.Value)
+		}
+	}
+	v := g.seq(len(exprs), func(i int) string { return g.expr(exprs[i]) })
+	if locales >= 0 {
+		g.line("_ = %s", v[locales])
+	}
+	num, sens := "false", `"variant"`
+	if numeric >= 0 {
+		num = v[numeric]
+	}
+	if sensitivity >= 0 {
+		sens = v[sensitivity]
+	}
+	g.helper("godeLocaleCompare")
+	return fmt.Sprintf("godeLocaleCompare(%s, %s, %s, %s)", v[0], v[1], num, sens)
+}
+
+func isSimpleLiteral(e syntax.Expr) bool {
+	switch e := e.(type) {
+	case *syntax.StringLit, *syntax.NullLit:
+		return true
+	case *syntax.Ident:
+		return e.Name == "undefined"
+	}
+	return false
 }
