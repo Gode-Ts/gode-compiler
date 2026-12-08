@@ -157,6 +157,7 @@ func (c *godeInspector) object(v, s reflect.Value, depth int) string {
 	type field struct {
 		name string
 		v    reflect.Value
+		fn   bool
 	}
 	var fields []field
 	var collect func(s reflect.Value)
@@ -172,6 +173,20 @@ func (c *godeInspector) object(v, s reflect.Value, depth int) string {
 			if !f.IsExported() {
 				continue
 			}
+			if g := f.Tag.Get("gode"); strings.HasPrefix(g, "fn") {
+				// A function kept in a property: [Function: name].
+				key := f.Tag.Get("godekey")
+				fv := s.Field(i)
+				switch {
+				case !fv.IsNil():
+					fields = append(fields, field{key, fv, true})
+				case strings.Contains(g, "undef"):
+					fields = append(fields, field{key, reflect.Value{}, false})
+				case !strings.Contains(g, "opt"):
+					fields = append(fields, field{key, fv, false})
+				}
+				continue
+			}
 			name, opts, _ := strings.Cut(f.Tag.Get("json"), ",")
 			if name == "-" {
 				continue
@@ -182,13 +197,13 @@ func (c *godeInspector) object(v, s reflect.Value, depth int) string {
 			fv := s.Field(i)
 			nilable := fv.Kind() == reflect.Pointer || fv.Kind() == reflect.Interface || fv.Kind() == reflect.Slice || fv.Kind() == reflect.Func
 			if f.Tag.Get("gode") == "undef" && nilable && fv.IsNil() {
-				fields = append(fields, field{name, reflect.Value{}})
+				fields = append(fields, field{name, reflect.Value{}, false})
 				continue
 			}
 			if strings.Contains(opts, "omitempty") && nilable && fv.IsNil() {
 				continue
 			}
-			fields = append(fields, field{name, fv})
+			fields = append(fields, field{name, fv, false})
 		}
 	}
 	collect(s)
@@ -201,6 +216,9 @@ func (c *godeInspector) object(v, s reflect.Value, depth int) string {
 	return c.composite(v, depth, name, open, "}", len(fields), false, func(i int) string {
 		if !fields[i].v.IsValid() {
 			return godeInspectKey(fields[i].name) + ": undefined"
+		}
+		if fields[i].fn {
+			return godeInspectKey(fields[i].name) + ": [Function: " + fields[i].name + "]"
 		}
 		return godeInspectKey(fields[i].name) + ": " + c.value(fields[i].v, depth+1)
 	})

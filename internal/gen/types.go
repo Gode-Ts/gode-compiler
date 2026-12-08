@@ -108,11 +108,26 @@ func (g *gen) structBody(st *check.Struct) string {
 			// it is set: console.log shows it.
 			tag += ` gode:"undef"`
 		}
+		if ft := check.NonNull(f.Type); ft.Kind == check.KFunc && !check.SetOnly(f.Type) && !f.Private {
+			// console.log writes it as [Function: name].
+			g := "fn"
+			if f.Optional || f.Type.Kind == check.KNullable {
+				g += ",opt"
+			}
+			if st.Class != nil && f.Optional {
+				g += ",undef"
+			}
+			tag = fmt.Sprintf(`json:"-" gode:%q godekey:%q`, g, f.Name)
+		}
 		fmt.Fprintf(&b, "%s %s `%s`\n", f.GoName, g.fieldType(st, f), tag)
 	}
 	if ci := st.Class; ci != nil && ci.Parent == nil && ci.Hierarchy() {
 		// The instance, as the class it was made of.
 		b.WriteString("godeSelf any\n")
+	}
+	if st.Implemented {
+		// The instance of a class this value stands for, if any.
+		b.WriteString("godeSrc any\n")
 	}
 	b.WriteString("}")
 	return b.String()
@@ -181,6 +196,14 @@ func (g *gen) convert(expr string, from, to *check.Type) string {
 		// An instance of a class extending Error, as the error it was
 		// made as.
 		return paren(expr) + ".godeSelf.(error)"
+	}
+	if f, t := check.NonNull(from), check.NonNull(to); t.Kind == check.KStruct && t.Struct.Class == nil && check.ClassOf(f) != nil && check.ClassOf(f).Implements(t.Struct) {
+		// An instance as an interface its class implements.
+		return g.adapter(check.ClassOf(f), t.Struct) + "(" + expr + ")"
+	}
+	if f, t := check.NonNull(from), check.NonNull(to); f.Kind == check.KArray && t.Kind == check.KArray && check.ClassOf(f.Elem) != nil && t.Elem.Kind == check.KStruct && t.Elem.Struct.Class == nil && check.ClassOf(f.Elem).Implements(t.Elem.Struct) {
+		g.helper("godeMapSlice")
+		return fmt.Sprintf("godeMapSlice(%s, %s)", expr, g.adapter(check.ClassOf(f.Elem), t.Elem.Struct))
 	}
 	if f, t := check.NonNull(from), check.NonNull(to); f.Kind == check.KArray && t.Kind == check.KArray && f.Elem.Kind == check.KStruct && t.Elem.Kind == check.KStruct && check.EmbedsStruct(f.Elem.Struct, t.Elem.Struct) {
 		// Person[] as Named[]: a new array of the same objects.
@@ -282,4 +305,59 @@ func paramTypes(g *gen, fn *check.Func) []string {
 		out[i] = g.goType(p)
 	}
 	return out
+}
+
+// adapter names the function that makes, of an instance of ci, the
+// interface st it implements: its methods bound to the instance, the
+// instance's own when a class under ci declares them again, and its
+// properties copied.
+func (g *gen) adapter(ci *check.ClassInfo, st *check.Struct) string {
+	name := "godeAs" + st.GoName + "_" + ci.GoName
+	if g.adapters == nil {
+		g.adapters = map[string]bool{}
+	}
+	if g.adapters[name] {
+		return name
+	}
+	g.adapters[name] = true
+	var body strings.Builder
+	saved := g.out
+	g.out = &body
+	g.line("func %s(c *%s) *%s {", name, ci.GoName, st.GoName)
+	g.line("if c == nil {\nreturn nil\n}")
+	set := map[string]string{}
+	for i, m := range ci.ImplMembers(st) {
+		f := st.Fields[i]
+		slot := f.Type
+		if f.Optional {
+			slot = check.NullableOf(f.Type)
+		}
+		switch {
+		case m.Method != nil:
+			recv := "c"
+			if ci.Dispatches(m.Method.MemberKey()) {
+				recv = "c.godeSelf.(" + virtName(m.Method) + ")"
+			}
+			set[f.GoName] = recv + "." + m.Method.GoName
+		case m.Field != nil:
+			ft := m.Field.Type
+			if m.Field.Optional {
+				ft = check.NullableOf(ft)
+			}
+			set[f.GoName] = g.convert("c."+m.Field.GoName, ft, slot)
+		}
+	}
+	src := "c"
+	if ci.Hierarchy() {
+		src = "c.godeSelf"
+	}
+	lit := keyedFields(st, set)
+	if lit != "" {
+		lit += ", "
+	}
+	g.line("return &%s{%sgodeSrc: %s}", st.GoName, lit, src)
+	g.line("}")
+	g.out = saved
+	g.encoderSrc.WriteString("\n" + body.String())
+	return name
 }

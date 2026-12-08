@@ -1,0 +1,1 @@
+../../testdata/golden/implements-copied-property/input.ts:4:18 GODE_SUBSET_001 error: Walker passes as Pos with a copy of x, so it cannot be set once the instance is made

@@ -939,6 +939,17 @@ func (c *Checker) methodCall(e *syntax.CallExpr, fn *syntax.MemberExpr, recv *Ty
 					c.Info.Types[fn] = c.memberOf(fn, recv)
 					return c.valueCall(e, f.Type, awaited)
 				}
+				if f.Name == fn.Name && NonNull(f.Type).Kind == KFunc && (f.Optional || f.Type.Kind == KNullable) {
+					// r.onDone() where r.onDone != null holds.
+					t := c.narrowedMember(fn, c.memberOf(fn, recv))
+					c.Info.Types[fn] = t
+					if t.Kind == KFunc {
+						return c.valueCall(e, t, awaited)
+					}
+					c.errorf(fn.Pos, "GODE_TYPE_002", "%s may be undefined; check it first or call it with ?.()", describe(fn))
+					c.args(e.Args)
+					return Invalid
+				}
 			}
 			c.errorf(fn.Pos, "GODE_SUBSET_001", "method %s() on %s is not supported", fn.Name, recv)
 		case KInvalid:

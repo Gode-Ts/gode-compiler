@@ -169,6 +169,12 @@ func (g *gen) encodeValue(x string, t *check.Type, top bool) {
 			}
 			g.line("}")
 		}
+		if st.Implemented {
+			// An instance passed as this interface: the instance.
+			g.helper("godeJSON")
+			g.use("reflect")
+			g.line("if %s.godeSrc != nil {\nreturn godeJSONValue(b, reflect.ValueOf(%s.godeSrc))\n}", x, x)
+		}
 		if check.JSONer(t) != nil {
 			g.helper("godeJSON")
 			g.use("reflect")

@@ -140,6 +140,9 @@ type Struct struct {
 	// properties come first: Go embeds its struct, so a value of this
 	// type is one of it, the same object.
 	Embeds *Struct
+	// Implemented marks an interface a class implements: a value of it
+	// may stand for an instance, which console.log and JSON write.
+	Implemented bool
 }
 
 // EmbedsStruct reports whether s has the struct d embedded, at any
@@ -504,6 +507,14 @@ func Assignable(src, dst *Type) bool {
 	if s, d := classOf(src), classOf(dst); s != nil && d != nil {
 		// An instance of a class is an instance of the classes it extends.
 		return s.IsA(d)
+	}
+	if s := classOf(src); s != nil && dst.Kind == KStruct && dst.Struct.Class == nil && s.Implements(dst.Struct) {
+		// An instance of a class where an interface it implements is
+		// expected.
+		return true
+	}
+	if src.Kind == KArray && dst.Kind == KArray && classOf(src.Elem) != nil && dst.Elem.Kind == KStruct && dst.Elem.Struct.Class == nil && classOf(src.Elem).Implements(dst.Elem.Struct) {
+		return true
 	}
 	if src.Kind == KStruct && dst.Kind == KStruct && EmbedsStruct(src.Struct, dst.Struct) {
 		// A Person where the Named it extends is expected.

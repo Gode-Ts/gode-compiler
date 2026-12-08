@@ -1175,6 +1175,13 @@ func (c *converter) varDeclarator(n *tree_sitter.Node, isConst bool) Stmt {
 // updates become AssignStmt; everything else is an ExprStmt.
 func (c *converter) exprStmt(n *tree_sitter.Node) Stmt {
 	pos := c.pos(n)
+	if n.Kind() == "call_expression" && optionalCall(n) {
+		// f?.(x) as a statement: if (f != null) f(x).
+		if ce, ok := c.expr(n).(*CondExpr); ok {
+			return &IfStmt{Pos: pos, Cond: ce.Cond, Then: &Block{Pos: pos, Stmts: []Stmt{&ExprStmt{Pos: pos, X: ce.Then}}}}
+		}
+		return nil
+	}
 	switch n.Kind() {
 	case "assignment_expression":
 		if left := n.ChildByFieldName("left"); left.Kind() == "array_pattern" {
@@ -1285,8 +1292,8 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 			return &IndexExpr{Pos: x.ExprPos(), X: x, Index: index, Optional: n.ChildByFieldName("optional_chain") != nil}
 		})
 	case "call_expression":
-		if n.ChildByFieldName("optional_chain") != nil {
-			c.unsupported(n, "optional call")
+		if optionalCall(n) {
+			return c.optionalCall(n)
 		}
 		fn := n.ChildByFieldName("function")
 		args := n.ChildByFieldName("arguments")
@@ -1584,4 +1591,50 @@ func objectAssign(fn Expr, args []Expr) Expr {
 		out.Props = append(out.Props, &Prop{Pos: a.ExprPos(), Value: a, Spread: true})
 	}
 	return out
+}
+
+// optionalCall reports whether n is f?.(...).
+func optionalCall(n *tree_sitter.Node) bool {
+	for i := uint(0); i < n.ChildCount(); i++ {
+		if ch := n.Child(i); ch != nil && (ch.Kind() == "optional_chain" || ch.Kind() == "?.") {
+			return true
+		}
+	}
+	return false
+}
+
+// optionalCall reads f?.(x) of a name or a property path f, which may
+// be undefined: f != null ? f(x) : undefined, f read again as JavaScript
+// reads it once (a path has no effects).
+func (c *converter) optionalCall(n *tree_sitter.Node) Expr {
+	pos := c.pos(n)
+	fn := n.ChildByFieldName("function")
+	args := n.ChildByFieldName("arguments")
+	callee := c.expr(fn)
+	if args == nil || args.Kind() != "arguments" || !isPathExpr(callee) {
+		c.unsupported(n, "optional call of something other than a name or a property, as f?.(x) or obj.onDone?.()")
+		return &NullLit{Pos: pos, Undefined: true}
+	}
+	call := &CallExpr{Pos: pos, Fn: callee}
+	for _, arg := range namedChildren(args) {
+		if arg.Kind() == "spread_element" {
+			call.Args = append(call.Args, &SpreadExpr{Pos: c.pos(arg), X: c.expr(namedChildren(arg)[0])})
+			continue
+		}
+		call.Args = append(call.Args, c.expr(arg))
+	}
+	again := c.expr(fn)
+	return &CondExpr{Pos: pos, Cond: &BinaryExpr{Pos: pos, Op: "!=", X: again, Y: &NullLit{Pos: pos}}, Then: call, Else: &NullLit{Pos: pos, Undefined: true}}
+}
+
+// isPathExpr reports whether e is a name or a chain of properties of
+// one, as this.handlers.onDone.
+func isPathExpr(e Expr) bool {
+	switch e := e.(type) {
+	case *Ident:
+		return true
+	case *MemberExpr:
+		return !e.Optional && isPathExpr(e.X)
+	}
+	return false
 }

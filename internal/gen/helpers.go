@@ -967,6 +967,14 @@ func godeJSONValue(b []byte, v reflect.Value) []byte {
 			return append(b, "null"...)
 		}
 	}
+	if v.Kind() == reflect.Pointer && v.CanInterface() {
+		// An interface's object standing for an instance: the instance.
+		if s, ok := v.Interface().(interface{ GodeSelf() any }); ok {
+			if src := reflect.ValueOf(s.GodeSelf()); src.Kind() == reflect.Pointer && !src.IsNil() && src.Pointer() != v.Pointer() {
+				return godeJSONValue(b, src)
+			}
+		}
+	}
 	if v.CanInterface() {
 		switch x := v.Interface().(type) {
 		case interface{ GodeToJSON() any }:

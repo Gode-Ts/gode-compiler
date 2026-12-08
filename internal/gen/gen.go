@@ -61,6 +61,9 @@ type gen struct {
 	// encoders maps Go types to their generated JSON encoders.
 	encoders   map[string]string
 	encoderSrc strings.Builder
+	// adapters are the functions written for an instance of a class
+	// passed as an interface it implements, by name.
+	adapters map[string]bool
 }
 
 // fnState describes the function being written.
@@ -109,6 +112,12 @@ func Generate(files []*syntax.File, info *check.Info, opts Options) (string, err
 	for _, st := range info.Structs {
 		g.line("type %s %s", st.GoName, g.structBody(st))
 		g.line("")
+		if st.Implemented {
+			// An instance passed as this interface: console.log and JSON
+			// write the instance.
+			g.line("func (this *%s) GodeSelf() any {\nif this == nil {\nreturn nil\n}\nreturn this.godeSrc\n}", st.GoName)
+			g.line("")
+		}
 		// A Person as each interface it extends, embedded.
 		path := "this"
 		for e := st.Embeds; e != nil; e = e.Embeds {

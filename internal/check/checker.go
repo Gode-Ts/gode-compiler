@@ -410,8 +410,23 @@ type funcCtx struct {
 }
 
 // Checker type-checks a program.
+// implField is a property of a class an interface it implements has.
+type implField struct {
+	class         *ClassInfo
+	field, ifield *Field
+	iface         *Struct
+}
+
+// fieldWrite is where a property is set outside a constructor.
+type fieldWrite struct {
+	pos  syntax.Pos
+	path string
+}
+
 type Checker struct {
-	classes map[string]*ClassInfo
+	implFields  []implField
+	fieldWrites map[*Field][]fieldWrite
+	classes     map[string]*ClassInfo
 	// genericClasses are the generic classes of the program, whose
 	// instances pendingClasses lists until their bodies are checked.
 	genericClasses map[string]*genericClass
@@ -588,6 +603,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 		}
 	}
 	c.classOverrides()
+	c.classImplements()
 	for _, f := range files {
 		c.path = f.Path
 		for _, fd := range f.Funcs {
@@ -633,6 +649,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 	for i := 0; i < len(c.pendingClasses); i++ {
 		c.classBodies(c.pendingClasses[i])
 	}
+	c.checkImplements()
 	c.checkUnions()
 	c.propagate()
 	for _, fi := range c.Info.Funcs {
@@ -2356,6 +2373,12 @@ func (c *Checker) assignStmt(s *syntax.AssignStmt) {
 		}
 		if info := c.Info.Members[t]; info != nil && info.Field != nil && info.Field.Optional && Assignable(Null, target) {
 			target = NullableOf(info.Field.Type)
+		}
+		if info := c.Info.Members[t]; info != nil && info.Field != nil && (c.fn == nil || c.fn.arrow != nil || c.fn.info == nil || !c.fn.info.Ctor) {
+			if c.fieldWrites == nil {
+				c.fieldWrites = map[*Field][]fieldWrite{}
+			}
+			c.fieldWrites[info.Field] = append(c.fieldWrites[info.Field], fieldWrite{pos: t.Pos, path: c.path})
 		}
 	case *syntax.IndexExpr:
 		target = c.expr(t, nil)

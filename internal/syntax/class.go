@@ -13,9 +13,11 @@ type ClassDecl struct {
 	Extends     string
 	ExtendsPos  Pos
 	ExtendsArgs []*TypeExpr
-	Fields      []*ClassField
-	Ctor        *ClassMethod
-	Methods     []*ClassMethod
+	// Implements are the interfaces of implements I, J.
+	Implements []*TypeExpr
+	Fields     []*ClassField
+	Ctor       *ClassMethod
+	Methods    []*ClassMethod
 	// TypeParams make a generic class: each use with type arguments,
 	// Stack<number>, checks an instance.
 	TypeParams []*TypeParam
@@ -82,8 +84,9 @@ func (c *converter) programClass(n *tree_sitter.Node, exported bool) *ClassDecl 
 					}
 				}
 			case "implements_clause":
-				// Checked by TypeScript; gode compares shapes where values
-				// are used.
+				for _, t := range namedChildren(clause) {
+					cd.Implements = append(cd.Implements, c.typeExpr(t))
+				}
 			}
 		}
 	}

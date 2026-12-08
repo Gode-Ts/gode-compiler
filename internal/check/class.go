@@ -31,7 +31,11 @@ type ClassInfo struct {
 	// extend it.
 	Parent   *ClassInfo
 	Children []*ClassInfo
-	Abstract bool
+	// Interfaces are the object types of implements I, which an
+	// instance passes as.
+	Interfaces []*Struct
+	implPos    []syntax.Pos
+	Abstract   bool
 	// ErrorBase marks a class that extends Error: its instances have a
 	// message and a name and can be thrown.
 	ErrorBase bool
@@ -796,4 +800,169 @@ func (c *Checker) newClass(e *syntax.NewExpr, ci *ClassInfo) *Type {
 	c.noteCall(e.Pos, ci.Ctor)
 	c.argsFor(e.Pos, e.Args, ci.Ctor.Type)
 	return ci.Type
+}
+
+// Implements reports whether ci, or a class it extends, implements the
+// interface st.
+func (ci *ClassInfo) Implements(st *Struct) bool {
+	for k := ci; k != nil; k = k.Parent {
+		if slices.Contains(k.Interfaces, st) {
+			return true
+		}
+	}
+	return false
+}
+
+// ImplMember is what an instance of a class gives for a property of an
+// interface it implements: a property (Field) or a method (Method), nil
+// for an optional one it does not have.
+type ImplMember struct {
+	Field  *Field
+	Method *FuncInfo
+}
+
+// ImplMembers is, for each property of the interface st, what an
+// instance of ci gives for it.
+func (ci *ClassInfo) ImplMembers(st *Struct) []ImplMember {
+	out := make([]ImplMember, len(st.Fields))
+	for i, f := range st.Fields {
+		if m := ci.Method(f.Name); m != nil {
+			out[i].Method = m
+			continue
+		}
+		out[i].Field = fieldOf(ci.Struct, f.Name)
+	}
+	return out
+}
+
+// classImplements resolves the interfaces of implements clauses, which
+// an instance passes as: as an object of its methods, bound to it, and a
+// copy of its properties. An interface gode cannot hold as an object
+// type (one with async methods) is left to TypeScript.
+func (c *Checker) classImplements() {
+	for _, ci := range c.Info.Classes {
+		if ci.Decl == nil || !ci.membersDone {
+			continue
+		}
+		c.path = ci.path
+		params := ci.Decl.TypeParams
+		if ci.generic != nil {
+			params = ci.generic.decl.TypeParams
+		}
+		if len(params) != len(ci.TypeArgs) {
+			continue // a generic class, checked by its instances
+		}
+		bind := map[string]*Type{}
+		for i, tp := range params {
+			bind[tp.Name] = ci.TypeArgs[i]
+		}
+		for _, te := range ci.Decl.Implements {
+			if !c.holdableInterface(te, map[string]bool{}) {
+				continue
+			}
+			var t *Type
+			c.withTypeArgs(bind, func() { t = c.resolveType(te) })
+			if t.Kind != KStruct || t.Struct.External || t.Struct.Class != nil {
+				continue
+			}
+			ci.Interfaces = append(ci.Interfaces, t.Struct)
+			ci.implPos = append(ci.implPos, te.Pos)
+			t.Struct.Implemented = true
+		}
+	}
+}
+
+// holdableInterface reports whether the interface te names is one gode
+// holds as an object type: none of its methods is async.
+func (c *Checker) holdableInterface(te *syntax.TypeExpr, seen map[string]bool) bool {
+	if te.Kind != syntax.TypeName {
+		return false
+	}
+	nt := c.named[te.Name]
+	if nt == nil || nt.decl.Type == nil || nt.decl.Type.Kind != syntax.TypeObject || seen[te.Name] {
+		return false
+	}
+	seen[te.Name] = true
+	for _, ext := range nt.decl.Extends {
+		if !c.holdableInterface(ext, seen) {
+			return false
+		}
+	}
+	return !mentionsPromise(nt.decl.Type)
+}
+
+func mentionsPromise(te *syntax.TypeExpr) bool {
+	if te == nil {
+		return false
+	}
+	if te.Kind == syntax.TypeName && te.Name == "Promise" {
+		return true
+	}
+	for _, a := range te.Args {
+		if mentionsPromise(a) {
+			return true
+		}
+	}
+	for _, m := range te.Members {
+		if mentionsPromise(m) {
+			return true
+		}
+	}
+	for _, f := range te.Fields {
+		if mentionsPromise(f.Type) {
+			return true
+		}
+	}
+	for _, p := range te.Params {
+		if mentionsPromise(p.Type) {
+			return true
+		}
+	}
+	return mentionsPromise(te.Elem) || mentionsPromise(te.Result)
+}
+
+// checkImplements checks, once the bodies are checked, that each class
+// gives what the interfaces it implements need.
+func (c *Checker) checkImplements() {
+	for _, ci := range c.Info.Classes {
+		c.path = ci.path
+		for k, st := range ci.Interfaces {
+			pos := ci.implPos[k]
+			t := &Type{Kind: KStruct, Struct: st}
+			for i, m := range ci.ImplMembers(st) {
+				f := st.Fields[i]
+				want := f.Type
+				switch {
+				case m.Method != nil:
+					got := &Type{Kind: KFunc, Func: m.Method.Type}
+					if m.Method.Type.Throws || m.Method.Type.Async || NonNull(want).Kind != KFunc || !Identical(got, NonNull(want)) {
+						c.errorf(pos, "GODE_SUBSET_001", "%s.%s cannot be %s's %s: it is %s, not %s; a method there must have the same type and not throw", ci.Name, f.Name, t, f.Name, got, want)
+					}
+				case m.Field != nil:
+					if !Assignable(m.Field.Type, want) && !(f.Optional && Assignable(m.Field.Type, NonNull(want))) {
+						c.errorf(pos, "GODE_TYPE_002", "%s.%s is %s, not %s as %s needs", ci.Name, f.Name, m.Field.Type, want, t)
+					}
+					c.implFields = append(c.implFields, implField{class: ci, field: m.Field, iface: st, ifield: f})
+				case ci.Getter(f.Name) != nil:
+					c.errorf(pos, "GODE_SUBSET_001", "%s's %s comes from a getter of %s; gode passes the instance as %s with a copy of its properties, so it must be a property", t, f.Name, ci.Name, t)
+				case !f.Optional:
+					c.errorf(pos, "GODE_TYPE_002", "%s lacks %s's %s", ci.Name, t, f.Name)
+				}
+			}
+		}
+	}
+	c.implCopies()
+}
+
+// implCopies reports a property an instance passes as an interface with
+// a copy of, set after the instance is made.
+func (c *Checker) implCopies() {
+	saved := c.path
+	defer func() { c.path = saved }()
+	for _, f := range c.implFields {
+		for _, w := range append(c.fieldWrites[f.field], c.fieldWrites[f.ifield]...) {
+			c.path = w.path
+			c.errorf(w.pos, "GODE_SUBSET_001", "%s passes as %s with a copy of %s, so it cannot be set once the instance is made", f.class.Name, f.iface.Name, f.field.Name)
+		}
+	}
 }

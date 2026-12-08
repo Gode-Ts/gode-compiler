@@ -151,6 +151,17 @@ Generated Go keeps TypeScript semantics where the languages differ:
   extend classes of the program and `Error`, and a property read
   by A's constructor before B's initializer sets it is Go's zero value,
   not `undefined`.
+- `class Circle implements Shape`: an instance passes as a `Shape` (and a
+  `Circle[]` as a new `Shape[]`) as an object whose methods are bound to
+  the instance, its own override when a class under it declares one, and
+  whose properties are copies; `console.log` and `JSON.stringify` write
+  the instance. Since they are copies, the properties `Shape` has must not
+  be set once the instance is made (the compiler says where one is), and
+  must not come from getters. Interfaces with async methods are left to
+  TypeScript, and a class passes only as interfaces it names.
+- `f?.(x)` and `obj.onDone?.(x)` call a function that may be undefined,
+  giving `undefined` when it is; `console.log` writes a function kept in
+  a property as `[Function: name]`.
 - Rest parameters (`...xs: T[]`) in functions, methods, constructors,
   generic functions (inferring `T` from the arguments) and arrows kept as
   values, written as Go variadic parameters. Calls pass arguments one by
