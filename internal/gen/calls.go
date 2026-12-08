@@ -9,6 +9,9 @@ import (
 )
 
 func (g *gen) call(e *syntax.CallExpr) string {
+	if pa := g.info.PromiseAll[e]; pa != nil {
+		return g.promiseAll(pa)
+	}
 	if g.info.ErrorSupers[e] {
 		// super(message) of a class that extends Error.
 		msg := `""`
@@ -44,7 +47,7 @@ func (g *gen) call(e *syntax.CallExpr) string {
 		ft := g.typeOf(e.Fn).Func
 		f := g.expr(e.Fn)
 		args := g.args(e.Args, ft.Params)
-		if ft.Async {
+		if ft.Async && ft.NPMCallback {
 			args = append([]string{g.ctx()}, args...)
 		}
 		call := f + "(" + strings.Join(args, ", ") + ")"

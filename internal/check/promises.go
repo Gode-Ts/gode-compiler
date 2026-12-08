@@ -1,0 +1,338 @@
+package check
+
+import (
+	"strings"
+
+	"github.com/Gode-Ts/gode-compiler/internal/syntax"
+)
+
+// PromiseAllInfo is await Promise.all(...) read as an array: of the
+// calls of async functions Calls, or of Array.map(Arrow), the callback
+// run on each element. Go runs them at once in an errgroup, unless
+// Shared: then the callback changes what it does not declare, or a call
+// module state, and they run one after another, as JavaScript, which
+// interleaves them, never runs two at the same time.
+type PromiseAllInfo struct {
+	Calls  []*syntax.CallExpr
+	Array  syntax.Expr
+	Arrow  *syntax.ArrowFunc
+	Elem   *Type // of Array
+	Result *Type // of each call
+	Shared bool
+}
+
+func (c *Checker) promiseAll(call *syntax.CallExpr) *Type {
+	fail := func(msg string) *Type {
+		c.errorf(call.Pos, "GODE_SUBSET_001", "%s", msg)
+		c.args(call.Args)
+		return Invalid
+	}
+	if len(call.Args) != 1 {
+		return fail("Promise.all takes one array")
+	}
+	info := &PromiseAllInfo{}
+	switch a := call.Args[0].(type) {
+	case *syntax.ArrayLit:
+		if len(a.Elems) == 0 {
+			return fail("Promise.all needs calls of async functions")
+		}
+		for _, el := range a.Elems {
+			ec, ok := el.(*syntax.CallExpr)
+			if !ok {
+				c.expr(el, nil)
+				c.errorf(el.ExprPos(), "GODE_SUBSET_001", "Promise.all elements must be calls to async functions")
+				continue
+			}
+			t := c.call(ec, true)
+			c.Info.Types[ec] = t
+			info.Calls = append(info.Calls, ec)
+			switch {
+			case info.Result == nil:
+				info.Result = t
+			case !Identical(t, info.Result) && t.Kind != KInvalid:
+				c.errorf(el.ExprPos(), "GODE_SUBSET_001", "Promise.all of results of different types is only supported as const [a, b] = await Promise.all([...])")
+			}
+		}
+		if info.Result == nil {
+			return Invalid
+		}
+	case *syntax.CallExpr:
+		m, ok := a.Fn.(*syntax.MemberExpr)
+		if !ok || m.Name != "map" || len(a.Args) != 1 {
+			return fail("Promise.all is supported over [f(), g()] or xs.map(...)")
+		}
+		if id, ok := a.Args[0].(*syntax.Ident); ok {
+			// xs.map(f): the arrow that calls f.
+			a.Args[0] = &syntax.ArrowFunc{Pos: id.Pos, Ref: id}
+		}
+		arrow, ok := a.Args[0].(*syntax.ArrowFunc)
+		if !ok {
+			return fail("Promise.all(xs.map(...)) needs a function")
+		}
+		xt := c.expr(m.X, nil)
+		if xt.Kind == KInvalid {
+			return Invalid
+		}
+		if xt.Kind != KArray {
+			c.errorf(m.X.ExprPos(), "GODE_SUBSET_001", "Promise.all(xs.map(...)) needs an array, not %s", xt)
+			return Invalid
+		}
+		c.awaitsBody = true
+		want := &Type{Kind: KFunc, Func: &Func{Params: []*Type{xt.Elem, Number}, Names: []string{"x", "i"}}}
+		ft := c.arrow(arrow, want, true)
+		c.Info.Types[arrow] = ft
+		c.Info.Types[a] = ArrayOf(ft.Func.Result)
+		info.Array, info.Arrow, info.Elem, info.Result = m.X, arrow, xt.Elem, ft.Func.Result
+		info.Shared = c.sharesState(arrow)
+	default:
+		return fail("Promise.all is supported over [f(), g()] or xs.map(...)")
+	}
+	c.Info.PromiseAll[call] = info
+	t := ArrayOf(info.Result)
+	if info.Result.Kind == KVoid {
+		t = Void
+	}
+	c.Info.Types[call] = t
+	return t
+}
+
+// awaitBody makes an arrow whose body calls an async function await
+// it: (x) => f(x), with always, or async (x) => f(x), returns the promise
+// f returns, as async (x) => await f(x). A non-async arrow that is
+// new Promise((r) => setTimeout(r, ms)) becomes async () => { await ... }.
+func (c *Checker) awaitBody(e *syntax.ArrowFunc, always bool) {
+	switch body := e.Expr.(type) {
+	case *syntax.CallExpr:
+		if (e.Async || always) && c.asyncCallee(body) {
+			e.Async = true
+			e.Expr = &syntax.AwaitExpr{Pos: body.Pos, X: body}
+		}
+	case *syntax.NewExpr:
+		if !e.Async && body.Name == "Promise" && sleepMs(body) != nil {
+			e.Async = true
+			e.Expr = nil
+			e.Body = &syntax.Block{Pos: body.Pos, Stmts: []syntax.Stmt{&syntax.ExprStmt{Pos: body.Pos, X: &syntax.AwaitExpr{Pos: body.Pos, X: body}}}}
+		}
+	}
+}
+
+// asyncCallee reports whether e calls an async function of the program.
+func (c *Checker) asyncCallee(e *syntax.CallExpr) bool {
+	id, ok := e.Fn.(*syntax.Ident)
+	if !ok {
+		return false
+	}
+	sym := c.scope.lookup(id.Name)
+	if sym != nil && sym.Kind != SymFunc && sym.Type.Kind == KFunc {
+		return sym.Type.Func.Async // an async arrow
+	}
+	return sym != nil && sym.Kind == SymFunc && sym.Func != nil && sym.Func.Type.Async
+}
+
+var mutators = map[string]bool{
+	"push": true, "pop": true, "shift": true, "unshift": true, "splice": true, "sort": true, "reverse": true, "fill": true,
+	"set": true, "delete": true, "clear": true, "add": true,
+}
+
+// sharesState reports whether the arrow may change what it does not
+// declare: assigning it, calling a method that changes it, a method of
+// a class or a function value, or passing an object to a function.
+func (c *Checker) sharesState(arrow *syntax.ArrowFunc) bool {
+	own := map[*Symbol]bool{}
+	if ai := c.Info.Arrows[arrow]; ai != nil {
+		for _, p := range ai.Params {
+			own[p] = true
+		}
+		for _, d := range ai.Defaults {
+			own[d.Local] = true
+		}
+	}
+	syntax.Walk(arrow, func(n any) bool {
+		switch n := n.(type) {
+		case syntax.Stmt:
+			for _, sym := range c.Info.Defs[n] {
+				own[sym] = true
+			}
+		case *syntax.ArrowFunc:
+			if ai := c.Info.Arrows[n]; ai != nil {
+				for _, p := range ai.Params {
+					own[p] = true
+				}
+			}
+		}
+		return true
+	})
+	var outer func(e syntax.Expr) bool
+	outer = func(e syntax.Expr) bool {
+		for {
+			switch x := e.(type) {
+			case *syntax.MemberExpr:
+				e = x.X
+				continue
+			case *syntax.IndexExpr:
+				e = x.X
+				continue
+			case *syntax.AssertExpr:
+				e = x.X
+				continue
+			case *syntax.Ident:
+				sym := c.Info.Uses[x]
+				for sym != nil && sym.NarrowedFrom != nil {
+					sym = sym.NarrowedFrom
+				}
+				return sym != nil && !own[sym] && sym.Kind != SymFunc
+			case *syntax.CondExpr:
+				return outer(x.Then) || outer(x.Else)
+			case *syntax.BinaryExpr:
+				// a ?? b, a || b: either may be what is changed.
+				return (x.Op == "??" || x.Op == "||" || x.Op == "&&") && (outer(x.X) || outer(x.Y))
+			}
+			// A call, await, new or literal makes a value of its own.
+			return false
+		}
+	}
+	shared := false
+	syntax.Walk(arrow, func(n any) bool {
+		if shared {
+			return false
+		}
+		switch n := n.(type) {
+		case *syntax.AssignStmt:
+			shared = outer(n.Target)
+		case *syntax.AssignExpr:
+			shared = outer(n.Assign.Target)
+		case *syntax.CallExpr:
+			ci := c.Info.Calls[n]
+			if ci == nil {
+				return true
+			}
+			switch ci.Kind {
+			case CallValue:
+				shared = true
+			case CallBuiltin:
+				if m, ok := n.Fn.(*syntax.MemberExpr); ok && mutators[m.Name] && !strings.HasPrefix(ci.Builtin, "string.") {
+					shared = outer(m.X)
+				}
+			case CallUser:
+				if ci.Func != nil && ci.Func.Recv != nil {
+					shared = true
+					return false
+				}
+				for _, a := range n.Args {
+					if t := c.Info.Types[a]; t != nil && NonNull(t).IsReference() && outer(a) {
+						shared = true
+					}
+				}
+			}
+		}
+		return !shared
+	})
+	return shared
+}
+
+// sleep checks await new Promise((resolve) => setTimeout(resolve, ms)),
+// which Go writes as a wait for ms milliseconds that the context can
+// cancel.
+func (c *Checker) sleep(e *syntax.AwaitExpr, n *syntax.NewExpr) *Type {
+	if c.fn == nil || !c.fn.async {
+		c.errorf(e.Pos, "GODE_SUBSET_001", "await is only valid inside async functions")
+	}
+	if ms := sleepMs(n); ms != nil {
+		c.want(ms, c.expr(ms, Number), Number)
+		c.Info.Sleeps[n] = ms
+		c.Info.Types[n] = Void
+		return Void
+	}
+	c.errorf(n.Pos, "GODE_SUBSET_001", "new Promise is only supported as await new Promise((resolve) => setTimeout(resolve, ms))")
+	return Invalid
+}
+
+// sleepMs is the ms of new Promise((r) => setTimeout(r, ms)), also
+// written setTimeout(() => r(), ms) or with a block, or nil.
+func sleepMs(n *syntax.NewExpr) syntax.Expr {
+	if len(n.Args) != 1 {
+		return nil
+	}
+	a, ok := n.Args[0].(*syntax.ArrowFunc)
+	if !ok || len(a.Params) != 1 || a.Async {
+		return nil
+	}
+	resolve := a.Params[0].Name
+	body := a.Expr
+	if body == nil && a.Body != nil && len(a.Body.Stmts) == 1 {
+		if s, ok := a.Body.Stmts[0].(*syntax.ExprStmt); ok {
+			body = s.X
+		}
+	}
+	call, ok := body.(*syntax.CallExpr)
+	if !ok || len(call.Args) != 2 {
+		return nil
+	}
+	if id, ok := call.Fn.(*syntax.Ident); !ok || id.Name != "setTimeout" {
+		return nil
+	}
+	switch f := call.Args[0].(type) {
+	case *syntax.Ident:
+		if f.Name != resolve {
+			return nil
+		}
+	case *syntax.ArrowFunc:
+		inner, ok := f.Expr.(*syntax.CallExpr)
+		if !ok || len(f.Params) != 0 || len(inner.Args) != 0 {
+			return nil
+		}
+		if id, ok := inner.Fn.(*syntax.Ident); !ok || id.Name != resolve {
+			return nil
+		}
+	default:
+		return nil
+	}
+	return call.Args[1]
+}
+
+// asyncArrowFuncs makes each top-level const f = async (...) => ... a
+// function declaration, as function f would be: an async function value
+// needs the context of a call, which a module variable has none of. So
+// does const sleep = (ms) => new Promise((r) => setTimeout(r, ms)).
+func asyncArrowFuncs(files []*syntax.File) {
+	for _, f := range files {
+		kept := f.Stmts[:0]
+		for _, s := range f.Stmts {
+			if fd := asyncArrowFunc(s); fd != nil {
+				f.Funcs = append(f.Funcs, fd)
+				continue
+			}
+			kept = append(kept, s)
+		}
+		f.Stmts = kept
+	}
+}
+
+func asyncArrowFunc(s syntax.Stmt) *syntax.FuncDecl {
+	v, ok := s.(*syntax.VarStmt)
+	if !ok || !v.Const || v.Names != nil || v.Type != nil {
+		return nil
+	}
+	a, ok := v.Value.(*syntax.ArrowFunc)
+	if !ok || a.Ref != nil {
+		return nil
+	}
+	for _, p := range a.Params {
+		if p.Type == nil && p.Default == nil {
+			return nil
+		}
+	}
+	body := a.Body
+	switch {
+	case a.Async && a.Expr != nil:
+		body = &syntax.Block{Pos: a.Pos, Stmts: []syntax.Stmt{&syntax.ReturnStmt{Pos: a.Expr.ExprPos(), Value: a.Expr}}}
+	case a.Async:
+	default:
+		n, ok := a.Expr.(*syntax.NewExpr)
+		if !ok || n.Name != "Promise" || sleepMs(n) == nil {
+			return nil
+		}
+		body = &syntax.Block{Pos: a.Pos, Stmts: []syntax.Stmt{&syntax.ExprStmt{Pos: n.Pos, X: &syntax.AwaitExpr{Pos: n.Pos, X: n}}}}
+	}
+	return &syntax.FuncDecl{Pos: v.Pos, Name: v.Name, Exported: v.Exported, Async: true, Params: a.Params, Result: a.Result, Body: body}
+}

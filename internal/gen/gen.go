@@ -624,6 +624,14 @@ func (g *gen) exprStmt(e syntax.Expr) {
 	if aw, ok := e.(*syntax.AwaitExpr); ok {
 		e = aw.X
 	}
+	if n, ok := e.(*syntax.NewExpr); ok && g.info.Sleeps[n] != nil {
+		// await new Promise((r) => setTimeout(r, ms))
+		g.helper("godeSleep")
+		g.line("if err := godeSleep(%s, %s); err != nil {", g.fn.ctx, g.expr(g.info.Sleeps[n]))
+		g.fail("err")
+		g.line("}")
+		return
+	}
 	call, ok := e.(*syntax.CallExpr)
 	if !ok {
 		g.line("_ = %s", g.expr(e))

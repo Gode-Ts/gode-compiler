@@ -79,7 +79,8 @@ export type User = {
 declare function fetchUser(id: string): Promise<User>
 
 export async function loadUser(id: string): Promise<User> {
-  return fetchUser(id)
+  const pending = fetchUser(id)
+  return pending
 }
 `)
 

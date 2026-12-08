@@ -185,9 +185,13 @@ type Info struct {
 	Asserts map[*syntax.AssertExpr]string
 	// Parallel marks `const [a, b] = await Promise.all([...])` statements.
 	Parallel map[*syntax.VarStmt]bool
-	Funcs    []*FuncInfo
-	Structs  []*Struct // named program structs in declaration order
-	Classes  []*ClassInfo
+	// PromiseAll describes await Promise.all(...) read as an array, and
+	// Sleeps await new Promise((r) => setTimeout(r, ms)), by ms.
+	PromiseAll map[*syntax.CallExpr]*PromiseAllInfo
+	Sleeps     map[*syntax.NewExpr]syntax.Expr
+	Funcs      []*FuncInfo
+	Structs    []*Struct // named program structs in declaration order
+	Classes    []*ClassInfo
 	// ModuleVars are top-level variables in declaration order, with their
 	// statements.
 	ModuleVars []*ModuleVar
@@ -404,6 +408,9 @@ type Checker struct {
 	// the program, checked once all types are known.
 	unionName string
 	unions    []unionDecl
+	// awaitsBody makes the next arrow checked await the async call its
+	// body is, as the callback of Promise.all(xs.map(f)).
+	awaitsBody bool
 	// typeArgs binds the type parameters of the npm function whose
 	// signature is being resolved.
 	typeArgs map[string]*Type
@@ -450,6 +457,8 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 			Asserts:     map[*syntax.AssertExpr]string{},
 			Arrows:      map[*syntax.ArrowFunc]*ArrowInfo{},
 			Parallel:    map[*syntax.VarStmt]bool{},
+			PromiseAll:  map[*syntax.CallExpr]*PromiseAllInfo{},
+			Sleeps:      map[*syntax.NewExpr]syntax.Expr{},
 			News:        map[*syntax.NewExpr]*FuncInfo{},
 			Supers:      map[*syntax.CallExpr]*FuncInfo{},
 			InstanceOf:  map[*syntax.BinaryExpr]*ClassInfo{},
@@ -467,6 +476,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 	c.module = &scope{parent: universe(), syms: map[string]*Symbol{}}
 	c.scope = c.module
 
+	asyncArrowFuncs(files)
 	c.collectModules(files)
 	for _, f := range files {
 		c.path = f.Path
@@ -1039,6 +1049,15 @@ func (c *Checker) declareFunc(fd *syntax.FuncDecl) {
 	if len(fd.TypeParams) > 0 {
 		c.declareGeneric(fd)
 		return
+	}
+	if !fd.Async && fd.Body != nil && len(fd.Body.Stmts) == 1 {
+		// function sleep(ms) { return new Promise((r) => setTimeout(r, ms)) }
+		if r, ok := fd.Body.Stmts[0].(*syntax.ReturnStmt); ok {
+			if n, ok := r.Value.(*syntax.NewExpr); ok && n.Name == "Promise" && sleepMs(n) != nil {
+				fd.Async = true
+				fd.Body.Stmts[0] = &syntax.ExprStmt{Pos: r.Pos, X: &syntax.AwaitExpr{Pos: n.Pos, X: n}}
+			}
+		}
 	}
 	fi := &FuncInfo{Decl: fd, Name: fd.Name, GoName: names.Exported(fd.Name), Declare: fd.Declare, path: c.path}
 	fi.Type = c.signature(fd.Pos, fd.Name, fd.Params, fd.Result, fd.Async, fd.Declare)
@@ -1985,6 +2004,11 @@ func (c *Checker) assignStmt(s *syntax.AssignStmt) {
 
 func (c *Checker) returnStmt(s *syntax.ReturnStmt) {
 	fn := c.fn
+	if call, ok := s.Value.(*syntax.CallExpr); ok && fn.async && c.asyncCallee(call) {
+		// return f() of an async f, in an async function, returns what
+		// f resolves to: return await f().
+		s.Value = &syntax.AwaitExpr{Pos: call.Pos, X: call}
+	}
 	if fn.inFinally > 0 {
 		c.errorf(s.Pos, "GODE_SUBSET_001", "return inside finally is not supported")
 	}

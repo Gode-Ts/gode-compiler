@@ -62,6 +62,11 @@ func (g *gen) goType(t *check.Type) string {
 			result = " error"
 		case t.Func.NPMCallback:
 			result = " (" + g.goType(t.Func.Result) + ", error)"
+		case t.Func.Async && t.Func.Result.Kind == check.KVoid:
+			// An async arrow, which uses the context it was made in.
+			result = " error"
+		case t.Func.Async:
+			result = " (" + g.goType(t.Func.Result) + ", error)"
 		case t.Func.Result.Kind != check.KVoid:
 			result = " " + g.goType(t.Func.Result)
 		}

@@ -178,7 +178,16 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 		}
 		return ErrorT
 	case *syntax.AwaitExpr:
+		if n, ok := e.X.(*syntax.NewExpr); ok && n.Name == "Promise" {
+			return c.sleep(e, n)
+		}
 		call, ok := e.X.(*syntax.CallExpr)
+		if ok && isPromiseAll(call.Fn) {
+			if c.fn == nil || !c.fn.async {
+				c.errorf(e.Pos, "GODE_SUBSET_001", "await is only valid inside async functions")
+			}
+			return c.promiseAll(call)
+		}
 		if !ok {
 			c.expr(e.X, nil)
 			c.errorf(e.Pos, "GODE_TYPE_002", "await target must be a call returning Promise<T>")
@@ -790,6 +799,17 @@ func (c *Checker) methodCall(e *syntax.CallExpr, fn *syntax.MemberExpr, recv *Ty
 func (c *Checker) valueCall(e *syntax.CallExpr, ft *Type, awaited bool) *Type {
 	c.Info.Calls[e] = &CallInfo{Kind: CallValue}
 	c.noteCall(e.Pos, c.valueCallee)
+	if ft.Func.Async && !ft.Func.NPMCallback {
+		// An async arrow: awaited, it returns its result or its error.
+		if !awaited {
+			c.errorf(e.Pos, "GODE_TYPE_002", "async call %s must be awaited", describe(e.Fn))
+		}
+		if c.fn == nil || !c.fn.async {
+			c.errorf(e.Pos, "GODE_SUBSET_001", "async functions can be called only in async functions")
+		}
+		c.markThrow(e.Pos)
+		return c.callArgs(e, ft.Func)
+	}
 	c.noAwait(e, awaited)
 	return c.callArgs(e, ft.Func)
 }
@@ -1252,14 +1272,17 @@ func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type
 			want = own
 		}
 	}
+	c.awaitBody(e, c.awaitsBody)
+	c.awaitsBody = false
 	fn := &Func{Async: e.Async}
 	info := &ArrowInfo{Type: fn, Handler: handler}
 	// A callback given to an npm package may throw: the error crosses
 	// JavaScript as an exception. So may an arrow kept as a value, as a
 	// panic that its callers recover.
+	// An async arrow returns its error, as async functions do.
 	npm := want != nil && want.NPMCallback
-	info.Value = !handler && !npm && !inline
-	canThrow := handler || npm || info.Value
+	info.Value = !handler && !npm && !inline && !e.Async
+	canThrow := handler || npm || info.Value || e.Async && !inline
 	c.Info.Arrows[e] = info
 	saved := c.scope
 	c.scope = &scope{parent: c.scope, syms: map[string]*Symbol{}, fn: true}
@@ -1309,14 +1332,18 @@ func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type
 	}
 	var result *Type
 	switch {
+	case e.Result != nil && e.Async && e.Result.Kind == syntax.TypeName && e.Result.Name == "Promise" && len(e.Result.Args) == 1:
+		result = c.resolveType(e.Result.Args[0])
 	case e.Result != nil:
 		result = c.resolveType(e.Result)
 		fn.Guard = c.guard(fn.Names, e.Result)
 	case want != nil && want.Result != nil && want.Result.Kind != KInvalid:
 		result = want.Result
 	}
-	if e.Async && !handler {
+	if e.Async && !handler && (inline || npm) {
 		c.errorf(e.Pos, "GODE_SUBSET_001", "async callbacks are not supported; use a for...of loop with await")
+	} else if e.Async && !handler && (c.fn == nil || !c.fn.async) {
+		c.errorf(e.Pos, "GODE_SUBSET_001", "an async arrow can be written at the top level or in an async function, whose context it uses")
 	}
 	savedFn := c.fn
 	c.fn = &funcCtx{result: result, async: e.Async, canThrow: canThrow, arrow: info}
@@ -1354,10 +1381,10 @@ func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type
 	}
 	c.fn = savedFn
 	fn.Result = result
-	if e.Ref != nil {
+	if ref, ok := e.Expr.(*syntax.CallExpr); ok && e.Ref != nil {
 		// The guard of the function called carries over: its parameters
 		// are the arrow's.
-		if call := c.Info.Calls[e.Expr.(*syntax.CallExpr)]; call != nil && call.Func != nil && call.Func.Type.Guard != nil && call.Func.Type.Guard.Param < len(fn.Params) && call.Func.Type.Guard.Type.Kind != KNull {
+		if call := c.Info.Calls[ref]; call != nil && call.Func != nil && call.Func.Type.Guard != nil && call.Func.Type.Guard.Param < len(fn.Params) && call.Func.Type.Guard.Type.Kind != KNull {
 			fn.Guard = call.Func.Type.Guard
 		}
 	}

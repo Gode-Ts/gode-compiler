@@ -1,0 +1,127 @@
+package gen
+
+import (
+	"fmt"
+
+	"github.com/Gode-Ts/gode-compiler/internal/check"
+)
+
+// promiseAll writes await Promise.all(...) read as an array: the calls,
+// or the callback on each element, run at once in an errgroup, or one
+// after another when they share state. It returns the array of results,
+// or "" when they are void.
+func (g *gen) promiseAll(pa *check.PromiseAllInfo) string {
+	void := pa.Result.Kind == check.KVoid
+	res := ""
+	if !void {
+		res = g.temp()
+	}
+	shared := pa.Shared
+	if pa.Arrow != nil {
+		shared = shared || g.info.Arrows[pa.Arrow].UsesModuleState
+	} else {
+		for _, ec := range pa.Calls {
+			ci := g.info.Calls[ec]
+			if ci == nil || ci.Kind != check.CallUser || ci.Func == nil || ci.Func.Recv != nil || ci.Func.UsesModuleState || !ci.Func.Type.Async {
+				shared = true
+			}
+		}
+	}
+	var group, gctx string
+	saved := g.fn.ctx
+	if !shared {
+		g.use("golang.org/x/sync/errgroup")
+		g.groups++
+		group, gctx = "g", "gctx"
+		if g.groups > 1 {
+			group = fmt.Sprintf("g%d", g.groups)
+			gctx = fmt.Sprintf("gctx%d", g.groups)
+		}
+	}
+	if pa.Arrow == nil {
+		if !void {
+			g.line("%s := make(%s, %d)", res, g.goType(check.ArrayOf(pa.Result)), len(pa.Calls))
+		}
+		if shared {
+			for i, ec := range pa.Calls {
+				if void {
+					g.exprStmt(ec)
+				} else {
+					g.line("%s[%d] = %s", res, i, g.valueAs(ec, pa.Result))
+				}
+			}
+			return res
+		}
+		g.line("%s, %s := errgroup.WithContext(%s)", group, gctx, saved)
+		for i, ec := range pa.Calls {
+			g.line("%s.Go(func() error {", group)
+			g.fn.ctx = gctx
+			call, args := g.callParts(ec)
+			g.fn.ctx = saved
+			if void {
+				g.line("return %s(%s)", call, args)
+			} else {
+				g.line("var err error")
+				g.line("%s[%d], err = %s(%s)", res, i, call, args)
+				g.line("return err")
+			}
+			g.line("})")
+		}
+		g.line("if err := %s.Wait(); err != nil {", group)
+		g.fail("err")
+		g.line("}")
+		return res
+	}
+	xs := g.temp()
+	g.line("%s := %s", xs, g.expr(pa.Array))
+	if !void {
+		g.line("%s := make(%s, len(%s))", res, g.goType(check.ArrayOf(pa.Result)), xs)
+	}
+	ft := g.info.Arrows[pa.Arrow].Type
+	hasErr := ft.Throws || ft.Async
+	if !shared {
+		g.line("%s, %s := errgroup.WithContext(%s)", group, gctx, saved)
+		g.line("_ = %s", gctx)
+		g.fn.ctx = gctx
+	}
+	fv := g.temp()
+	g.line("%s := %s", fv, g.arrow(pa.Arrow, &check.Func{Params: []*check.Type{pa.Elem, check.Number}, Result: pa.Result, Async: ft.Async, Throws: ft.Throws}))
+	g.fn.ctx = saved
+	i, x := g.temp(), g.temp()
+	call := fmt.Sprintf("%s(%s, float64(%s))", fv, x, i)
+	g.line("for %s, %s := range %s {", i, x, xs)
+	if !shared {
+		g.line("%s.Go(func() error {", group)
+	}
+	switch {
+	case hasErr && void:
+		g.line("if err := %s; err != nil {", call)
+	case hasErr:
+		g.line("r, err := %s", call)
+		g.line("%s[%s] = r", res, i)
+		g.line("if err != nil {")
+	case void:
+		g.line("%s", call)
+	default:
+		g.line("%s[%s] = %s", res, i, call)
+	}
+	if hasErr {
+		if shared {
+			g.fail("err")
+		} else {
+			g.line("return err")
+		}
+		g.line("}")
+	}
+	if !shared {
+		g.line("return nil")
+		g.line("})")
+	}
+	g.line("}")
+	if !shared {
+		g.line("if err := %s.Wait(); err != nil {", group)
+		g.fail("err")
+		g.line("}")
+	}
+	return res
+}

@@ -1739,6 +1739,22 @@ func godeCatch(f func()) (err error) {
 	return nil
 }`},
 
+	"godeSleep": {imports: []string{"context", "time"}, code: `
+// godeSleep waits ms milliseconds, as setTimeout, unless ctx ends first.
+func godeSleep(ctx context.Context, ms float64) error {
+	if !(ms > 0) {
+		ms = 0
+	}
+	t := time.NewTimer(time.Duration(ms * float64(time.Millisecond)))
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}`},
+
 	"godeCallV": {deps: []string{"godeCatch"}, code: `
 // godeCallV calls a function value, returning the error it threw.
 func godeCallV[R any](f func() R) (r R, err error) {

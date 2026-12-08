@@ -123,7 +123,20 @@ Generated Go keeps TypeScript semantics where the languages differ:
   after it; a finally block cannot return, or break out of it.
 - `async` functions take a `context.Context` and return an error. Awaits run
   in order; `const [a, b] = await Promise.all([f(), g()])` runs the calls in
-  an `errgroup`, unless they touch module state.
+  an `errgroup`, unless they touch module state. So do
+  `await Promise.all(xs.map(async (x) => ...))` (or `xs.map(f)`, or
+  `(x) => f(x)`) and `await Promise.all([f(a), f(b)])`, read as an array of
+  results in order: the first error ends the rest through the context.
+  A callback that changes what it does not declare (assigns it, pushes to
+  it, calls a method or a function value) runs on one element after
+  another instead, in order, where Node interleaves them at each await.
+  `return f()` of an async `f` returns what it resolves to.
+  `await new Promise((resolve) => setTimeout(resolve, ms))`, and a `sleep`
+  helper written as a function or a top-level arrow returning it, waits as
+  setTimeout, unless the context ends first. Arrows can be async at the top
+  level (a top-level `const f = async (...) => ...` is a function) and
+  inside async functions, whose context they keep; they are called with
+  `await`.
 - Tuples (`[number, number]`, `[string, T][]`, `[string, number?]`, up to 8
   elements) are Go structs with a field per element, written and read as
   JSON arrays. They are indexed by number literals (`r[0]`), destructured
@@ -312,7 +325,7 @@ setting a property on the un-narrowed union, and `JSON.parse` into one.
 
 Not supported yet: generic classes and arrows, `any`, unions of other
 types besides `T | null`, literal unions and discriminated unions, and
-async callbacks.
+async callbacks of built-in methods other than in `Promise.all(xs.map(...))`.
 
 ## npm packages
 
