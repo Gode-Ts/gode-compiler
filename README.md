@@ -47,6 +47,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
 - A non-null assertion binds as in TypeScript: `1 - d!.getTime()` and
   `1 + m.get(k)! * 2` (tree-sitter's grammar reads them as `(1 - d)!...`;
   the parser puts the `!` back on its operand).
+- `x?.y` tested as a condition narrows `x`, and `x.y`: after `if
+  (!cfg?.port) return`, `cfg.port` is a number. `m.groups` of a match
+  narrows as a property does (`if (!m || !m.groups) continue`).
 - `K extends keyof T` and `T[K]` in the program's generic functions and
   methods: a call with a property's name, `prop(s, "size")` or
   `emit("saved", payload)`, makes an instance with `K` that name, where

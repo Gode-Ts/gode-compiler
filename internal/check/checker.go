@@ -2536,6 +2536,15 @@ func (c *Checker) narrowing(cond syntax.Expr, want bool) []*Symbol {
 			// if (r.ok): r is the member with ok: true.
 			return syms
 		}
+		if want && e.Optional {
+			// x?.y holds: x is there, and so is x.y.
+			syms := c.narrowing(e.X, true)
+			if key, t := PathKey(e.X), c.Info.Types[e]; key != "" && t != nil && t.Kind == KNullable {
+				path := key + "." + e.Name
+				syms = append(syms, &Symbol{Name: path, Kind: SymLocal, Type: t.Elem, NarrowedFrom: &Symbol{Name: path, Kind: SymLocal, Type: t}})
+			}
+			return syms
+		}
 		if want {
 			return c.narrowPath(e)
 		}
@@ -2841,7 +2850,12 @@ func (c *Checker) narrowPath(m *syntax.MemberExpr) []*Symbol {
 	key := PathKey(m)
 	t := c.Info.Types[m]
 	info := c.Info.Members[m]
-	if key == "" || t == nil || t.Kind != KNullable || info == nil || info.Field == nil {
+	if key == "" || t == nil || t.Kind != KNullable {
+		return nil
+	}
+	if (info == nil || info.Field == nil) && !t.Elem.IsReference() {
+		// m.groups, of a match: Go holds it as a pointer, nil when
+		// it is not there, so a narrowed one is the same value.
 		return nil
 	}
 	orig := &Symbol{Name: key, Kind: SymLocal, Type: t}
@@ -2859,7 +2873,13 @@ func (c *Checker) narrowedMember(e *syntax.MemberExpr, t *Type) *Type {
 	}
 	sym := c.scope.lookup(key)
 	info := c.Info.Members[e]
-	if sym == nil || sym.NarrowedFrom == nil || info == nil || info.Field == nil {
+	if sym == nil || sym.NarrowedFrom == nil {
+		return t
+	}
+	if info == nil || info.Field == nil {
+		if sym.Type.IsReference() && Identical(sym.Type, t.Elem) {
+			return sym.Type
+		}
 		return t
 	}
 	info.Narrowed = true
