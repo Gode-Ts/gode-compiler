@@ -436,8 +436,19 @@ recursive, and console.log and JSON show them as Node does. Not supported:
 narrowing a property path (`a.shape.kind`; copy it to a local first),
 setting a property on the un-narrowed union, and `JSON.parse` into one.
 
+Unions of `string`, `number` and `boolean` (maybe `| null`), as
+`type Cell = string | number`, hold any of their members, as an `any` in
+Go. `typeof c === "number"` narrows `c` to a number where it holds and
+to the other members where it does not (`typeof c === "number" ?
+c.toFixed(2) : c.toUpperCase()`). Without narrowing they print in
+templates, `+` with a string and `String(c)` as JavaScript writes them,
+compare with `===` to literals, and log and serialize as Node does. A
+value is assignable to the union when its type is a member, or a union
+of members.
+
 Not supported yet: generic arrows, `any`, unions of other
-types besides `T | null`, literal unions and discriminated unions, and
+types besides `T | null`, primitive unions, literal unions and
+discriminated unions, and
 async callbacks of built-in methods other than in `Promise.all(xs.map(...))`.
 
 ## npm packages

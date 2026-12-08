@@ -1981,6 +1981,22 @@ func godeBoolOpt(b bool) int {
 	return 2
 }`},
 
+	"godeStrPrim": {imports: []string{"strconv"}, deps: []string{"godeNumStr"}, code: `
+// godeStrPrim is String(v) of a string, number, boolean or null.
+func godeStrPrim(v any) string {
+	switch v := v.(type) {
+	case string:
+		return v
+	case float64:
+		return godeNumStr(v)
+	case bool:
+		return strconv.FormatBool(v)
+	case nil:
+		return "null"
+	}
+	return "undefined"
+}`},
+
 	"godeJSONIndent": {imports: []string{"bytes", "encoding/json"}, code: `
 // godeJSONIndent writes JSON as JSON.stringify(v, null, indent) does:
 // each value on a line of its own, [] and {} kept.

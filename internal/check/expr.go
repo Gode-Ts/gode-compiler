@@ -266,6 +266,8 @@ func isPrintable(t *Type) bool {
 	switch t.Kind {
 	case KNumber, KString, KBool, KInvalid, KRegExp, KError:
 		return true
+	case KUnknown:
+		return len(t.Members) > 0 // string | number
 	}
 	if Stringer(t) != nil {
 		return true

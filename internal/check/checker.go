@@ -981,8 +981,13 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 			}
 			return t
 		}
+		if len(rest) > 1 && fn == nil {
+			if t := primUnion(rest, nullable); t != nil {
+				return t
+			}
+		}
 		if len(rest) > 1 {
-			c.errorf(te.Pos, "GODE_TYPE_001", "union types are only supported as T | null, unions of literals of one type, or unions of object types told apart by a property, as { kind: \"a\" } | { kind: \"b\" }")
+			c.errorf(te.Pos, "GODE_TYPE_001", "union types are only supported as T | null, unions of string, number and boolean, unions of literals of one type, or unions of object types told apart by a property, as { kind: \"a\" } | { kind: \"b\" }")
 			return Invalid
 		}
 		if nullable && undefOnly(te) {
@@ -2488,6 +2493,12 @@ func (c *Checker) narrowing(cond syntax.Expr, want bool) []*Symbol {
 				}
 				return nil
 			}
+			if sym := c.narrowTypeofElse(e.X, e.Y); sym != nil {
+				return []*Symbol{sym}
+			}
+			if sym := c.narrowTypeofElse(e.Y, e.X); sym != nil {
+				return []*Symbol{sym}
+			}
 			// x !== null holds: x is not null.
 			if id, ok := assignedIdent(e.X); ok && isNullLit(e.Y) {
 				return c.narrowIdent(id)
@@ -2504,6 +2515,92 @@ func (c *Checker) narrowing(cond syntax.Expr, want bool) []*Symbol {
 		}
 	}
 	return nil
+}
+
+// primUnion is a union of string, number and boolean (maybe null): an
+// unknown that holds only its members. nil when one is not a primitive.
+func primUnion(members []*Type, nullable bool) *Type {
+	var out []*Type
+	for _, m := range members {
+		var p *Type
+		switch m.Kind {
+		case KString:
+			p = String
+		case KNumber:
+			p = Number
+		case KBool:
+			p = Bool
+		default:
+			return nil
+		}
+		if !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	if len(out) < 2 {
+		return nil
+	}
+	if nullable {
+		out = append(out, Null)
+	}
+	return &Type{Kind: KUnknown, Members: out}
+}
+
+// narrowTypeofElse reads typeof x === "string" on a union of primitives
+// where it does not hold: x is one of the other members.
+func (c *Checker) narrowTypeofElse(op, name syntax.Expr) *Symbol {
+	u, ok := op.(*syntax.UnaryExpr)
+	lit, isLit := name.(*syntax.StringLit)
+	if !ok || u.Op != "typeof" || !isLit {
+		return nil
+	}
+	id, ok := u.X.(*syntax.Ident)
+	if !ok {
+		return nil
+	}
+	sym := c.scope.lookup(id.Name)
+	if sym == nil || sym.Type.Kind != KUnknown || len(sym.Type.Members) == 0 || sym.Kind != SymLocal && sym.Kind != SymParam {
+		return nil
+	}
+	var rest []*Type
+	for _, m := range sym.Type.Members {
+		if typeofName(m) != lit.Value {
+			rest = append(rest, m)
+		}
+	}
+	if len(rest) == len(sym.Type.Members) {
+		return nil
+	}
+	view := *sym
+	switch {
+	case len(rest) == 1 && rest[0].Kind != KNull:
+		view.Type = rest[0]
+	case len(rest) == 2 && rest[1].Kind == KNull:
+		return nil // T | null, still an any
+	default:
+		view.Type = &Type{Kind: KUnknown, Members: rest}
+		return &view // the same any, fewer members
+	}
+	view.NarrowedFrom = sym
+	if sym.NarrowedFrom != nil {
+		view.NarrowedFrom = sym.NarrowedFrom
+	}
+	return &view
+}
+
+// typeofName is what typeof gives for a value of a primitive type.
+func typeofName(t *Type) string {
+	switch t.Kind {
+	case KString:
+		return "string"
+	case KNumber:
+		return "number"
+	case KBool:
+		return "boolean"
+	case KNull:
+		return "object"
+	}
+	return ""
 }
 
 // narrowTypeof reads typeof x === "string" on an unknown x: where it

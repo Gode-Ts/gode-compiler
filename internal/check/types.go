@@ -272,6 +272,13 @@ func (t *Type) String() string {
 	case KNull:
 		return "null"
 	case KUnknown:
+		if len(t.Members) > 0 {
+			parts := make([]string, len(t.Members))
+			for i, m := range t.Members {
+				parts[i] = m.String()
+			}
+			return strings.Join(parts, " | ")
+		}
 		return "unknown"
 	case KArray:
 		if t.Elem.Kind == KNullable || t.Elem.Kind == KFunc {
@@ -354,6 +361,8 @@ func Identical(a, b *Type) bool {
 		return false
 	}
 	switch a.Kind {
+	case KUnknown:
+		return Assignable(a, b) && Assignable(b, a) && len(a.Members) == len(b.Members)
 	case KArray, KRecord, KNullable, KSet, KIter:
 		return Identical(a.Elem, b.Elem)
 	case KMap:
@@ -404,6 +413,19 @@ func Identical(a, b *Type) bool {
 func Assignable(src, dst *Type) bool {
 	if src.Kind == KInvalid || dst.Kind == KInvalid {
 		return true
+	}
+	if dst.Kind == KUnknown && len(dst.Members) > 0 {
+		// string | number: one of its members, or a union of some.
+		in := func(t *Type) bool {
+			return slices.ContainsFunc(dst.Members, func(m *Type) bool { return m.Kind == t.Kind })
+		}
+		switch {
+		case src.Kind == KUnknown:
+			return len(src.Members) > 0 && !slices.ContainsFunc(src.Members, func(m *Type) bool { return !in(m) })
+		case src.Kind == KNullable:
+			return in(Null) && in(src.Elem)
+		}
+		return in(src)
 	}
 	if dst.Kind == KUnknown {
 		return src.Kind != KVoid

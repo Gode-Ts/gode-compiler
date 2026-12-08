@@ -431,6 +431,9 @@ func (g *gen) strOf(x string, t *check.Type) string {
 		return g.checkErr(recv+"."+m.GoName+"()", m.Type)
 	}
 	switch t.Kind {
+	case check.KUnknown:
+		g.helper("godeStrPrim")
+		return "godeStrPrim(" + x + ")"
 	case check.KString:
 		return x
 	case check.KNumber:
