@@ -6,7 +6,7 @@ package gen
 // token.
 
 func init() {
-	helperDefs["godeJSONParse"] = helperDef{imports: []string{"encoding/json", "errors", "strconv", "strings", "unicode/utf16"}, deps: []string{"godeRecord"}, code: `
+	helperDefs["godeJSONParse"] = helperDef{imports: []string{"encoding/json", "strconv", "strings", "unicode/utf16"}, deps: []string{"godeRecord", "godeNamedError"}, code: `
 // godeJSONParse is JSON.parse(s) read as a T: unknown keeps the values as
 // JavaScript has them, other types decode them.
 func godeJSONParse[T any](s string) (T, error) {
@@ -79,7 +79,7 @@ func (p *godeJSONScanner) fail(msg string) {
 	if strings.HasSuffix(msg, "after JSON") {
 		in = ""
 	}
-	p.err = errors.New(msg + in + " at position " + strconv.Itoa(p.pos) + " (line " + strconv.Itoa(line) + " column " + strconv.Itoa(p.pos-last+1) + ")")
+	p.err = &godeNamedError{"SyntaxError", msg + in + " at position " + strconv.Itoa(p.pos) + " (line " + strconv.Itoa(line) + " column " + strconv.Itoa(p.pos-last+1) + ")"}
 }
 
 // unexpected reports the token at the current position, which no rule
@@ -89,7 +89,7 @@ func (p *godeJSONScanner) unexpected() {
 		return
 	}
 	if p.pos >= len(p.src) {
-		p.err = errors.New("Unexpected end of JSON input")
+		p.err = &godeNamedError{"SyntaxError", "Unexpected end of JSON input"}
 		return
 	}
 	c := p.src[p.pos]
@@ -104,7 +104,7 @@ func (p *godeJSONScanner) unexpected() {
 	src := string(utf16.Decode(p.src))
 	switch src {
 	case "NaN", "Infinity", "undefined", "[object Object]":
-		p.err = errors.New("\"" + src + "\" is not valid JSON")
+		p.err = &godeNamedError{"SyntaxError", "\"" + src + "\" is not valid JSON"}
 		return
 	}
 	tok := "Unexpected token '" + string(utf16.Decode(p.src[p.pos:p.pos+1])) + "', "
@@ -112,13 +112,13 @@ func (p *godeJSONScanner) unexpected() {
 	const ctx = 10
 	switch {
 	case n < 2*ctx+1:
-		p.err = errors.New(tok + "\"" + src + "\" is not valid JSON")
+		p.err = &godeNamedError{"SyntaxError", tok + "\"" + src + "\" is not valid JSON"}
 	case p.pos < ctx:
-		p.err = errors.New(tok + "\"" + string(utf16.Decode(p.src[:p.pos+ctx])) + "\"... is not valid JSON")
+		p.err = &godeNamedError{"SyntaxError", tok + "\"" + string(utf16.Decode(p.src[:p.pos+ctx])) + "\"... is not valid JSON"}
 	case p.pos < n-ctx:
-		p.err = errors.New(tok + "...\"" + string(utf16.Decode(p.src[p.pos-ctx:p.pos+ctx])) + "\"... is not valid JSON")
+		p.err = &godeNamedError{"SyntaxError", tok + "...\"" + string(utf16.Decode(p.src[p.pos-ctx:p.pos+ctx])) + "\"... is not valid JSON"}
 	default:
-		p.err = errors.New(tok + "...\"" + string(utf16.Decode(p.src[p.pos-ctx:])) + "\" is not valid JSON")
+		p.err = &godeNamedError{"SyntaxError", tok + "...\"" + string(utf16.Decode(p.src[p.pos-ctx:])) + "\" is not valid JSON"}
 	}
 }
 

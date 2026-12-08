@@ -183,7 +183,7 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 			return c.numberFormatType()
 		}
 
-		if e.Name != "Error" {
+		if e.Name != "Error" && !NativeErrors[e.Name] {
 			c.errorf(e.Pos, "GODE_SUBSET_001", "new %s is not supported; only new Error(message) and new Date(...)", e.Name)
 			return Invalid
 		}
@@ -1693,4 +1693,10 @@ func (c *Checker) numberFormatType() *Type {
 		c.Info.Structs = append(c.Info.Structs, st)
 	}
 	return c.numberFormat
+}
+
+// NativeErrors are JavaScript's errors other than Error, made with new
+// and told apart with instanceof by their name.
+var NativeErrors = map[string]bool{
+	"RangeError": true, "TypeError": true, "SyntaxError": true, "ReferenceError": true, "EvalError": true, "URIError": true,
 }

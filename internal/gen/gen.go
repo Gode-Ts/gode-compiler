@@ -1054,6 +1054,11 @@ func (g *gen) errorValue(e syntax.Expr) string {
 		// throw new HttpError(...)
 		return g.convert(g.expr(e), g.typeOf(e), check.ErrorT)
 	}
+	if ne, ok := e.(*syntax.NewExpr); ok && ne.Name != "Error" {
+		// new RangeError(message): an error with that name.
+		g.helper("godeNamedError")
+		return fmt.Sprintf("&godeNamedError{%q, %s}", ne.Name, g.expr(ne.Args[0]))
+	}
 	if ne, ok := e.(*syntax.NewExpr); ok {
 		g.use("errors")
 		return fmt.Sprintf("errors.New(%s)", g.expr(ne.Args[0]))

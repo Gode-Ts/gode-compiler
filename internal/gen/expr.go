@@ -588,6 +588,21 @@ func (g *gen) binary(e *syntax.BinaryExpr) string {
 		x := g.expr(e.X)
 		xt := g.typeOf(e.X)
 		nullable := xt.Kind == check.KNullable
+		if name := g.info.ErrorNames[e]; name != "" {
+			g.helper("godeErrName")
+			if xt.Kind == check.KUnknown {
+				return fmt.Sprintf("func() bool { err, ok := %s.(error); return ok && godeErrName(err) == %q }()", x, name)
+			}
+			if nullable || xt.Kind == check.KError {
+				if !isSimple(x) {
+					tmp := g.temp()
+					g.line("%s := %s", tmp, x)
+					x = tmp
+				}
+				return fmt.Sprintf("%s != nil && godeErrName(%s) == %q", x, g.convert(x, xt, check.ErrorT), name)
+			}
+			return fmt.Sprintf("godeErrName(%s) == %q", g.convert(x, xt, check.ErrorT), name)
+		}
 		if ci == nil || check.ClassOf(xt) != nil && check.ClassOf(xt).IsA(ci) {
 			// Always one, unless null.
 			if nullable {

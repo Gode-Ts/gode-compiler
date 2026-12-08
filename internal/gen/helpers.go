@@ -1852,14 +1852,14 @@ func godeEncodeURI(s, keep string) string {
 	return b.String()
 }`},
 
-	"godeDecodeURI": {imports: []string{"errors", "strings", "unicode/utf8"}, code: `
+	"godeDecodeURI": {imports: []string{"strings", "unicode/utf8"}, deps: []string{"godeNamedError"}, code: `
 // godeDecodeURI is decodeURIComponent, or decodeURI keeping the escapes
 // of reserved characters: a URIError on a malformed escape.
 func godeDecodeURI(s, reserved string) (string, error) {
 	if strings.IndexByte(s, '%') < 0 {
 		return s, nil
 	}
-	malformed := errors.New("URI malformed")
+	malformed := &godeNamedError{"URIError", "URI malformed"}
 	unhex := func(i int) (byte, bool) {
 		if i+3 > len(s) || s[i] != '%' {
 			return 0, false
@@ -1980,6 +1980,14 @@ func godeBoolOpt(b bool) int {
 	}
 	return 2
 }`},
+
+	"godeNamedError": {code: `
+// godeNamedError is new RangeError(message), and the other native errors
+// but Error: its name is told by godeErrName.
+type godeNamedError struct{ name, msg string }
+
+func (e *godeNamedError) Error() string       { return e.msg }
+func (e *godeNamedError) GodeErrName() string { return e.name }`},
 
 	"godeLimit": {code: `
 // godeLimit is the first n of xs, as split's limit keeps them.

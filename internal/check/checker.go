@@ -210,6 +210,9 @@ type Info struct {
 	ValuesThrow bool
 	// Labels tells how break and continue use each label.
 	Labels map[*syntax.LabeledStmt]LabelUse
+	// ErrorNames gives the name of x instanceof RangeError and the other
+	// native errors.
+	ErrorNames map[*syntax.BinaryExpr]string
 	// CondLogic marks a && b and a || b whose operands have different
 	// types, used only as a condition: each is tested as one.
 	CondLogic map[*syntax.BinaryExpr]bool
@@ -497,6 +500,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 			Labels:      map[*syntax.LabeledStmt]LabelUse{},
 			WriteBacks:  map[*syntax.CallExpr]*syntax.CallExpr{},
 			CondLogic:   map[*syntax.BinaryExpr]bool{},
+			ErrorNames:  map[*syntax.BinaryExpr]string{},
 			News:        map[*syntax.NewExpr]*FuncInfo{},
 			Supers:      map[*syntax.CallExpr]*FuncInfo{},
 			InstanceOf:  map[*syntax.BinaryExpr]*ClassInfo{},

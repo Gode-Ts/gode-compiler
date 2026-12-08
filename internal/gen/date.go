@@ -8,7 +8,7 @@ import (
 )
 
 func init() {
-	helperDefs["godeDate"] = helperDef{imports: []string{"errors", "fmt", "math", "strconv", "strings", "time"}, code: godeDateSrc}
+	helperDefs["godeDate"] = helperDef{imports: []string{"errors", "fmt", "math", "strconv", "strings", "time"}, deps: []string{"godeNamedError"}, code: godeDateSrc}
 	helperDefs["godeJSDate"] = helperDef{deps: []string{"godeJS", "godeDate"}, imports: []string{"fmt", "math", "github.com/dop251/goja"}, code: `
 // JSValue makes a Date passed as unknown a JavaScript Date.
 func (d *godeDate) JSValue() goja.Value { return godeJSDate(d) }
@@ -290,7 +290,7 @@ func godeYearStr(y float64, iso bool) string {
 
 func (d *godeDate) ISO() (string, error) {
 	if math.IsNaN(d.ms) {
-		return "", errors.New("Invalid time value")
+		return "", &godeNamedError{"RangeError", "Invalid time value"}
 	}
 	f := godeDateFields(d.ms, true)
 	return fmt.Sprintf("%s-%02d-%02dT%02d:%02d:%02d.%03dZ", godeYearStr(f[0], true), int(f[1])+1, int(f[2]), int(f[3]), int(f[4]), int(f[5]), int(f[6])), nil

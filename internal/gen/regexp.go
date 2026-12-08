@@ -23,7 +23,7 @@ func init() {
 	helperDefs["godeReplaceStr"] = helperDef{imports: []string{"strings", "unicode/utf8"}, deps: []string{"godeRxExpand", "godeU16Len"}, code: godeReplaceStrCode}
 	helperDefs["godeRxExpand"] = helperDef{imports: []string{"strings"}, deps: []string{"godeRecord"}, code: godeRxExpandCode}
 	helperDefs["godeU16Len"] = helperDef{imports: []string{"unicode/utf8"}, code: godeU16LenCode}
-	helperDefs["godeRegExp"] = helperDef{imports: []string{"errors", "regexp", "regexp/syntax", "strconv", "strings", "sync", "unicode/utf8"}, deps: []string{"godeRxTranslate", "godeRecord", "godeRxExpand", "godeU16Len"}, code: godeRegExpCode}
+	helperDefs["godeRegExp"] = helperDef{imports: []string{"regexp", "regexp/syntax", "strconv", "strings", "sync", "unicode/utf8"}, deps: []string{"godeRxTranslate", "godeRecord", "godeRxExpand", "godeU16Len", "godeNamedError"}, code: godeRegExpCode}
 }
 
 const godeU16LenCode = `
@@ -236,7 +236,7 @@ func godeRxFrom(pattern, flags string) *godeRegExp {
 // is not global.
 func godeRxGlobal(r *godeRegExp, msg string) error {
 	if !r.c.global {
-		return errors.New(msg)
+		return &godeNamedError{"TypeError", msg}
 	}
 	return nil
 }
@@ -298,7 +298,7 @@ func godeRxNew(pattern, flags string) (*godeRegExp, error) {
 				msg = "\\ at end of pattern"
 			}
 		}
-		return nil, errors.New("Invalid regular expression: /" + pattern + "/" + flags + ": " + msg)
+		return nil, &godeNamedError{"SyntaxError", "Invalid regular expression: /" + pattern + "/" + flags + ": " + msg}
 	}
 	order := ""
 	for _, f := range "dgimsuvy" {

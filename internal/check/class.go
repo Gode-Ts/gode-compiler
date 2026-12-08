@@ -557,6 +557,15 @@ func (c *Checker) superCall(e *syntax.CallExpr) *Type {
 func (c *Checker) instanceOf(e *syntax.BinaryExpr) *Type {
 	x := c.expr(e.X, nil)
 	id, ok := e.Y.(*syntax.Ident)
+	if ok && NativeErrors[id.Name] && c.classes[id.Name] == nil {
+		// e instanceof RangeError: an error of that name.
+		if from := classOf(NonNull(x)); x.Kind != KError && x.Kind != KUnknown && x.Kind != KInvalid && (from == nil || !from.IsError()) {
+			c.errorf(e.Pos, "GODE_SUBSET_001", "instanceof %s needs an error on the left, not %s", id.Name, x)
+		}
+		c.Info.InstanceOf[e] = nil
+		c.Info.ErrorNames[e] = id.Name
+		return Bool
+	}
 	if ok && id.Name == "Error" && c.classes["Error"] == nil {
 		// Any error is an Error: InstanceOf maps e to nil.
 		if from := classOf(NonNull(x)); x.Kind != KError && x.Kind != KInvalid && (from == nil || !from.IsError()) {

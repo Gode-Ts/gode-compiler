@@ -125,6 +125,13 @@ Generated Go keeps TypeScript semantics where the languages differ:
   U): Box<U>`): each call makes an instance, as for generic functions,
   inferring `U` also from instances of generic classes. Methods may
   return `this`, the instance of their class, for chained calls.
+- JavaScript's other errors, `RangeError`, `TypeError`, `SyntaxError`,
+  `ReferenceError`, `EvalError` and `URIError`, can be made with `new`,
+  thrown and told apart with `instanceof`; so can the errors the runtime
+  throws: `JSON.parse` and `new RegExp` a `SyntaxError`,
+  `decodeURIComponent` a `URIError`, `toISOString` of an invalid date a
+  `RangeError`, `replaceAll` with a regular expression that is not
+  global a `TypeError`.
 - Error classes: `class HttpError extends Error` can be thrown, caught
   and told apart with `catch (e) { if (e instanceof HttpError) ... }`,
   which narrows `e` to read its own properties and methods. Errors have
