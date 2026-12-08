@@ -109,6 +109,13 @@ func Generate(files []*syntax.File, info *check.Info, opts Options) (string, err
 	for _, st := range info.Structs {
 		g.line("type %s %s", st.GoName, g.structBody(st))
 		g.line("")
+		// A Person as each interface it extends, embedded.
+		path := "this"
+		for e := st.Embeds; e != nil; e = e.Embeds {
+			path += "." + e.GoName
+			g.line("func (this *%s) godeTo%s() *%s {\nif this == nil {\nreturn nil\n}\nreturn &%s\n}", st.GoName, e.GoName, e.GoName, path)
+			g.line("")
+		}
 	}
 	for _, mv := range info.ModuleVars {
 		g.moduleVar(mv)

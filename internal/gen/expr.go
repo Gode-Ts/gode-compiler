@@ -262,11 +262,11 @@ func (g *gen) expr(e syntax.Expr) string {
 		// { a, ...rest } = x: x's other properties, copied.
 		x := g.expr(e.X)
 		st := g.typeOf(e).Struct
-		parts := make([]string, len(st.Fields))
-		for i, f := range st.Fields {
-			parts[i] = f.GoName + ": " + paren(x) + "." + f.GoName
+		set := map[string]string{}
+		for _, f := range st.Fields {
+			set[f.GoName] = paren(x) + "." + f.GoName
 		}
-		return "&" + g.structBody(st) + "{" + strings.Join(parts, ", ") + "}"
+		return "&" + g.structBody(st) + "{" + keyedFields(st, set) + "}"
 	case *syntax.ObjectLit:
 		return g.object(e)
 	case *syntax.ArrayLit:
@@ -1111,11 +1111,11 @@ func (g *gen) object(e *syntax.ObjectLit) string {
 	}
 	if !spread {
 		vals := g.seq(len(e.Props), func(i int) string { return g.valueAs(e.Props[i].Value, slot(field(e.Props[i].Key))) })
-		parts := make([]string, len(e.Props))
+		set := map[string]string{}
 		for i, p := range e.Props {
-			parts[i] = field(p.Key).GoName + ": " + vals[i]
+			set[field(p.Key).GoName] = vals[i]
 		}
-		return addr + typeName + "{" + strings.Join(parts, ", ") + "}"
+		return addr + typeName + "{" + keyedFields(st, set) + "}"
 	}
 	tmp := g.temp()
 	g.line("%s := %s{}", tmp, typeName)
@@ -1384,4 +1384,24 @@ func (g *gen) inOp(e *syntax.BinaryExpr) string {
 		}
 	}
 	return "false"
+}
+
+// keyedFields writes the fields of a composite literal of st set to the
+// values set has for their Go names, in order: those of an interface it
+// extends inside the struct it embeds.
+func keyedFields(st *check.Struct, set map[string]string) string {
+	var parts []string
+	fields := st.Fields
+	if e := st.Embeds; e != nil {
+		if inner := keyedFields(e, set); inner != "" {
+			parts = append(parts, e.GoName+": "+e.GoName+"{"+inner+"}")
+		}
+		fields = fields[len(e.Fields):]
+	}
+	for _, f := range fields {
+		if v, ok := set[f.GoName]; ok {
+			parts = append(parts, f.GoName+": "+v)
+		}
+	}
+	return strings.Join(parts, ", ")
 }

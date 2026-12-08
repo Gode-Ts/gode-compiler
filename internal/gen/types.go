@@ -93,6 +93,11 @@ func (g *gen) structBody(st *check.Struct) string {
 		b.WriteString(ci.Parent.GoName + "\n")
 		fields = fields[len(ci.Parent.Struct.Fields):]
 	}
+	if st.Embeds != nil {
+		// interface Person extends Named: Named's properties first.
+		b.WriteString(st.Embeds.GoName + "\n")
+		fields = fields[len(st.Embeds.Fields):]
+	}
 	for _, f := range fields {
 		tag := fmt.Sprintf("json:%q", jsonTag(f))
 		switch {
@@ -176,6 +181,15 @@ func (g *gen) convert(expr string, from, to *check.Type) string {
 		// An instance of a class extending Error, as the error it was
 		// made as.
 		return paren(expr) + ".godeSelf.(error)"
+	}
+	if f, t := check.NonNull(from), check.NonNull(to); f.Kind == check.KArray && t.Kind == check.KArray && f.Elem.Kind == check.KStruct && t.Elem.Kind == check.KStruct && check.EmbedsStruct(f.Elem.Struct, t.Elem.Struct) {
+		// Person[] as Named[]: a new array of the same objects.
+		g.helper("godeMapSlice")
+		return fmt.Sprintf("godeMapSlice(%s, (*%s).godeTo%s)", expr, f.Elem.Struct.GoName, t.Elem.Struct.GoName)
+	}
+	if f, t := check.NonNull(from), check.NonNull(to); f.Kind == check.KStruct && t.Kind == check.KStruct && check.EmbedsStruct(f.Struct, t.Struct) {
+		// A Person as the Named it extends: the one embedded.
+		return paren(expr) + ".godeTo" + t.Struct.GoName + "()"
 	}
 	if fc, tc := check.ClassOf(from), check.ClassOf(to); fc != nil && tc != nil && fc != tc {
 		// An instance used as one of a class it extends.

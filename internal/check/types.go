@@ -136,6 +136,21 @@ type Struct struct {
 	// Box<number>.
 	Of   *namedType
 	Args []*Type
+	// Embeds is the interface the first of whose extends names, whose
+	// properties come first: Go embeds its struct, so a value of this
+	// type is one of it, the same object.
+	Embeds *Struct
+}
+
+// EmbedsStruct reports whether s has the struct d embedded, at any
+// depth.
+func EmbedsStruct(s, d *Struct) bool {
+	for e := s.Embeds; e != nil; e = e.Embeds {
+		if e == d {
+			return true
+		}
+	}
+	return false
 }
 
 // Field is a struct property.
@@ -489,6 +504,14 @@ func Assignable(src, dst *Type) bool {
 	if s, d := classOf(src), classOf(dst); s != nil && d != nil {
 		// An instance of a class is an instance of the classes it extends.
 		return s.IsA(d)
+	}
+	if src.Kind == KStruct && dst.Kind == KStruct && EmbedsStruct(src.Struct, dst.Struct) {
+		// A Person where the Named it extends is expected.
+		return true
+	}
+	if src.Kind == KArray && dst.Kind == KArray && src.Elem.Kind == KStruct && dst.Elem.Kind == KStruct && EmbedsStruct(src.Elem.Struct, dst.Elem.Struct) {
+		// Person[] as Named[]: a new array of the same objects.
+		return true
 	}
 	return Identical(src, dst)
 }

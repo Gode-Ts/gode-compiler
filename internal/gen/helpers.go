@@ -1711,6 +1711,18 @@ func godeFlatMap[T, R any](xs []T, f func(T, float64) []R) []R {
 	return out
 }`},
 
+	"godeMapSlice": {code: `
+// godeMapSlice is a new slice of f of each element of xs, nil for nil.
+func godeMapSlice[T, U any](xs []T, f func(T) U) []U {
+	if xs == nil {
+		return nil
+	}
+	out := make([]U, len(xs))
+	for i, x := range xs {
+		out[i] = f(x)
+	}
+	return out
+}`},
 	"godeMap": {code: `
 func godeMap[T, R any](xs []T, f func(T, float64) R) []R {
 	out := make([]R, len(xs))

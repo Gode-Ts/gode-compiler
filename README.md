@@ -36,9 +36,17 @@ Generated Go keeps TypeScript semantics where the languages differ:
   code units.
 - Object types are Go struct pointers, so objects are shared by reference.
   Types declared with `declare type` are defined in Go and stay values.
+  `console.log` and `JSON.stringify` write the properties in the order
+  the type declares them, which is JavaScript's order unless an object
+  literal or JSON text gives them in another, or an optional property is
+  set after the ones declared after it.
 - `Partial<T>`, `Required<T>`, `Readonly<T>`, `Pick<T, "a" | "b">` and
   `Omit<T, "a">` of the program's object types; `interface B extends A,
-  Pick<C, "x">` (generic ones too) has their properties, then its own;
+  Pick<C, "x">` (generic ones too) has their properties, then its own,
+  and its values are values of the first interface it extends, the same
+  objects (Go embeds that struct): a `Person` passes as a `Named`, a
+  `Person[]` as a new `Named[]` of the same objects, and setting a
+  property through either is seen through the other;
   and `A & { extra: T }` of object types is one object type with the
   properties of each. A `Partial<T>` spreads into a `T` (`{ ...defaults, ...overrides }`)
   setting only the properties it has, and `Object.assign({}, a, b)` is the

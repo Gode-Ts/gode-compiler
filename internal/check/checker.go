@@ -721,7 +721,7 @@ func (c *Checker) resolveNamed(name string, pos syntax.Pos) *Type {
 		nt.resolved = &Type{Kind: KStruct, Struct: st}
 		st.Fields = c.fields(nt.decl.Type)
 		if nt.module == "" && !st.External {
-			st.Fields = c.extendFields(nt.decl, st.Fields)
+			st.Fields = c.extendFields(st, nt.decl, st.Fields)
 		}
 		if !st.External {
 			c.Info.Structs = append(c.Info.Structs, st)
@@ -845,7 +845,7 @@ func (c *Checker) instance(nt *namedType, args []*Type, pos syntax.Pos) *Type {
 			nt.insts[key] = t
 			st.Fields = c.fields(te)
 			if nt.module == "" {
-				st.Fields = c.extendFields(nt.decl, st.Fields)
+				st.Fields = c.extendFields(st, nt.decl, st.Fields)
 			}
 			c.dropUnsendable(st, te.Pos)
 			c.Info.Structs = append(c.Info.Structs, st)
@@ -3617,13 +3617,17 @@ type Hoist struct {
 // extendFields gives the properties of an interface that extends
 // others: theirs, in order, then its own, which may declare one of theirs
 // again.
-func (c *Checker) extendFields(td *syntax.TypeDecl, own []*Field) []*Field {
+func (c *Checker) extendFields(st *Struct, td *syntax.TypeDecl, own []*Field) []*Field {
 	if len(td.Extends) == 0 {
 		return own
 	}
 	var fields []*Field
-	for _, te := range td.Extends {
+	var first *Struct
+	for i, te := range td.Extends {
 		t := c.resolveType(te)
+		if i == 0 && t.Kind == KStruct && t.Struct.Name != "" && t.Struct.GoName != "" && !t.Struct.Variant && !t.Struct.External && t.Struct.Class == nil && len(t.Struct.Fields) > 0 {
+			first = t.Struct
+		}
 		if t.Kind == KInvalid {
 			continue
 		}
@@ -3633,7 +3637,19 @@ func (c *Checker) extendFields(td *syntax.TypeDecl, own []*Field) []*Field {
 		}
 		fields = mergeFields(fields, t.Struct.Fields)
 	}
-	return mergeFields(fields, own)
+	out := mergeFields(fields, own)
+	if first != nil {
+		// Embedded when its properties lead, as it has them.
+		st.Embeds = first
+		for i, f := range first.Fields {
+			g := out[i]
+			if g.Name != f.Name || g.Optional != f.Optional || !Identical(g.Type, f.Type) || f.Private {
+				st.Embeds = nil
+				break
+			}
+		}
+	}
+	return out
 }
 
 // mergeFields adds the properties more to base: a property base has
