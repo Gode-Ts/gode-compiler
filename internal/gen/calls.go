@@ -439,6 +439,32 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 		t := g.typeOf(e)
 		return g.checkErr("godeJSONParse["+g.goType(t)+"]("+arg(0)+")", &check.Func{Result: t, Throws: true})
 	case "JSON.stringify":
+		if len(e.Args) > 2 {
+			// The value as it is, then indented.
+			if r := g.expr(e.Args[1]); r != "nil" && !isSimple(r) {
+				g.line("_ = %s", r)
+			}
+			one := &syntax.CallExpr{Pos: e.Pos, Fn: e.Fn, Args: e.Args[:1]}
+			g.info.Calls[one] = ci
+			g.info.Types[one] = check.String
+			s := g.temp()
+			g.line("%s := %s", s, g.builtin(one, ci))
+			space := g.expr(e.Args[2])
+			if g.typeOf(e.Args[2]).Kind == check.KNumber {
+				g.helper("godeJSONSpace")
+				space = "godeJSONSpace(" + space + ")"
+			} else {
+				g.use("strings")
+				space = "string([]rune(" + space + ")[:min(10, len([]rune(" + space + ")))])"
+			}
+			g.helper("godeJSONIndent")
+			return "godeJSONIndent(" + s + ", " + space + ")"
+		}
+		if len(e.Args) == 2 {
+			if r := g.expr(e.Args[1]); r != "nil" && !isSimple(r) {
+				g.line("_ = %s", r)
+			}
+		}
 		v := arg(0)
 		if t := g.typeOf(e.Args[0]); t.Kind == check.KNullable && t.Undef {
 			// JSON.stringify(undefined) is undefined.

@@ -1981,6 +1981,28 @@ func godeBoolOpt(b bool) int {
 	return 2
 }`},
 
+	"godeJSONIndent": {imports: []string{"bytes", "encoding/json"}, code: `
+// godeJSONIndent writes JSON as JSON.stringify(v, null, indent) does:
+// each value on a line of its own, [] and {} kept.
+func godeJSONIndent(s, indent string) string {
+	if indent == "" {
+		return s
+	}
+	var b bytes.Buffer
+	if json.Indent(&b, []byte(s), "", indent) != nil {
+		return s // undefined
+	}
+	return b.String()
+}`},
+
+	"godeJSONSpace": {code: `
+// godeJSONSpace is the indentation of JSON.stringify(v, null, n): n
+// spaces, at most 10.
+func godeJSONSpace(n float64) string {
+	k := int(min(max(n, 0), 10))
+	return "          "[:k]
+}`},
+
 	"godeIndexIn": {code: `
 // godeIndexIn is i as an index of an array of n elements, if it is one.
 func godeIndexIn(i float64, n int) (int, bool) {

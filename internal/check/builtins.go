@@ -548,10 +548,22 @@ func (c *Checker) namespaceCall(e *syntax.CallExpr, ns, method string) *Type {
 		c.want(e.Args[0], c.expr(e.Args[0], String), String)
 		return Number
 	case "JSON.stringify":
-		if len(e.Args) != 1 {
-			c.errorf(e.Pos, "GODE_TYPE_002", "JSON.stringify takes one value")
+		if len(e.Args) < 1 || len(e.Args) > 3 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "JSON.stringify takes a value, null and the indentation")
 			c.args(e.Args)
 			return String
+		}
+		if len(e.Args) > 1 {
+			// JSON.stringify(v, null, space): no replacer, the
+			// indentation a number of spaces or a string.
+			if r := c.expr(e.Args[1], nil); r.Kind != KNull && r.Kind != KInvalid {
+				c.errorf(e.Args[1].ExprPos(), "GODE_SUBSET_001", "a replacer of JSON.stringify is not supported; pass null")
+			}
+			if len(e.Args) > 2 {
+				if s := c.expr(e.Args[2], nil); s.Kind != KNumber && s.Kind != KString && s.Kind != KInvalid {
+					c.errorf(e.Args[2].ExprPos(), "GODE_TYPE_002", "the indentation of JSON.stringify must be a number or a string, got %s", s)
+				}
+			}
 		}
 		t := c.expr(e.Args[0], nil)
 		if t.Kind == KFunc || t.Kind == KVoid || t.Kind == KLib {

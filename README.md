@@ -36,6 +36,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
   code units.
 - Object types are Go struct pointers, so objects are shared by reference.
   Types declared with `declare type` are defined in Go and stay values.
+- A non-null assertion binds as in TypeScript: `1 - d!.getTime()` and
+  `1 + m.get(k)! * 2` (tree-sitter's grammar reads them as `(1 - d)!...`;
+  the parser puts the `!` back on its operand).
 - `xs[i] ?? fallback` on an array gives the fallback when `i` is not an
   index of `xs` (past its end, negative or fractional), as JavaScript
   reads such an element as undefined; `??` on a value that is never null,
@@ -306,11 +309,15 @@ functions and the constants), `toFixed`, `toPrecision` and
 `toString(radix)` on numbers, written digit for digit as V8 writes them,
 `at` on strings and arrays, `Array.isArray`, `Array.from` (of an array, a
 string or `{ length: n }` with a function), `Object.entries` on
-`Record<string, T>`, `JSON.stringify`, `JSON.parse` (below), `console.*`,
+`Record<string, T>`, `JSON.stringify` (also `JSON.stringify(v, null,
+space)`, indented as JavaScript does; replacers are not supported),
+`JSON.parse` (below), `console.*`,
 `Date` (above), `Object.keys`/`values` on `Record<string, T>`, the common string
 methods, and the common array methods (`map`, `filter`, `find`, `reduce`, ...)
 with inline arrow callbacks or functions passed by name (`xs.map(double)`,
-called with the arguments they take). `filter` and `find` with a type
+called with the arguments they take). Where an array of an object type is
+expected (a return type, an annotation, a parameter), the objects a `map`
+callback returns are of that type. `filter` and `find` with a type
 guard narrow their elements as TypeScript does: `raw.filter(isText)` on an
 `unknown[]` is `string[]` (to a primitive), and
 `pets.filter((p): p is Pet => p !== null)` drops the `null`.
