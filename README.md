@@ -339,7 +339,9 @@ functions and the constants), `toFixed`, `toPrecision` and
 string or `{ length: n }` with a function), `Object.entries` on
 `Record<string, T>`, `JSON.stringify` (also `JSON.stringify(v, null,
 space)`, indented as JavaScript does; replacers are not supported),
-`JSON.parse` (below), `split(sep, limit)`, `console.*`,
+`JSON.parse` (below), `split(sep, limit)`, `normalize()` (`"NFC"` and
+`"NFD"`, as Node's ICU, from tables built into the program; `"NFKC"` and
+`"NFKD"` are not supported), `console.*`,
 `Date` (above), `Object.keys`/`values` on `Record<string, T>`, the common string
 methods, and the common array methods (`map`, `filter`, `find`, `reduce`, ...)
 with inline arrow callbacks or functions passed by name (`xs.map(double)`,

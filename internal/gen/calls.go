@@ -709,6 +709,13 @@ func (g *gen) stringMethod(e *syntax.CallExpr, method string) string {
 		return call(fn)
 	}
 	switch method {
+	case "normalize":
+		form := `"NFC"`
+		if len(args) > 1 {
+			form = args[1]
+		}
+		g.helper("godeNormalize")
+		return "godeNormalize(" + recv + ", " + form + ")"
 	case "toUpperCase":
 		return std("ToUpper")
 	case "toLowerCase":

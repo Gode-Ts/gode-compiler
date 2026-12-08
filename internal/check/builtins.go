@@ -60,6 +60,7 @@ var stringMethods = map[string]methodSig{
 	"trim":        {nil, 0, String},
 	"trimStart":   {nil, 0, String},
 	"trimEnd":     {nil, 0, String},
+	"normalize":   {[]*Type{String}, 0, String},
 	"includes":    {[]*Type{String}, 1, Bool},
 	"startsWith":  {[]*Type{String}, 1, Bool},
 	"endsWith":    {[]*Type{String}, 1, Bool},
@@ -124,6 +125,12 @@ func (c *Checker) stringCall(e *syntax.CallExpr, method string) *Type {
 		return Invalid
 	}
 	c.Info.Calls[e] = &CallInfo{Kind: CallBuiltin, Builtin: "string." + method, Recv: String}
+	if method == "normalize" && len(e.Args) > 0 {
+		// The canonical forms only: NFKC and NFKD are not supported.
+		if lit, ok := e.Args[0].(*syntax.StringLit); !ok || lit.Value != "NFC" && lit.Value != "NFD" {
+			c.errorf(e.Args[0].ExprPos(), "GODE_SUBSET_001", "normalize supports the forms \"NFC\" and \"NFD\", written as they are")
+		}
+	}
 	return c.fixedArgs(e, method, sig)
 }
 
