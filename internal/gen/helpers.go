@@ -1981,6 +1981,13 @@ func godeBoolOpt(b bool) int {
 	return 2
 }`},
 
+	"godeIndexIn": {code: `
+// godeIndexIn is i as an index of an array of n elements, if it is one.
+func godeIndexIn(i float64, n int) (int, bool) {
+	k := int(i)
+	return k, float64(k) == i && k >= 0 && k < n
+}`},
+
 	"godeI32": {imports: []string{"math"}, code: `
 // godeI32 is ToInt32: the 32-bit integer bitwise operators work on.
 func godeI32(x float64) int32 {

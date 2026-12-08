@@ -773,7 +773,33 @@ func (g *gen) coalesce(e *syntax.BinaryExpr, t *check.Type) string {
 		g.line("}")
 		return tmp
 	}
+	if check.IsArrayLookup(g.info, e.X) {
+		// xs[i] ?? d: d when i is not an index of xs, or xs[i] is null.
+		ix := e.X.(*syntax.IndexExpr)
+		elem := g.typeOf(e.X)
+		xs := g.expr(ix.X)
+		if !isSimple(xs) {
+			tx := g.temp()
+			g.line("%s := %s", tx, xs)
+			xs = tx
+		}
+		g.helper("godeIndexIn")
+		g.line("var %s %s", tmp, g.goType(t))
+		cond := fmt.Sprintf("i, ok := godeIndexIn(%s, len(%s)); ok", g.expr(ix.Index), xs)
+		if elem.Kind == check.KNullable {
+			cond += fmt.Sprintf(" && %s[i] != nil", xs)
+		}
+		g.line("if %s {", cond)
+		g.line("%s = %s", tmp, g.narrowTo(xs+"[i]", elem, t))
+		g.line("} else {")
+		g.line("%s = %s", tmp, g.valueAs(e.Y, t))
+		g.line("}")
+		return tmp
+	}
 	xt := g.typeOf(e.X)
+	if xt.Kind != check.KNullable {
+		return g.expr(e.X) // never null: the default is never used
+	}
 	x := g.expr(e.X)
 	if !isSimple(x) {
 		tx := g.temp()

@@ -361,15 +361,14 @@ func (c *Checker) binary(e *syntax.BinaryExpr, expected *Type) *Type {
 		return Invalid
 	case "??":
 		x := c.expr(e.X, nil)
-		if IsRecordLookup(c.Info, e.X) {
-			// A missing key reads as undefined, so ?? supplies the default.
+		if IsRecordLookup(c.Info, e.X) || IsArrayLookup(c.Info, e.X) {
+			// A missing key, or an index past the end, reads as
+			// undefined, so ?? supplies the default.
 			x = NullableOf(x)
 		}
 		y := c.expr(e.Y, NonNull(x))
 		if x.Kind != KNullable {
-			if x.Kind != KInvalid {
-				c.errorf(e.Pos, "GODE_TYPE_002", "left side of ?? is a %s and can never be null", x)
-			}
+			// Never null: as in TypeScript, the default is never used.
 			return x
 		}
 		if !Assignable(y, x) {
@@ -1509,6 +1508,17 @@ func (c *Checker) Arrow(e *syntax.ArrowFunc, expected *Type) *Type {
 
 // IsRecordLookup reports whether e reads a key of a Record, which yields
 // undefined in JavaScript when the key is missing.
+// IsArrayLookup reports whether e is xs[i] of an array, undefined when i
+// is past its end.
+func IsArrayLookup(info *Info, e syntax.Expr) bool {
+	ix, ok := e.(*syntax.IndexExpr)
+	if !ok || ix.Optional {
+		return false
+	}
+	t := info.Types[ix.X]
+	return t != nil && t.Kind == KArray
+}
+
 func IsRecordLookup(info *Info, e syntax.Expr) bool {
 	switch e := e.(type) {
 	case *syntax.IndexExpr:

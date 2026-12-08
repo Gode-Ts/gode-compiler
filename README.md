@@ -36,6 +36,10 @@ Generated Go keeps TypeScript semantics where the languages differ:
   code units.
 - Object types are Go struct pointers, so objects are shared by reference.
   Types declared with `declare type` are defined in Go and stay values.
+- `xs[i] ?? fallback` on an array gives the fallback when `i` is not an
+  index of `xs` (past its end, negative or fractional), as JavaScript
+  reads such an element as undefined; `??` on a value that is never null,
+  allowed as in TypeScript, is that value.
 - Optional fields and `T | null` are pointers (or nil-able Go types), with
   `json:",omitempty"` on optional fields. Checks such as `x !== null`,
   `if (!x) return` (or `break`, `continue`) and `x ?? fallback` narrow
