@@ -1981,6 +1981,54 @@ func godeBoolOpt(b bool) int {
 	return 2
 }`},
 
+	"godeRel": {imports: []string{"math"}, deps: []string{"godeToNumber"}, code: `
+// godeRel is x < y, <=, > or >= of strings, numbers or booleans, as
+// JavaScript compares them: two strings by their characters, else as
+// numbers, false when either is NaN.
+func godeRel(op string, x, y any) bool {
+	if a, ok := x.(string); ok {
+		if b, ok := y.(string); ok {
+			switch op {
+			case "<":
+				return a < b
+			case "<=":
+				return a <= b
+			case ">":
+				return a > b
+			}
+			return a >= b
+		}
+	}
+	num := func(v any) float64 {
+		switch v := v.(type) {
+		case float64:
+			return v
+		case bool:
+			if v {
+				return 1
+			}
+			return 0
+		case int:
+			return float64(v)
+		case string:
+			return godeToNumber(v)
+		case nil:
+			return 0
+		}
+		return math.NaN()
+	}
+	a, b := num(x), num(y)
+	switch op {
+	case "<":
+		return a < b
+	case "<=":
+		return a <= b
+	case ">":
+		return a > b
+	}
+	return a >= b
+}`},
+
 	"godeNamedError": {code: `
 // godeNamedError is new RangeError(message), and the other native errors
 // but Error: its name is told by godeErrName.

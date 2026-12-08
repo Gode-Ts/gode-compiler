@@ -8,12 +8,14 @@ type ClassDecl struct {
 	Name     string
 	Exported bool
 	Abstract bool
-	// Extends names the base class, if any.
-	Extends    string
-	ExtendsPos Pos
-	Fields     []*ClassField
-	Ctor       *ClassMethod
-	Methods    []*ClassMethod
+	// Extends names the base class, if any, and ExtendsArgs its type
+	// arguments: class Products extends Store<Product>.
+	Extends     string
+	ExtendsPos  Pos
+	ExtendsArgs []*TypeExpr
+	Fields      []*ClassField
+	Ctor        *ClassMethod
+	Methods     []*ClassMethod
 	// TypeParams make a generic class: each use with type arguments,
 	// Stack<number>, checks an instance.
 	TypeParams []*TypeParam
@@ -73,6 +75,9 @@ func (c *converter) programClass(n *tree_sitter.Node, exported bool) *ClassDecl 
 						continue
 					}
 					cd.Extends, cd.ExtendsPos = c.text(v), c.pos(v)
+					for _, a := range namedChildren(clause.ChildByFieldName("type_arguments")) {
+						cd.ExtendsArgs = append(cd.ExtendsArgs, c.typeExpr(a))
+					}
 				}
 			case "implements_clause":
 				// Checked by TypeScript; gode compares shapes where values

@@ -359,6 +359,7 @@ func (c *Checker) arrayCall(e *syntax.CallExpr, recv *Type, method string) *Type
 				e.Args[0] = &syntax.ArrowFunc{Pos: id.Pos, Ref: id}
 			}
 		}
+		c.wrapCallback(e, 0, 2)
 		arrow, ok := e.Args[0].(*syntax.ArrowFunc)
 		if !ok {
 			c.errorf(e.Args[0].ExprPos(), "GODE_SUBSET_001", "%s needs an inline arrow function", method)
@@ -834,6 +835,28 @@ func (c *Checker) wrapCallback(e *syntax.CallExpr, i, most int) {
 		if PathKey(x) == "" {
 			return
 		}
+	case *syntax.CallExpr:
+		// xs.sort(byKeys(...)): the function the call returns, made once.
+		t := c.expr(x, nil)
+		if t.Kind != KFunc || t.Func.Async {
+			return
+		}
+		c.hoists++
+		sym := &Symbol{Name: fmt.Sprintf("gode_cb%d", c.hoists), GoName: fmt.Sprintf("godeCb%d", c.hoists), Kind: SymLocal, Type: t, Const: true}
+		c.scope.syms[sym.Name] = sym
+		ref := &syntax.Ident{Pos: x.Pos, Name: sym.Name}
+		n := min(len(t.Func.Params), most)
+		arrow := &syntax.ArrowFunc{Pos: x.Pos}
+		call := &syntax.CallExpr{Pos: x.Pos, Fn: ref}
+		for k := 0; k < n; k++ {
+			name := fmt.Sprintf("gode_arg%d", k)
+			arrow.Params = append(arrow.Params, &syntax.Param{Pos: x.Pos, Name: name})
+			call.Args = append(call.Args, &syntax.Ident{Pos: x.Pos, Name: name})
+		}
+		arrow.Expr = call
+		c.Info.Hoists[arrow] = &Hoist{Sym: sym, Value: x}
+		e.Args[i] = arrow
+		return
 	default:
 		return
 	}

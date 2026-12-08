@@ -649,6 +649,12 @@ func (g *gen) binary(e *syntax.BinaryExpr) string {
 	case "===", "==", "!==", "!=":
 		return g.equality(e)
 	case "<", "<=", ">", ">=":
+		if g.typeOf(e.X).Kind == check.KUnknown || g.typeOf(e.Y).Kind == check.KUnknown {
+			// A union of primitives: JavaScript's comparison of values.
+			v := g.seq(2, func(i int) string { return g.expr([]syntax.Expr{e.X, e.Y}[i]) })
+			g.helper("godeRel")
+			return fmt.Sprintf("godeRel(%q, %s, %s)", e.Op, v[0], v[1])
+		}
 		if g.typeOf(e.X).Kind == check.KDate {
 			// Dates compare by their time.
 			v := g.seq(2, func(i int) string { return paren(g.expr([]syntax.Expr{e.X, e.Y}[i])) + ".ms" })
@@ -1149,6 +1155,9 @@ func (g *gen) object(e *syntax.ObjectLit) string {
 // the caller passes it as, which may have more parameters than the arrow
 // declares.
 func (g *gen) arrow(e *syntax.ArrowFunc, want *check.Func) string {
+	if h := g.info.Hoists[e]; h != nil {
+		g.line("%s := %s", h.Sym.GoName, g.expr(h.Value))
+	}
 	info := g.info.Arrows[e]
 	fn := info.Type
 	if want == nil {

@@ -434,6 +434,10 @@ func (c *Checker) binary(e *syntax.BinaryExpr, expected *Type) *Type {
 		c.want(e.Y, y, Number)
 		return Number
 	case "<", "<=", ">", ">=":
+		if isPrimUnion(x) && (isPrimUnion(y) || isPrimitive(y)) || isPrimUnion(y) && isPrimitive(x) {
+			// string | number: compared as JavaScript compares them.
+			return Bool
+		}
 		if !(x.Kind == KNumber && y.Kind == KNumber) && !(x.Kind == KString && y.Kind == KString) && !(x.Kind == KDate && y.Kind == KDate) {
 			c.errorf(e.Pos, "GODE_TYPE_002", "operator %s needs two numbers or two strings, got %s and %s", e.Op, x, y)
 		}
@@ -1733,3 +1737,6 @@ func spreadFits(src, dst *Type) bool {
 	}
 	return true
 }
+
+// isPrimUnion reports whether t is a union of string, number and boolean.
+func isPrimUnion(t *Type) bool { return t.Kind == KUnknown && len(t.Members) > 0 }

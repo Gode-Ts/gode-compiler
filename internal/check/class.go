@@ -217,6 +217,18 @@ func (c *Checker) declareClasses(files []*syntax.File) {
 		}
 		c.path = ci.path
 		p := c.classes[cd.Extends]
+		if gc := c.genericClasses[cd.Extends]; gc != nil {
+			// extends Store<Product>: that instance of the generic class.
+			var args []*Type
+			for _, te := range cd.ExtendsArgs {
+				args = append(args, c.resolveType(te))
+			}
+			if p = c.classInstance(cd.ExtendsPos, gc, args); p == nil {
+				continue
+			}
+		} else if len(cd.ExtendsArgs) > 0 {
+			c.errorf(cd.ExtendsPos, "GODE_TYPE_002", "%s takes no type arguments", cd.Extends)
+		}
 		if p == nil && cd.Extends == "Error" {
 			ci.ErrorBase = true
 			continue

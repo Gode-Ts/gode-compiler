@@ -210,6 +210,9 @@ type Info struct {
 	ValuesThrow bool
 	// Labels tells how break and continue use each label.
 	Labels map[*syntax.LabeledStmt]LabelUse
+	// Hoists are the callbacks made of a call's result, xs.sort(byKeys(f)):
+	// the call runs once, into Sym, before the method's.
+	Hoists map[*syntax.ArrowFunc]*Hoist
 	// Lookups marks rec[k] and xs[i] read as T | undefined: undefined when
 	// the key or index is not there, as in JavaScript.
 	Lookups map[syntax.Expr]bool
@@ -406,6 +409,7 @@ type Checker struct {
 	// nullChecked are the names the program compares with null or
 	// undefined: a const set to rec[k] may then be undefined.
 	nullChecked map[string]bool
+	hoists      int
 	// funcGoNames are the Go names of the program's functions, which a
 	// type of the same name, as Point for point(), keeps apart from.
 	funcGoNames map[string]bool
@@ -508,6 +512,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 			CondLogic:   map[*syntax.BinaryExpr]bool{},
 			ErrorNames:  map[*syntax.BinaryExpr]string{},
 			Lookups:     map[syntax.Expr]bool{},
+			Hoists:      map[*syntax.ArrowFunc]*Hoist{},
 			News:        map[*syntax.NewExpr]*FuncInfo{},
 			Supers:      map[*syntax.CallExpr]*FuncInfo{},
 			InstanceOf:  map[*syntax.BinaryExpr]*ClassInfo{},
@@ -3458,4 +3463,10 @@ func nullCheckedNames(files []*syntax.File) map[string]bool {
 		})
 	}
 	return out
+}
+
+// Hoist is a value computed once into a variable of its own.
+type Hoist struct {
+	Sym   *Symbol
+	Value syntax.Expr
 }

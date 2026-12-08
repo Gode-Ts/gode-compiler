@@ -688,8 +688,9 @@ func (c *converter) typeExpr(n *tree_sitter.Node) *TypeExpr {
 			return &TypeExpr{Pos: pos, Kind: TypeName, Name: "void"}
 		}
 	case "readonly_type":
-		// readonly T[] reads like T[]: gode only passes arrays by value.
-		if parts := namedChildren(n); c.decl && len(parts) == 1 {
+		// readonly T[] reads like T[], which TypeScript has already kept
+		// from being changed.
+		if parts := namedChildren(n); len(parts) == 1 {
 			return c.typeExpr(parts[0])
 		}
 	case "this_type":

@@ -47,6 +47,13 @@ Generated Go keeps TypeScript semantics where the languages differ:
 - A non-null assertion binds as in TypeScript: `1 - d!.getTime()` and
   `1 + m.get(k)! * 2` (tree-sitter's grammar reads them as `(1 - d)!...`;
   the parser puts the `!` back on its operand).
+- `<`, `<=`, `>` and `>=` on unions of primitives (`number | string`)
+  compare as JavaScript does: two strings by their characters, anything
+  else as numbers (`Number(s)`), false with NaN.
+- A callback made by a call, `xs.sort(byKeys(f, g))`, is made once,
+  before the method runs, as in JavaScript.
+- `readonly T[]` is `T[]` everywhere (TypeScript has kept it from being
+  changed).
 - `throw` in the callback of a built-in method (`map`, `forEach`, `sort`,
   `replace` with a function, ...) raises the error from the method's
   call, to a `try` around it or out of the function, as a throwing call
@@ -132,8 +139,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
   `new Box(5)` and `const s: Stack<Point> = new Stack()`, which tell
   them) is a Go class of its own, `Stack_1`, as for generic functions;
   console.log shows it as `Stack`. They may refer to themselves
-  (`next: ListNode<T> | null`). They cannot extend or be extended, or
-  have static members, yet. Methods may be generic (`map<U>(f: (v: T) =>
+  (`next: ListNode<T> | null`). A class of the program may extend an
+  instance of one (`class Products extends Store<Product>`); a generic
+  class cannot extend another class or have static members yet. Methods may be generic (`map<U>(f: (v: T) =>
   U): Box<U>`): each call makes an instance, as for generic functions,
   inferring `U` also from instances of generic classes. Methods may
   return `this`, the instance of their class, for chained calls.
