@@ -500,6 +500,27 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 		g.line("}")
 		return out
 	case "Object.keys":
+		if t := g.typeOf(e.Args[0]); t.Kind == check.KStruct {
+			// The properties it has: optional ones when set.
+			x := g.temp()
+			g.line("%s := %s", x, arg(0))
+			g.line("_ = %s", x)
+			out := g.temp()
+			g.line("%s := []string{}", out)
+			for _, f := range t.Struct.Fields {
+				if f.Private {
+					continue
+				}
+				if f.Optional {
+					g.line("if %s.%s != nil {", x, f.GoName)
+				}
+				g.line("%s = append(%s, %q)", out, out, f.Name)
+				if f.Optional {
+					g.line("}")
+				}
+			}
+			return out
+		}
 		return arg(0) + ".Keys()"
 	case "Object.values":
 		return arg(0) + ".Values()"

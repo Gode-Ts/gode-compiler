@@ -152,8 +152,17 @@ Generated Go keeps TypeScript semantics where the languages differ:
   JSON arrays. They are indexed by number literals (`r[0]`), destructured
   (`const [lo, , hi] = t`, `for (const [k, v] of pairs)`) and shared by
   reference like arrays; a trailing optional element left out is not in
-  their `length` or JSON. Destructuring needs a tuple: an array (`number[]`)
-  is not destructured.
+  their `length` or JSON. An array is destructured too
+  (`const [cmd, arg] = line.split(" ")`): each name is `T | undefined`,
+  undefined past the end, as in JavaScript.
+- Object destructuring, `const { id, name: who, addr: { city }, zip = "-",
+  ...rest } = user`, is the property reads it stands for (`...rest` is a
+  copy of the other properties), in declarations, parameters
+  (`function f({ lines }: Order)`, `({ qty, price }) => ...`), and
+  `for (const { id } of users)`; array patterns may hold object patterns.
+  `let a = 1, b = 2` declares both. `a ||= b`, `a &&= b` and `a ??= b` are
+  `a = a || b` and so on, `a` being read again. `Object.keys(obj)` lists
+  an object's properties, optional ones when set.
 - Spread: `[...xs, y, ..."text"]` builds a new array from the elements of
   arrays (copied) and the characters of strings, and `xs.push(...ys)`,
   `Math.max(...xs)`, `Math.min(...xs)` and `Math.hypot(...xs)` take them as

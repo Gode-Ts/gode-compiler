@@ -483,9 +483,13 @@ func (c *Checker) namespaceCall(e *syntax.CallExpr, ns, method string) *Type {
 			return Invalid
 		}
 		t := c.expr(e.Args[0], nil)
+		if method == "keys" && t.Kind == KStruct && !t.Struct.External {
+			// The properties of an object: those it has, in order.
+			return ArrayOf(String)
+		}
 		if t.Kind != KRecord {
 			if t.Kind != KInvalid {
-				c.errorf(e.Pos, "GODE_SUBSET_001", "%s is only supported on Record<string, T>", key)
+				c.errorf(e.Pos, "GODE_SUBSET_001", "%s is only supported on Record<string, T>, and Object.keys on objects", key)
 			}
 			return Invalid
 		}

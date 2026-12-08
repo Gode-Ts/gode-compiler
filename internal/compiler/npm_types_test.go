@@ -146,7 +146,7 @@ export function f(i: number): number { return stats([1])[i] }`, `a tuple [number
 export function f(): number { return stats([1])[3] }`, `indexed by a number literal from 0 to 2`},
 		"destructure too many": {`import { stats } from "pairkit"
 export function f(): number { const [a, b, c, d] = stats([1]); return a }`, `[number, number, number] has 3 element(s), not 4`},
-		"destructure an array": {`export function f(xs: number[]): number { const [a, b] = xs; return a }`, `array destructuring needs a tuple, as [A, B], or await Promise.all([...]); got number[]`},
+		"destructure an array": {`export function f(xs: number[]): number { const [a, b] = xs; return a }`, `type number | null is not assignable to number`},
 		"tuple literal length": {`export function f(): [string, number] { return ["a"] }`, `expected [string, number], got 1 element(s)`},
 		"tuple element type": {`import { fromPairs } from "pairkit"
 export function f(): void { const p: [string, number][] = [["a", "b"]] }`, `expected number, got string`},

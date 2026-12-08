@@ -163,6 +163,12 @@ func (c *Checker) checkAliases(body *syntax.Block) {
 				}
 			}
 		case *syntax.AssignStmt:
+			if sym := local(n.Value); sym != nil && n.Op == "=" {
+				// rec[k] = list: list stored again where it was read.
+				if k := c.entryKey(n.Target); k != "" {
+					setBack[sym] = append(setBack[sym], aliasEvent{n.Pos, k})
+				}
+			}
 			if n.Op == "=" {
 				escape(n.Value, n.Pos)
 				if sym := local(n.Target); sym != nil {
@@ -262,6 +268,19 @@ func (c *Checker) entryKey(e syntax.Expr) string {
 		return ""
 	case *syntax.AssertExpr:
 		return c.entryKey(x.X)
+	case *syntax.IndexExpr:
+		// rec[k] of a Record, as m.get(k) of a Map.
+		if t := c.Info.Types[x.X]; t == nil || NonNull(t).Kind != KRecord || x.Optional {
+			return ""
+		}
+		recv, key := PathKey(x.X), PathKey(x.Index)
+		if s, ok := x.Index.(*syntax.StringLit); ok {
+			key = "\"" + s.Value
+		}
+		if recv == "" || key == "" {
+			return ""
+		}
+		return recv + "\x00" + key
 	}
 	call, ok := e.(*syntax.CallExpr)
 	if !ok || len(call.Args) == 0 {

@@ -120,6 +120,9 @@ type Param struct {
 	Readonly bool
 	// Default is the value of x = v when the caller leaves x out.
 	Default Expr
+	// Destructure declares the parts of a destructured parameter, as
+	// ({ a, b }: T); the parser moves it to the start of the body.
+	Destructure []Stmt
 }
 
 // TypeExpr is a written type.
@@ -197,6 +200,9 @@ type (
 	Block struct {
 		Pos   Pos
 		Stmts []Stmt
+		// Flat marks the statements one statement of the source stands
+		// for, which the parser puts in the list it is in.
+		Flat bool
 	}
 	// VarStmt is const/let. Names is set instead of Name for array patterns.
 	VarStmt struct {
@@ -415,6 +421,13 @@ type (
 		X   Expr
 	}
 	// ArrowFunc has either Body or Expr.
+	// ObjectRest is the ...rest of const { a, ...rest } = X: a copy of X
+	// without the properties Omit.
+	ObjectRest struct {
+		Pos  Pos
+		X    Expr
+		Omit []string
+	}
 	ArrowFunc struct {
 		Pos    Pos
 		Async  bool
@@ -457,4 +470,5 @@ func (e *AwaitExpr) ExprPos() Pos   { return e.Pos }
 func (e *ObjectLit) ExprPos() Pos   { return e.Pos }
 func (e *ArrayLit) ExprPos() Pos    { return e.Pos }
 func (e *SpreadExpr) ExprPos() Pos  { return e.Pos }
+func (e *ObjectRest) ExprPos() Pos  { return e.Pos }
 func (e *ArrowFunc) ExprPos() Pos   { return e.Pos }

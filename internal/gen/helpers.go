@@ -1739,6 +1739,16 @@ func godeCatch(f func()) (err error) {
 	return nil
 }`},
 
+	"godeElem": {code: `
+// godeElem is xs[i] of const [a, b] = xs: the zero value past the end.
+func godeElem[T any](xs []T, i int) T {
+	if i < len(xs) {
+		return xs[i]
+	}
+	var zero T
+	return zero
+}`},
+
 	"godeSleep": {imports: []string{"context", "time"}, code: `
 // godeSleep waits ms milliseconds, as setTimeout, unless ctx ends first.
 func godeSleep(ctx context.Context, ms float64) error {

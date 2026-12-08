@@ -206,6 +206,21 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 		return c.array(e, expected)
 	case *syntax.ArrowFunc:
 		return c.arrow(e, expected, false)
+	case *syntax.ObjectRest:
+		x := c.expr(e.X, nil)
+		if x.Kind != KStruct || x.Struct.Class != nil || x.Struct.External {
+			if x.Kind != KInvalid {
+				c.errorf(e.Pos, "GODE_SUBSET_001", "...rest is supported on plain objects, not %s", x)
+			}
+			return Invalid
+		}
+		st := &Struct{}
+		for _, f := range x.Struct.Fields {
+			if !slices.Contains(e.Omit, f.Name) && !f.Private {
+				st.Fields = append(st.Fields, f)
+			}
+		}
+		return &Type{Kind: KStruct, Struct: st}
 	case *syntax.SpreadExpr:
 		c.expr(e.X, nil)
 		c.errorf(e.Pos, "GODE_SUBSET_001", "spread (...) is supported in array literals and in push, Math.min, Math.max and Math.hypot")

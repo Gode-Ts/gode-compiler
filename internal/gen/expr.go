@@ -242,6 +242,15 @@ func (g *gen) expr(e syntax.Expr) string {
 			return g.checkErr(g.npmName(fi)+"("+strings.Join(g.args(e.Args, fi.Type.Params), ", ")+")", fi.Type)
 		}
 		return g.errorValue(e)
+	case *syntax.ObjectRest:
+		// { a, ...rest } = x: x's other properties, copied.
+		x := g.expr(e.X)
+		st := g.typeOf(e).Struct
+		parts := make([]string, len(st.Fields))
+		for i, f := range st.Fields {
+			parts[i] = f.GoName + ": " + paren(x) + "." + f.GoName
+		}
+		return "&" + g.structBody(st) + "{" + strings.Join(parts, ", ") + "}"
 	case *syntax.ObjectLit:
 		return g.object(e)
 	case *syntax.ArrayLit:

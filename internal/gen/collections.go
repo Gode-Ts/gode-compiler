@@ -159,7 +159,7 @@ func (g *gen) forOfCollection(s *syntax.ForOfStmt, iter string, it *check.Type) 
 		g.line("for %s, %s := %s(); %s; %s, %s = %s() {", x, ok, next, ok, x, ok, next)
 		if s.Names != nil {
 			g.line("_ = %s", x)
-			g.destructure(syms, x)
+			g.destructure(syms, x, nil)
 		}
 		g.loopBody(nil, s.Body.Stmts)
 		g.line("}")

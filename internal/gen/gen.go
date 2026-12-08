@@ -475,7 +475,7 @@ func (g *gen) stmt(s syntax.Stmt) {
 			tmp := g.temp()
 			g.line("%s := %s", tmp, g.valueAs(s.Value, g.tupleOf(s)))
 			g.line("_ = %s", tmp)
-			g.destructure(g.info.Defs[s], tmp)
+			g.destructure(g.info.Defs[s], tmp, g.tupleOf(s))
 			return
 		}
 		g.localVar(s, false)
@@ -501,7 +501,11 @@ func (g *gen) stmt(s syntax.Stmt) {
 			tmp := g.temp()
 			g.line("for _, %s := range %s {", tmp, iter)
 			g.line("_ = %s", tmp)
-			g.destructure(g.info.Defs[s], tmp)
+			var elem *check.Type
+			if it := check.NonNull(g.typeOf(s.Iter)); it.Kind == check.KArray {
+				elem = it.Elem
+			}
+			g.destructure(g.info.Defs[s], tmp, elem)
 			g.loopBody(nil, s.Body.Stmts)
 			g.line("}")
 			return

@@ -1026,7 +1026,7 @@ func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 		if !arity(2) {
 			return Invalid
 		}
-		if key := c.resolveType(te.Args[0]); key.Kind != KString {
+		if key := c.resolveType(te.Args[0]); key.Kind != KString && key.Kind != KUnknown {
 			c.errorf(te.Pos, "GODE_TYPE_001", "Record keys must be string")
 		}
 		return RecordOf(c.resolveType(te.Args[1]))
@@ -1811,8 +1811,18 @@ func (c *Checker) tupleVar(v *syntax.VarStmt) {
 // destructure returns the variables [a, , b] names in a value of type t,
 // nil for a hole.
 func (c *Checker) destructure(pos syntax.Pos, names []string, t *Type, isConst bool) []*Symbol {
+	if t.Kind == KArray {
+		// const [a, b] = xs: xs[0] and xs[1], undefined past the end.
+		syms := make([]*Symbol, len(names))
+		for i, name := range names {
+			if name != "" {
+				syms[i] = &Symbol{Name: name, GoName: goLocal(name), Kind: SymLocal, Type: UndefOf(t.Elem), Const: isConst}
+			}
+		}
+		return syms
+	}
 	if t.Kind != KTuple && t.Kind != KInvalid {
-		c.errorf(pos, "GODE_SUBSET_001", "array destructuring needs a tuple, as [A, B], or await Promise.all([...]); got %s", t)
+		c.errorf(pos, "GODE_SUBSET_001", "array destructuring needs an array or a tuple, as [A, B], or await Promise.all([...]); got %s", t)
 		t = Invalid
 	}
 	if t.Kind == KTuple && len(names) > len(t.Members) {

@@ -39,6 +39,7 @@ func Parse(path string, src []byte) (*File, diagnostics.List) {
 	for _, n := range namedChildren(root) {
 		c.topLevel(file, n, false)
 	}
+	patternParams(file)
 	return file, c.diags
 }
 
@@ -49,6 +50,8 @@ type converter struct {
 	// decl is set when reading an npm package's declaration files, which
 	// use more of TypeScript than programs may.
 	decl bool
+	// temps numbers the names destructuring makes.
+	temps int
 }
 
 func (c *converter) pos(n *tree_sitter.Node) Pos {
@@ -114,11 +117,14 @@ func (c *converter) topLevel(file *File, n *tree_sitter.Node, exported bool) {
 		}
 	default:
 		stmt := c.stmt(n)
-		if v, ok := stmt.(*VarStmt); ok {
-			v.Exported = exported
+		if stmt == nil {
+			break
 		}
-		if stmt != nil {
-			file.Stmts = append(file.Stmts, stmt)
+		for _, s := range appendStmt(nil, stmt) {
+			if v, ok := s.(*VarStmt); ok && !isTemp(v.Name) {
+				v.Exported = exported
+			}
+			file.Stmts = append(file.Stmts, s)
 		}
 	}
 }
@@ -456,6 +462,7 @@ func (c *converter) params(n *tree_sitter.Node) []*Param {
 				continue
 			}
 			name := ""
+			var destructure []Stmt
 			switch {
 			case pattern != nil && pattern.Kind() == "identifier":
 				name = c.text(pattern)
@@ -463,11 +470,16 @@ func (c *converter) params(n *tree_sitter.Node) []*Param {
 				// A destructured parameter only names its parts; its type
 				// is what matters in a declaration.
 				name = fmt.Sprintf("arg%d", len(out))
+			case pattern != nil && (pattern.Kind() == "object_pattern" || pattern.Kind() == "array_pattern"):
+				// ({ a, b }: T): a parameter, destructured where the body
+				// starts.
+				name = c.temp("p")
+				destructure = c.destructure(pattern, &Ident{Pos: c.pos(pattern), Name: name}, false)
 			default:
 				c.unsupported(p, "parameter pattern")
 				continue
 			}
-			param := &Param{Pos: c.pos(p), Name: name, Optional: p.Kind() == "optional_parameter"}
+			param := &Param{Pos: c.pos(p), Name: name, Optional: p.Kind() == "optional_parameter", Destructure: destructure}
 			for _, x := range namedChildren(p) {
 				switch x.Kind() {
 				case "accessibility_modifier":
@@ -827,7 +839,7 @@ func (c *converter) block(n *tree_sitter.Node) *Block {
 	}
 	for _, child := range namedChildren(n) {
 		if s := c.stmt(child); s != nil {
-			b.Stmts = append(b.Stmts, s)
+			b.Stmts = appendStmt(b.Stmts, s)
 		}
 	}
 	return b
@@ -841,12 +853,20 @@ func (c *converter) stmt(n *tree_sitter.Node) Stmt {
 	case "statement_block":
 		return c.block(n)
 	case "lexical_declaration":
-		decls := namedChildren(n)
-		if len(decls) != 1 {
-			c.unsupported(n, "multiple declarations in one statement")
-			return nil
+		// let a = 1, b = 2 is one declaration after the other.
+		var stmts []Stmt
+		for _, d := range namedChildren(n) {
+			if d.Kind() != "variable_declarator" {
+				continue
+			}
+			if s := c.varDeclarator(d, n.Child(0).Kind() == "const"); s != nil {
+				stmts = appendStmt(stmts, s)
+			}
 		}
-		return c.varDeclarator(decls[0], n.Child(0).Kind() == "const")
+		if len(stmts) == 1 {
+			return stmts[0]
+		}
+		return flat(pos, stmts)
 	case "variable_declaration":
 		c.unsupported(n, "var declaration (use const or let)")
 		return nil
@@ -892,12 +912,21 @@ func (c *converter) stmt(n *tree_sitter.Node) Stmt {
 		switch left.Kind() {
 		case "identifier":
 			s.Name = c.text(left)
-		case "array_pattern":
-			names, ok := c.arrayPattern(left)
-			if !ok {
-				return nil
+		case "array_pattern", "object_pattern":
+			if simpleArrayPattern(left) {
+				names, ok := c.arrayPattern(left)
+				if !ok {
+					return nil
+				}
+				s.Names = names
+				break
 			}
-			s.Names = names
+			// for (const { a } of xs): each element, destructured.
+			s.Name = c.temp("e")
+			s.Iter, s.Body = c.expr(n.ChildByFieldName("right")), c.block(n.ChildByFieldName("body"))
+			isConst := hasToken(n, "const")
+			s.Body.Stmts = append(c.destructure(left, &Ident{Pos: c.pos(left), Name: s.Name}, isConst), s.Body.Stmts...)
+			return s
 		default:
 			c.unsupported(left, "for...of pattern")
 			return nil
@@ -925,7 +954,7 @@ func (c *converter) stmt(n *tree_sitter.Node) Stmt {
 					continue
 				}
 				if x := c.stmt(st); x != nil {
-					sc.Body = append(sc.Body, x)
+					sc.Body = appendStmt(sc.Body, x)
 				}
 			}
 			s.Cases = append(s.Cases, sc)
@@ -1009,12 +1038,22 @@ func (c *converter) varDeclarator(n *tree_sitter.Node, isConst bool) Stmt {
 	switch name.Kind() {
 	case "identifier":
 		s.Name = c.text(name)
-	case "array_pattern":
-		names, ok := c.arrayPattern(name)
-		if !ok {
+	case "array_pattern", "object_pattern":
+		if simpleArrayPattern(name) {
+			names, ok := c.arrayPattern(name)
+			if !ok {
+				return nil
+			}
+			s.Names = names
+			break
+		}
+		// const { a, b } = v: declarations reading v.
+		v := n.ChildByFieldName("value")
+		if v == nil || n.ChildByFieldName("type") != nil {
+			c.unsupported(name, "destructuring pattern without a value, or with a type")
 			return nil
 		}
-		s.Names = names
+		return flat(s.Pos, c.destructure(name, c.expr(v), isConst))
 	default:
 		c.unsupported(name, "destructuring pattern")
 		return nil
@@ -1039,6 +1078,12 @@ func (c *converter) exprStmt(n *tree_sitter.Node) Stmt {
 		op := c.text(n.ChildByFieldName("operator"))
 		switch op {
 		case "+=", "-=", "*=", "/=", "%=", "**=":
+		case "||=", "&&=", "??=":
+			// a ??= b is a = a ?? b: a is read again, as JavaScript does
+			// to test it.
+			left := n.ChildByFieldName("left")
+			v := &BinaryExpr{Pos: pos, Op: op[:2], X: c.expr(left), Y: c.expr(n.ChildByFieldName("right"))}
+			return &AssignStmt{Pos: pos, Op: "=", Target: c.expr(left), Value: v}
 		default:
 			c.unsupported(n, "assignment operator "+op)
 		}

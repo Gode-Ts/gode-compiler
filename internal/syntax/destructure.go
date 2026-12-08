@@ -1,0 +1,239 @@
+package syntax
+
+import (
+	"fmt"
+
+	tree_sitter "github.com/tree-sitter/go-tree-sitter"
+)
+
+// Object destructuring is written as the reads it stands for:
+//
+//	const { a, b: c, d = 1, e: { f } } = v
+//
+// is const a = v.a; const c = v.b; const d = v.d ?? 1; const gode_d1 =
+// v.e; const f = gode_d1.f, with v first in a temporary unless it is a
+// name. A destructured parameter is a parameter gode_p0 whose body starts
+// with the destructuring, and so is the variable of for...of.
+
+// flat is a block whose statements belong to the list it is in: the
+// declarations one statement stands for.
+func flat(pos Pos, stmts []Stmt) *Block { return &Block{Pos: pos, Stmts: stmts, Flat: true} }
+
+// appendStmt adds s to stmts, the statements of a flat block one by one.
+func appendStmt(stmts []Stmt, s Stmt) []Stmt {
+	if b, ok := s.(*Block); ok && b.Flat {
+		return append(stmts, b.Stmts...)
+	}
+	return append(stmts, s)
+}
+
+func (c *converter) temp(prefix string) string {
+	c.temps++
+	return fmt.Sprintf("gode_%s%d", prefix, c.temps)
+}
+
+// destructure writes the declarations of pattern, an object or array
+// pattern, set from value.
+func (c *converter) destructure(pattern *tree_sitter.Node, value Expr, isConst bool) []Stmt {
+	pos := c.pos(pattern)
+	var out []Stmt
+	src := value
+	if _, ok := value.(*Ident); !ok {
+		name := c.temp("d")
+		out = append(out, &VarStmt{Pos: pos, Const: true, Name: name, Value: value})
+		src = &Ident{Pos: pos, Name: name}
+	}
+	read := func(key string) Expr {
+		return &MemberExpr{Pos: pos, X: &Ident{Pos: pos, Name: src.(*Ident).Name}, Name: key}
+	}
+	switch pattern.Kind() {
+	case "object_pattern":
+		var keys []string
+		for _, p := range namedChildren(pattern) {
+			switch p.Kind() {
+			case "shorthand_property_identifier_pattern", "object_assignment_pattern":
+				if p.Kind() == "object_assignment_pattern" && p.ChildByFieldName("left") != nil {
+					keys = append(keys, c.text(p.ChildByFieldName("left")))
+				} else {
+					keys = append(keys, c.text(p))
+				}
+			case "pair_pattern":
+				if key := p.ChildByFieldName("key"); key != nil {
+					k := c.text(key)
+					if key.Kind() == "string" {
+						k = k[1 : len(k)-1]
+					}
+					keys = append(keys, k)
+				}
+			}
+		}
+		for _, p := range namedChildren(pattern) {
+			switch p.Kind() {
+			case "comment":
+			case "rest_pattern":
+				// ...rest: the other properties.
+				inner := namedChildren(p)
+				if len(inner) != 1 || inner[0].Kind() != "identifier" {
+					c.unsupported(p, "destructuring element")
+					continue
+				}
+				rest := &ObjectRest{Pos: c.pos(p), X: &Ident{Pos: pos, Name: src.(*Ident).Name}, Omit: keys}
+				out = append(out, &VarStmt{Pos: c.pos(p), Const: isConst, Name: c.text(inner[0]), Value: rest})
+			case "shorthand_property_identifier_pattern":
+				out = append(out, &VarStmt{Pos: c.pos(p), Const: isConst, Name: c.text(p), Value: read(c.text(p))})
+			case "object_assignment_pattern":
+				// { d = 1 }: the default where the property is undefined.
+				left, right := p.ChildByFieldName("left"), p.ChildByFieldName("right")
+				if left == nil || right == nil || left.Kind() != "shorthand_property_identifier_pattern" {
+					c.unsupported(p, "destructuring element")
+					continue
+				}
+				v := &BinaryExpr{Pos: c.pos(p), Op: "??", X: read(c.text(left)), Y: c.expr(right)}
+				out = append(out, &VarStmt{Pos: c.pos(p), Const: isConst, Name: c.text(left), Value: v})
+			case "pair_pattern":
+				key, val := p.ChildByFieldName("key"), p.ChildByFieldName("value")
+				if key == nil || val == nil {
+					c.unsupported(p, "destructuring element")
+					continue
+				}
+				k := c.text(key)
+				if key.Kind() == "string" {
+					k = k[1 : len(k)-1]
+				} else if key.Kind() != "property_identifier" {
+					c.unsupported(key, "computed key in a destructuring pattern")
+					continue
+				}
+				out = append(out, c.bindPattern(val, read(k), isConst)...)
+			default:
+				c.unsupported(p, "destructuring element")
+			}
+		}
+	case "array_pattern":
+		names, nested := c.arrayElems(pattern)
+		if names == nil {
+			return nil
+		}
+		out = append(out, &VarStmt{Pos: pos, Const: isConst, Names: names, Value: src})
+		for _, n := range nested {
+			out = append(out, c.destructure(n.pattern, &Ident{Pos: pos, Name: n.name}, isConst)...)
+		}
+	default:
+		c.unsupported(pattern, "destructuring pattern")
+	}
+	return out
+}
+
+// bindPattern declares what a property read binds: a name, a name with a
+// default, or a pattern of its own.
+func (c *converter) bindPattern(n *tree_sitter.Node, value Expr, isConst bool) []Stmt {
+	pos := c.pos(n)
+	switch n.Kind() {
+	case "identifier":
+		return []Stmt{&VarStmt{Pos: pos, Const: isConst, Name: c.text(n), Value: value}}
+	case "assignment_pattern":
+		left, right := n.ChildByFieldName("left"), n.ChildByFieldName("right")
+		if left == nil || right == nil {
+			break
+		}
+		return c.bindPattern(left, &BinaryExpr{Pos: pos, Op: "??", X: value, Y: c.expr(right)}, isConst)
+	case "object_pattern", "array_pattern":
+		return c.destructure(n, value, isConst)
+	}
+	c.unsupported(n, "destructuring element")
+	return nil
+}
+
+type nestedPattern struct {
+	name    string
+	pattern *tree_sitter.Node
+}
+
+// arrayElems reads [a, , { b }]: the names by position, "" for a hole,
+// with a temporary for each element that is a pattern of its own.
+func (c *converter) arrayElems(n *tree_sitter.Node) ([]string, []nestedPattern) {
+	names := []string{""}
+	var nested []nestedPattern
+	for i := uint(0); i < n.ChildCount(); i++ {
+		child := n.Child(i)
+		switch child.Kind() {
+		case "[", "]", "comment":
+		case ",":
+			names = append(names, "")
+		case "identifier":
+			names[len(names)-1] = c.text(child)
+		case "object_pattern", "array_pattern":
+			name := c.temp("d")
+			names[len(names)-1] = name
+			nested = append(nested, nestedPattern{name, child})
+		default:
+			c.unsupported(child, "destructuring element")
+			return nil, nil
+		}
+	}
+	if names[len(names)-1] == "" {
+		names = names[:len(names)-1] // [a, b,] or []
+	}
+	return names, nested
+}
+
+// patternParams puts the destructuring of each destructured parameter
+// at the start of its function's body; an arrow returning an expression
+// gets a body that returns it.
+func patternParams(file *File) {
+	fill := func(params []*Param, body *Block) {
+		var pre []Stmt
+		for _, p := range params {
+			pre = append(pre, p.Destructure...)
+			p.Destructure = nil
+		}
+		if len(pre) > 0 && body != nil {
+			body.Stmts = append(pre, body.Stmts...)
+		}
+	}
+	for _, fd := range file.Funcs {
+		fill(fd.Params, fd.Body)
+	}
+	for _, cd := range file.Classes {
+		for _, m := range cd.Methods {
+			fill(m.Params, m.Body)
+		}
+		if cd.Ctor != nil {
+			fill(cd.Ctor.Params, cd.Ctor.Body)
+		}
+	}
+	Walk(file, func(n any) bool {
+		a, ok := n.(*ArrowFunc)
+		if !ok {
+			return true
+		}
+		has := false
+		for _, p := range a.Params {
+			has = has || len(p.Destructure) > 0
+		}
+		if has && a.Expr != nil {
+			a.Body = &Block{Pos: a.Pos, Stmts: []Stmt{&ReturnStmt{Pos: a.Expr.ExprPos(), Value: a.Expr}}}
+			a.Expr = nil
+		}
+		fill(a.Params, a.Body)
+		return true
+	})
+}
+
+// simpleArrayPattern reports whether n is [a, , b]: names and holes,
+// which tuples destructure as they are.
+func simpleArrayPattern(n *tree_sitter.Node) bool {
+	if n.Kind() != "array_pattern" {
+		return false
+	}
+	for i := uint(0); i < n.ChildCount(); i++ {
+		switch n.Child(i).Kind() {
+		case "[", "]", "comment", ",", "identifier":
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// isTemp reports whether name is one destructuring made.
+func isTemp(name string) bool { return len(name) > 5 && name[:5] == "gode_" }

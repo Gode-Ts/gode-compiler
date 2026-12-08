@@ -121,9 +121,20 @@ func (g *gen) tupleLen(x string, t *check.Type) string {
 }
 
 // destructure declares the variables [a, , b] names in the tuple x.
-func (g *gen) destructure(syms []*check.Symbol, x string) {
+func (g *gen) destructure(syms []*check.Symbol, x string, from *check.Type) {
 	for i, sym := range syms {
 		if sym == nil || g.reads[sym] == 0 {
+			continue
+		}
+		if from != nil && check.NonNull(from).Kind == check.KArray {
+			// An element of an array: undefined past the end.
+			if check.NonNull(from).Elem.IsReference() {
+				g.helper("godeElem")
+				g.line("%s := godeElem(%s, %d)", sym.GoName, x, i)
+			} else {
+				g.helper("godeIndexOpt")
+				g.line("%s := godeIndexOpt(%s, %d)", sym.GoName, x, i)
+			}
 			continue
 		}
 		g.line("%s := %s.V%d", sym.GoName, x, i)
