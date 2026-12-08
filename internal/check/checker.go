@@ -1863,6 +1863,9 @@ func (c *Checker) stmt(s syntax.Stmt) {
 			break
 		}
 		t := c.expr(s.X, nil)
+		if u, ok := s.X.(*syntax.UnaryExpr); ok && u.Op == "delete" {
+			break
+		}
 		if _, isCall := s.X.(*syntax.CallExpr); !isCall {
 			if _, isAwait := s.X.(*syntax.AwaitExpr); !isAwait {
 				c.errorf(s.Pos, "GODE_SUBSET_001", "expression statement has no effect")

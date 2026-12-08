@@ -195,6 +195,16 @@ Generated Go keeps TypeScript semantics where the languages differ:
   parameters only its result mentions, `fail<T>(e: string): Result<T>`,
   takes them from the type expected of the call. A type or class named
   as a function (`type Point` and `function point`) is `PointT` in Go.
+- `findLast`, `findLastIndex` and `with(i, v)` on arrays; the Set
+  methods of ES2025 (`union`, `intersection`, `difference`,
+  `symmetricDifference`, `isSubsetOf`, `isSupersetOf`, `isDisjointFrom`);
+  `Object.groupBy` (an object without a prototype, as Node writes it) and
+  `Map.groupBy` with an inline arrow; `structuredClone` of data (objects,
+  arrays, Maps, Sets, Dates; shared and circular references stay so among
+  the copies); `delete r[k]` of a Record and `delete o.p` of an optional
+  property; `Object.freeze(x)`, which gives `x` without stopping later
+  changes; `String.raw` templates; and `Object.assign(target, { a: x })`
+  as a statement, of a name or a property path, with object literals.
 - `{ [key]: value }` in a `Record<string, T>` literal (a number key is
   written as a string); `xs[i] = v` past the end of an array kept in a
   variable or property makes it longer, as in JavaScript (the elements

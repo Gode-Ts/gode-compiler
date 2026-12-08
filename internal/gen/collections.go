@@ -2,6 +2,7 @@ package gen
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/Gode-Ts/gode-compiler/internal/check"
 	"github.com/Gode-Ts/gode-compiler/internal/syntax"
@@ -59,6 +60,12 @@ func (g *gen) collectionMethod(e *syntax.CallExpr, recvType *check.Type, method 
 	key := recvType.Elem
 	if recvType.Kind == check.KMap {
 		key = recvType.Key
+	}
+	switch method {
+	case "union", "intersection", "difference", "symmetricDifference", "isSubsetOf", "isSupersetOf", "isDisjointFrom":
+		// The set methods of ES2025.
+		xs := g.seq(2, func(i int) string { return g.expr(all[i]) })
+		return fmt.Sprintf("%s.%s(%s)", paren(xs[0]), strings.ToUpper(method[:1])+method[1:], xs[1])
 	}
 	if method == "forEach" {
 		recv := g.expr(m.X)
@@ -438,6 +445,68 @@ func (s *godeOrdSet[T]) Has(v T) bool                      { return s.m.Has(v) }
 func (s *godeOrdSet[T]) Delete(v T) bool                   { return s.m.Delete(v) }
 func (s *godeOrdSet[T]) Clear()                            { s.m.Clear() }
 func (s *godeOrdSet[T]) Len() int                          { return s.m.Len() }
+
+// Union and the methods after it are those of ES2025, which keep this
+// order: the receiver's elements, then the argument's.
+func (s *godeOrdSet[T]) Union(o *godeOrdSet[T]) *godeOrdSet[T] {
+	out := godeNewSet[T]()
+	for _, v := range s.Values() {
+		out.Add(v)
+	}
+	for _, v := range o.Values() {
+		out.Add(v)
+	}
+	return out
+}
+
+func (s *godeOrdSet[T]) Intersection(o *godeOrdSet[T]) *godeOrdSet[T] {
+	out := godeNewSet[T]()
+	small, big := s, o
+	if s.Len() > o.Len() {
+		small, big = o, s
+	}
+	for _, v := range small.Values() {
+		if big.Has(v) {
+			out.Add(v)
+		}
+	}
+	return out
+}
+
+func (s *godeOrdSet[T]) Difference(o *godeOrdSet[T]) *godeOrdSet[T] {
+	out := godeNewSet[T]()
+	for _, v := range s.Values() {
+		if !o.Has(v) {
+			out.Add(v)
+		}
+	}
+	return out
+}
+
+func (s *godeOrdSet[T]) SymmetricDifference(o *godeOrdSet[T]) *godeOrdSet[T] {
+	out := s.Difference(o)
+	for _, v := range o.Values() {
+		if !s.Has(v) {
+			out.Add(v)
+		}
+	}
+	return out
+}
+
+func (s *godeOrdSet[T]) IsSubsetOf(o *godeOrdSet[T]) bool {
+	for _, v := range s.Values() {
+		if !o.Has(v) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *godeOrdSet[T]) IsSupersetOf(o *godeOrdSet[T]) bool { return o.IsSubsetOf(s) }
+
+func (s *godeOrdSet[T]) IsDisjointFrom(o *godeOrdSet[T]) bool {
+	return s.Intersection(o).Len() == 0
+}
 func (s *godeOrdSet[T]) Values() []T                       { return s.m.Keys() }
 func (s *godeOrdSet[T]) Iter() *godeOrdIter[T, struct{}]   { return s.m.Iter() }
 func (s *godeOrdSet[T]) KeyIter() func() (T, bool)         { return s.m.KeyIter() }

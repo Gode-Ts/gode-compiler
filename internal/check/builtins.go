@@ -13,11 +13,11 @@ import (
 // universe holds the JavaScript globals the subset supports.
 func universe() *scope {
 	s := &scope{syms: map[string]*Symbol{}}
-	for _, ns := range []string{"Math", "JSON", "console", "Object", "Date", "Promise", "performance", "Array"} {
+	for _, ns := range []string{"Math", "JSON", "console", "Object", "Date", "Promise", "performance", "Array", "Map"} {
 		s.syms[ns] = &Symbol{Name: ns, Kind: SymNamespace, Type: Invalid, Const: true}
 	}
 	for _, fn := range []string{"String", "Number", "Boolean", "parseInt", "parseFloat", "isNaN", "isFinite",
-		"encodeURIComponent", "encodeURI", "decodeURIComponent", "decodeURI"} {
+		"encodeURIComponent", "encodeURI", "decodeURIComponent", "decodeURI", "structuredClone"} {
 		s.syms[fn] = &Symbol{Name: fn, Kind: SymGlobalFunc, Type: Invalid, Const: true}
 	}
 	s.syms["NaN"] = &Symbol{Name: "NaN", GoName: "math.NaN()", Kind: SymGlobalConst, Type: Number, Const: true}
@@ -82,6 +82,7 @@ var stringMethods = map[string]methodSig{
 var arrayMethods = map[string]bool{
 	"push": true, "pop": true, "includes": true, "indexOf": true, "join": true, "slice": true,
 	"map": true, "filter": true, "find": true, "findIndex": true, "some": true, "every": true,
+	"findLast": true, "findLastIndex": true, "with": true,
 	"forEach": true, "reduce": true, "concat": true, "sort": true, "toSorted": true,
 	"reverse": true, "toReversed": true, "at": true, "flat": true, "flatMap": true,
 }
@@ -334,14 +335,24 @@ func (c *Checker) arrayCall(e *syntax.CallExpr, recv *Type, method string) *Type
 			return ArrayOf(t)
 		}
 		return recv
-	case "find":
+	case "find", "findLast":
 		extra(1)
 		cb(0, Bool)
 		if t := c.guardedElem(e, elem); t != nil {
 			return UndefOf(t)
 		}
 		return UndefOf(elem)
-	case "findIndex":
+	case "with":
+		// xs.with(i, v): a copy with element i set.
+		if len(e.Args) != 2 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "with takes an index and a value")
+			c.args(e.Args)
+			return recv
+		}
+		c.want(e.Args[0], c.expr(e.Args[0], Number), Number)
+		c.want(e.Args[1], c.expr(e.Args[1], elem), elem)
+		return recv
+	case "findIndex", "findLastIndex":
 		extra(1)
 		cb(0, Bool)
 		return Number
@@ -477,6 +488,13 @@ func (c *Checker) globalCall(e *syntax.CallExpr, name string) *Type {
 		return c.expr(e.Args[0], nil)
 	}
 	switch name {
+	case "structuredClone":
+		// A deep copy of data: objects, arrays, Maps, Sets, Dates.
+		t := one()
+		if !cloneable(t, map[*Struct]bool{}) {
+			c.errorf(e.Pos, "GODE_SUBSET_001", "structuredClone of %s is not supported: it copies data, not functions or class instances", t)
+		}
+		return t
 	case "String":
 		t := one()
 		c.noteStringer(e.Pos, t)
@@ -562,6 +580,47 @@ func (c *Checker) namespaceCall(e *syntax.CallExpr, ns, method string) *Type {
 		return Bool
 	case "Array.from":
 		return c.arrayFrom(e)
+	case "Object.freeze":
+		// The object, as it is: gode does not stop later changes.
+		if len(e.Args) != 1 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "Object.freeze takes one object")
+			c.args(e.Args)
+			return Invalid
+		}
+		return c.expr(e.Args[0], c.callExpected)
+	case "Object.groupBy", "Map.groupBy":
+		if len(e.Args) != 2 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "%s takes the items and a function", key)
+			c.args(e.Args)
+			return Invalid
+		}
+		xs := c.expr(e.Args[0], nil)
+		if xs.Kind != KArray {
+			if xs.Kind != KInvalid {
+				c.errorf(e.Args[0].ExprPos(), "GODE_SUBSET_001", "%s needs an array, got %s", key, xs)
+			}
+			c.expr(e.Args[1], nil)
+			return Invalid
+		}
+		arrow, ok := e.Args[1].(*syntax.ArrowFunc)
+		if !ok {
+			c.errorf(e.Args[1].ExprPos(), "GODE_SUBSET_001", "%s needs an inline arrow function", key)
+			c.expr(e.Args[1], nil)
+			return Invalid
+		}
+		ft := c.inlineArrow(arrow, &Type{Kind: KFunc, Func: &Func{Params: []*Type{xs.Elem, Number}}})
+		c.Info.Types[arrow] = ft
+		k := ft.Func.Result
+		if key == "Object.groupBy" {
+			if k.Kind != KString && k.Kind != KNumber && k.Kind != KInvalid {
+				c.errorf(arrow.Pos, "GODE_TYPE_002", "the function of Object.groupBy must return a string or a number, not %s", k)
+			}
+			return RecordOf(ArrayOf(xs.Elem))
+		}
+		if k.Kind != KString && k.Kind != KNumber && k.Kind != KBool && k.Kind != KInvalid {
+			c.errorf(arrow.Pos, "GODE_SUBSET_001", "the keys of Map.groupBy must be strings, numbers or booleans, not %s", k)
+		}
+		return MapOf(k, ArrayOf(xs.Elem))
 	case "Object.fromEntries":
 		if len(e.Args) != 1 {
 			c.errorf(e.Pos, "GODE_TYPE_002", "Object.fromEntries takes the entries")
@@ -963,4 +1022,39 @@ func fieldsType(t *Type) *Type {
 		}
 	}
 	return v
+}
+
+// cloneable reports whether structuredClone can copy a value of type t:
+// data without functions or class instances.
+func cloneable(t *Type, seen map[*Struct]bool) bool {
+	switch t.Kind {
+	case KNumber, KString, KBool, KNull, KDate, KInvalid:
+		return true
+	case KArray, KRecord, KNullable, KSet:
+		return cloneable(t.Elem, seen)
+	case KMap:
+		return cloneable(t.Key, seen) && cloneable(t.Elem, seen)
+	case KTuple, KUnknown, KOneOf:
+		for _, m := range t.Members {
+			if !cloneable(m, seen) {
+				return false
+			}
+		}
+		return t.Kind != KUnknown || len(t.Members) > 0
+	case KStruct:
+		if t.Struct.Class != nil || t.Struct.External {
+			return false
+		}
+		if seen[t.Struct] {
+			return true
+		}
+		seen[t.Struct] = true
+		for _, f := range t.Struct.Fields {
+			if !cloneable(f.Type, seen) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }

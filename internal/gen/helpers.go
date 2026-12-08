@@ -1202,6 +1202,21 @@ func (r *godeRecord[T]) Set(k string, v T) {
 	r.indexes = r.indexes || godeIndexKey(k)
 }
 
+// Delete removes a key, as delete r[k] does: true, there or not.
+func (r *godeRecord[T]) Delete(k string) bool {
+	if r == nil || r.vals[k] == nil {
+		return true
+	}
+	delete(r.vals, k)
+	for i, x := range r.keys {
+		if x == k {
+			r.keys = append(r.keys[:i], r.keys[i+1:]...)
+			break
+		}
+	}
+	return true
+}
+
 // Slot returns where a key's value is, adding the key when it is new.
 func (r *godeRecord[T]) Slot(k string) *T {
 	if p := r.vals[k]; p != nil {
@@ -1727,6 +1742,104 @@ func godeGrow[T any](xs *[]T, i float64) {
 		*xs = append(*xs, make([]T, n+1-len(*xs))...)
 	}
 }`},
+	"godeGroupBy": {deps: []string{"godeRecord"}, code: `
+// godeGroupBy is Object.groupBy: an object without a prototype of the
+// items by key, in the order the keys come.
+func godeGroupBy[T any](xs []T, f func(T, float64) string) *godeRecord[[]T] {
+	r := godeNewRecord[[]T]()
+	r.nullProto = true
+	for i, x := range xs {
+		k := f(x, float64(i))
+		r.Set(k, append(r.Get(k), x))
+	}
+	return r
+}`},
+	"godeMapGroupBy": {deps: []string{"godeOrdMap"}, code: `
+// godeMapGroupBy is Map.groupBy.
+func godeMapGroupBy[T any, K comparable](xs []T, f func(T, float64) K) *godeOrdMap[K, []T] {
+	m := godeNewMap[K, []T]()
+	for i, x := range xs {
+		k := f(x, float64(i))
+		v, _ := m.Get(k)
+		m.Set(k, append(v, x))
+	}
+	return m
+}`},
+	"godeClone": {imports: []string{"reflect", "unsafe"}, code: `
+// godeClone is structuredClone: a deep copy, which keeps shared and
+// circular references as they are among the copies.
+func godeClone[T any](v T) T {
+	in := reflect.ValueOf(&v).Elem()
+	return godeCloneValue(in, map[uintptr]reflect.Value{}).Interface().(T)
+}
+
+// godeSettable is v, where it can be read and set even when it came
+// from an unexported field.
+func godeSettable(v reflect.Value) reflect.Value {
+	return reflect.NewAt(v.Type(), unsafe.Pointer(v.UnsafeAddr())).Elem()
+}
+
+func godeCloneValue(v reflect.Value, seen map[uintptr]reflect.Value) reflect.Value {
+	switch v.Kind() {
+	case reflect.Pointer:
+		if v.IsNil() {
+			return v
+		}
+		if c, ok := seen[v.Pointer()]; ok {
+			return c
+		}
+		c := reflect.New(v.Type().Elem())
+		seen[v.Pointer()] = c
+		godeCloneInto(c.Elem(), godeSettable(v.Elem()), seen)
+		return c
+	case reflect.Slice:
+		if v.IsNil() {
+			return reflect.Zero(v.Type())
+		}
+		c := reflect.MakeSlice(v.Type(), v.Len(), v.Len())
+		for i := 0; i < v.Len(); i++ {
+			godeCloneInto(c.Index(i), v.Index(i), seen)
+		}
+		return c
+	case reflect.Map:
+		if v.IsNil() {
+			return reflect.Zero(v.Type())
+		}
+		c := reflect.MakeMapWithSize(v.Type(), v.Len())
+		for it := v.MapRange(); it.Next(); {
+			c.SetMapIndex(godeCloneValue(it.Key(), seen), godeCloneValue(it.Value(), seen))
+		}
+		return c
+	case reflect.Interface:
+		if v.IsNil() {
+			return reflect.Zero(v.Type())
+		}
+		c := reflect.New(v.Type()).Elem()
+		c.Set(godeCloneValue(v.Elem(), seen))
+		return c
+	case reflect.Struct:
+		c := reflect.New(v.Type()).Elem()
+		src := reflect.New(v.Type()).Elem()
+		src.Set(v)
+		godeCloneInto(c, src, seen)
+		return c
+	}
+	return v
+}
+
+// godeCloneInto sets dst, settable, to a copy of src, addressable.
+func godeCloneInto(dst, src reflect.Value, seen map[uintptr]reflect.Value) {
+	if src.Kind() != reflect.Struct {
+		if src.CanAddr() {
+			src = godeSettable(src)
+		}
+		dst.Set(godeCloneValue(src, seen))
+		return
+	}
+	for i := 0; i < src.NumField(); i++ {
+		godeCloneInto(godeSettable(dst.Field(i)), src.Field(i), seen)
+	}
+}`},
 	"godeMapSlice": {code: `
 // godeMapSlice is a new slice of f of each element of xs, nil for nil.
 func godeMapSlice[T, U any](xs []T, f func(T) U) []U {
@@ -2237,6 +2350,66 @@ func godeFindAs[T any](xs []any, f func(any, float64) bool) *T {
 	}
 	return nil
 }`},
+
+	"godeFindLast": {code: `
+func godeFindLast[T any](xs []T, f func(T, float64) bool) T {
+	for i := len(xs) - 1; i >= 0; i-- {
+		if f(xs[i], float64(i)) {
+			return xs[i]
+		}
+	}
+	var zero T
+	return zero
+}`},
+
+	"godeFindLastPtr": {code: `
+func godeFindLastPtr[T any](xs []T, f func(T, float64) bool) *T {
+	for i := len(xs) - 1; i >= 0; i-- {
+		if f(xs[i], float64(i)) {
+			x := xs[i]
+			return &x
+		}
+	}
+	return nil
+}`},
+
+	"godeFindLastAs": {code: `
+func godeFindLastAs[T any](xs []any, f func(any, float64) bool) *T {
+	for i := len(xs) - 1; i >= 0; i-- {
+		if f(xs[i], float64(i)) {
+			v := xs[i].(T)
+			return &v
+		}
+	}
+	return nil
+}`},
+
+	"godeFindLastIndex": {code: `
+func godeFindLastIndex[T any](xs []T, f func(T, float64) bool) float64 {
+	for i := len(xs) - 1; i >= 0; i-- {
+		if f(xs[i], float64(i)) {
+			return float64(i)
+		}
+	}
+	return -1
+}`},
+
+	"godeWith": {code: `
+// godeWith is xs.with(i, v): a copy with element i, from the end when
+// negative, set; out of range throws a RangeError.
+func godeWith[T any](xs []T, i float64, v T) []T {
+	n := int(i)
+	if n < 0 {
+		n += len(xs)
+	}
+	if n < 0 || n >= len(xs) {
+		panic("RangeError: Invalid index : " + godeNumStr(i))
+	}
+	out := make([]T, len(xs))
+	copy(out, xs)
+	out[n] = v
+	return out
+}`, deps: []string{"godeNumStr"}},
 
 	"godeFindPtr": {code: `
 func godeFindPtr[T any](xs []T, f func(T, float64) bool) *T {

@@ -96,6 +96,24 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 		return c.binary(e, expected)
 	case *syntax.UnaryExpr:
 		x := c.expr(e.X, nil)
+		if e.Op == "delete" {
+			// delete r[k] of a Record, or delete o.p of an optional
+			// property, which is then undefined.
+			switch t := e.X.(type) {
+			case *syntax.MemberExpr:
+				if info := c.Info.Members[t]; info != nil && (info.Builtin == "record.key" || info.Field != nil && info.Field.Optional && info.Union == nil && !t.Optional) {
+					return Bool
+				}
+			case *syntax.IndexExpr:
+				if xt := c.Info.Types[t.X]; xt != nil && xt.Kind == KRecord && !t.Optional {
+					return Bool
+				}
+			}
+			if x.Kind != KInvalid {
+				c.errorf(e.Pos, "GODE_SUBSET_001", "delete is supported on keys of a Record and on optional properties")
+			}
+			return Invalid
+		}
 		switch e.Op {
 		case "!":
 			c.truthyType(e.X.ExprPos(), x)

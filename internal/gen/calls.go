@@ -560,6 +560,29 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 		}
 		g.use("slices")
 		return "slices.Clone(" + arg(0) + ")"
+	case "structuredClone":
+		g.helper("godeClone")
+		return "godeClone(" + arg(0) + ")"
+	case "Object.freeze":
+		return arg(0)
+	case "Object.groupBy", "Map.groupBy":
+		xs := arg(0)
+		arrow := e.Args[1].(*syntax.ArrowFunc)
+		ft := g.typeOf(arrow).Func
+		elem := g.typeOf(e.Args[0]).Elem
+		fn := g.arrow(arrow, &check.Func{Params: []*check.Type{elem, check.Number}, Result: ft.Result})
+		if name == "Map.groupBy" {
+			g.helper("godeMapGroupBy")
+			return fmt.Sprintf("godeMapGroupBy(%s, %s)", xs, fn)
+		}
+		if ft.Result.Kind == check.KNumber {
+			g.helper("godeNumStr")
+			f := g.temp()
+			g.line("%s := %s", f, fn)
+			fn = fmt.Sprintf("func(x %s, i float64) string { return godeNumStr(%s(x, i)) }", g.goType(elem), f)
+		}
+		g.helper("godeGroupBy")
+		return fmt.Sprintf("godeGroupBy(%s, %s)", xs, fn)
 	case "Object.fromEntries":
 		at := g.typeOf(e.Args[0])
 		rec := g.temp()
@@ -960,21 +983,30 @@ func (g *gen) arrayMethod(e *syntax.CallExpr, recvType *check.Type, method strin
 			return fmt.Sprintf("godeDerefAll(%s)", out)
 		}
 		return out
-	case "find":
+	case "find", "findLast":
+		name := "godeFind"
+		if method == "findLast" {
+			name = "godeFindLast"
+		}
 		if to := check.NonNull(g.typeOf(e)); elem.Kind == check.KUnknown && to.Kind != check.KUnknown {
-			g.helper("godeFindAs")
-			return fmt.Sprintf("godeFindAs[%s](%s, %s)", g.goType(to), recv, callback(0, elem, check.Number))
+			g.helper(name + "As")
+			return fmt.Sprintf("%sAs[%s](%s, %s)", name, g.goType(to), recv, callback(0, elem, check.Number))
 		}
 		if elem.Kind == check.KNullable && g.typeOf(e).Kind == check.KNullable && g.typeOf(e).Elem.Kind != check.KNullable {
 			// Narrowed: the element found, or nil.
-			return helper("godeFind", callback(0, elem, check.Number))
+			return helper(name, callback(0, elem, check.Number))
 		}
 		if elem.IsReference() {
-			return helper("godeFind", callback(0, elem, check.Number))
+			return helper(name, callback(0, elem, check.Number))
 		}
-		return helper("godeFindPtr", callback(0, elem, check.Number))
+		return helper(name+"Ptr", callback(0, elem, check.Number))
 	case "findIndex":
 		return helper("godeFindIndex", callback(0, elem, check.Number))
+	case "findLastIndex":
+		return helper("godeFindLastIndex", callback(0, elem, check.Number))
+	case "with":
+		g.helper("godeWith")
+		return fmt.Sprintf("godeWith(%s, %s, %s)", recv, g.expr(e.Args[0]), g.valueAs(e.Args[1], elem))
 	case "at":
 		return g.atMethod(recv, g.expr(e.Args[0]), recvType, g.typeOf(e))
 	case "entries":

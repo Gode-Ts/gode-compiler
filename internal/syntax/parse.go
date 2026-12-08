@@ -1176,6 +1176,11 @@ func (c *converter) varDeclarator(n *tree_sitter.Node, isConst bool) Stmt {
 func (c *converter) exprStmt(n *tree_sitter.Node) Stmt {
 	pos := c.pos(n)
 	if n.Kind() == "call_expression" && !optionalCall(n) {
+		if s := c.assignStmt(pos, c.expr(n)); s != nil {
+			return s
+		}
+	}
+	if n.Kind() == "call_expression" && !optionalCall(n) {
 		// (groups[k] ??= []).push(x): the assignment, then the call on
 		// its target, read again.
 		if fn := n.ChildByFieldName("function"); fn != nil && fn.Kind() == "member_expression" {
@@ -1311,7 +1316,7 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 	case "unary_expression":
 		op := c.text(n.ChildByFieldName("operator"))
 		switch op {
-		case "!", "-", "+", "typeof", "~":
+		case "!", "-", "+", "typeof", "~", "delete":
 		default:
 			c.unsupported(n, "operator "+op)
 		}
@@ -1334,6 +1339,10 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 		}
 		fn := n.ChildByFieldName("function")
 		args := n.ChildByFieldName("arguments")
+		if args != nil && args.Kind() == "template_string" && c.text(fn) == "String.raw" {
+			// String.raw`a\n${x}`: the template as written, escapes kept.
+			return c.templateOf(args, true)
+		}
 		if args == nil || args.Kind() != "arguments" {
 			c.unsupported(n, "tagged template")
 			return &CallExpr{Pos: pos, Fn: c.expr(fn)}
@@ -1484,7 +1493,11 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 	return &NullLit{Pos: pos}
 }
 
-func (c *converter) template(n *tree_sitter.Node) Expr {
+func (c *converter) template(n *tree_sitter.Node) Expr { return c.templateOf(n, false) }
+
+// templateOf reads a template string, its escapes resolved or, raw, as
+// written.
+func (c *converter) templateOf(n *tree_sitter.Node, raw bool) Expr {
 	t := &TemplateLit{Pos: c.pos(n)}
 	var part strings.Builder
 	for _, child := range namedChildren(n) {
@@ -1492,6 +1505,10 @@ func (c *converter) template(n *tree_sitter.Node) Expr {
 		case "string_fragment":
 			part.WriteString(c.text(child))
 		case "escape_sequence":
+			if raw {
+				part.WriteString(c.text(child))
+				continue
+			}
 			part.WriteString(cookEscape(c.text(child)))
 		case "template_substitution":
 			t.Parts = append(t.Parts, part.String())
@@ -1702,4 +1719,52 @@ func isPlace(e Expr) bool {
 		}
 	}
 	return false
+}
+
+// assignStmt reads Object.assign(target, { a: x, b }) as a statement,
+// of a target that is a name or a property path and sources written as
+// object literals: the values, in order, then target.a = x, target.b =
+// b, as JavaScript sets them after reading every source.
+func (c *converter) assignStmt(pos Pos, e Expr) Stmt {
+	call, ok := e.(*CallExpr)
+	if !ok || len(call.Args) < 2 {
+		return nil
+	}
+	m, ok := call.Fn.(*MemberExpr)
+	if !ok || m.Name != "assign" || m.Optional {
+		return nil
+	}
+	if id, ok := m.X.(*Ident); !ok || id.Name != "Object" || !isPlace(call.Args[0]) {
+		return nil
+	}
+	var props []*Prop
+	for _, a := range call.Args[1:] {
+		lit, ok := a.(*ObjectLit)
+		if !ok {
+			return nil
+		}
+		for _, p := range lit.Props {
+			if p.Spread {
+				return nil
+			}
+		}
+		props = append(props, lit.Props...)
+	}
+	out := &Block{Pos: pos, Flat: true}
+	var sets []Stmt
+	for _, p := range props {
+		v := c.temp("val")
+		out.Stmts = append(out.Stmts, &VarStmt{Pos: p.Pos, Const: true, Name: v, Value: p.Value})
+		var target Expr
+		if p.KeyExpr != nil {
+			k := c.temp("key")
+			out.Stmts = append(out.Stmts, &VarStmt{Pos: p.Pos, Const: true, Name: k, Value: p.KeyExpr})
+			target = &IndexExpr{Pos: p.Pos, X: Clone(call.Args[0]), Index: &Ident{Pos: p.Pos, Name: k}}
+		} else {
+			target = &MemberExpr{Pos: p.Pos, X: Clone(call.Args[0]), Name: p.Key}
+		}
+		sets = append(sets, &AssignStmt{Pos: p.Pos, Op: "=", Target: target, Value: &Ident{Pos: p.Pos, Name: v}})
+	}
+	out.Stmts = append(out.Stmts, sets...)
+	return out
 }

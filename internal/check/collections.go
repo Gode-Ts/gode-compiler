@@ -188,6 +188,13 @@ func (c *Checker) collectionCall(e *syntax.CallExpr, recv *Type, method string) 
 		}
 	} else if method == "add" {
 		return sig(recv, key)
+	} else {
+		switch method {
+		case "union", "intersection", "difference", "symmetricDifference":
+			return sig(recv, recv)
+		case "isSubsetOf", "isSupersetOf", "isDisjointFrom":
+			return sig(Bool, recv)
+		}
 	}
 	c.errorf(e.Fn.ExprPos(), "GODE_SUBSET_001", "%s method %s() is not supported", map[bool]string{true: "Map", false: "Set"}[recv.Kind == KMap], method)
 	c.args(e.Args)

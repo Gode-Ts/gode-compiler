@@ -858,6 +858,14 @@ func (g *gen) coalesce(e *syntax.BinaryExpr, t *check.Type) string {
 }
 
 func (g *gen) unary(e *syntax.UnaryExpr) string {
+	if e.Op == "delete" {
+		if recv, key, ok := g.recordTarget(e.X); ok {
+			return recv + ".Delete(" + key + ")"
+		}
+		m := e.X.(*syntax.MemberExpr)
+		g.line("%s.%s = nil", g.expr(m.X), g.info.Members[m].Field.GoName)
+		return "true"
+	}
 	switch e.Op {
 	case "!":
 		c := g.cond(e.X)

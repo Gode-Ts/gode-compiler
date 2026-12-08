@@ -534,6 +534,12 @@ func (g *gen) stmt(s syntax.Stmt) {
 			g.yield(y)
 			return
 		}
+		if u, ok := s.X.(*syntax.UnaryExpr); ok && u.Op == "delete" {
+			if x := g.unary(u); x != "true" {
+				g.line("%s", x)
+			}
+			return
+		}
 		g.exprStmt(s.X)
 	case *syntax.AssignStmt:
 		g.assign(s)
