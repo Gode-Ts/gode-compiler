@@ -1,1 +1,0 @@
-../../testdata/golden/unsupported-generic-method/input.ts:2:3 GODE_SUBSET_001 error: unsupported generic method: id<T>(x: T): T { return x }

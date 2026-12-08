@@ -1,6 +1,6 @@
 // Generic classes: instances by type arguments, contextual and inferred
 // from the constructor, recursive ones, defaults of type parameters; and
-// methods returning this.
+// methods returning this; generic methods.
 
 class Stack<T> {
   private items: T[] = []
@@ -165,5 +165,40 @@ class Query {
 export function main(): void {
   mainA()
   mainB()
+  mainC()
   console.log(new Query().where("a = 1").limit(5).build())
+}
+
+class Box2<T> {
+  constructor(public value: T) {}
+  map<U>(f: (v: T) => U): Box2<U> {
+    return new Box2<U>(f(this.value))
+  }
+  pairWith<U>(other: Box2<U>): [T, U] {
+    return [this.value, other.value]
+  }
+}
+
+class Registry {
+  private items = new Map<string, number>()
+  add(name: string, n: number): void {
+    this.items.set(name, n)
+  }
+  collect<R>(f: (name: string, n: number) => R): R[] {
+    const out: R[] = []
+    for (const [k, v] of this.items) out.push(f(k, v))
+    return out
+  }
+}
+
+function mainC(): void {
+  const b = new Box2(21)
+  const s = b.map((n) => n * 2).map((n) => `n=${n}`)
+  console.log(b.value, s.value, s, b.pairWith(s))
+  const flags = s.map((x) => x.length > 3)
+  console.log(flags.value)
+  const r = new Registry()
+  r.add("a", 1)
+  r.add("b", 2)
+  console.log(r.collect((k, v) => k + v), r.collect((k, v) => v * 10))
 }

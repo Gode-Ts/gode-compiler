@@ -46,6 +46,9 @@ type ClassMethod struct {
 	Params   []*Param
 	Result   *TypeExpr
 	Body     *Block
+	// TypeParams make a generic method, instantiated by each call as a
+	// generic function is.
+	TypeParams []*TypeParam
 }
 
 // programClass reads a class declared by the program.
@@ -163,8 +166,8 @@ func (c *converter) classMethod(m *tree_sitter.Node) *ClassMethod {
 	if hasToken(m, "*") {
 		c.unsupported(m, "generator method")
 	}
-	if m.ChildByFieldName("type_parameters") != nil {
-		c.unsupported(m, "generic method")
+	if tp := m.ChildByFieldName("type_parameters"); tp != nil {
+		cm.TypeParams = c.typeParams(tp)
 	}
 	cm.Params = c.params(m.ChildByFieldName("parameters"))
 	if ret := m.ChildByFieldName("return_type"); ret != nil {

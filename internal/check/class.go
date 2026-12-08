@@ -15,12 +15,14 @@ import (
 type ClassInfo struct {
 	Name   string
 	GoName string
-	// generic is the generic class this is an instance of.
-	generic *genericClass
-	Decl    *syntax.ClassDecl
-	Struct  *Struct
-	Type    *Type
-	Ctor    *FuncInfo
+	// generic is the generic class this is an instance of, and TypeArgs
+	// the arguments of its type parameters.
+	generic  *genericClass
+	TypeArgs []*Type
+	Decl     *syntax.ClassDecl
+	Struct   *Struct
+	Type     *Type
+	Ctor     *FuncInfo
 	// Methods, Getters and Setters are the instance members by name.
 	Methods map[string]*FuncInfo
 	Getters map[string]*FuncInfo
@@ -371,6 +373,8 @@ func (c *Checker) programClassMembers(ci *ClassInfo, cd *syntax.ClassDecl) {
 			fi := method(m, display, "GodeSet"+names.Exported(goLocal(m.Name)))
 			fi.Type.Result = Void
 			ci.Setters[m.Name] = fi
+		case len(m.TypeParams) > 0:
+			ci.Methods[m.Name] = c.genericMethod(ci, m, display, this, super)
 		default:
 			ci.Methods[m.Name] = method(m, display, methodGoName(m.Name))
 		}

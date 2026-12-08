@@ -81,6 +81,9 @@ func (c *Checker) classInstance(pos syntax.Pos, gc *genericClass, args []*Type) 
 	decl.TypeParams = nil
 	ci := &ClassInfo{Name: gc.decl.Name, GoName: fmt.Sprintf("%s_%d", gc.goName, len(gc.insts)+1), Decl: decl, path: gc.path, generic: gc,
 		Methods: map[string]*FuncInfo{}, Getters: map[string]*FuncInfo{}, Setters: map[string]*FuncInfo{}, Abstract: decl.Abstract}
+	for _, tp := range params {
+		ci.TypeArgs = append(ci.TypeArgs, bind[tp.Name])
+	}
 	ci.Struct = &Struct{Name: gc.decl.Name + "<" + strings.Join(shown, ", ") + ">", GoName: ci.GoName, Class: ci}
 	ci.Type = &Type{Kind: KStruct, Struct: ci.Struct}
 	gc.insts[k] = ci
@@ -192,4 +195,35 @@ func widen(t *Type) *Type {
 		return String
 	}
 	return t
+}
+
+// genericMethod declares map<U>(...), a generic method of ci: a template
+// whose calls make instances, as those of a generic function, with the
+// type parameters of ci's generic class bound as they are in ci.
+func (c *Checker) genericMethod(ci *ClassInfo, m *syntax.ClassMethod, display string, this, super *Symbol) *FuncInfo {
+	if m.Static || m.Kind != "method" || m.Abstract || m.Body == nil {
+		c.errorf(m.Pos, "GODE_SUBSET_001", "only methods with a body can be generic")
+	}
+	decl := &syntax.FuncDecl{Pos: m.Pos, Name: display, Async: m.Async, Params: m.Params, Result: m.Result, Body: m.Body, TypeParams: m.TypeParams}
+	if decl.Body == nil {
+		decl.Body = &syntax.Block{Pos: m.Pos}
+	}
+	outer := c.typeArgs
+	fi := &FuncInfo{Decl: decl, Name: display, GoName: methodGoName(m.Name), path: c.path, checked: true, Owner: ci,
+		Recv: ci, This: this, Super: super,
+		progGeneric: &progGeneric{decl: decl, insts: map[string]*FuncInfo{}, outer: outer}}
+	unknown := map[string]*Type{}
+	for name, t := range outer {
+		unknown[name] = t
+	}
+	for _, tp := range m.TypeParams {
+		unknown[tp.Name] = Unknown
+	}
+	c.withTypeArgs(unknown, func() {
+		fi.Type = c.signature(m.Pos, display, m.Params, m.Result, m.Async, false)
+	})
+	if fi.Type.Result == nil {
+		fi.Type.Result = Unknown
+	}
+	return fi
 }

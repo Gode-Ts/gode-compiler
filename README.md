@@ -79,8 +79,10 @@ Generated Go keeps TypeScript semantics where the languages differ:
   them) is a Go class of its own, `Stack_1`, as for generic functions;
   console.log shows it as `Stack`. They may refer to themselves
   (`next: ListNode<T> | null`). They cannot extend or be extended, or
-  have static members, yet. Methods may return `this`, the instance of
-  their class, for chained calls.
+  have static members, yet. Methods may be generic (`map<U>(f: (v: T) =>
+  U): Box<U>`): each call makes an instance, as for generic functions,
+  inferring `U` also from instances of generic classes. Methods may
+  return `this`, the instance of their class, for chained calls.
 - Error classes: `class HttpError extends Error` can be thrown, caught
   and told apart with `catch (e) { if (e instanceof HttpError) ... }`,
   which narrows `e` to read its own properties and methods. Errors have
@@ -331,7 +333,7 @@ recursive, and console.log and JSON show them as Node does. Not supported:
 narrowing a property path (`a.shape.kind`; copy it to a local first),
 setting a property on the un-narrowed union, and `JSON.parse` into one.
 
-Not supported yet: generic methods and arrows, `any`, unions of other
+Not supported yet: generic arrows, `any`, unions of other
 types besides `T | null`, literal unions and discriminated unions, and
 async callbacks of built-in methods other than in `Promise.all(xs.map(...))`.
 

@@ -393,6 +393,15 @@ func (c *Checker) infer(pos syntax.Pos, te *syntax.TypeExpr, t *Type, bind map[s
 			c.infer(pos, te.Args[0], t.Elem, bind, vars)
 		case te.Name == "Record" && len(te.Args) == 2 && t.Kind == KRecord:
 			c.infer(pos, te.Args[1], t.Elem, bind, vars)
+		case len(te.Args) > 0 && c.genericClasses[te.Name] != nil:
+			// Box<U> against an instance of the generic class Box.
+			if ci := classOf(t); ci != nil && ci.generic == c.genericClasses[te.Name] {
+				for i, a := range te.Args {
+					if i < len(ci.TypeArgs) {
+						c.infer(pos, a, ci.TypeArgs[i], bind, vars)
+					}
+				}
+			}
 		case len(te.Args) > 0:
 			c.inferGeneric(pos, te, t, bind, vars)
 		}

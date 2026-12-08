@@ -16,6 +16,9 @@ type progGeneric struct {
 	decl  *syntax.FuncDecl
 	insts map[string]*FuncInfo
 	order []*FuncInfo
+	// outer binds the type parameters of the generic class a generic
+	// method is in.
+	outer map[string]*Type
 }
 
 // maxInstances bounds the instances of one generic function, which a
@@ -59,6 +62,9 @@ func (c *Checker) progGenericCall(e *syntax.CallExpr, tmpl *FuncInfo, awaited bo
 	fd := g.decl
 	vars := map[string]bool{}
 	bind := map[string]*Type{}
+	for name, t := range g.outer {
+		bind[name] = t
+	}
 	for _, tp := range fd.TypeParams {
 		vars[tp.Name] = true
 	}
@@ -199,7 +205,8 @@ func (c *Checker) progInstance(pos syntax.Pos, tmpl *FuncInfo, bind map[string]*
 	}
 	decl := syntax.Clone(g.decl)
 	decl.TypeParams = nil
-	fi := &FuncInfo{Decl: decl, Name: tmpl.Name, GoName: fmt.Sprintf("%s_%d", tmpl.GoName, len(g.insts)+1), path: tmpl.path, TypeArgs: bind}
+	fi := &FuncInfo{Decl: decl, Name: tmpl.Name, GoName: fmt.Sprintf("%s_%d", tmpl.GoName, len(g.insts)+1), path: tmpl.path, TypeArgs: bind,
+		Recv: tmpl.Recv, This: tmpl.This, Super: tmpl.Super, Owner: tmpl.Owner}
 	saved := c.path
 	c.path = tmpl.path
 	c.withTypeArgs(bind, func() {
