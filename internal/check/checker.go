@@ -210,6 +210,9 @@ type Info struct {
 	ValuesThrow bool
 	// Labels tells how break and continue use each label.
 	Labels map[*syntax.LabeledStmt]LabelUse
+	// Lookups marks rec[k] and xs[i] read as T | undefined: undefined when
+	// the key or index is not there, as in JavaScript.
+	Lookups map[syntax.Expr]bool
 	// ErrorNames gives the name of x instanceof RangeError and the other
 	// native errors.
 	ErrorNames map[*syntax.BinaryExpr]string
@@ -400,6 +403,9 @@ type Checker struct {
 	enums          map[string]*enumInfo
 	numberFormat   *Type // Intl.NumberFormat, once used
 	condCtx        map[*syntax.BinaryExpr]bool
+	// nullChecked are the names the program compares with null or
+	// undefined: a const set to rec[k] may then be undefined.
+	nullChecked map[string]bool
 	// funcGoNames are the Go names of the program's functions, which a
 	// type of the same name, as Point for point(), keeps apart from.
 	funcGoNames map[string]bool
@@ -501,6 +507,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 			WriteBacks:  map[*syntax.CallExpr]*syntax.CallExpr{},
 			CondLogic:   map[*syntax.BinaryExpr]bool{},
 			ErrorNames:  map[*syntax.BinaryExpr]string{},
+			Lookups:     map[syntax.Expr]bool{},
 			News:        map[*syntax.NewExpr]*FuncInfo{},
 			Supers:      map[*syntax.CallExpr]*FuncInfo{},
 			InstanceOf:  map[*syntax.BinaryExpr]*ClassInfo{},
@@ -527,6 +534,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 		}
 	}
 	c.declareEnums(files)
+	c.nullChecked = nullCheckedNames(files)
 	c.collectModules(files)
 	for _, f := range files {
 		c.path = f.Path
@@ -1536,6 +1544,12 @@ func (c *Checker) varType(v *syntax.VarStmt) *Type {
 		return Invalid
 	}
 	t := c.expr(v.Value, nil)
+	if _, ix := v.Value.(*syntax.IndexExpr); ix && c.nullChecked[v.Name] && t.Kind != KNullable && t.Kind != KInvalid && (IsRecordLookup(c.Info, v.Value) || IsArrayLookup(c.Info, v.Value)) {
+		// const v = rec[k]; if (v === undefined) ...: v may be undefined.
+		t = UndefOf(t)
+		c.Info.Lookups[v.Value] = true
+		c.Info.Types[v.Value] = t
+	}
 	switch t.Kind {
 	case KNull:
 		c.errorf(v.Pos, "GODE_TYPE_001", "cannot infer the type of %q from null; add a type annotation such as T | null", v.Name)
@@ -2321,6 +2335,21 @@ func (c *Checker) markThrow(pos syntax.Pos) {
 	if fn == nil {
 		c.errorf(pos, "GODE_SUBSET_001", "errors cannot be raised at the top level")
 		return
+	}
+	if !fn.canThrow && fn.arrow != nil && fn.arrow.Inline {
+		// throw in the callback of a built-in method: it panics, and the
+		// method's call raises the error where it is, out to the function
+		// it is in, or the try around it.
+		for fn.arrow != nil && fn.arrow.Inline && fn.tryDepth == 0 {
+			fn.arrow.Panics = true
+			if fn.outer == nil {
+				break
+			}
+			fn = fn.outer
+		}
+		if fn.tryDepth > 0 || fn.arrow != nil && fn.arrow.Inline {
+			return
+		}
 	}
 	if !fn.canThrow {
 		c.errorf(pos, "GODE_SUBSET_001", "callbacks cannot throw or await; use a for...of loop")
@@ -3383,4 +3412,50 @@ func (c *Checker) yield(y *syntax.YieldExpr) {
 		return
 	}
 	c.want(y.X, c.expr(y.X, want), want)
+}
+
+// nullCheckedNames are the names compared with null or undefined (===,
+// !==, ==, !=), tested with typeof x === "undefined", or the left side
+// of ??, anywhere in the files.
+func nullCheckedNames(files []*syntax.File) map[string]bool {
+	out := map[string]bool{}
+	name := func(e syntax.Expr) string {
+		if u, ok := e.(*syntax.UnaryExpr); ok && u.Op == "typeof" {
+			e = u.X
+		}
+		if id, ok := e.(*syntax.Ident); ok {
+			return id.Name
+		}
+		return ""
+	}
+	nullish := func(e syntax.Expr) bool {
+		if s, ok := e.(*syntax.StringLit); ok {
+			return s.Value == "undefined"
+		}
+		_, ok := e.(*syntax.NullLit)
+		return ok
+	}
+	for _, f := range files {
+		syntax.Walk(f, func(n any) bool {
+			b, ok := n.(*syntax.BinaryExpr)
+			if !ok {
+				return true
+			}
+			switch b.Op {
+			case "===", "!==", "==", "!=":
+				if nullish(b.Y) && name(b.X) != "" {
+					out[name(b.X)] = true
+				}
+				if nullish(b.X) && name(b.Y) != "" {
+					out[name(b.Y)] = true
+				}
+			case "??":
+				if id, ok := b.X.(*syntax.Ident); ok {
+					out[id.Name] = true
+				}
+			}
+			return true
+		})
+	}
+	return out
 }

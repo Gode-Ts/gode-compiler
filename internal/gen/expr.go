@@ -1198,8 +1198,36 @@ func fieldNamed(st *check.Struct, name string) *check.Field {
 	panic("gen: unknown field " + name)
 }
 
+// lookup writes rec[k] or xs[i] read as T | undefined: nil when the key
+// or index is not there.
+func (g *gen) lookup(e *syntax.IndexExpr) string {
+	t := g.typeOf(e)
+	xs := g.expr(e.X)
+	if !isSimple(xs) {
+		tx := g.temp()
+		g.line("%s := %s", tx, xs)
+		xs = tx
+	}
+	elem := check.NonNull(g.typeOf(e.X)).Elem
+	tmp := g.temp()
+	g.line("var %s %s", tmp, g.goType(t))
+	if check.NonNull(g.typeOf(e.X)).Kind == check.KRecord {
+		g.line("if v, ok := %s.Lookup(%s); ok {", xs, g.expr(e.Index))
+	} else {
+		g.helper("godeIndexIn")
+		g.line("if i, ok := godeIndexIn(%s, len(%s)); ok {", g.expr(e.Index), xs)
+		g.line("v := %s[i]", xs)
+	}
+	g.line("%s = %s", tmp, g.convert("v", elem, t))
+	g.line("}")
+	return tmp
+}
+
 // index writes x[i], and a?.[i], which is undefined when a is not there.
 func (g *gen) index(e *syntax.IndexExpr) string {
+	if g.info.Lookups[e] {
+		return g.lookup(e)
+	}
 	xt := g.typeOf(e.X)
 	if !e.Optional && !(xt.Kind == check.KNullable && check.InOptChain(e.X)) {
 		return g.indexOn(g.expr(e.X), xt, e)

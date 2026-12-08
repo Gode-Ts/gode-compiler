@@ -47,6 +47,13 @@ Generated Go keeps TypeScript semantics where the languages differ:
 - A non-null assertion binds as in TypeScript: `1 - d!.getTime()` and
   `1 + m.get(k)! * 2` (tree-sitter's grammar reads them as `(1 - d)!...`;
   the parser puts the `!` back on its operand).
+- `throw` in the callback of a built-in method (`map`, `forEach`, `sort`,
+  `replace` with a function, ...) raises the error from the method's
+  call, to a `try` around it or out of the function, as a throwing call
+  in such a callback already did.
+- `const v = rec[k]` and `const x = xs[i]`, where the program compares the
+  name with `undefined` or `null` (or uses it with `??`), are `T |
+  undefined`: undefined when the key or index is not there.
 - `xs[i] ?? fallback` on an array gives the fallback when `i` is not an
   index of `xs` (past its end, negative or fractional), as JavaScript
   reads such an element as undefined; `??` on a value that is never null,
