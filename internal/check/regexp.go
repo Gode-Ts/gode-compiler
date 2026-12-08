@@ -250,7 +250,13 @@ func (c *Checker) stringRegexCall(e *syntax.CallExpr, method string) (*Type, boo
 			params = append(params, String)
 		}
 	default:
-		for i := 0; i < rx.Groups; i++ {
+		for i := 1; i <= rx.Groups; i++ {
+			if i < len(arrow.Params) && arrow.Params[i].Optional {
+				// (m, name, filter?: string): undefined when the group
+				// does not take part in the match.
+				params = append(params, UndefOf(String))
+				continue
+			}
 			params = append(params, String)
 		}
 		params = append(params, Number, String)

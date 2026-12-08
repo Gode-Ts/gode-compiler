@@ -23,6 +23,14 @@ func init() {
 	helperDefs["godeReplaceStr"] = helperDef{imports: []string{"strings", "unicode/utf8"}, deps: []string{"godeRxExpand", "godeU16Len"}, code: godeReplaceStrCode}
 	helperDefs["godeRxExpand"] = helperDef{imports: []string{"strings"}, deps: []string{"godeRecord"}, code: godeRxExpandCode}
 	helperDefs["godeU16Len"] = helperDef{imports: []string{"unicode/utf8"}, code: godeU16LenCode}
+	helperDefs["godeRxGroupPtr"] = helperDef{deps: []string{"godeRegExp"}, code: `
+// godeRxGroupPtr is group i of a match, nil when it did not take part.
+func godeRxGroupPtr(m []string, i int) *string {
+	if godeRxUnset(m, i) {
+		return nil
+	}
+	return &m[i]
+}`}
 	helperDefs["godeRegExp"] = helperDef{imports: []string{"regexp", "regexp/syntax", "strconv", "strings", "sync", "unicode/utf8"}, deps: []string{"godeRxTranslate", "godeRecord", "godeRxExpand", "godeU16Len", "godeNamedError"}, code: godeRegExpCode}
 }
 
@@ -852,6 +860,9 @@ func (g *gen) replaceFunc(e *syntax.CallExpr) string {
 			args[i] = "m[0]"
 		case rx == nil:
 			args[i] = fmt.Sprintf("godeRxArg(m, %d)", i)
+		case i <= rx.Groups && fnType.Params[i].Kind == check.KNullable:
+			g.helper("godeRxGroupPtr")
+			args[i] = fmt.Sprintf("godeRxGroupPtr(m, %d)", i)
 		case i <= rx.Groups:
 			args[i] = fmt.Sprintf("m[%d]", i)
 		case i == rx.Groups+1:

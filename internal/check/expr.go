@@ -1437,6 +1437,9 @@ func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type
 			t = UndefOf(t)
 		case p.Type != nil:
 			t = c.resolveType(p.Type)
+			if p.Optional {
+				t = UndefOf(t)
+			}
 			if want != nil && i < len(want.Params) && !Identical(t, want.Params[i]) {
 				c.errorf(p.Pos, "GODE_TYPE_002", "parameter %q should be %s", p.Name, want.Params[i])
 			}
