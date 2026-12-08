@@ -320,6 +320,15 @@ func (c *Checker) arrayCall(e *syntax.CallExpr, recv *Type, method string) *Type
 		extra(1)
 		cb(0, nil)
 		return Void
+	case "entries":
+		extra(0)
+		return IterOf(TupleOf(Number, elem))
+	case "keys":
+		extra(0)
+		return IterOf(Number)
+	case "values":
+		extra(0)
+		return IterOf(elem)
 	case "at":
 		extra(1)
 		if len(e.Args) != 1 {

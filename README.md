@@ -197,7 +197,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
   Conf`, which decodes a `Conf`), drops `null` from a `T | null`, and
   reads an `unknown` as `T` (the value itself when it is one, else its
   JSON decoded as `T`). `as const` and `satisfies T` check and keep the
-  value's type.
+  value's type, except that an array literal of elements of different
+  types `as const` is a tuple: `new Map(users.map((u) => [u.id, u] as
+  const))`.
 - Assignments are also values: `while ((m = re.exec(s)) !== null)`,
   `xs[i++]`, `a = b = 0`, `++x`, `x++` and `(total += x)`, in JavaScript's
   order of evaluation and only where `&&`, `||` and `?:` reach them. The
@@ -310,7 +312,8 @@ constants (`MAX_SAFE_INTEGER`, `EPSILON`, ...), `Math.*` (with `hypot`,
 `atan2`, `cbrt`, `log2`, `log10`, the trigonometric and hyperbolic
 functions and the constants), `toFixed`, `toPrecision` and
 `toString(radix)` on numbers, written digit for digit as V8 writes them,
-`at` on strings and arrays, `Array.isArray`, `Array.from` (of an array, a
+`at` on strings and arrays, `entries()`, `keys()` and `values()` on arrays
+(iterators, as for Maps), `Array.isArray`, `Array.from` (of an array, a
 string or `{ length: n }` with a function), `Object.entries` on
 `Record<string, T>`, `JSON.stringify` (also `JSON.stringify(v, null,
 space)`, indented as JavaScript does; replacers are not supported),

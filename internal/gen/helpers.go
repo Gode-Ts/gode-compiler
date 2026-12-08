@@ -1981,6 +1981,21 @@ func godeBoolOpt(b bool) int {
 	return 2
 }`},
 
+	"godeArrayEntries": {code: `
+// godeArrayEntries is xs.entries(), keys() or values(): an iterator over
+// the elements, made into T with their indexes.
+func godeArrayEntries[V, T any](xs []V, mk func(float64, V) T) func() (T, bool) {
+	i := 0
+	return func() (T, bool) {
+		if i < len(xs) {
+			i++
+			return mk(float64(i-1), xs[i-1]), true
+		}
+		var zero T
+		return zero, false
+	}
+}`},
+
 	"godeStrPrim": {imports: []string{"strconv"}, deps: []string{"godeNumStr"}, code: `
 // godeStrPrim is String(v) of a string, number, boolean or null.
 func godeStrPrim(v any) string {

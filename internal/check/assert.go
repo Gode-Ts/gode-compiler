@@ -1,11 +1,32 @@
 package check
 
-import "github.com/Gode-Ts/gode-compiler/internal/syntax"
+import (
+	"slices"
+
+	"github.com/Gode-Ts/gode-compiler/internal/syntax"
+)
 
 // assertExpr checks x as T, x as const, x satisfies T and x!.
 func (c *Checker) assertExpr(e *syntax.AssertExpr, expected *Type) *Type {
 	switch e.Op {
 	case "const":
+		if lit, ok := e.X.(*syntax.ArrayLit); ok && expected == nil && len(lit.Elems) >= 2 && len(lit.Elems) <= MaxTuple && !slices.ContainsFunc(lit.Elems, isSpread) {
+			// [id, task] as const: a tuple, when its elements differ.
+			mark := len(c.diags)
+			types := make([]*Type, len(lit.Elems))
+			same := true
+			for i, el := range lit.Elems {
+				types[i] = NonNull(c.expr(el, nil))
+				if types[i].Kind == KString {
+					types[i] = String // the type, not the literal
+				}
+				same = same && Identical(types[i], types[0])
+			}
+			c.diags = c.diags[:mark]
+			if !same {
+				return c.expr(e.X, TupleOf(types...))
+			}
+		}
 		return c.expr(e.X, expected)
 	case "!":
 		x := c.expr(e.X, nil)

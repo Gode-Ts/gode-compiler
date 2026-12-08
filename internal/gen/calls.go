@@ -933,6 +933,16 @@ func (g *gen) arrayMethod(e *syntax.CallExpr, recvType *check.Type, method strin
 		return helper("godeFindIndex", callback(0, elem, check.Number))
 	case "at":
 		return g.atMethod(recv, g.expr(e.Args[0]), recvType, g.typeOf(e))
+	case "entries":
+		g.helper("godeArrayEntries")
+		tt := g.typeOf(e).Elem
+		return fmt.Sprintf("godeArrayEntries(%s, func(i float64, v %s) %s {\nreturn %s\n})", recv, g.goType(elem), g.goType(tt), g.tupleLit([]string{"i", "v"}, tt))
+	case "keys":
+		g.helper("godeArrayEntries")
+		return fmt.Sprintf("godeArrayEntries(%s, func(i float64, _ %s) float64 { return i })", recv, g.goType(elem))
+	case "values":
+		g.helper("godeArrayEntries")
+		return fmt.Sprintf("godeArrayEntries(%s, func(_ float64, v %s) %s { return v })", recv, g.goType(elem), g.goType(elem))
 	case "sort", "toSorted", "reverse", "toReversed":
 		if strings.HasPrefix(method, "to") {
 			// A sorted or reversed copy.
