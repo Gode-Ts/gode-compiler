@@ -317,7 +317,9 @@ methods, and the common array methods (`map`, `filter`, `find`, `reduce`, ...)
 with inline arrow callbacks or functions passed by name (`xs.map(double)`,
 called with the arguments they take). Where an array of an object type is
 expected (a return type, an annotation, a parameter), the objects a `map`
-callback returns are of that type. `filter` and `find` with a type
+callback returns are of that type. `reduce<T>(f, init)` takes `T` as
+the accumulator's type, as does `reduce` where a `T` is expected of it
+(`const s: Stats = xs.reduce(..., { ... })`). `filter` and `find` with a type
 guard narrow their elements as TypeScript does: `raw.filter(isText)` on an
 `unknown[]` is `string[]` (to a primitive), and
 `pets.filter((p): p is Pet => p !== null)` drops the `null`.

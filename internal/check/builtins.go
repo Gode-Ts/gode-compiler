@@ -364,8 +364,23 @@ func (c *Checker) arrayCall(e *syntax.CallExpr, recv *Type, method string) *Type
 		}
 		// Without an initial value the first element is one.
 		init := elem
+		var acc *Type // reduce<T>(...), or a T expected of the call
+		switch {
+		case len(e.TypeArgs) == 1:
+			acc = c.resolveType(e.TypeArgs[0])
+		case len(e.TypeArgs) > 1:
+			c.errorf(e.Pos, "GODE_TYPE_002", "reduce takes one type argument")
+		case c.resultExpected[e] != nil && len(e.Args) == 2:
+			if exp := c.resultExpected[e]; exp.Kind != KInvalid && !Identical(exp, Number) && !Identical(exp, String) && !Identical(exp, Bool) {
+				acc = exp
+			}
+		}
 		if len(e.Args) == 2 {
-			init = c.expr(e.Args[1], nil)
+			init = c.expr(e.Args[1], acc)
+			if acc != nil {
+				c.want(e.Args[1], init, acc)
+				init = acc
+			}
 		}
 		arrow, ok := e.Args[0].(*syntax.ArrowFunc)
 		if !ok {
