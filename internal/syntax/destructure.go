@@ -234,7 +234,7 @@ func patternParams(file *File) {
 			has = has || len(p.Destructure) > 0
 		}
 		if has && a.Expr != nil {
-			a.Body = &Block{Pos: a.Pos, Stmts: []Stmt{&ReturnStmt{Pos: a.Expr.ExprPos(), Value: a.Expr}}}
+			a.Body = &Block{Pos: a.Pos, Stmts: []Stmt{&ReturnStmt{Pos: a.Expr.ExprPos(), Value: a.Expr, Body: true}}}
 			a.Expr = nil
 		}
 		fill(a.Params, a.Body)

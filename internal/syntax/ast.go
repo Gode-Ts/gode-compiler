@@ -288,6 +288,9 @@ type (
 	ReturnStmt struct {
 		Pos   Pos
 		Value Expr
+		// Body marks the return an arrow's expression body became: its
+		// value is dropped where the arrow returns nothing.
+		Body bool
 	}
 	// BreakStmt and ContinueStmt name the loop they leave when Label is
 	// set: break outer.

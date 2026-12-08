@@ -2037,6 +2037,30 @@ type godeNamedError struct{ name, msg string }
 func (e *godeNamedError) Error() string       { return e.msg }
 func (e *godeNamedError) GodeErrName() string { return e.name }`},
 
+	"godeFill": {code: `
+// godeFill is xs.fill(v, start, end): v from start to end, which count
+// from the end when negative.
+func godeFill[T any](xs []T, v T, bounds ...float64) []T {
+	n := len(xs)
+	at := func(i int, def int) int {
+		if i >= len(bounds) || bounds[i] != bounds[i] {
+			if i < len(bounds) {
+				return 0 // NaN
+			}
+			return def
+		}
+		k := int(bounds[i])
+		if k < 0 {
+			k += n
+		}
+		return max(0, min(k, n))
+	}
+	for i := at(0, 0); i < at(1, n); i++ {
+		xs[i] = v
+	}
+	return xs
+}`},
+
 	"godeLimit": {code: `
 // godeLimit is the first n of xs, as split's limit keeps them.
 func godeLimit[T any](xs []T, n float64) []T {

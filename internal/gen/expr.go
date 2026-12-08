@@ -227,6 +227,10 @@ func (g *gen) expr(e syntax.Expr) string {
 		if e.Name == "Date" && g.info.News[e] == nil {
 			return g.newDate(e)
 		}
+		if e.Name == "Array" && g.info.News[e] == nil {
+			t := g.typeOf(e)
+			return fmt.Sprintf("make(%s, int(%s))", g.goType(t), g.expr(e.Args[0]))
+		}
 		if e.Name == "RegExp" && g.info.News[e] == nil {
 			return g.regexNew(e)
 		}
@@ -1254,6 +1258,9 @@ func (g *gen) lookup(e *syntax.IndexExpr) string {
 
 // index writes x[i], and a?.[i], which is undefined when a is not there.
 func (g *gen) index(e *syntax.IndexExpr) string {
+	if m := g.info.IndexMembers[e]; m != nil {
+		return g.expr(m)
+	}
 	if g.info.Lookups[e] {
 		return g.lookup(e)
 	}

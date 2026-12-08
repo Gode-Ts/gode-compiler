@@ -375,6 +375,18 @@ func (c *Checker) arrayCall(e *syntax.CallExpr, recv *Type, method string) *Type
 	case "reverse", "toReversed":
 		extra(0)
 		return recv
+	case "fill":
+		// xs.fill(v, start?, end?): in place; the array itself.
+		extra(3)
+		if len(e.Args) == 0 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "fill needs a value")
+			return recv
+		}
+		c.want(e.Args[0], c.expr(e.Args[0], elem), elem)
+		for _, a := range e.Args[1:] {
+			c.want(a, c.expr(a, Number), Number)
+		}
+		return recv
 	case "reduce":
 		if len(e.Args) != 1 && len(e.Args) != 2 {
 			c.errorf(e.Pos, "GODE_TYPE_002", "reduce needs a callback and maybe an initial value")

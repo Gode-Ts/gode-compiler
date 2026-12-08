@@ -214,6 +214,8 @@ type Info struct {
 	ValuesThrow bool
 	// Labels tells how break and continue use each label.
 	Labels map[*syntax.LabeledStmt]LabelUse
+	// IndexMembers are obj[key] read as obj.name: key names one property.
+	IndexMembers map[*syntax.IndexExpr]*syntax.MemberExpr
 	// SelfRefs are the variables holding an arrow that calls itself:
 	// declared before the arrow is set.
 	SelfRefs map[*syntax.VarStmt]bool
@@ -509,29 +511,30 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 	c := &Checker{
 		condCtx: map[*syntax.BinaryExpr]bool{},
 		Info: &Info{
-			Types:       map[syntax.Expr]*Type{},
-			Uses:        map[*syntax.Ident]*Symbol{},
-			Defs:        map[syntax.Stmt][]*Symbol{},
-			Calls:       map[*syntax.CallExpr]*CallInfo{},
-			Members:     map[*syntax.MemberExpr]*MemberInfo{},
-			Asserts:     map[*syntax.AssertExpr]string{},
-			Arrows:      map[*syntax.ArrowFunc]*ArrowInfo{},
-			Parallel:    map[*syntax.VarStmt]bool{},
-			PromiseAll:  map[*syntax.CallExpr]*PromiseAllInfo{},
-			Sleeps:      map[*syntax.NewExpr]syntax.Expr{},
-			BoxedAssign: map[*syntax.AssignStmt]bool{},
-			Labels:      map[*syntax.LabeledStmt]LabelUse{},
-			WriteBacks:  map[*syntax.CallExpr]*syntax.CallExpr{},
-			CondLogic:   map[*syntax.BinaryExpr]bool{},
-			ErrorNames:  map[*syntax.BinaryExpr]string{},
-			Lookups:     map[syntax.Expr]bool{},
-			Hoists:      map[*syntax.ArrowFunc]*Hoist{},
-			SelfRefs:    map[*syntax.VarStmt]bool{},
-			News:        map[*syntax.NewExpr]*FuncInfo{},
-			Supers:      map[*syntax.CallExpr]*FuncInfo{},
-			InstanceOf:  map[*syntax.BinaryExpr]*ClassInfo{},
-			ErrorSupers: map[*syntax.CallExpr]bool{},
-			Escapes:     map[syntax.Stmt]int{},
+			Types:        map[syntax.Expr]*Type{},
+			Uses:         map[*syntax.Ident]*Symbol{},
+			Defs:         map[syntax.Stmt][]*Symbol{},
+			Calls:        map[*syntax.CallExpr]*CallInfo{},
+			Members:      map[*syntax.MemberExpr]*MemberInfo{},
+			Asserts:      map[*syntax.AssertExpr]string{},
+			Arrows:       map[*syntax.ArrowFunc]*ArrowInfo{},
+			Parallel:     map[*syntax.VarStmt]bool{},
+			PromiseAll:   map[*syntax.CallExpr]*PromiseAllInfo{},
+			Sleeps:       map[*syntax.NewExpr]syntax.Expr{},
+			BoxedAssign:  map[*syntax.AssignStmt]bool{},
+			Labels:       map[*syntax.LabeledStmt]LabelUse{},
+			WriteBacks:   map[*syntax.CallExpr]*syntax.CallExpr{},
+			CondLogic:    map[*syntax.BinaryExpr]bool{},
+			ErrorNames:   map[*syntax.BinaryExpr]string{},
+			Lookups:      map[syntax.Expr]bool{},
+			Hoists:       map[*syntax.ArrowFunc]*Hoist{},
+			SelfRefs:     map[*syntax.VarStmt]bool{},
+			IndexMembers: map[*syntax.IndexExpr]*syntax.MemberExpr{},
+			News:         map[*syntax.NewExpr]*FuncInfo{},
+			Supers:       map[*syntax.CallExpr]*FuncInfo{},
+			InstanceOf:   map[*syntax.BinaryExpr]*ClassInfo{},
+			ErrorSupers:  map[*syntax.CallExpr]bool{},
+			Escapes:      map[syntax.Stmt]int{},
 		},
 		named:          map[string]*namedType{},
 		classes:        map[string]*ClassInfo{},
@@ -915,6 +918,10 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 				return c.keyType(te)
 			}
 		}
+		if te.Name == "keyof" && len(te.Args) == 1 {
+			// keyof Events: the names of its properties.
+			return c.keyType(te)
+		}
 		return c.namedTypeRef(te)
 	case syntax.TypeMapped:
 		if c.typeModule != "" {
@@ -925,7 +932,8 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 			return c.conditionalType(te)
 		}
 	case syntax.TypeIndex:
-		if c.typeModule != "" && len(te.Args) == 1 {
+		if len(te.Args) == 1 {
+			// Events[K], with K bound to a property's name.
 			return c.indexType(te)
 		}
 		c.errorf(te.Pos, "GODE_TYPE_001", "indexed access types are not supported")
@@ -1149,7 +1157,9 @@ func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 			}
 			t := c.resolveType(te.Args[0])
 			if t.Kind != KStruct || te.Name == "Readonly" {
-				if t.Kind != KInvalid && te.Name != "Readonly" {
+				if t.Kind != KInvalid && te.Name != "Readonly" && t.Kind != KRecord {
+					// Partial<Record<K, V>> is the record: a key may be
+					// missing from one already.
 					c.errorf(te.Pos, "GODE_TYPE_001", "%s needs an object type, got %s", te.Name, t)
 				}
 				return t
@@ -2347,7 +2357,7 @@ func (c *Checker) returnStmt(s *syntax.ReturnStmt) {
 	if fn.result.Kind == KVoid {
 		// `return res.json(...)` in a handler returns nothing useful; allow
 		// returning a void call so early returns read naturally.
-		if t := c.expr(s.Value, nil); t.Kind != KVoid && t.Kind != KInvalid {
+		if t := c.expr(s.Value, nil); t.Kind != KVoid && t.Kind != KInvalid && !s.Body {
 			c.errorf(s.Pos, "GODE_TYPE_002", "this function returns nothing, but the return has a %s", t)
 		}
 		return

@@ -47,6 +47,16 @@ Generated Go keeps TypeScript semantics where the languages differ:
 - A non-null assertion binds as in TypeScript: `1 - d!.getTime()` and
   `1 + m.get(k)! * 2` (tree-sitter's grammar reads them as `(1 - d)!...`;
   the parser puts the `!` back on its operand).
+- `K extends keyof T` and `T[K]` in the program's generic functions and
+  methods: a call with a property's name, `prop(s, "size")` or
+  `emit("saved", payload)`, makes an instance with `K` that name, where
+  `obj[key]` reads that property and `Events[K]` is its type.
+- `new Array<T>(n)` (its elements start at `T`'s zero value, which
+  `fill` usually replaces) and `xs.fill(v, start?, end?)`.
+- `Partial<Record<K, V>>` is the record: its keys may be missing already.
+- An arrow whose body is an expression, given where a function returning
+  nothing is expected, drops the value: `xs.forEach(({ x }) =>
+  log.push(x))`.
 - Unions told apart by a boolean, `type Result<T> = { ok: true; value: T }
   | { ok: false; error: string }`: `if (r.ok)`, `!r.ok`, `r.ok ===
   false` and `r.ok ? ... : ...` narrow `r`.

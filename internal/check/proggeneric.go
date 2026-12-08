@@ -137,6 +137,14 @@ func (c *Checker) progGenericCall(e *syntax.CallExpr, tmpl *FuncInfo, awaited bo
 			} else {
 				types[i] = c.expr(a, expected)
 			}
+			if p.Type != nil && p.Type.Kind == syntax.TypeName && vars[p.Type.Name] && bind[p.Type.Name] == nil && keyofParam(fd.TypeParams, p.Type.Name) {
+				// K extends keyof T, given "name": K is that name.
+				if key, ok := c.literalKey(a); ok {
+					bind[p.Type.Name] = KeysOf(key)
+					types[i] = KeysOf(key)
+					continue
+				}
+			}
 			if p.Type != nil {
 				c.infer(a.ExprPos(), p.Type, types[i], bind, vars)
 			}
@@ -263,4 +271,15 @@ func (c *Checker) progInstance(pos syntax.Pos, tmpl *FuncInfo, bind map[string]*
 	g.order = append(g.order, fi)
 	c.Info.Funcs = append(c.Info.Funcs, fi)
 	return fi
+}
+
+// keyofParam reports whether the type parameter name is constrained to
+// property names, as K extends keyof T.
+func keyofParam(params []*syntax.TypeParam, name string) bool {
+	for _, tp := range params {
+		if tp.Name == name {
+			return tp.Constraint != nil && mentionsKeyof(tp.Constraint)
+		}
+	}
+	return false
 }

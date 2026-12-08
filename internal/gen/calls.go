@@ -854,6 +854,12 @@ func (g *gen) arrayMethod(e *syntax.CallExpr, recvType *check.Type, method strin
 		return fn + "(" + strings.Join(append([]string{recv}, args...), ", ") + ")"
 	}
 	switch method {
+	case "fill":
+		args := []string{g.typedConst(g.valueAs(e.Args[0], elem), elem)}
+		for _, a := range e.Args[1:] {
+			args = append(args, g.expr(a))
+		}
+		return helper("godeFill", args...)
 	case "includes":
 		g.use("slices")
 		return fmt.Sprintf("slices.Contains(%s, %s)", recv, g.typedConst(g.valueAs(e.Args[0], elem), elem))

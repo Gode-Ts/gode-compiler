@@ -167,6 +167,23 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 		if e.Name == "Map" || e.Name == "Set" {
 			return c.newCollection(e, expected)
 		}
+		if e.Name == "Array" && len(e.Args) == 1 {
+			// new Array<T>(n): n elements, written with fill(v) or set
+			// one by one; Go starts them at T's zero value.
+			var elem *Type
+			switch {
+			case len(e.TypeArgs) == 1:
+				elem = c.resolveType(e.TypeArgs[0])
+			case expected != nil && NonNull(expected).Kind == KArray:
+				elem = NonNull(expected).Elem
+			default:
+				c.errorf(e.Pos, "GODE_TYPE_001", "new Array(n) needs its element type, as new Array<number>(n)")
+				c.args(e.Args)
+				return Invalid
+			}
+			c.want(e.Args[0], c.expr(e.Args[0], Number), Number)
+			return ArrayOf(elem)
+		}
 		if len(e.TypeArgs) > 0 {
 			c.errorf(e.Pos, "GODE_TYPE_002", "type arguments are only supported on generic classes of npm packages")
 		}
@@ -824,6 +841,18 @@ func (c *Checker) indexOf(e *syntax.IndexExpr, x *Type) *Type {
 	case KInvalid:
 		c.expr(e.Index, nil)
 		return Invalid
+	case KStruct:
+		// obj[key] with key a property's name, as K extends keyof T
+		// bound to "size": that property.
+		k := c.expr(e.Index, nil)
+		if lit, ok := e.Index.(*syntax.StringLit); ok {
+			k = KeysOf(lit.Value)
+		}
+		if k.Kind == KString && len(k.Keys) == 1 {
+			m := &syntax.MemberExpr{Pos: e.Pos, X: e.X, Name: k.Keys[0]}
+			c.Info.IndexMembers[e] = m
+			return c.expr(m, nil)
+		}
 	case KLib:
 		if ix, ok := c.usedLib.(interface {
 			Index(*Checker, *syntax.IndexExpr, *Type) (*Type, bool)

@@ -696,11 +696,11 @@ func (c *converter) typeExpr(n *tree_sitter.Node) *TypeExpr {
 	case "this_type":
 		return &TypeExpr{Pos: pos, Kind: TypeName, Name: "this"}
 	case "lookup_type":
-		if parts := namedChildren(n); c.decl && len(parts) == 2 {
+		if parts := namedChildren(n); len(parts) == 2 {
 			return &TypeExpr{Pos: pos, Kind: TypeIndex, Elem: c.typeExpr(parts[0]), Args: []*TypeExpr{c.typeExpr(parts[1])}}
 		}
 	case "index_type_query":
-		if parts := namedChildren(n); c.decl && len(parts) == 1 {
+		if parts := namedChildren(n); len(parts) == 1 {
 			return &TypeExpr{Pos: pos, Kind: TypeName, Name: "keyof", Args: []*TypeExpr{c.typeExpr(parts[0])}}
 		}
 	case "nested_type_identifier":
