@@ -800,8 +800,23 @@ func (g *gen) arrayMethod(e *syntax.CallExpr, recvType *check.Type, method strin
 			return fmt.Sprintf("strings.Join(%s, %s)", recv, sep)
 		case check.KNumber:
 			return helper("godeJoinNum", sep)
+		case check.KBool:
+			return helper("godeJoinBool", sep)
 		}
-		return helper("godeJoinBool", sep)
+		// Instances with a toString(), errors, regexes: each written as
+		// a string is.
+		if !isSimple(sep) {
+			s := g.temp()
+			g.line("%s := %s", s, sep)
+			sep = s
+		}
+		parts, x := g.temp(), g.temp()
+		g.line("%s := make([]string, 0, len(%s))", parts, recv)
+		g.line("for _, %s := range %s {", x, recv)
+		g.line("%s = append(%s, %s)", parts, parts, g.strOf(x, elem))
+		g.line("}")
+		g.use("strings")
+		return fmt.Sprintf("strings.Join(%s, %s)", parts, sep)
 	case "slice":
 		args := make([]string, len(e.Args))
 		for i, a := range e.Args {

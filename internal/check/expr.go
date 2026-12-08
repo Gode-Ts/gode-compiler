@@ -85,6 +85,7 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 	case *syntax.TemplateLit:
 		for _, x := range e.Exprs {
 			t := c.expr(x, nil)
+			c.noteStringer(x.ExprPos(), t)
 			if !isPrintable(t) && !printableOrNull(t) {
 				c.errorf(x.ExprPos(), "GODE_TYPE_002", "cannot put a %s in a template string; convert it first", t)
 			}
@@ -259,6 +260,9 @@ func isPrintable(t *Type) bool {
 	case KNumber, KString, KBool, KInvalid, KRegExp, KError:
 		return true
 	}
+	if Stringer(t) != nil {
+		return true
+	}
 	// An instance of a class extending Error: "Name: message".
 	return classOf(t) != nil && classOf(t).IsError()
 }
@@ -385,6 +389,8 @@ func (c *Checker) binary(e *syntax.BinaryExpr, expected *Type) *Type {
 			return Number
 		}
 		if (x.Kind == KString && (isPrintable(y) || printableOrNull(y))) || (y.Kind == KString && (isPrintable(x) || printableOrNull(x))) {
+			c.noteStringer(e.X.ExprPos(), x)
+			c.noteStringer(e.Y.ExprPos(), y)
 			return String
 		}
 		c.errorf(e.Pos, "GODE_TYPE_002", "operator + needs numbers or a string, got %s and %s", x, y)
@@ -1572,4 +1578,26 @@ func (c *Checker) inOp(e *syntax.BinaryExpr) {
 		return
 	}
 	c.errorf(e.Pos, "GODE_SUBSET_001", "in is supported on Records and objects, not %s", o)
+}
+
+// Stringer is the toString() of a class instance that has one, taking
+// nothing and returning a string: what JavaScript calls to make a string
+// of it. nil for anything else.
+func Stringer(t *Type) *FuncInfo {
+	ci := classOf(t)
+	if ci == nil || t.Kind != KStruct || ci.IsError() {
+		return nil
+	}
+	fi := ci.Method("toString")
+	if fi == nil || fi.Type == nil || len(fi.Type.Params) != 0 || fi.Type.Async || fi.Type.Result == nil || fi.Type.Result.Kind != KString {
+		return nil
+	}
+	return fi
+}
+
+// noteStringer notes the call of toString() making a string of t.
+func (c *Checker) noteStringer(pos syntax.Pos, t *Type) {
+	if fi := Stringer(t); fi != nil {
+		c.noteCall(pos, fi)
+	}
 }

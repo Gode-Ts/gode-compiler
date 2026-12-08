@@ -410,6 +410,14 @@ func (g *gen) strOf(x string, t *check.Type) string {
 	if ci := check.ClassOf(t); ci != nil && t.Kind == check.KStruct && ci.IsError() {
 		return g.strOf(g.convert(x, t, check.ErrorT), check.ErrorT)
 	}
+	if m := check.Stringer(t); m != nil {
+		// Its toString(), the instance's own.
+		recv := x
+		if check.ClassOf(t).Dispatches(m.MemberKey()) {
+			recv = paren(x) + ".godeSelf.(" + virtName(m) + ")"
+		}
+		return g.checkErr(recv+"."+m.GoName+"()", m.Type)
+	}
 	switch t.Kind {
 	case check.KString:
 		return x

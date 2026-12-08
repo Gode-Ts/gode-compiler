@@ -401,6 +401,7 @@ func (c *Checker) globalCall(e *syntax.CallExpr, name string) *Type {
 	switch name {
 	case "String":
 		t := one()
+		c.noteStringer(e.Pos, t)
 		if !isPrintable(t) && t.Kind != KError && NonNull(t).Kind != KNumber && NonNull(t).Kind != KString && NonNull(t).Kind != KBool {
 			c.errorf(e.Pos, "GODE_TYPE_002", "String() of a %s is not supported", t)
 		}

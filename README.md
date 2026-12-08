@@ -56,7 +56,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
   then its body, and may throw. `console.log` writes `Point { x: 1 }`,
   with declared optional properties as `undefined`, and `JSON.stringify`
   leaves `#private` fields out. `x.constructor.name` is the name of the
-  class `x` was made of.
+  class `x` was made of. An instance whose class has a `toString()` is
+  written with it in template strings, concatenation, `String(x)` and
+  `join`, the instance's own class's.
 - Inheritance: `class B extends A`, `super(...)` (a statement of its own
   in the constructor; a class without a constructor passes its
   arguments on), `super.method()` and `super.getter`, overriding methods,

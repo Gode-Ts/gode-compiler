@@ -2,6 +2,7 @@ package check
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/Gode-Ts/gode-compiler/internal/syntax"
 )
@@ -71,6 +72,9 @@ func (c *Checker) checkAliases(body *syntax.Block) {
 	// setBack where m.set(k, local) stores it again.
 	fromEntry := map[*Symbol]string{}
 	setBack := map[*Symbol][]aliasEvent{}
+	// declLoops are the loops a local is declared in: each of their
+	// iterations has an array of its own.
+	declLoops := map[*Symbol][]any{}
 	var loops []any
 	local := func(e syntax.Expr) *Symbol {
 		for {
@@ -141,6 +145,11 @@ func (c *Checker) checkAliases(body *syntax.Block) {
 			// Runs later, maybe: its pushes count where it is written.
 		case *syntax.ForStmt, *syntax.ForOfStmt, *syntax.WhileStmt:
 			loops = append(loops, n)
+			if fo, ok := n.(*syntax.ForOfStmt); ok {
+				for _, sym := range c.Info.Defs[fo] {
+					declLoops[sym] = loopsCopy(loops)
+				}
+			}
 			walkChildren(n, visit)
 			loops = loops[:len(loops)-1]
 			if fo, ok := n.(*syntax.ForOfStmt); ok && !fo.In {
@@ -153,6 +162,9 @@ func (c *Checker) checkAliases(body *syntax.Block) {
 			}
 			return false
 		case *syntax.VarStmt:
+			for _, sym := range c.Info.Defs[n] {
+				declLoops[sym] = loopsCopy(loops)
+			}
 			if n.Value != nil {
 				escape(n.Value, n.Pos)
 				for _, sym := range c.Info.Defs[n] {
@@ -242,7 +254,7 @@ func (c *Checker) checkAliases(body *syntax.Block) {
 			}
 			if why == "" {
 				for _, e := range escapes[sym] {
-					if before(e.pos, m.pos) || shareLoop(e.node.([]any), m.node.([]any)) {
+					if before(e.pos, m.pos) || shareLoop(e.node.([]any), m.node.([]any), declLoops[sym]) {
 						why = "it was stored or passed before, and is the same array there"
 						break
 					}
@@ -311,8 +323,13 @@ func loopsCopy(loops []any) []any {
 	return append([]any(nil), loops...)
 }
 
-func shareLoop(a, b []any) bool {
+// shareLoop reports whether a and b are in a loop that runs them both
+// on the same array: one the array's declaration is not in.
+func shareLoop(a, b, decl []any) bool {
 	for _, x := range a {
+		if slices.Contains(decl, x) {
+			continue
+		}
 		for _, y := range b {
 			if x == y {
 				return true
