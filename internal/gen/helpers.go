@@ -1981,6 +1981,15 @@ func godeBoolOpt(b bool) int {
 	return 2
 }`},
 
+	"godeLimit": {code: `
+// godeLimit is the first n of xs, as split's limit keeps them.
+func godeLimit[T any](xs []T, n float64) []T {
+	if n >= 0 && n < float64(len(xs)) {
+		return xs[:int(n)]
+	}
+	return xs
+}`},
+
 	"godeArrayEntries": {code: `
 // godeArrayEntries is xs.entries(), keys() or values(): an iterator over
 // the elements, made into T with their indexes.

@@ -67,7 +67,7 @@ var stringMethods = map[string]methodSig{
 	"lastIndexOf": {[]*Type{String}, 1, Number},
 	"slice":       {[]*Type{Number, Number}, 1, String},
 	"substring":   {[]*Type{Number, Number}, 1, String},
-	"split":       {[]*Type{String}, 1, ArrayOf(String)},
+	"split":       {[]*Type{String, Number}, 1, ArrayOf(String)},
 	"replace":     {[]*Type{String, String}, 2, String},
 	"replaceAll":  {[]*Type{String, String}, 2, String},
 	"repeat":      {[]*Type{Number}, 1, String},
@@ -812,6 +812,14 @@ func (c *Checker) numberFormatArgs(args []syntax.Expr) {
 func (c *Checker) wrapCallback(e *syntax.CallExpr, i, most int) {
 	switch x := e.Args[i].(type) {
 	case *syntax.Ident:
+		if sym := c.scope.lookup(x.Name); (x.Name == "Boolean" || x.Name == "Number" || x.Name == "String") && (sym == nil || sym.Kind == SymNamespace || sym.Kind == SymGlobalFunc) {
+			// xs.filter(Boolean), xs.map(Number): the conversion of each
+			// element.
+			arg := &syntax.Ident{Pos: x.Pos, Name: "gode_arg0"}
+			e.Args[i] = &syntax.ArrowFunc{Pos: x.Pos, Params: []*syntax.Param{{Pos: x.Pos, Name: arg.Name}},
+				Expr: &syntax.CallExpr{Pos: x.Pos, Fn: &syntax.Ident{Pos: x.Pos, Name: x.Name}, Args: []syntax.Expr{arg}}}
+			return
+		}
 		if sym := c.scope.lookup(x.Name); sym == nil || sym.Kind == SymFunc {
 			return
 		}

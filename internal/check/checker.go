@@ -210,6 +210,9 @@ type Info struct {
 	ValuesThrow bool
 	// Labels tells how break and continue use each label.
 	Labels map[*syntax.LabeledStmt]LabelUse
+	// CondLogic marks a && b and a || b whose operands have different
+	// types, used only as a condition: each is tested as one.
+	CondLogic map[*syntax.BinaryExpr]bool
 	// WriteBacks are the m.set(k, list) written after a push, pop, shift,
 	// unshift or splice statement on const list = m.get(k): the Map entry
 	// is the array again, as it is in JavaScript.
@@ -393,6 +396,7 @@ type Checker struct {
 	genericClasses map[string]*genericClass
 	enums          map[string]*enumInfo
 	numberFormat   *Type // Intl.NumberFormat, once used
+	condCtx        map[*syntax.BinaryExpr]bool
 	// funcGoNames are the Go names of the program's functions, which a
 	// type of the same name, as Point for point(), keeps apart from.
 	funcGoNames map[string]bool
@@ -477,6 +481,7 @@ type namedType struct {
 // Check type-checks the files of one package.
 func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 	c := &Checker{
+		condCtx: map[*syntax.BinaryExpr]bool{},
 		Info: &Info{
 			Types:       map[syntax.Expr]*Type{},
 			Uses:        map[*syntax.Ident]*Symbol{},
@@ -491,6 +496,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 			BoxedAssign: map[*syntax.AssignStmt]bool{},
 			Labels:      map[*syntax.LabeledStmt]LabelUse{},
 			WriteBacks:  map[*syntax.CallExpr]*syntax.CallExpr{},
+			CondLogic:   map[*syntax.BinaryExpr]bool{},
 			News:        map[*syntax.NewExpr]*FuncInfo{},
 			Supers:      map[*syntax.CallExpr]*FuncInfo{},
 			InstanceOf:  map[*syntax.BinaryExpr]*ClassInfo{},

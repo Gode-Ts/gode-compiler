@@ -730,6 +730,12 @@ func (g *gen) stringMethod(e *syntax.CallExpr, method string) string {
 	case "endsWith":
 		return std("HasSuffix")
 	case "split":
+		if len(args) == 3 {
+			// s.split(sep, limit): the first limit parts.
+			g.use("strings")
+			g.helper("godeLimit")
+			return "godeLimit(strings.Split(" + args[0] + ", " + args[1] + "), " + args[2] + ")"
+		}
 		return std("Split")
 	case "replace":
 		g.use("strings")

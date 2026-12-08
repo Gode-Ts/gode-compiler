@@ -36,6 +36,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
   code units.
 - Object types are Go struct pointers, so objects are shared by reference.
   Types declared with `declare type` are defined in Go and stay values.
+- `a && b` and `a || b` of operands of different types are supported where
+  they are only tested, as conditions (`if (cur && cur.length > 9)`,
+  `while`, `!`, `?:`): each operand is tested as JavaScript does.
 - A non-null assertion binds as in TypeScript: `1 - d!.getTime()` and
   `1 + m.get(k)! * 2` (tree-sitter's grammar reads them as `(1 - d)!...`;
   the parser puts the `!` back on its operand).
@@ -317,11 +320,12 @@ functions and the constants), `toFixed`, `toPrecision` and
 string or `{ length: n }` with a function), `Object.entries` on
 `Record<string, T>`, `JSON.stringify` (also `JSON.stringify(v, null,
 space)`, indented as JavaScript does; replacers are not supported),
-`JSON.parse` (below), `console.*`,
+`JSON.parse` (below), `split(sep, limit)`, `console.*`,
 `Date` (above), `Object.keys`/`values` on `Record<string, T>`, the common string
 methods, and the common array methods (`map`, `filter`, `find`, `reduce`, ...)
 with inline arrow callbacks or functions passed by name (`xs.map(double)`,
-called with the arguments they take). Where an array of an object type is
+called with the arguments they take; `xs.filter(Boolean)`, `xs.map(Number)` and
+`xs.map(String)` convert each element). Where an array of an object type is
 expected (a return type, an annotation, a parameter), the objects a `map`
 callback returns are of that type. `reduce<T>(f, init)` takes `T` as
 the accumulator's type, as does `reduce` where a `T` is expected of it

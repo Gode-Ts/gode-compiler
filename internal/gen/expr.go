@@ -713,10 +713,16 @@ func (g *gen) equality(e *syntax.BinaryExpr) string {
 // needed and, in JavaScript, produce one of their operands.
 func (g *gen) logical(e *syntax.BinaryExpr, t *check.Type) string {
 	xt := g.typeOf(e.X)
-	if t.Kind == check.KBool && xt.Kind == check.KBool {
-		left := g.operand(e.Op, e.X, false)
+	if t.Kind == check.KBool && (xt.Kind == check.KBool || g.info.CondLogic[e]) {
+		side := func(x syntax.Expr, right bool) string {
+			if g.typeOf(x).Kind == check.KBool {
+				return g.operand(e.Op, x, right)
+			}
+			return "(" + g.cond(x) + ")"
+		}
+		left := side(e.X, false)
 		var right string
-		pre := g.capture(func() { right = g.operand(e.Op, e.Y, true) })
+		pre := g.capture(func() { right = side(e.Y, true) })
 		if pre == "" {
 			return left + " " + e.Op + " " + right
 		}

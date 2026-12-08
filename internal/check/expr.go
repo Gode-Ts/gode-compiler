@@ -284,7 +284,25 @@ func printableOrNull(t *Type) bool {
 
 // truthy checks a condition.
 func (c *Checker) truthy(e syntax.Expr) {
+	c.markCond(e)
 	c.truthyType(e.ExprPos(), c.expr(e, nil))
+}
+
+// markCond marks a && b and a || b, and those within them and within !,
+// as conditions, whose operands may have different types.
+func (c *Checker) markCond(e syntax.Expr) {
+	switch e := e.(type) {
+	case *syntax.BinaryExpr:
+		if e.Op == "&&" || e.Op == "||" {
+			c.condCtx[e] = true
+			c.markCond(e.X)
+			c.markCond(e.Y)
+		}
+	case *syntax.UnaryExpr:
+		if e.Op == "!" {
+			c.markCond(e.X)
+		}
+	}
 }
 
 func (c *Checker) truthyType(pos syntax.Pos, t *Type) {
@@ -347,6 +365,11 @@ func (c *Checker) binary(e *syntax.BinaryExpr, expected *Type) *Type {
 		c.pop()
 		c.truthyType(e.Y.ExprPos(), y)
 		if x.Kind == KBool && y.Kind == KBool {
+			return Bool
+		}
+		if c.condCtx[e] && !Identical(NonNull(x), NonNull(y)) && x.Kind != KInvalid && y.Kind != KInvalid {
+			// if (cur && cur.length > 2): tested, not kept.
+			c.Info.CondLogic[e] = true
 			return Bool
 		}
 		if e.Op == "||" && Assignable(y, NonNull(x)) && y.Kind != KNull {
