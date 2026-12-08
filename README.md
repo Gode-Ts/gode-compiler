@@ -36,8 +36,11 @@ Generated Go keeps TypeScript semantics where the languages differ:
   code units.
 - Object types are Go struct pointers, so objects are shared by reference.
   Types declared with `declare type` are defined in Go and stay values.
-- `Partial<T>`, `Required<T>` and `Readonly<T>` of the program's object
-  types. A `Partial<T>` spreads into a `T` (`{ ...defaults, ...overrides }`)
+- `Partial<T>`, `Required<T>`, `Readonly<T>`, `Pick<T, "a" | "b">` and
+  `Omit<T, "a">` of the program's object types; `interface B extends A,
+  Pick<C, "x">` (generic ones too) has their properties, then its own;
+  and `A & { extra: T }` of object types is one object type with the
+  properties of each. A `Partial<T>` spreads into a `T` (`{ ...defaults, ...overrides }`)
   setting only the properties it has, and `Object.assign({}, a, b)` is the
   new object `{ ...a, ...b }` (assigning into an existing object is not
   supported). `x ?? y` of a number and a string is a `number | string`.
@@ -115,7 +118,8 @@ Generated Go keeps TypeScript semantics where the languages differ:
   `undefined` past the end, as in JavaScript.
 - Classes: fields (typed, or inferred from a literal initializer),
   parameter properties (`constructor(public x: number)`), `#private`
-  fields, methods, getters and setters, static fields and methods,
+  fields, methods, getters and setters, static fields, methods and
+  getters (`static #count`, `static get made()`),
   `readonly`, and `this`, which arrows inside methods capture. An
   instance is a Go struct pointer and its methods Go methods; the
   constructor runs the parameter properties, then the field initializers,
@@ -231,8 +235,10 @@ Generated Go keeps TypeScript semantics where the languages differ:
   endless generator is fine; one left unfinished is stopped when nothing
   can reach it. A generator's type, written, is `Generator<T>`,
   `IterableIterator<T>` or `Iterable<T>`, and parameters of these types
-  take iterators, arrays and Sets. Not yet: `yield` inside `try`, the
-  value of a `yield`, generators that may throw, generator methods.
+  take iterators, arrays and Sets; methods may be generators too
+  (`*values(): Generator<number>`, with `this`). Not yet: `yield` inside
+  `try`, the value of a `yield`, generators that may throw, async
+  generators.
 - `[a, b] = [b, a + b]` computes every value before it sets any target;
   `let [a, b] = [0, 1]` declares each name with its value's type.
 - Labeled loops: `break outer` and `continue outer` leave or go on with
@@ -390,7 +396,8 @@ functions and the constants), `toFixed`, `toPrecision`, `toExponential` and
 `toString(radix)` on numbers, written digit for digit as V8 writes them,
 `at` on strings and arrays, `entries()`, `keys()` and `values()` on arrays
 (iterators, as for Maps), `Array.isArray`, `Array.from` (of an array, a
-string or `{ length: n }` with a function), `Object.entries` and
+string, a Set, a Map or an iterator, maybe with a function, or of
+`{ length: n }` with a function), `Object.entries` and
 `Object.values` on `Record<string, T>` and on objects whose properties
 have one type (those set, in order), `JSON.stringify` (also `JSON.stringify(v, null,
 space)`, indented as JavaScript does; replacers are not supported),

@@ -720,6 +720,9 @@ func (c *Checker) resolveNamed(name string, pos syntax.Pos) *Type {
 		}
 		nt.resolved = &Type{Kind: KStruct, Struct: st}
 		st.Fields = c.fields(nt.decl.Type)
+		if nt.module == "" && !st.External {
+			st.Fields = c.extendFields(nt.decl, st.Fields)
+		}
 		if !st.External {
 			c.Info.Structs = append(c.Info.Structs, st)
 		}
@@ -841,6 +844,9 @@ func (c *Checker) instance(nt *namedType, args []*Type, pos syntax.Pos) *Type {
 			t = &Type{Kind: KStruct, Struct: st}
 			nt.insts[key] = t
 			st.Fields = c.fields(te)
+			if nt.module == "" {
+				st.Fields = c.extendFields(nt.decl, st.Fields)
+			}
 			c.dropUnsendable(st, te.Pos)
 			c.Info.Structs = append(c.Info.Structs, st)
 			return
@@ -922,6 +928,27 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 			// keyof Events: the names of its properties.
 			return c.keyType(te)
 		}
+		if (te.Name == "Pick" || te.Name == "Omit") && len(te.Args) == 2 && c.named[te.Name] == nil {
+			// Pick<User, "id" | "name">: the object type with those
+			// properties, or without them.
+			x := NonNull(c.resolveType(te.Args[0]))
+			keys := c.literalKeys(te.Args[1])
+			var t *Type = Invalid
+			if x.Kind == KStruct && keys != nil {
+				var fields []*Field
+				for _, f := range x.Struct.Fields {
+					if slices.Contains(keys, f.Name) == (te.Name == "Pick") {
+						fields = append(fields, f)
+					}
+				}
+				t = &Type{Kind: KStruct, Struct: &Struct{Fields: fields}}
+			}
+			if t.Kind != KStruct {
+				c.errorf(te.Pos, "GODE_TYPE_001", "%s needs an object type and the names of its properties, as %s<User, \"id\" | \"name\">", te.Name, te.Name)
+				return Invalid
+			}
+			return t
+		}
 		return c.namedTypeRef(te)
 	case syntax.TypeMapped:
 		if c.typeModule != "" {
@@ -956,6 +983,25 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 		return TupleOf(members...)
 	case syntax.TypeObject:
 		return &Type{Kind: KStruct, Struct: &Struct{Fields: c.fields(te), Incomplete: te.Incomplete}}
+	case syntax.TypeIntersection:
+		if c.typeModule != "" {
+			break
+		}
+		// A & { extra: T }: one object type with the properties of
+		// each, the later declaring one again.
+		var fields []*Field
+		for _, m := range te.Members {
+			t := c.resolveType(m)
+			if t.Kind == KInvalid {
+				return Invalid
+			}
+			if t.Kind != KStruct || t.Struct.External || t.Struct.Class != nil {
+				c.errorf(m.Pos, "GODE_TYPE_001", "intersections are only supported of object types, not %s", t)
+				return Invalid
+			}
+			fields = mergeFields(fields, t.Struct.Fields)
+		}
+		return &Type{Kind: KStruct, Struct: &Struct{Fields: fields}}
 	case syntax.TypeLiteral:
 		switch {
 		case te.Name == "true" || te.Name == "false":
@@ -2941,6 +2987,11 @@ func goLocal(name string) string {
 			out = append(out, "_S"...)
 			continue
 		}
+		if name[i] == '#' {
+			// A #private static member of a class.
+			out = append(out, "priv_"...)
+			continue
+		}
 		out = append(out, name[i])
 	}
 	s := string(out)
@@ -3561,4 +3612,76 @@ func nullCheckedNames(files []*syntax.File) (map[string]bool, map[string]bool) {
 type Hoist struct {
 	Sym   *Symbol
 	Value syntax.Expr
+}
+
+// extendFields gives the properties of an interface that extends
+// others: theirs, in order, then its own, which may declare one of theirs
+// again.
+func (c *Checker) extendFields(td *syntax.TypeDecl, own []*Field) []*Field {
+	if len(td.Extends) == 0 {
+		return own
+	}
+	var fields []*Field
+	for _, te := range td.Extends {
+		t := c.resolveType(te)
+		if t.Kind == KInvalid {
+			continue
+		}
+		if t.Kind != KStruct || t.Struct.External || t.Struct.Class != nil && t.Struct.Class.Hierarchy() {
+			c.errorf(te.Pos, "GODE_TYPE_001", "an interface can only extend object types, not %s", t)
+			continue
+		}
+		fields = mergeFields(fields, t.Struct.Fields)
+	}
+	return mergeFields(fields, own)
+}
+
+// mergeFields adds the properties more to base: a property base has
+// takes its place.
+func mergeFields(base, more []*Field) []*Field {
+	out := slices.Clone(base)
+	for _, f := range more {
+		if f.Private {
+			continue
+		}
+		g := *f
+		if i := slices.IndexFunc(out, func(o *Field) bool { return o.Name == f.Name }); i >= 0 {
+			out[i] = &g
+		} else {
+			out = append(out, &g)
+		}
+	}
+	return out
+}
+
+// literalKeys reads the property names "a" | "b" (or a type naming them,
+// or keyof X) as written, nil when te is not such names.
+func (c *Checker) literalKeys(te *syntax.TypeExpr) []string {
+	switch te.Kind {
+	case syntax.TypeLiteral:
+		if s, err := strconv.Unquote(te.Name); err == nil && len(te.Name) > 0 && te.Name[0] == '"' {
+			return []string{s}
+		}
+		if len(te.Name) > 0 && te.Name[0] == '\'' {
+			return []string{te.Name[1 : len(te.Name)-1]}
+		}
+	case syntax.TypeUnion:
+		var out []string
+		for _, m := range te.Members {
+			ks := c.literalKeys(m)
+			if ks == nil {
+				return nil
+			}
+			out = append(out, ks...)
+		}
+		return out
+	case syntax.TypeName:
+		if t := c.resolveType(te); t.Kind == KString && t.Keys != nil {
+			return t.Keys
+		}
+		if nt := c.named[te.Name]; nt != nil && len(te.Args) == 0 && len(nt.decl.TypeParams) == 0 && nt.decl.Type != nil {
+			return c.literalKeys(nt.decl.Type)
+		}
+	}
+	return nil
 }

@@ -1,0 +1,1 @@
+../../testdata/golden/unsupported-async-generator-method/input.ts:2:3 GODE_SUBSET_001 error: unsupported async generator method: async *ids(): AsyncGenerator<number> { yield 1 }

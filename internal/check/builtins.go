@@ -720,6 +720,15 @@ func (c *Checker) guardedElem(e *syntax.CallExpr, elem *Type) *Type {
 // arrayFrom checks Array.from(array), Array.from(text) and
 // Array.from({ length: n }, (_, i) => ...).
 func (c *Checker) arrayFrom(e *syntax.CallExpr) *Type {
+	if obj, ok := e.Args[0].(*syntax.ObjectLit); len(e.Args) == 2 && !(ok && len(obj.Props) == 1 && obj.Props[0].Key == "length") {
+		// Array.from(xs, f): Array.from(xs).map(f), which also passes f
+		// the element and its index.
+		inner := &syntax.CallExpr{Pos: e.Pos, Fn: e.Fn, Args: e.Args[:1]}
+		e.Fn = &syntax.MemberExpr{Pos: e.Pos, X: inner, Name: "map"}
+		e.Args = e.Args[1:]
+		delete(c.Info.Calls, e)
+		return c.call(e, false)
+	}
 	if len(e.Args) == 2 {
 		obj, ok := e.Args[0].(*syntax.ObjectLit)
 		arrow, ok2 := e.Args[1].(*syntax.ArrowFunc)

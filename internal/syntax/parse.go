@@ -162,6 +162,13 @@ func (c *converter) topLevel(file *File, n *tree_sitter.Node, exported bool) {
 		if tp := n.ChildByFieldName("type_parameters"); tp != nil {
 			td.TypeParams = c.typeParams(tp)
 		}
+		for _, child := range namedChildren(n) {
+			if child.Kind() == "extends_type_clause" {
+				for _, t := range namedChildren(child) {
+					td.Extends = append(td.Extends, c.typeExpr(t))
+				}
+			}
+		}
 		file.Types = append(file.Types, td)
 	case "function_declaration":
 		file.Funcs = append(file.Funcs, c.funcDecl(n, exported, false))
@@ -615,7 +622,7 @@ func (c *converter) typeExpr(n *tree_sitter.Node) *TypeExpr {
 	case "intersection_type":
 		// string & {} is how declaration files spell "any string, with
 		// these literals suggested": it is the other side.
-		if c.decl {
+		{
 			parts := namedChildren(n)
 			if len(parts) == 2 {
 				for i, p := range parts {

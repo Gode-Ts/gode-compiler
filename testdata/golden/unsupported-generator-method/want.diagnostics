@@ -1,1 +1,0 @@
-../../testdata/golden/unsupported-generator-method/input.ts:2:3 GODE_SUBSET_001 error: unsupported generator method: *ids(): Generator<number> { yield 1 }

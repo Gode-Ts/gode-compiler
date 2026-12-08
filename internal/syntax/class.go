@@ -45,9 +45,11 @@ type ClassMethod struct {
 	Static   bool
 	Async    bool
 	Abstract bool
-	Params   []*Param
-	Result   *TypeExpr
-	Body     *Block
+	// Generator marks *name(), whose body yields its values.
+	Generator bool
+	Params    []*Param
+	Result    *TypeExpr
+	Body      *Block
 	// TypeParams make a generic method, instantiated by each call as a
 	// generic function is.
 	TypeParams []*TypeParam
@@ -168,8 +170,9 @@ func (c *converter) classMethod(m *tree_sitter.Node) *ClassMethod {
 	case hasToken(m, "set"):
 		cm.Kind = "set"
 	}
-	if hasToken(m, "*") {
-		c.unsupported(m, "generator method")
+	cm.Generator = hasToken(m, "*")
+	if cm.Generator && hasToken(m, "async") {
+		c.unsupported(m, "async generator method")
 	}
 	if tp := m.ChildByFieldName("type_parameters"); tp != nil {
 		cm.TypeParams = c.typeParams(tp)

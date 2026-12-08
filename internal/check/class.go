@@ -176,6 +176,7 @@ func fieldGoName(name string) string {
 // them, and reads C.x for the static members of C as the names "C.x".
 func (c *Checker) declareClasses(files []*syntax.File) {
 	statics := map[string]map[string]bool{}
+	staticGets := map[string]bool{}
 	for _, f := range files {
 		c.path = f.Path
 		for _, cd := range f.Classes {
@@ -208,6 +209,9 @@ func (c *Checker) declareClasses(files []*syntax.File) {
 			for _, m := range cd.Methods {
 				if m.Static {
 					set[m.Name] = true
+				}
+				if m.Static && m.Kind == "get" {
+					staticGets[cd.Name+"."+m.Name] = true
 				}
 			}
 			statics[cd.Name] = set
@@ -250,7 +254,12 @@ func (c *Checker) declareClasses(files []*syntax.File) {
 	rewrite := func(e syntax.Expr) syntax.Expr {
 		if m, ok := e.(*syntax.MemberExpr); ok && !m.Optional {
 			if id, ok := m.X.(*syntax.Ident); ok && statics[id.Name][m.Name] {
-				return &syntax.Ident{Pos: m.Pos, Name: id.Name + "." + m.Name}
+				name := &syntax.Ident{Pos: m.Pos, Name: id.Name + "." + m.Name}
+				if staticGets[name.Name] {
+					// A static getter: a call of it.
+					return &syntax.CallExpr{Pos: m.Pos, Fn: name}
+				}
+				return name
 			}
 		}
 		return e
@@ -335,9 +344,20 @@ func (c *Checker) programClassMembers(ci *ClassInfo, cd *syntax.ClassDecl) {
 		ci.Struct.Fields = append(ci.Struct.Fields, &Field{Name: fd.Name, GoName: fieldGoName(fd.Name), Type: t, Optional: fd.Optional, Private: fd.Private})
 	}
 	method := func(m *syntax.ClassMethod, name, goName string) *FuncInfo {
-		decl := &syntax.FuncDecl{Pos: m.Pos, Name: name, Async: m.Async, Params: m.Params, Result: m.Result, Body: m.Body}
+		decl := &syntax.FuncDecl{Pos: m.Pos, Name: name, Async: m.Async, Params: m.Params, Result: m.Result, Body: m.Body, Generator: m.Generator}
 		fi := &FuncInfo{Decl: decl, Name: name, GoName: goName, path: c.path, Owner: ci}
 		fi.Type = c.signature(m.Pos, name, m.Params, m.Result, m.Async, false)
+		if m.Generator {
+			switch {
+			case m.Async:
+				c.errorf(m.Pos, "GODE_SUBSET_001", "async generators are not supported yet")
+			case m.Kind != "method":
+				c.errorf(m.Pos, "GODE_SUBSET_001", "a getter, setter or constructor cannot be a generator")
+			case fi.Type.Result == nil || fi.Type.Result.Kind != KIter:
+				c.errorf(m.Pos, "GODE_TYPE_001", "generator %q needs its type, as Generator<T>", name)
+				fi.Type.Result = IterOf(Invalid)
+			}
+		}
 		c.params(fi, m.Params)
 		if !m.Static {
 			fi.Recv, fi.This, fi.Super = ci, this, super
@@ -370,8 +390,10 @@ func (c *Checker) programClassMembers(ci *ClassInfo, cd *syntax.ClassDecl) {
 		seen[key] = true
 		display := ci.Name + "." + m.Name
 		switch {
-		case m.Static && m.Kind != "method":
-			c.errorf(m.Pos, "GODE_SUBSET_001", "static getters and setters are not supported")
+		case m.Static && m.Kind == "set":
+			c.errorf(m.Pos, "GODE_SUBSET_001", "static setters are not supported")
+		case m.Static && m.Kind == "get" && len(m.Params) != 0:
+			c.errorf(m.Pos, "GODE_TYPE_002", "a getter takes no parameters")
 		case m.Static:
 			fi := method(m, display, ci.GoName+"_"+names.Exported(goLocal(m.Name)))
 			c.funcs[display] = fi

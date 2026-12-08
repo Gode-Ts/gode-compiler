@@ -183,7 +183,7 @@ const (
 	// TypeName "keyof" with Args [X]. Both are only read in declaration
 	// files.
 	TypeIndex TypeKind = "index"
-	// TypeIntersection is A & B, read only in declaration files, with the
+	// TypeIntersection is A & B, with the
 	// parts in Members.
 	TypeIntersection TypeKind = "intersection"
 	// TypeMapped is { [Name in Elem]: Result }, read only in declaration
