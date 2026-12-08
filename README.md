@@ -205,6 +205,10 @@ Generated Go keeps TypeScript semantics where the languages differ:
   property; `Object.freeze(x)`, which gives `x` without stopping later
   changes; `String.raw` templates; and `Object.assign(target, { a: x })`
   as a statement, of a name or a property path, with object literals.
+- `{ ...s, x: v }` where `s` is a discriminated union (a name, a
+  property path or an index): a copy of the member `s` holds, with
+  properties every member requires, of one type, set; it keeps the
+  union's type.
 - Iterable classes: a generator method `*[Symbol.iterator]()` makes
   instances work in `for...of`, spreads, `Array.from` and `yield*`.
   `static { ... }` blocks run once the module's variables are set;

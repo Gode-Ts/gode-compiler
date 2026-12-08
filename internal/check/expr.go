@@ -251,6 +251,9 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 		}
 		return c.call(call, true)
 	case *syntax.ObjectLit:
+		if t, ok := c.unionSpread(e); ok {
+			return t
+		}
 		return c.object(e, expected)
 	case *syntax.ArrayLit:
 		return c.array(e, expected)
@@ -2020,4 +2023,57 @@ func (c *Checker) iterable(x syntax.Expr, t *Type) (syntax.Expr, *Type) {
 		return x, Invalid
 	}
 	return call, it
+}
+
+// unionSpread checks { ...s, x: v } where s is an object union: the copy
+// of the member s holds, with properties every member has, of one type,
+// set. It is of s's type.
+func (c *Checker) unionSpread(e *syntax.ObjectLit) (*Type, bool) {
+	if len(e.Props) < 2 || !e.Props[0].Spread || !isPathName(e.Props[0].Value) {
+		return nil, false
+	}
+	for _, p := range e.Props[1:] {
+		if p.Spread || p.KeyExpr != nil {
+			return nil, false
+		}
+	}
+	t := c.expr(e.Props[0].Value, nil)
+	if !IsObjectUnion(t) {
+		return nil, false
+	}
+	disc := Discriminant(t)
+	for _, p := range e.Props[1:] {
+		var ft *Type
+		for _, m := range t.Members {
+			f := fieldNamed(m.Struct, p.Key)
+			switch {
+			case f == nil || f.Optional || p.Key == disc:
+				c.errorf(p.Pos, "GODE_SUBSET_001", "{ ...x, %s } of the union %s: every member must have %s, required, and it cannot be the discriminant", p.Key, t, p.Key)
+				c.expr(p.Value, nil)
+				return Invalid, true
+			case ft == nil:
+				ft = f.Type
+			case !Identical(ft, f.Type):
+				c.errorf(p.Pos, "GODE_SUBSET_001", "{ ...x, %s } of the union %s: %s has different types in its members", p.Key, t, p.Key)
+				c.expr(p.Value, nil)
+				return Invalid, true
+			}
+		}
+		c.want(p.Value, c.expr(p.Value, ft), ft)
+	}
+	return t, true
+}
+
+// isPathName reports a name or a chain of properties of a name, which
+// checking twice is harmless.
+func isPathName(e syntax.Expr) bool {
+	switch e := e.(type) {
+	case *syntax.Ident:
+		return true
+	case *syntax.MemberExpr:
+		return !e.Optional && isPathName(e.X)
+	case *syntax.IndexExpr:
+		return !e.Optional && isPathName(e.X) && isPlainValue(e.Index)
+	}
+	return false
 }

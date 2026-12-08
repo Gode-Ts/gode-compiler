@@ -268,6 +268,9 @@ func (g *gen) expr(e syntax.Expr) string {
 		}
 		return "&" + g.structBody(st) + "{" + keyedFields(st, set) + "}"
 	case *syntax.ObjectLit:
+		if t := g.typeOf(e); check.IsObjectUnion(t) {
+			return g.unionSpread(e, t)
+		}
 		return g.object(e)
 	case *syntax.ArrayLit:
 		t := g.typeOf(e)
@@ -1427,4 +1430,46 @@ func keyedFields(st *check.Struct, set map[string]string) string {
 		}
 	}
 	return strings.Join(parts, ", ")
+}
+
+// unionSpread writes { ...s, x: v } of an object union: a copy of the
+// member s holds, with the properties set.
+func (g *gen) unionSpread(e *syntax.ObjectLit, t *check.Type) string {
+	props := e.Props[1:]
+	vals := g.seq(len(e.Props), func(i int) string {
+		if i == 0 {
+			return g.expr(e.Props[0].Value)
+		}
+		f := fieldOf(t.Members[0].Struct, props[i-1].Key)
+		return g.typedConst(g.valueAs(props[i-1].Value, f.Type), f.Type)
+	})
+	for i, v := range vals {
+		if !isSimple(v) {
+			tmp := g.temp()
+			g.line("%s := %s", tmp, v)
+			vals[i] = tmp
+		}
+	}
+	out, v, cp := g.temp(), g.temp(), g.temp()
+	g.line("var %s %s", out, g.goType(t))
+	g.line("switch %s := %s.(type) {", v, vals[0])
+	for _, m := range t.Members {
+		g.line("case %s:", g.goType(m))
+		g.line("%s := *%s", cp, v)
+		for i, p := range props {
+			g.line("%s.%s = %s", cp, fieldOf(m.Struct, p.Key).GoName, vals[i+1])
+		}
+		g.line("%s = &%s", out, cp)
+	}
+	g.line("}")
+	return out
+}
+
+func fieldOf(st *check.Struct, name string) *check.Field {
+	for _, f := range st.Fields {
+		if f.Name == name {
+			return f
+		}
+	}
+	return nil
 }
