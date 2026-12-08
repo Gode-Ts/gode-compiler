@@ -1213,18 +1213,19 @@ func (c *Checker) declareFunc(fd *syntax.FuncDecl) {
 		c.errorf(fd.Pos, "GODE_BIND_001", "duplicate symbol %q", fd.Name)
 		return
 	}
-	if len(fd.TypeParams) > 0 {
-		c.declareGeneric(fd)
-		return
-	}
 	if !fd.Async && fd.Body != nil && len(fd.Body.Stmts) == 1 {
-		// function sleep(ms) { return new Promise((r) => setTimeout(r, ms)) }
+		// function sleep(ms) { return new Promise((r) => setTimeout(r, ms)) },
+		// or delay(ms, v) resolving to v after ms.
 		if r, ok := fd.Body.Stmts[0].(*syntax.ReturnStmt); ok {
 			if n, ok := r.Value.(*syntax.NewExpr); ok && n.Name == "Promise" && sleepMs(n) != nil {
 				fd.Async = true
-				fd.Body.Stmts[0] = &syntax.ExprStmt{Pos: r.Pos, X: &syntax.AwaitExpr{Pos: n.Pos, X: n}}
+				fd.Body = sleepBody(n)
 			}
 		}
+	}
+	if len(fd.TypeParams) > 0 {
+		c.declareGeneric(fd)
+		return
 	}
 	fi := &FuncInfo{Decl: fd, Name: fd.Name, GoName: names.Exported(fd.Name), Declare: fd.Declare, path: c.path}
 	fi.Type = c.signature(fd.Pos, fd.Name, fd.Params, fd.Result, fd.Async, fd.Declare)

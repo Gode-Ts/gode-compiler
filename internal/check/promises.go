@@ -111,7 +111,7 @@ func (c *Checker) awaitBody(e *syntax.ArrowFunc, always bool) {
 		if !e.Async && body.Name == "Promise" && sleepMs(body) != nil {
 			e.Async = true
 			e.Expr = nil
-			e.Body = &syntax.Block{Pos: body.Pos, Stmts: []syntax.Stmt{&syntax.ExprStmt{Pos: body.Pos, X: &syntax.AwaitExpr{Pos: body.Pos, X: body}}}}
+			e.Body = sleepBody(body)
 		}
 	}
 }
@@ -278,7 +278,7 @@ func sleepMs(n *syntax.NewExpr) syntax.Expr {
 		}
 	case *syntax.ArrowFunc:
 		inner, ok := f.Expr.(*syntax.CallExpr)
-		if !ok || len(f.Params) != 0 || len(inner.Args) != 0 {
+		if !ok || len(f.Params) != 0 || len(inner.Args) > 1 {
 			return nil
 		}
 		if id, ok := inner.Fn.(*syntax.Ident); !ok || id.Name != resolve {
@@ -288,6 +288,35 @@ func sleepMs(n *syntax.NewExpr) syntax.Expr {
 		return nil
 	}
 	return call.Args[1]
+}
+
+// sleepValue is v of new Promise((r) => setTimeout(() => r(v), ms)), or
+// nil.
+func sleepValue(n *syntax.NewExpr) syntax.Expr {
+	if sleepMs(n) == nil {
+		return nil
+	}
+	a := n.Args[0].(*syntax.ArrowFunc)
+	body := a.Expr
+	if body == nil {
+		body = a.Body.Stmts[0].(*syntax.ExprStmt).X
+	}
+	if f, ok := body.(*syntax.CallExpr).Args[0].(*syntax.ArrowFunc); ok {
+		if inner := f.Expr.(*syntax.CallExpr); len(inner.Args) == 1 {
+			return inner.Args[0]
+		}
+	}
+	return nil
+}
+
+// sleepBody is the body of an async function that is the promise n
+// of a timer: await the time, then return the value it resolves to.
+func sleepBody(n *syntax.NewExpr) *syntax.Block {
+	b := &syntax.Block{Pos: n.Pos, Stmts: []syntax.Stmt{&syntax.ExprStmt{Pos: n.Pos, X: &syntax.AwaitExpr{Pos: n.Pos, X: n}}}}
+	if v := sleepValue(n); v != nil {
+		b.Stmts = append(b.Stmts, &syntax.ReturnStmt{Pos: v.ExprPos(), Value: v})
+	}
+	return b
 }
 
 // asyncArrowFuncs makes each top-level const f = async (...) => ... a
@@ -332,7 +361,7 @@ func asyncArrowFunc(s syntax.Stmt) *syntax.FuncDecl {
 		if !ok || n.Name != "Promise" || sleepMs(n) == nil {
 			return nil
 		}
-		body = &syntax.Block{Pos: a.Pos, Stmts: []syntax.Stmt{&syntax.ExprStmt{Pos: n.Pos, X: &syntax.AwaitExpr{Pos: n.Pos, X: n}}}}
+		body = sleepBody(n)
 	}
 	return &syntax.FuncDecl{Pos: v.Pos, Name: v.Name, Exported: v.Exported, Async: true, Params: a.Params, Result: a.Result, Body: body}
 }

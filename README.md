@@ -292,7 +292,10 @@ Generated Go keeps TypeScript semantics where the languages differ:
   `return f()` of an async `f` returns what it resolves to.
   `await new Promise((resolve) => setTimeout(resolve, ms))`, and a `sleep`
   helper written as a function or a top-level arrow returning it, waits as
-  setTimeout, unless the context ends first. Arrows can be async at the top
+  setTimeout, unless the context ends first. A helper returning
+  `new Promise((resolve) => setTimeout(() => resolve(v), ms))`, as
+  `delay<T>(ms, v: T): Promise<T>`, waits and then resolves to `v`, read
+  when the timer fires. Arrows can be async at the top
   level (a top-level `const f = async (...) => ...` is a function) and
   inside async functions, whose context they keep; they are called with
   `await`.
