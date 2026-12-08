@@ -414,7 +414,7 @@ func Identical(a, b *Type) bool {
 		}
 		for i, f := range a.Struct.Fields {
 			g := b.Struct.Fields[i]
-			if f.Name != g.Name || f.Optional != g.Optional || !Identical(f.Type, g.Type) {
+			if f.Name != g.Name || f.Optional != g.Optional || f.Literal != g.Literal || !Identical(f.Type, g.Type) {
 				return false
 			}
 		}
