@@ -165,6 +165,10 @@ func (c *converter) topLevel(file *File, n *tree_sitter.Node, exported bool) {
 		file.Types = append(file.Types, td)
 	case "function_declaration":
 		file.Funcs = append(file.Funcs, c.funcDecl(n, exported, false))
+	case "function_signature":
+		// An overload, function f(x: number): number, before the
+		// implementation: TypeScript has checked that the implementation
+		// takes its calls, which gode types by the implementation.
 	case "generator_function_declaration":
 		fd := c.funcDecl(n, exported, false)
 		fd.Generator = true

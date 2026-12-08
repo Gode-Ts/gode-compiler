@@ -132,7 +132,8 @@ Generated Go keeps TypeScript semantics where the languages differ:
   which narrows. A B is an A wherever one is expected; a call through an
   A runs the instance's own method, also from A's constructor. The Go
   struct of B embeds A's; `console.log` and `JSON.stringify` write an
-  instance as the class it was made of. An override must keep the type
+  instance as the class it was made of, and `JSON.stringify` writes what
+  its `toJSON()` returns, the instance's own, when its class has one. An override must keep the type
   of the member it overrides, and a class may declare an inherited
   property again only to give it another initializer. Classes can only
   extend classes of the program and `Error`, and a property read
@@ -144,6 +145,10 @@ Generated Go keeps TypeScript semantics where the languages differ:
   one or spread (`f(1, ...xs, 2)`); the callee always gets an array of its
   own, which it may push to. A function with a rest parameter can be
   passed where a function of fixed parameters is expected.
+- Overload signatures before a function's implementation
+  (`function f(x: number): T` ... `function f(x: number, y?: number): T
+  { ... }`): TypeScript has checked the calls against them, and gode
+  compiles the implementation.
 - Default parameter values (`greeting = "Hello"`, `end = start + 5`,
   `opts: Options = { ... }`) in functions, methods, constructors and
   arrows kept as values: callers may leave the parameter out or pass
@@ -167,7 +172,8 @@ Generated Go keeps TypeScript semantics where the languages differ:
   parameters only its result mentions, `fail<T>(e: string): Result<T>`,
   takes them from the type expected of the call. A type or class named
   as a function (`type Point` and `function point`) is `PointT` in Go.
-- `xs.flat()` (or `flat(n)`), `xs.flatMap(f)`, and `Object.fromEntries`
+- `xs.flat()` (or `flat(n)`, also of an array of tuples whose elements
+  have one type or are primitives), `xs.flatMap(f)`, and `Object.fromEntries`
   of a Map, of `[key, value]` pairs or of an iterator of them. Template
   strings and `+` write a missing `T | null` as `null` and a missing
   `T | undefined` as `undefined`.
@@ -380,12 +386,13 @@ Supported library surface: `String`, `Number`, `Boolean`, `parseInt`,
 `isNaN`, `isFinite`, `isSafeInteger`, `parseFloat`, `parseInt` and its
 constants (`MAX_SAFE_INTEGER`, `EPSILON`, ...), `Math.*` (with `hypot`,
 `atan2`, `cbrt`, `log2`, `log10`, the trigonometric and hyperbolic
-functions and the constants), `toFixed`, `toPrecision` and
+functions and the constants), `toFixed`, `toPrecision`, `toExponential` and
 `toString(radix)` on numbers, written digit for digit as V8 writes them,
 `at` on strings and arrays, `entries()`, `keys()` and `values()` on arrays
 (iterators, as for Maps), `Array.isArray`, `Array.from` (of an array, a
-string or `{ length: n }` with a function), `Object.entries` on
-`Record<string, T>`, `JSON.stringify` (also `JSON.stringify(v, null,
+string or `{ length: n }` with a function), `Object.entries` and
+`Object.values` on `Record<string, T>` and on objects whose properties
+have one type (those set, in order), `JSON.stringify` (also `JSON.stringify(v, null,
 space)`, indented as JavaScript does; replacers are not supported),
 `JSON.parse` (below), `split(sep, limit)`, `normalize()` (`"NFC"` and
 `"NFD"`, as Node's ICU, from tables built into the program; `"NFKC"` and

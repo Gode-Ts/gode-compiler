@@ -969,6 +969,8 @@ func godeJSONValue(b []byte, v reflect.Value) []byte {
 	}
 	if v.CanInterface() {
 		switch x := v.Interface().(type) {
+		case interface{ GodeToJSON() any }:
+			return godeJSONValue(b, reflect.ValueOf(x.GodeToJSON()))
 		case godeJSONKeyed:
 			b = append(b, '{')
 			undef, _ := x.(interface{ GodeUndef(string) bool })

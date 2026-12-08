@@ -169,6 +169,12 @@ func (g *gen) encodeValue(x string, t *check.Type, top bool) {
 			}
 			g.line("}")
 		}
+		if check.JSONer(t) != nil {
+			g.helper("godeJSON")
+			g.use("reflect")
+			g.line("return godeJSONValue(b, reflect.ValueOf(%s.GodeToJSON()))", x)
+			return
+		}
 		g.line("b = append(b, '{')")
 		// first tracks whether a comma is needed once optional fields can
 		// be left out. A class's #private fields are left out.

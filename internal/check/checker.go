@@ -1100,7 +1100,9 @@ func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 		return Void
 	case "null", "undefined":
 		return Null
-	case "unknown":
+	case "unknown", "object":
+		// object: any value that is not a primitive, which gode holds
+		// as it holds unknown.
 		return Unknown
 	case "Error":
 		return ErrorT

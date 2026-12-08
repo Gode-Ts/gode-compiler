@@ -588,6 +588,12 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 		}
 		g.line("}")
 		return rec
+	case "Object.entries", "Object.values":
+		if st := g.typeOf(e.Args[0]); st.Kind == check.KStruct {
+			return g.objectFields(arg(0), st.Struct, g.typeOf(e).Elem, name == "Object.entries")
+		}
+	}
+	switch name {
 	case "Object.entries":
 		t := g.typeOf(e).Elem
 		r := g.temp()
@@ -918,6 +924,19 @@ func (g *gen) arrayMethod(e *syntax.CallExpr, recvType *check.Type, method strin
 			}
 			return n
 		}
+		if recvType.Elem.Kind == check.KTuple && g.typeOf(e).Elem.Kind != check.KTuple {
+			// The elements of each tuple, in order.
+			res := g.typeOf(e)
+			xs, out := g.temp(), g.temp()
+			g.line("%s := %s", xs, recv)
+			g.line("%s := make(%s, 0, len(%s)*%d)", out, g.goType(res), xs, len(recvType.Elem.Members))
+			g.line("for _, t := range %s {", xs)
+			for i, m := range recvType.Elem.Members {
+				g.line("%s = append(%s, %s)", out, out, g.convert(fmt.Sprintf("t.V%d", i), m, res.Elem))
+			}
+			g.line("}")
+			return out
+		}
 		out := recv
 		for range nesting(recvType) - nesting(g.typeOf(e)) {
 			g.helper("godeFlat")
@@ -1055,4 +1074,34 @@ func isSimpleLiteral(e syntax.Expr) bool {
 		return e.Name == "undefined"
 	}
 	return false
+}
+
+// objectFields writes Object.values or Object.entries of an object whose
+// properties have one type: those it has, in order.
+func (g *gen) objectFields(x string, st *check.Struct, elem *check.Type, entries bool) string {
+	obj := g.temp()
+	g.line("%s := %s", obj, x)
+	out := g.temp()
+	g.line("%s := []%s{}", out, g.goType(elem))
+	for _, f := range st.Fields {
+		if f.Private {
+			continue
+		}
+		v := obj + "." + f.GoName
+		if f.Optional || f.Type.Kind == check.KNullable {
+			g.line("if %s != nil {", v)
+			if !check.NonNull(f.Type).IsReference() {
+				v = "*" + v
+			}
+		}
+		item := v
+		if entries {
+			item = g.tupleLit([]string{fmt.Sprintf("%q", f.Name), v}, elem)
+		}
+		g.line("%s = append(%s, %s)", out, out, item)
+		if f.Optional || f.Type.Kind == check.KNullable {
+			g.line("}")
+		}
+	}
+	return out
 }

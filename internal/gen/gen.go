@@ -379,6 +379,15 @@ func (g *gen) constructor(fi *check.FuncInfo) {
 	}
 	// console.log writes the class name before the properties.
 	g.line("func (*%s) GodeClass() string { return %q }", ci.GoName, ci.Name)
+	if m := check.JSONer(ci.Type); m != nil {
+		// JSON.stringify writes what toJSON() returns.
+		recv := "this"
+		if ci.Dispatches(m.MemberKey()) {
+			recv = "this.godeSelf.(" + virtName(m) + ")"
+		}
+		g.line("")
+		g.line("func (this *%s) GodeToJSON() any { return %s.%s() }", ci.GoName, recv, m.GoName)
+	}
 	if !ci.Hierarchy() {
 		return
 	}

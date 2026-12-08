@@ -1804,6 +1804,49 @@ func Stringer(t *Type) *FuncInfo {
 	return fi
 }
 
+// JSONer returns the toJSON() of a class instance of type t, which
+// JSON.stringify writes in its place, or nil.
+func JSONer(t *Type) *FuncInfo {
+	ci := classOf(t)
+	if ci == nil || t.Kind != KStruct {
+		return nil
+	}
+	fi := ci.Method("toJSON")
+	if fi == nil || fi.Type == nil || len(fi.Type.Params) != 0 || fi.Type.Async || fi.Type.Throws || fi.Type.Result == nil {
+		return nil
+	}
+	return fi
+}
+
+// noteJSONers notes the calls of toJSON() that JSON.stringify of a value
+// of type t may make: those of its classes and the classes under them.
+func (c *Checker) noteJSONers(pos syntax.Pos, t *Type, seen map[*Type]bool) {
+	if t == nil || seen[t] {
+		return
+	}
+	seen[t] = true
+	switch t.Kind {
+	case KArray, KRecord, KNullable:
+		c.noteJSONers(pos, t.Elem, seen)
+	case KTuple:
+		for _, m := range t.Members {
+			c.noteJSONers(pos, m, seen)
+		}
+	case KStruct:
+		if fi := JSONer(t); fi != nil {
+			c.noteCall(pos, fi)
+		}
+		if ci := classOf(t); ci != nil {
+			for _, d := range ci.Children {
+				c.noteJSONers(pos, d.Type, seen)
+			}
+		}
+		for _, f := range t.Struct.Fields {
+			c.noteJSONers(pos, f.Type, seen)
+		}
+	}
+}
+
 // noteStringer notes the call of toString() making a string of t.
 func (c *Checker) noteStringer(pos syntax.Pos, t *Type) {
 	if fi := Stringer(t); fi != nil {

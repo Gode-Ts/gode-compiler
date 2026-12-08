@@ -3,6 +3,7 @@ package check
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/Gode-Ts/gode-compiler/internal/names"
@@ -302,6 +303,26 @@ func (c *Checker) arrayCall(e *syntax.CallExpr, recv *Type, method string) *Type
 		for ; depth > 0 && t.Elem.Kind == KArray; depth-- {
 			t = t.Elem
 		}
+		if depth > 0 && t == recv && t.Elem.Kind == KTuple {
+			// [a, b][] flattened: the elements of the pairs, of one
+			// type, or of primitive ones.
+			var ms []*Type
+			for _, m := range t.Elem.Members {
+				if m.Kind == KNullable {
+					c.errorf(e.Pos, "GODE_SUBSET_001", "flat of tuples with optional elements is not supported")
+					return Invalid
+				}
+				ms = append(ms, m)
+			}
+			if !slices.ContainsFunc(ms[1:], func(m *Type) bool { return !Identical(m, ms[0]) }) {
+				return ArrayOf(ms[0])
+			}
+			if u := primUnion(ms, false); u != nil {
+				return ArrayOf(u)
+			}
+			c.errorf(e.Pos, "GODE_SUBSET_001", "flat of tuples whose elements have different types (%s) is not supported", t.Elem)
+			return Invalid
+		}
 		return t
 	case "filter":
 		extra(1)
@@ -570,9 +591,12 @@ func (c *Checker) namespaceCall(e *syntax.CallExpr, ns, method string) *Type {
 			return Invalid
 		}
 		t := c.expr(e.Args[0], nil)
+		if v := fieldsType(t); v != nil {
+			return ArrayOf(TupleOf(String, v))
+		}
 		if t.Kind != KRecord {
 			if t.Kind != KInvalid {
-				c.errorf(e.Pos, "GODE_SUBSET_001", "Object.entries is only supported on Record<string, T>")
+				c.errorf(e.Pos, "GODE_SUBSET_001", "Object.entries is only supported on Record<string, T> and on objects whose properties have one type")
 			}
 			return Invalid
 		}
@@ -615,6 +639,7 @@ func (c *Checker) namespaceCall(e *syntax.CallExpr, ns, method string) *Type {
 		if t.Kind == KFunc || t.Kind == KVoid || t.Kind == KLib {
 			c.errorf(e.Pos, "GODE_TYPE_002", "JSON.stringify of a %s is not supported", t)
 		}
+		c.noteJSONers(e.Pos, t, map[*Type]bool{})
 		return String
 	case "console.log", "console.info", "console.warn", "console.error":
 		for _, a := range e.Args {
@@ -643,6 +668,9 @@ func (c *Checker) namespaceCall(e *syntax.CallExpr, ns, method string) *Type {
 		if method == "keys" && t.Kind == KStruct && !t.Struct.External {
 			// The properties of an object: those it has, in order.
 			return ArrayOf(String)
+		}
+		if v := fieldsType(t); method == "values" && v != nil {
+			return ArrayOf(v)
 		}
 		if t.Kind != KRecord {
 			if t.Kind != KInvalid {
@@ -734,7 +762,7 @@ func (c *Checker) arrayFrom(e *syntax.CallExpr) *Type {
 // numberCall checks toFixed and toString on a number.
 func (c *Checker) numberCall(e *syntax.CallExpr, method string) *Type {
 	switch method {
-	case "toFixed", "toString", "toPrecision":
+	case "toFixed", "toString", "toPrecision", "toExponential":
 		c.Info.Calls[e] = &CallInfo{Kind: CallBuiltin, Builtin: "number." + method, Recv: Number}
 		return c.fixedArgs(e, method, methodSig{[]*Type{Number}, 0, String})
 	case "toLocaleString":
@@ -898,4 +926,29 @@ func (c *Checker) wrapCallback(e *syntax.CallExpr, i, most int) {
 func isContextual(t *Type) bool {
 	t = NonNull(t)
 	return t.Kind == KStruct && t.Struct.Name != "" || t.Kind == KOneOf
+}
+
+// fieldsType is the type of every property of an object, as { min:
+// number; max: number }, for Object.values and Object.entries; nil when
+// they differ or t is not such an object.
+func fieldsType(t *Type) *Type {
+	if t.Kind != KStruct || t.Struct.External {
+		return nil
+	}
+	var v *Type
+	for _, f := range t.Struct.Fields {
+		if f.Private {
+			continue
+		}
+		ft := NonNull(f.Type)
+		if f.Optional && f.Type.Kind != KNullable {
+			ft = f.Type
+		}
+		if v == nil {
+			v = ft
+		} else if !Identical(v, ft) {
+			return nil
+		}
+	}
+	return v
 }

@@ -123,6 +123,42 @@ func godeToPrecision(x float64, prec ...float64) string {
 	}
 	return sign + "0." + strings.Repeat("0", -(e+1)) + r
 }`}
+	helperDefs["godeToExponential"] = helperDef{deps: []string{"godeExactDigits", "godeNumStr"}, imports: []string{"math", "strconv", "strings"}, code: `
+// godeToExponential is Number.prototype.toExponential: digits after the
+// point, rounded as toFixed rounds, or as many as the number needs.
+func godeToExponential(x float64, fd ...float64) string {
+	if math.IsNaN(x) || math.IsInf(x, 0) {
+		return godeNumStr(x)
+	}
+	sign := ""
+	if x < 0 {
+		sign, x = "-", -x
+	}
+	var r string
+	var e int
+	switch {
+	case len(fd) == 0:
+		s := strconv.FormatFloat(x, 'e', -1, 64)
+		m, exp, _ := strings.Cut(s, "e")
+		r = strings.Replace(m, ".", "", 1)
+		e, _ = strconv.Atoi(exp)
+	case x == 0:
+		r = strings.Repeat("0", int(fd[0])+1)
+	default:
+		digits, point := godeExactDigits(x)
+		var p int
+		r, p = godeRoundDigits(digits, point, int(fd[0])+1)
+		e = p - 1
+	}
+	m := r[:1]
+	if len(r) > 1 {
+		m += "." + r[1:]
+	}
+	if e < 0 {
+		return sign + m + "e" + strconv.Itoa(e)
+	}
+	return sign + m + "e+" + strconv.Itoa(e)
+}`}
 	helperDefs["godeToRadix"] = helperDef{deps: []string{"godeNumStr"}, imports: []string{"math"}, code: `
 // godeToRadix is Number.prototype.toString(radix), V8's
 // DoubleToRadixCString.
@@ -311,6 +347,9 @@ func (g *gen) numberMethod(e *syntax.CallExpr, method string) string {
 	case "toPrecision":
 		g.helper("godeToPrecision")
 		return "godeToPrecision(" + strings.Join(v, ", ") + ")"
+	case "toExponential":
+		g.helper("godeToExponential")
+		return "godeToExponential(" + strings.Join(v, ", ") + ")"
 	}
 	g.helper("godeToRadix")
 	return "godeToRadix(" + strings.Join(v, ", ") + ")"
