@@ -1,0 +1,294 @@
+package check
+
+import (
+	"slices"
+
+	"github.com/Gode-Ts/gode-compiler/internal/names"
+	"github.com/Gode-Ts/gode-compiler/internal/syntax"
+)
+
+// A union of object types of the program, { kind: "circle"; r: number }
+// | { kind: "square"; side: number }, is a KOneOf of structs: Go holds
+// it as an any, a pointer to the struct of the member it is. One
+// property, the discriminant, has a different string literal type in
+// each member: comparing it narrows the union to members, as TypeScript
+// does, and Go asserts the member's type.
+
+type unionDecl struct {
+	t    *Type
+	pos  syntax.Pos
+	path string
+}
+
+// objectUnion reports whether members are object types of the program.
+func (c *Checker) objectUnion(members []*Type) bool {
+	if c.typeModule != "" {
+		return false
+	}
+	for _, m := range members {
+		if m.Kind != KStruct || m.Struct.External || m.Struct.Class != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// newUnion makes the union of members, naming its anonymous members
+// after the union and their discriminant, as ShapeCircle: Go tells the
+// members apart by their types.
+func (c *Checker) newUnion(pos syntax.Pos, members []*Type) *Type {
+	t := &Type{Kind: KOneOf, Members: members}
+	c.unions = append(c.unions, unionDecl{t: t, pos: pos, path: c.path})
+	base := c.unionName
+	if base == "" {
+		base = "Union"
+	}
+	for i, m := range members {
+		st := m.Struct
+		if st.Name != "" {
+			continue
+		}
+		suffix := ""
+		for _, f := range st.Fields {
+			if f.Literal != "" {
+				suffix = f.Literal
+				break
+			}
+		}
+		if suffix == "" {
+			suffix = string(rune('A' + i%26))
+		}
+		st.GoName = c.freshTypeName(names.Exported(base) + names.Exported(suffix))
+		st.Name, st.Variant = st.GoName, true
+		c.Info.Structs = append(c.Info.Structs, st)
+	}
+	return t
+}
+
+// freshTypeName is name, or name with a number when a type has it.
+func (c *Checker) freshTypeName(name string) string {
+	taken := func(n string) bool {
+		if c.named[n] != nil {
+			return true
+		}
+		return slices.ContainsFunc(c.Info.Structs, func(st *Struct) bool { return st.GoName == n })
+	}
+	out := name
+	for i := 2; taken(out); i++ {
+		out = name + itoa(i)
+	}
+	return out
+}
+
+func itoa(i int) string {
+	if i < 10 {
+		return string(rune('0' + i))
+	}
+	return itoa(i/10) + string(rune('0'+i%10))
+}
+
+// checkUnions reports the unions of object types without a property
+// that tells their members apart.
+func (c *Checker) checkUnions() {
+	saved := c.path
+	defer func() { c.path = saved }()
+	for _, u := range c.unions {
+		if Discriminant(u.t) == "" {
+			c.path = u.path
+			c.errorf(u.pos, "GODE_TYPE_001", "the members of %s need a property with a different string literal type in each, as kind: \"a\", to tell them apart", u.t)
+		}
+	}
+}
+
+// IsObjectUnion reports whether t is a union of object types of the
+// program.
+func IsObjectUnion(t *Type) bool {
+	if t.Kind != KOneOf || len(t.Members) < 2 {
+		return false
+	}
+	for _, m := range t.Members {
+		if m.Kind != KStruct {
+			return false
+		}
+	}
+	return true
+}
+
+func fieldOf(st *Struct, name string) *Field {
+	for _, f := range st.Fields {
+		if f.Name == name {
+			return f
+		}
+	}
+	return nil
+}
+
+// Discriminant is the property that tells apart the members of a union
+// of object types: on each of them, with a different string literal
+// type. "" when there is none.
+func Discriminant(t *Type) string {
+	if !IsObjectUnion(t) {
+		return ""
+	}
+	for _, f := range t.Members[0].Struct.Fields {
+		if f.Literal == "" || f.Optional {
+			continue
+		}
+		seen := map[string]bool{}
+		ok := true
+		for _, m := range t.Members {
+			g := fieldOf(m.Struct, f.Name)
+			if g == nil || g.Literal == "" || g.Optional || seen[g.Literal] {
+				ok = false
+				break
+			}
+			seen[g.Literal] = true
+		}
+		if ok {
+			return f.Name
+		}
+	}
+	return ""
+}
+
+// unionMembers narrows the union t to the members whose discriminant is
+// one of lits (or, with not, none of them): a struct for one member, a
+// union for several, nil for none.
+func unionMembers(t *Type, lits []string, not bool) *Type {
+	disc := Discriminant(t)
+	var out []*Type
+	for _, m := range t.Members {
+		if slices.Contains(lits, fieldOf(m.Struct, disc).Literal) != not {
+			out = append(out, m)
+		}
+	}
+	switch len(out) {
+	case 0:
+		return nil
+	case 1:
+		return out[0]
+	case len(t.Members):
+		return t
+	}
+	return &Type{Kind: KOneOf, Members: out}
+}
+
+// commonField is the property name of every member of the union t,
+// with the type it has on all of them.
+func commonField(t *Type, name string) (*Field, *Type) {
+	var first *Field
+	var typ *Type
+	for _, m := range t.Members {
+		f := fieldOf(m.Struct, name)
+		if f == nil {
+			return nil, nil
+		}
+		if first == nil {
+			first, typ = f, f.Type
+			continue
+		}
+		if f.Optional != first.Optional || !Identical(f.Type, first.Type) {
+			return nil, nil
+		}
+	}
+	if first.Optional {
+		typ = UndefOf(typ)
+	}
+	return first, typ
+}
+
+// narrowDisc reads x.kind === "circle" for a name x of a union of object
+// types: where it holds (eq), x is the member with that kind, and where
+// it does not, the others.
+func (c *Checker) narrowDisc(left, right syntax.Expr, eq bool) []*Symbol {
+	m, ok := left.(*syntax.MemberExpr)
+	lit, isLit := right.(*syntax.StringLit)
+	if !ok || !isLit || m.Optional {
+		return nil
+	}
+	return c.narrowUnion(m, []string{lit.Value}, !eq)
+}
+
+// narrowUnion narrows the name x of x.kind to the members whose kind is
+// one of lits, or with not none of them.
+func (c *Checker) narrowUnion(m *syntax.MemberExpr, lits []string, not bool) []*Symbol {
+	id, ok := m.X.(*syntax.Ident)
+	if !ok {
+		return nil
+	}
+	sym := c.scope.lookup(id.Name)
+	if sym == nil || sym.Type.Kind != KOneOf || Discriminant(sym.Type) != m.Name {
+		return nil
+	}
+	if sym.Kind != SymLocal && sym.Kind != SymParam {
+		return nil
+	}
+	t := unionMembers(sym.Type, lits, not)
+	if t == nil || t == sym.Type {
+		return nil
+	}
+	view := *sym
+	view.Type = t
+	view.NarrowedFrom = sym
+	if sym.NarrowedFrom != nil {
+		view.NarrowedFrom = sym.NarrowedFrom
+	}
+	return []*Symbol{&view}
+}
+
+// switchUnion narrows, in each case of switch (x.kind), the name x to
+// the members its labels name, and marks a switch with a case for each
+// member as exhaustive. A case that the one before falls into is not
+// narrowed.
+func (c *Checker) switchUnion(s *syntax.SwitchStmt) [][]*Symbol {
+	m, ok := s.Disc.(*syntax.MemberExpr)
+	if !ok {
+		return nil
+	}
+	id, ok := m.X.(*syntax.Ident)
+	if !ok {
+		return nil
+	}
+	sym := c.scope.lookup(id.Name)
+	if sym == nil || sym.Type.Kind != KOneOf || Discriminant(sym.Type) != m.Name {
+		return nil
+	}
+	out := make([][]*Symbol, len(s.Cases))
+	var all, group []string
+	hasDefault, groupDefault, fallen, plain := false, false, false, true
+	def := -1
+	for i, sc := range s.Cases {
+		switch lit, ok := sc.Test.(*syntax.StringLit); {
+		case sc.Test == nil:
+			hasDefault, groupDefault = true, true
+		case ok:
+			all = append(all, lit.Value)
+			group = append(group, lit.Value)
+		default:
+			plain = false
+		}
+		if len(sc.Body) == 0 && i < len(s.Cases)-1 {
+			continue // an empty case runs the next one's statements
+		}
+		switch {
+		case !plain || fallen:
+		case !groupDefault:
+			out[i] = c.narrowUnion(m, group, false)
+		case len(group) == 0:
+			def = i
+		}
+		fallen = fallsThrough(sc.Body)
+		group, groupDefault = nil, false
+	}
+	if !plain {
+		return out
+	}
+	if def >= 0 {
+		// default: the members no case names.
+		out[def] = c.narrowUnion(m, all, true)
+	}
+	if !hasDefault && unionMembers(sym.Type, all, true) == nil {
+		s.Exhaustive = true
+	}
+	return out
+}

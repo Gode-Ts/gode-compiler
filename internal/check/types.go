@@ -120,6 +120,9 @@ type Struct struct {
 	Fields []*Field
 	// Class is set for the instances of a class of the program.
 	Class *ClassInfo
+	// Variant marks an anonymous member of a union, which gode names
+	// after the union, but shows as written.
+	Variant bool
 	// External structs are declared with `declare type` and defined in Go by
 	// the runtime. They keep Go value semantics; program structs are pointers,
 	// which gives them JavaScript reference semantics.
@@ -143,6 +146,9 @@ type Field struct {
 	Private  bool
 	Type     *Type
 	Optional bool
+	// Literal is the string of a property typed as a string literal,
+	// kind: "circle", which can tell apart the members of a union.
+	Literal string
 }
 
 // Func is a function signature.
@@ -278,7 +284,7 @@ func (t *Type) String() string {
 	case KIter:
 		return "IterableIterator<" + t.Elem.String() + ">"
 	case KStruct:
-		if t.Struct.Name != "" {
+		if t.Struct.Name != "" && !t.Struct.Variant {
 			return t.Struct.Name
 		}
 		parts := make([]string, 0, len(t.Struct.Fields))
@@ -286,6 +292,10 @@ func (t *Type) String() string {
 			opt := ""
 			if f.Optional {
 				opt = "?"
+			}
+			if f.Literal != "" {
+				parts = append(parts, fmt.Sprintf("%s%s: %s", f.Name, opt, strconv.Quote(f.Literal)))
+				continue
 			}
 			parts = append(parts, fmt.Sprintf("%s%s: %s", f.Name, opt, f.Type))
 		}
@@ -397,6 +407,15 @@ func Assignable(src, dst *Type) bool {
 	}
 	if dst.Kind == KOneOf && src.Kind != KOneOf {
 		return OneOfMember(src, dst) != nil
+	}
+	if dst.Kind == KOneOf && src.Kind == KOneOf && IsObjectUnion(dst) && IsObjectUnion(src) {
+		// Some of the members of a union, as a union of them.
+		for _, m := range src.Members {
+			if OneOfMember(m, dst) == nil {
+				return false
+			}
+		}
+		return true
 	}
 	if dst.Kind == KString && dst.Keys != nil {
 		// A property name: one of the keys, known as the program wrote it.

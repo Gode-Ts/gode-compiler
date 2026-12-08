@@ -53,6 +53,9 @@ func (g *gen) helperSource() string {
 		b.WriteString(strings.TrimSpace(def.code))
 		b.WriteString("\n")
 	}
+	for _, code := range g.unionCode {
+		b.WriteString(code)
+	}
 	return b.String()
 }
 

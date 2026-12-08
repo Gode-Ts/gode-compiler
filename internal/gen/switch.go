@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/Gode-Ts/gode-compiler/internal/check"
 	"github.com/Gode-Ts/gode-compiler/internal/syntax"
 )
 
@@ -105,6 +106,37 @@ func (g *gen) switchStmt(s *syntax.SwitchStmt) {
 		}
 	}
 	g.line("}")
+	if s.Exhaustive && check.AlwaysExits([]syntax.Stmt{s}) {
+		// A case for each member of a union: Go does not know it.
+		g.line(`panic("unreachable")`)
+	}
+}
+
+// unionGetter names a function reading the property f of a value of the
+// union u, which each member has: a type switch on the member.
+func (g *gen) unionGetter(u *check.Type, f *check.Field) string {
+	var key strings.Builder
+	key.WriteString(f.GoName)
+	for _, m := range u.Members {
+		key.WriteString("," + m.Struct.GoName)
+	}
+	if name, ok := g.unionGetters[key.String()]; ok {
+		return name
+	}
+	name := fmt.Sprintf("godeUnion%d%s", len(g.unionGetters)+1, f.GoName)
+	g.unionGetters[key.String()] = name
+	t := f.Type
+	if f.Optional {
+		t = check.NullableOf(t)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "\nfunc %s(x any) %s {\n\tswitch x := x.(type) {\n", name, g.goType(t))
+	for _, m := range u.Members {
+		fmt.Fprintf(&b, "\tcase %s:\n\t\treturn x.%s\n", g.goType(m), f.GoName)
+	}
+	b.WriteString("\t}\n\tpanic(\"unreachable\")\n}\n")
+	g.unionCode = append(g.unionCode, b.String())
+	return name
 }
 
 // endsCase reports whether a case's last statement leaves it.

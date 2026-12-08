@@ -286,8 +286,32 @@ v is string` makes `v` a string inside `if (isText(v))`, and a guard of a
 `T | null` makes it a `T` (`if (!isItem(x)) return` too). An `unknown` is
 narrowed only to `string`, `number` or `boolean`, which Go can assert.
 
-Not supported yet: generic classes and arrows, `any`, union types
-other than `T | null`, and async callbacks.
+Discriminated unions of object types work as in TypeScript:
+
+```ts
+type Shape = { kind: "circle"; r: number } | { kind: "rect"; w: number; h: number }
+function area(s: Shape): number {
+  switch (s.kind) {
+    case "circle": return Math.PI * s.r * s.r
+    case "rect": return s.w * s.h
+  }
+}
+```
+
+One property has a different string literal type in each member. Comparing
+it (`===`, `!==`, `switch`, with `&&`, `||`, early returns, `continue`)
+narrows the variable to the members it allows, and a `switch` with a case
+for every member counts as returning. Properties every member has can be
+read without narrowing. Go holds the union as an `any` with a pointer to
+the member's struct (anonymous members are named after the union, as
+`ShapeCircle`), so values keep reference semantics; unions may be
+recursive, and console.log and JSON show them as Node does. Not supported:
+narrowing a property path (`a.shape.kind`; copy it to a local first),
+setting a property on the un-narrowed union, and `JSON.parse` into one.
+
+Not supported yet: generic classes and arrows, `any`, unions of other
+types besides `T | null`, literal unions and discriminated unions, and
+async callbacks.
 
 ## npm packages
 

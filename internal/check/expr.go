@@ -429,6 +429,18 @@ func (c *Checker) memberOf(e *syntax.MemberExpr, x *Type) *Type {
 	switch x.Kind {
 	case KHandle:
 		return c.handleProperty(e, x.Class)
+	case KOneOf:
+		if IsObjectUnion(x) {
+			if f, t := commonField(x, e.Name); f != nil {
+				c.Info.Members[e] = &MemberInfo{Field: f, Union: x}
+				return t
+			}
+			if disc := Discriminant(x); disc != "" {
+				c.errorf(e.Pos, "GODE_TYPE_002", "property %q is not on every member of %s; check %s.%s first", e.Name, x, describe(e.X), disc)
+				return Invalid
+			}
+		}
+		c.errorf(e.Pos, "GODE_TYPE_002", "property %q does not exist on %s", e.Name, x)
 	case KStruct:
 		for _, f := range x.Struct.Fields {
 			if f.Name == e.Name {
@@ -893,6 +905,17 @@ func oneOfExpected(e syntax.Expr, t *Type) *Type {
 		}
 		return want(KArray)
 	case *syntax.ObjectLit:
+		// Of a union of object types, the member the literal's
+		// discriminant names.
+		if disc := Discriminant(NonNull(t)); disc != "" {
+			for _, p := range e.Props {
+				if lit, ok := p.Value.(*syntax.StringLit); ok && p.Key == disc && !p.Spread {
+					if m := unionMembers(NonNull(t), []string{lit.Value}, false); m != nil {
+						return m
+					}
+				}
+			}
+		}
 		// Of several object types, the one with the literal's
 		// properties, all it requires among them.
 		for _, m := range NonNull(t).Members {

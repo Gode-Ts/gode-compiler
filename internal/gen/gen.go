@@ -32,10 +32,14 @@ type gen struct {
 	indent  int
 	imports map[string]bool
 	helpers map[string]bool
-	temps   int
-	groups  int
-	exits   int // try statements that a return, break or continue leaves
-	fn      *fnState
+	// unionGetters names the functions reading a property of a union of
+	// object types, by property and members; unionCode is their code.
+	unionGetters map[string]string
+	unionCode    []string
+	temps        int
+	groups       int
+	exits        int // try statements that a return, break or continue leaves
+	fn           *fnState
 	// reads counts the uses of each symbol that Go considers a use, which
 	// excludes being the target of an assignment.
 	reads map[*check.Symbol]int
@@ -82,6 +86,7 @@ func Generate(files []*syntax.File, info *check.Info, opts Options) (string, err
 		info:         info,
 		imports:      map[string]bool{},
 		helpers:      map[string]bool{},
+		unionGetters: map[string]string{},
 		npmCallbacks: map[*syntax.ArrowFunc]bool{},
 		reads:        map[*check.Symbol]int{},
 		impl:         map[*check.FuncInfo]string{},

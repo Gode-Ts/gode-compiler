@@ -283,6 +283,10 @@ func (g *gen) ident(e *syntax.Ident) string {
 			// catch (e) { if (e instanceof HttpError) ... }
 			return sym.GoName + ".(godeIs" + to.GoName + ").godeAs" + to.GoName + "()"
 		}
+		if check.IsObjectUnion(check.NonNull(from.Type)) && sym.Type.Kind == check.KStruct {
+			// s.kind === "circle": the member's struct.
+			return sym.GoName + ".(" + g.goType(sym.Type) + ")"
+		}
 		if fc, to := check.ClassOf(from.Type), check.ClassOf(sym.Type); fc != nil && to != nil && fc != to && to.IsA(fc) {
 			// x instanceof C: the instance's C.
 			return sym.GoName + ".godeSelf.(godeIs" + to.GoName + ").godeAs" + to.GoName + "()"
@@ -908,6 +912,9 @@ func (g *gen) memberOn(x string, e *syntax.MemberExpr) string {
 	}
 	if info.Getter != nil {
 		return g.checkErr(g.npmName(info.Getter)+"("+x+")", info.Getter.Type)
+	}
+	if info.Union != nil {
+		return g.unionGetter(info.Union, info.Field) + "(" + x + ")"
 	}
 	if info.Field != nil {
 		if strings.HasPrefix(x, "*") {

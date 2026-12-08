@@ -256,6 +256,10 @@ type (
 		Pos   Pos
 		Disc  Expr
 		Cases []*SwitchCase
+		// Exhaustive is set by the checker on a switch without default
+		// over the property that tells apart the members of a union,
+		// with a case for each.
+		Exhaustive bool
 	}
 	ReturnStmt struct {
 		Pos   Pos

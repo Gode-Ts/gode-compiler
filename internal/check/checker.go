@@ -159,10 +159,13 @@ type MemberInfo struct {
 	ClassGetter, ClassSetter *FuncInfo
 	// Narrowed marks a.b read where a check made it not null.
 	Narrowed bool
-	Field    *Field    // struct field
-	Builtin  string    // "string.length", "array.length", "Math.PI", "error.message", "record.key"
-	Lib      string    // library property
-	Getter   *FuncInfo // property of a JavaScript object
+	Field    *Field // struct field
+	// Union is set when Field is read on a value of a union of object
+	// types, which has it on every member.
+	Union   *Type
+	Builtin string    // "string.length", "array.length", "Math.PI", "error.message", "record.key"
+	Lib     string    // library property
+	Getter  *FuncInfo // property of a JavaScript object
 }
 
 // Info is everything the emitter needs to know about a checked program.
@@ -393,6 +396,11 @@ type Checker struct {
 	// typeModule is the package whose declarations are being resolved;
 	// type names there refer to the package's own types first.
 	typeModule string
+	// unionName names the union type being resolved, for the names of
+	// its anonymous members; unions are the unions of object types of
+	// the program, checked once all types are known.
+	unionName string
+	unions    []unionDecl
 	// typeArgs binds the type parameters of the npm function whose
 	// signature is being resolved.
 	typeArgs map[string]*Type
@@ -528,6 +536,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 		}
 	}
 	c.linkOverrides()
+	c.checkUnions()
 	c.propagate()
 	if c.usedLib != nil {
 		c.usedLib.Finish(c)
@@ -612,6 +621,21 @@ func (c *Checker) resolveNamed(name string, pos syntax.Pos) *Type {
 			c.Info.Structs = append(c.Info.Structs, st)
 		}
 		return nt.resolved
+	}
+	if nt.decl.Type != nil && nt.decl.Type.Kind == syntax.TypeUnion && nt.module == "" {
+		// A union of object types may be recursive, through its members:
+		// they see a placeholder, the union once it is resolved.
+		placeholder := &Type{Kind: KOneOf}
+		nt.resolved = placeholder
+		savedName := c.unionName
+		c.unionName = name
+		if nt.display != "" {
+			c.unionName = nt.display
+		}
+		t := c.resolveType(nt.decl.Type)
+		c.unionName = savedName
+		*placeholder = *t
+		return placeholder
 	}
 	nt.resolved = c.resolveType(nt.decl.Type)
 	return nt.resolved
@@ -756,7 +780,11 @@ func (c *Checker) fields(te *syntax.TypeExpr) []*Field {
 		} else {
 			typ = c.resolveType(f.Type)
 		}
-		out = append(out, &Field{Name: f.Name, GoName: names.Exported(f.Name), Type: typ, Optional: f.Optional})
+		field := &Field{Name: f.Name, GoName: names.Exported(f.Name), Type: typ, Optional: f.Optional}
+		if f.Type != nil && f.Type.Kind == syntax.TypeLiteral && len(f.Type.Name) >= 2 && (f.Type.Name[0] == '"' || f.Type.Name[0] == '\'') {
+			field.Literal = f.Type.Name[1 : len(f.Type.Name)-1]
+		}
+		out = append(out, field)
 	}
 	return out
 }
@@ -878,8 +906,15 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 		if len(rest) == 0 {
 			return Null
 		}
+		if len(rest) > 1 && fn == nil && c.objectUnion(rest) {
+			t := c.newUnion(te.Pos, rest)
+			if nullable {
+				return NullableOf(t)
+			}
+			return t
+		}
 		if len(rest) > 1 {
-			c.errorf(te.Pos, "GODE_TYPE_001", "union types are only supported as T | null, or unions of literals of one type")
+			c.errorf(te.Pos, "GODE_TYPE_001", "union types are only supported as T | null, unions of literals of one type, or unions of object types told apart by a property, as { kind: \"a\" } | { kind: \"b\" }")
 			return Invalid
 		}
 		if nullable && undefOnly(te) {
@@ -1649,10 +1684,20 @@ func (c *Checker) switchStmt(s *syntax.SwitchStmt) {
 	if defaults > 1 {
 		c.errorf(s.Pos, "GODE_TYPE_002", "a switch has one default")
 	}
+	narrowed := c.switchUnion(s)
 	c.fn.loopDepth++
 	c.fn.switchDepth++
 	c.push()
-	for _, sc := range s.Cases {
+	for i, sc := range s.Cases {
+		if i < len(narrowed) && len(narrowed[i]) > 0 {
+			c.push()
+			for _, sym := range narrowed[i] {
+				c.scope.syms[sym.Name] = sym
+			}
+			c.block(&syntax.Block{Stmts: sc.Body}, false)
+			c.pop()
+			continue
+		}
 		c.block(&syntax.Block{Stmts: sc.Body}, false)
 	}
 	c.pop()
@@ -1874,6 +1919,10 @@ func (c *Checker) assignStmt(s *syntax.AssignStmt) {
 		c.Info.Types[t] = target
 	case *syntax.MemberExpr:
 		target = c.expr(t, nil)
+		if info := c.Info.Members[t]; info != nil && info.Union != nil {
+			c.errorf(t.Pos, "GODE_SUBSET_001", "property %q cannot be set on a union, %s; narrow %s to one member first", t.Name, info.Union, describe(t.X))
+			target = Invalid
+		}
 		if info := c.Info.Members[t]; info != nil && info.Narrowed {
 			// a.b = v writes the property as declared, null or not.
 			info.Narrowed = false
@@ -2045,7 +2094,7 @@ func alwaysExits(stmts []syntax.Stmt) bool {
 				return false
 			}
 		}
-		return hasDefault
+		return hasDefault || s.Exhaustive
 	}
 	return false
 }
@@ -2144,14 +2193,38 @@ func (c *Checker) narrowing(cond syntax.Expr, want bool) []*Symbol {
 		switch e.Op {
 		case "&&":
 			if want {
-				return append(c.narrowing(e.X, true), c.narrowing(e.Y, true)...)
+				// What x proves holds where y is read: x !== null &&
+				// x.kind === "a" narrows x twice.
+				first := c.narrowing(e.X, true)
+				c.push()
+				for _, sym := range first {
+					c.scope.syms[sym.Name] = sym
+				}
+				second := c.narrowing(e.Y, true)
+				c.pop()
+				return append(first, second...)
 			}
 		case "||":
 			if !want {
-				return append(c.narrowing(e.X, false), c.narrowing(e.Y, false)...)
+				first := c.narrowing(e.X, false)
+				c.push()
+				for _, sym := range first {
+					c.scope.syms[sym.Name] = sym
+				}
+				second := c.narrowing(e.Y, false)
+				c.pop()
+				return append(first, second...)
 			}
 		case "!==", "!=", "===", "==":
 			notEqual := e.Op == "!==" || e.Op == "!="
+			// x.kind === "circle": x is a circle where it holds, and one of
+			// the others where it does not.
+			if syms := c.narrowDisc(e.X, e.Y, notEqual != want); syms != nil {
+				return syms
+			}
+			if syms := c.narrowDisc(e.Y, e.X, notEqual != want); syms != nil {
+				return syms
+			}
 			if notEqual != want {
 				// typeof x === "string" holds: x is a string.
 				if sym := c.narrowTypeof(e.X, e.Y); sym != nil {
