@@ -1925,6 +1925,12 @@ func godeDecodeURI(s, reserved string) (string, error) {
 	return b.String(), nil
 }`},
 
+	"godeRecordHas": {deps: []string{"godeRecord"}, code: `
+func godeRecordHas[T any](r *godeRecord[T], k string) bool {
+	_, ok := r.Lookup(k)
+	return ok
+}`},
+
 	"godeI32": {imports: []string{"math"}, code: `
 // godeI32 is ToInt32: the 32-bit integer bitwise operators work on.
 func godeI32(x float64) int32 {

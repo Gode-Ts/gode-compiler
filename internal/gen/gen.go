@@ -26,12 +26,15 @@ type gen struct {
 	subst map[syntax.Expr]substitute
 	// loops are the loops around the statement being written, innermost
 	// last: continue in a do...while jumps to its condition.
-	loops   []*loopCtx
-	info    *check.Info
-	out     *strings.Builder
-	indent  int
-	imports map[string]bool
-	helpers map[string]bool
+	loops []*loopCtx
+	// jsLabels and goLabels name the labeled loops: their label in the
+	// program, and in Go when Go needs one.
+	jsLabels, goLabels map[syntax.Stmt]string
+	info               *check.Info
+	out                *strings.Builder
+	indent             int
+	imports            map[string]bool
+	helpers            map[string]bool
 	// unionGetters names the functions reading a property of a union of
 	// object types, by property and members; unionCode is their code.
 	unionGetters map[string]string
@@ -89,6 +92,8 @@ func Generate(files []*syntax.File, info *check.Info, opts Options) (string, err
 		unionGetters: map[string]string{},
 		npmCallbacks: map[*syntax.ArrowFunc]bool{},
 		reads:        map[*check.Symbol]int{},
+		jsLabels:     map[syntax.Stmt]string{},
+		goLabels:     map[syntax.Stmt]string{},
 		impl:         map[*check.FuncInfo]string{},
 
 		builders: map[*check.Symbol]bool{},
@@ -499,14 +504,14 @@ func (g *gen) stmt(s syntax.Stmt) {
 		}
 		if s.Names != nil {
 			tmp := g.temp()
-			g.line("for _, %s := range %s {", tmp, iter)
+			g.loopHead(s, "for _, %s := range %s {", tmp, iter)
 			g.line("_ = %s", tmp)
 			var elem *check.Type
 			if it := check.NonNull(g.typeOf(s.Iter)); it.Kind == check.KArray {
 				elem = it.Elem
 			}
 			g.destructure(g.info.Defs[s], tmp, elem)
-			g.loopBody(nil, s.Body.Stmts)
+			g.loopBody(g.loopCtxFor(s), s.Body.Stmts)
 			g.line("}")
 			return
 		}
@@ -515,8 +520,8 @@ func (g *gen) stmt(s syntax.Stmt) {
 		if g.reads[sym] == 0 {
 			name = "_"
 		}
-		g.line("for _, %s := range %s {", name, iter)
-		g.loopBody(nil, s.Body.Stmts)
+		g.loopHead(s, "for _, %s := range %s {", name, iter)
+		g.loopBody(g.loopCtxFor(s), s.Body.Stmts)
 		g.line("}")
 	case *syntax.SwitchStmt:
 		g.switchStmt(s)
@@ -528,17 +533,29 @@ func (g *gen) stmt(s syntax.Stmt) {
 		var cond string
 		pre := g.capture(func() { cond = g.cond(s.Cond) })
 		if pre == "" {
-			g.line("for %s {", cond)
+			g.loopHead(s, "for %s {", cond)
 		} else {
-			g.line("for {")
+			g.loopHead(s, "for {")
 			g.out.WriteString(pre)
 			g.line("if !(%s) {\nbreak\n}", cond)
 		}
-		g.loopBody(nil, s.Body.Stmts)
+		g.loopBody(g.loopCtxFor(s), s.Body.Stmts)
 		g.line("}")
 	case *syntax.ReturnStmt:
 		g.returnStmt(s)
+	case *syntax.LabeledStmt:
+		use := g.info.Labels[s]
+		g.temps++
+		g.jsLabels[s.Body] = s.Label
+		if use.Break || use.Continue && !use.Do {
+			g.goLabels[s.Body] = fmt.Sprintf("%s_%d", goLabel(s.Label), g.temps)
+		}
+		g.stmt(s.Body)
 	case *syntax.BreakStmt:
+		if s.Label != "" {
+			g.line("break %s", g.labeledLoop(s.Label).goLabel)
+			return
+		}
 		if n := g.info.Escapes[s]; n > 0 && g.fn.tryDeep > 0 {
 			g.line("%s = %d", g.fn.tryExits[len(g.fn.tryExits)-1], 2+4*(n-1))
 			g.line("return nil")
@@ -546,6 +563,17 @@ func (g *gen) stmt(s syntax.Stmt) {
 		}
 		g.line("break")
 	case *syntax.ContinueStmt:
+		if s.Label != "" {
+			l := g.labeledLoop(s.Label)
+			if l.next != "" {
+				// A do...while's: on to its condition.
+				l.used = true
+				g.line("goto %s", l.next)
+				return
+			}
+			g.line("continue %s", l.goLabel)
+			return
+		}
 		if n := g.info.Escapes[s]; n > 0 && g.fn.tryDeep > 0 {
 			g.line("%s = %d", g.fn.tryExits[len(g.fn.tryExits)-1], 3+4*(n-1))
 			g.line("return nil")
@@ -893,16 +921,16 @@ func (g *gen) forStmt(s *syntax.ForStmt) {
 		g.out.WriteString(setup)
 	}
 	if condPre == "" {
-		g.line("for %s; %s; %s {", init, cond, post)
+		g.loopHead(s, "for %s; %s; %s {", init, cond, post)
 	} else {
-		g.line("for %s; ; %s {", init, post)
+		g.loopHead(s, "for %s; ; %s {", init, post)
 		g.out.WriteString(condPre)
 		g.line("if !(%s) {\nbreak\n}", cond)
 	}
 	if initSym != nil && g.reads[initSym] == 0 {
 		g.line("_ = %s", initSym.GoName)
 	}
-	g.loopBody(nil, s.Body.Stmts)
+	g.loopBody(g.loopCtxFor(s), s.Body.Stmts)
 	g.line("}")
 	if setup != "" {
 		g.line("}")

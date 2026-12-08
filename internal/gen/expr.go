@@ -558,6 +558,8 @@ func (g *gen) operand(parent string, e syntax.Expr, right bool) string {
 func (g *gen) binary(e *syntax.BinaryExpr) string {
 	t := g.typeOf(e)
 	switch e.Op {
+	case "in":
+		return g.inOp(e)
 	case "instanceof":
 		ci := g.info.InstanceOf[e]
 		x := g.expr(e.X)
@@ -1208,4 +1210,33 @@ func toInt32(x float64) int32 {
 		return 0
 	}
 	return int32(uint32(int64(math.Mod(math.Trunc(x), 4294967296))))
+}
+
+// inOp writes key in obj.
+func (g *gen) inOp(e *syntax.BinaryExpr) string {
+	v := g.seq(2, func(i int) string { return g.expr([]syntax.Expr{e.X, e.Y}[i]) })
+	ot := g.typeOf(e.Y)
+	if ot.Kind == check.KRecord {
+		g.helper("godeRecordHas")
+		return fmt.Sprintf("godeRecordHas(%s, %s)", v[1], g.strOf(v[0], g.typeOf(e.X)))
+	}
+	name := e.X.(*syntax.StringLit).Value
+	for _, f := range ot.Struct.Fields {
+		if f.Name != name || f.Private {
+			continue
+		}
+		if f.Optional || f.Type.Kind == check.KNullable && f.Type.Undef {
+			return paren(v[1]) + "." + f.GoName + " != nil"
+		}
+		break
+	}
+	if !isSimple(v[1]) {
+		g.line("_ = %s", v[1])
+	}
+	for _, f := range ot.Struct.Fields {
+		if f.Name == name && !f.Private {
+			return "true"
+		}
+	}
+	return "false"
 }

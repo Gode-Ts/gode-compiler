@@ -973,15 +973,26 @@ func (c *converter) stmt(n *tree_sitter.Node) Stmt {
 		}
 		return s
 	case "break_statement":
-		if n.ChildByFieldName("label") != nil {
-			c.unsupported(n, "labeled break")
+		s := &BreakStmt{Pos: pos}
+		if l := n.ChildByFieldName("label"); l != nil {
+			s.Label = c.text(l)
 		}
-		return &BreakStmt{Pos: pos}
+		return s
 	case "continue_statement":
-		if n.ChildByFieldName("label") != nil {
-			c.unsupported(n, "labeled continue")
+		s := &ContinueStmt{Pos: pos}
+		if l := n.ChildByFieldName("label"); l != nil {
+			s.Label = c.text(l)
 		}
-		return &ContinueStmt{Pos: pos}
+		return s
+	case "labeled_statement":
+		body := n.ChildByFieldName("body")
+		switch body.Kind() {
+		case "for_statement", "for_in_statement", "while_statement", "do_statement":
+		default:
+			c.unsupported(n, "label on a statement that is not a loop")
+			return nil
+		}
+		return &LabeledStmt{Pos: pos, Label: c.text(n.ChildByFieldName("label")), Body: c.stmt(body)}
 	case "throw_statement":
 		return &ThrowStmt{Pos: pos, Value: c.expr(namedChildren(n)[0])}
 	case "try_statement":
@@ -1151,7 +1162,7 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 		op := c.text(n.ChildByFieldName("operator"))
 		switch op {
 		case "+", "-", "*", "/", "%", "**", "==", "!=", "===", "!==", "<", "<=", ">", ">=", "&&", "||", "??", "instanceof",
-			"<<", ">>", ">>>", "&", "|", "^":
+			"<<", ">>", ">>>", "&", "|", "^", "in":
 		default:
 			c.unsupported(n, "operator "+op)
 		}

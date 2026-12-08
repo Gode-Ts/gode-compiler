@@ -287,9 +287,24 @@ type (
 		Pos   Pos
 		Value Expr
 	}
-	BreakStmt    struct{ Pos Pos }
-	ContinueStmt struct{ Pos Pos }
-	ThrowStmt    struct {
+	// BreakStmt and ContinueStmt name the loop they leave when Label is
+	// set: break outer.
+	BreakStmt struct {
+		Pos   Pos
+		Label string
+	}
+	ContinueStmt struct {
+		Pos   Pos
+		Label string
+	}
+	// LabeledStmt is outer: for (...) {...}, a loop break and continue
+	// may name.
+	LabeledStmt struct {
+		Pos   Pos
+		Label string
+		Body  Stmt
+	}
+	ThrowStmt struct {
 		Pos   Pos
 		Value Expr
 	}
@@ -304,17 +319,18 @@ type (
 	}
 )
 
-func (s *Block) StmtPos() Pos      { return s.Pos }
-func (s *VarStmt) StmtPos() Pos    { return s.Pos }
-func (s *ExprStmt) StmtPos() Pos   { return s.Pos }
-func (s *AssignStmt) StmtPos() Pos { return s.Pos }
-func (s *IfStmt) StmtPos() Pos     { return s.Pos }
-func (s *ForStmt) StmtPos() Pos    { return s.Pos }
-func (s *ForOfStmt) StmtPos() Pos  { return s.Pos }
-func (s *WhileStmt) StmtPos() Pos  { return s.Pos }
-func (s *ReturnStmt) StmtPos() Pos { return s.Pos }
-func (s *BreakStmt) StmtPos() Pos  { return s.Pos }
-func (s *SwitchStmt) StmtPos() Pos { return s.Pos }
+func (s *Block) StmtPos() Pos       { return s.Pos }
+func (s *VarStmt) StmtPos() Pos     { return s.Pos }
+func (s *ExprStmt) StmtPos() Pos    { return s.Pos }
+func (s *AssignStmt) StmtPos() Pos  { return s.Pos }
+func (s *IfStmt) StmtPos() Pos      { return s.Pos }
+func (s *ForStmt) StmtPos() Pos     { return s.Pos }
+func (s *ForOfStmt) StmtPos() Pos   { return s.Pos }
+func (s *WhileStmt) StmtPos() Pos   { return s.Pos }
+func (s *ReturnStmt) StmtPos() Pos  { return s.Pos }
+func (s *BreakStmt) StmtPos() Pos   { return s.Pos }
+func (s *LabeledStmt) StmtPos() Pos { return s.Pos }
+func (s *SwitchStmt) StmtPos() Pos  { return s.Pos }
 
 // SwitchCase is case Test: Body, or default: Body when Test is nil. The
 // checker sets Cond to Disc === Test.

@@ -206,6 +206,8 @@ type Info struct {
 	// ValuesThrow is set when a function value may throw: every call of
 	// a function value then recovers the error.
 	ValuesThrow bool
+	// Labels tells how break and continue use each label.
+	Labels map[*syntax.LabeledStmt]LabelUse
 	// BoxedAssign marks x += v of a narrowed nullable number or string,
 	// written x = godePtr(*x + v).
 	BoxedAssign map[*syntax.AssignStmt]bool
@@ -365,9 +367,11 @@ type funcCtx struct {
 	// leave but continue may not.
 	switchDepth int
 	loopAtTry   []int
-	info        *FuncInfo
-	arrow       *ArrowInfo
-	returnsSet  bool
+	// labels are the labeled loops around, innermost last.
+	labels     []loopLabel
+	info       *FuncInfo
+	arrow      *ArrowInfo
+	returnsSet bool
 	// outer is set for the callback of a built-in method, which runs
 	// within the call: what it throws, the function around it throws.
 	outer *funcCtx
@@ -476,6 +480,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 			PromiseAll:  map[*syntax.CallExpr]*PromiseAllInfo{},
 			Sleeps:      map[*syntax.NewExpr]syntax.Expr{},
 			BoxedAssign: map[*syntax.AssignStmt]bool{},
+			Labels:      map[*syntax.LabeledStmt]LabelUse{},
 			News:        map[*syntax.NewExpr]*FuncInfo{},
 			Supers:      map[*syntax.CallExpr]*FuncInfo{},
 			InstanceOf:  map[*syntax.BinaryExpr]*ClassInfo{},
@@ -1761,8 +1766,34 @@ func (c *Checker) stmt(s syntax.Stmt) {
 		c.switchStmt(s)
 	case *syntax.ReturnStmt:
 		c.returnStmt(s)
+	case *syntax.LabeledStmt:
+		if c.fn == nil {
+			c.stmt(s.Body)
+			break
+		}
+		for _, l := range c.fn.labels {
+			if l.stmt.Label == s.Label {
+				c.errorf(s.Pos, "GODE_BIND_001", "label %q is already in use", s.Label)
+			}
+		}
+		_, do := s.Body.(*syntax.WhileStmt)
+		do = do && s.Body.(*syntax.WhileStmt).Do
+		c.fn.labels = append(c.fn.labels, loopLabel{stmt: s, depth: c.fn.loopDepth + 1, do: do})
+		c.stmt(s.Body)
+		c.fn.labels = c.fn.labels[:len(c.fn.labels)-1]
 	case *syntax.BreakStmt, *syntax.ContinueStmt:
 		_, isContinue := s.(*syntax.ContinueStmt)
+		label := ""
+		switch s := s.(type) {
+		case *syntax.BreakStmt:
+			label = s.Label
+		case *syntax.ContinueStmt:
+			label = s.Label
+		}
+		if label != "" {
+			c.labeledJump(s, label, isContinue)
+			break
+		}
 		if c.fn == nil || c.fn.loopDepth == 0 || isContinue && c.fn.loopDepth == c.fn.switchDepth {
 			c.errorf(s.StmtPos(), "GODE_SUBSET_001", "break and continue must be inside a loop")
 		} else if n := len(c.fn.loopAtFinally); n > 0 && c.fn.loopAtFinally[n-1] == c.fn.loopDepth {
@@ -3091,3 +3122,46 @@ func (c *Checker) typeGoName(name string) string {
 	}
 	return goName
 }
+
+// loopLabel is a labeled loop being checked: depth is the loop depth in
+// it, do marks a do...while.
+type loopLabel struct {
+	stmt  *syntax.LabeledStmt
+	depth int
+	do    bool
+}
+
+// labeledJump checks break label and continue label, which Go writes as
+// they are, or as goto to a do...while's condition.
+func (c *Checker) labeledJump(s syntax.Stmt, label string, isContinue bool) {
+	if c.fn == nil {
+		c.errorf(s.StmtPos(), "GODE_BIND_002", "unknown label %q", label)
+		return
+	}
+	for i := len(c.fn.labels) - 1; i >= 0; i-- {
+		l := c.fn.labels[i]
+		if l.stmt.Label != label {
+			continue
+		}
+		for _, d := range append(append([]int{}, c.fn.loopAtTry...), c.fn.loopAtFinally...) {
+			if d >= l.depth {
+				c.errorf(s.StmtPos(), "GODE_SUBSET_001", "break and continue to a label cannot leave a try block yet")
+				return
+			}
+		}
+		use := c.Info.Labels[l.stmt]
+		if isContinue {
+			use.Continue = true
+		} else {
+			use.Break = true
+		}
+		use.Do = l.do
+		c.Info.Labels[l.stmt] = use
+		return
+	}
+	c.errorf(s.StmtPos(), "GODE_BIND_002", "unknown label %q", label)
+}
+
+// LabelUse tells whether a label is broken out of or continued, and of a
+// do...while, whose continue Go writes as goto to its condition.
+type LabelUse struct{ Break, Continue, Do bool }

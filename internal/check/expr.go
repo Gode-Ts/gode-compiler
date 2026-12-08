@@ -312,6 +312,9 @@ func (c *Checker) binary(e *syntax.BinaryExpr, expected *Type) *Type {
 	switch e.Op {
 	case "instanceof":
 		return c.instanceOf(e)
+	case "in":
+		c.inOp(e)
+		return Bool
 	case "&&", "||":
 		x := c.expr(e.X, nil)
 		c.truthyType(e.X.ExprPos(), x)
@@ -1542,4 +1545,25 @@ func fieldNamed(st *Struct, name string) *Field {
 
 func isPrimitive(t *Type) bool {
 	return t.Kind == KString || t.Kind == KNumber || t.Kind == KBool
+}
+
+// inOp checks key in obj: a key of a Record, or a property named by a
+// string literal of an object, there when it is required or set.
+func (c *Checker) inOp(e *syntax.BinaryExpr) {
+	k := c.expr(e.X, nil)
+	o := c.expr(e.Y, nil)
+	if k.Kind != KString && k.Kind != KNumber && k.Kind != KInvalid {
+		c.errorf(e.X.ExprPos(), "GODE_TYPE_002", "the key of in must be a string or a number, got %s", k)
+	}
+	switch o.Kind {
+	case KRecord, KInvalid:
+		return
+	case KStruct:
+		if _, ok := e.X.(*syntax.StringLit); ok && !o.Struct.External {
+			return
+		}
+		c.errorf(e.Pos, "GODE_SUBSET_001", "in on an object needs a property name written as a string")
+		return
+	}
+	c.errorf(e.Pos, "GODE_SUBSET_001", "in is supported on Records and objects, not %s", o)
 }

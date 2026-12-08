@@ -13,7 +13,35 @@ import (
 type loopCtx struct {
 	next string
 	used bool
+	// label and goLabel are the loop's label in the program and in Go.
+	label, goLabel string
 }
+
+// loopCtxFor is the context of the loop s.
+func (g *gen) loopCtxFor(s syntax.Stmt) *loopCtx {
+	return &loopCtx{label: g.jsLabels[s], goLabel: g.goLabels[s]}
+}
+
+// loopHead writes the first line of the loop s, after its label.
+func (g *gen) loopHead(s syntax.Stmt, format string, args ...any) {
+	if l := g.goLabels[s]; l != "" {
+		g.line("%s:", l)
+	}
+	g.line(format, args...)
+}
+
+// labeledLoop is the loop around with the label.
+func (g *gen) labeledLoop(label string) *loopCtx {
+	for i := len(g.loops) - 1; i >= 0; i-- {
+		if g.loops[i].label == label {
+			return g.loops[i]
+		}
+	}
+	panic("gen: no loop labeled " + label)
+}
+
+// goLabel is a label as Go may spell it.
+func goLabel(name string) string { return strings.ReplaceAll(name, "$", "_S") }
 
 // loopBody writes a loop's statements with the loop around them.
 func (g *gen) loopBody(l *loopCtx, stmts []syntax.Stmt) {
@@ -29,8 +57,9 @@ func (g *gen) loopBody(l *loopCtx, stmts []syntax.Stmt) {
 // own, so that continue can jump past it to the condition.
 func (g *gen) doWhile(s *syntax.WhileStmt) {
 	g.temps++
-	l := &loopCtx{next: fmt.Sprintf("godeNext%d", g.temps)}
-	g.line("for {")
+	l := g.loopCtxFor(s)
+	l.next = fmt.Sprintf("godeNext%d", g.temps)
+	g.loopHead(s, "for {")
 	g.line("{")
 	g.loopBody(l, s.Body.Stmts)
 	g.line("}")

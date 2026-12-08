@@ -156,17 +156,17 @@ func (g *gen) forOfCollection(s *syntax.ForOfStmt, iter string, it *check.Type) 
 				x = "_"
 			}
 		}
-		g.line("for %s, %s := %s(); %s; %s, %s = %s() {", x, ok, next, ok, x, ok, next)
+		g.loopHead(s, "for %s, %s := %s(); %s; %s, %s = %s() {", x, ok, next, ok, x, ok, next)
 		if s.Names != nil {
 			g.line("_ = %s", x)
 			g.destructure(syms, x, nil)
 		}
-		g.loopBody(nil, s.Body.Stmts)
+		g.loopBody(g.loopCtxFor(s), s.Body.Stmts)
 		g.line("}")
 		return
 	}
 	cur := g.temp()
-	g.line("for %s := %s.Iter(); %s.Next(); {", cur, paren(iter), cur)
+	g.loopHead(s, "for %s := %s.Iter(); %s.Next(); {", cur, paren(iter), cur)
 	switch {
 	case it.Kind == check.KSet:
 		if g.reads[syms[0]] > 0 {
@@ -181,7 +181,7 @@ func (g *gen) forOfCollection(s *syntax.ForOfStmt, iter string, it *check.Type) 
 	case g.reads[syms[0]] > 0:
 		g.line("%s := %s", syms[0].GoName, g.tupleLit([]string{cur + ".K", cur + ".V"}, syms[0].Type))
 	}
-	g.loopBody(nil, s.Body.Stmts)
+	g.loopBody(g.loopCtxFor(s), s.Body.Stmts)
 	g.line("}")
 }
 

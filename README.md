@@ -136,6 +136,10 @@ Generated Go keeps TypeScript semantics where the languages differ:
   ties (`"a" < "A" < "á"`), with the options `numeric` and `sensitivity`;
   the locale is not used. The order is ICU's for Latin text; other
   scripts are ordered by code point.
+- Labeled loops: `break outer` and `continue outer` leave or go on with
+  the loop named, through inner loops and switches (not out of a `try`
+  block yet). `key in obj` asks a Record for a key, and an object for a
+  property named by a string: there when required, when set if optional.
 - `encodeURIComponent`, `encodeURI`, `decodeURIComponent` and `decodeURI`
   work on UTF-8 as JavaScript does; decoding a malformed escape throws
   `URI malformed`.
