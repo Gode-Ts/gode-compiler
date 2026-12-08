@@ -52,6 +52,76 @@ type converter struct {
 	decl bool
 	// temps numbers the names destructuring makes.
 	temps int
+	// tails holds, for a - b! as tree-sitter reads it, (a - b)!, where
+	// its right operand is: the ! and what follows it, as .c in
+	// a - b!.c, belong there.
+	tails map[Expr]*Expr
+	// loose marks such expressions, and those made of them by the binary
+	// operators that follow: a - b! * c is a - (b! * c), but tree-sitter
+	// reads ((a - b)!) * c.
+	loose map[Expr]bool
+}
+
+// binaryPrec is the precedence of JavaScript's binary operators.
+var binaryPrec = map[string]int{
+	"??": 1, "||": 2, "&&": 3, "|": 4, "^": 5, "&": 6,
+	"==": 7, "!=": 7, "===": 7, "!==": 7,
+	"<": 8, ">": 8, "<=": 8, ">=": 8, "instanceof": 8, "in": 8,
+	"<<": 9, ">>": 9, ">>>": 9, "+": 10, "-": 10, "*": 11, "/": 11, "%": 11, "**": 12,
+}
+
+// binary is x op y, x a loose expression: op takes, of the operands down
+// its right side, the last one it binds tighter than.
+func (c *converter) binary(pos Pos, op string, x, y Expr) Expr {
+	if !c.loose[x] {
+		return &BinaryExpr{Pos: pos, Op: op, X: x, Y: y}
+	}
+	cur := &x
+	for {
+		b, ok := (*cur).(*BinaryExpr)
+		if !ok || !(binaryPrec[op] > binaryPrec[b.Op] || op == "**" && b.Op == "**") {
+			break
+		}
+		cur = &b.Y
+	}
+	*cur = &BinaryExpr{Pos: (*cur).ExprPos(), Op: op, X: *cur, Y: y}
+	delete(c.tails, x)
+	return x
+}
+
+// rightmost is where the last operand of x, n converted, is: the right
+// operand of a binary expression, the argument of a unary one, nil for
+// other expressions.
+func rightmost(x Expr, n *tree_sitter.Node) *Expr {
+	var slot *Expr
+	for {
+		switch n.Kind() {
+		case "binary_expression":
+			b, ok := x.(*BinaryExpr)
+			if !ok {
+				return slot
+			}
+			slot, x, n = &b.Y, b.Y, n.ChildByFieldName("right")
+		case "unary_expression":
+			u, ok := x.(*UnaryExpr)
+			if !ok {
+				return slot
+			}
+			slot, x, n = &u.X, u.X, n.ChildByFieldName("argument")
+		default:
+			return slot
+		}
+	}
+}
+
+// postfix applies a postfix part (x!, x.name, x[i], x(...)) to x: to
+// its last operand when x is a misread a - b!.
+func (c *converter) postfix(x Expr, build func(Expr) Expr) Expr {
+	if slot := c.tails[x]; slot != nil {
+		*slot = build(*slot)
+		return x
+	}
+	return build(x)
 }
 
 func (c *converter) pos(n *tree_sitter.Node) Pos {
@@ -1140,7 +1210,10 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 	pos := c.pos(n)
 	switch n.Kind() {
 	case "parenthesized_expression":
-		return c.expr(namedChildren(n)[0])
+		x := c.expr(namedChildren(n)[0])
+		delete(c.tails, x) // (a - b!).c is as written
+		delete(c.loose, x)
+		return x
 	case "identifier", "shorthand_property_identifier":
 		if c.text(n) == "undefined" {
 			return &NullLit{Pos: pos, Undefined: true}
@@ -1179,7 +1252,7 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 		default:
 			c.unsupported(n, "operator "+op)
 		}
-		return &BinaryExpr{Pos: pos, Op: op, X: c.expr(n.ChildByFieldName("left")), Y: c.expr(n.ChildByFieldName("right"))}
+		return c.binary(pos, op, c.expr(n.ChildByFieldName("left")), c.expr(n.ChildByFieldName("right")))
 	case "unary_expression":
 		op := c.text(n.ChildByFieldName("operator"))
 		switch op {
@@ -1192,10 +1265,14 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 		return &CondExpr{Pos: pos, Cond: c.expr(n.ChildByFieldName("condition")), Then: c.expr(n.ChildByFieldName("consequence")), Else: c.expr(n.ChildByFieldName("alternative"))}
 	case "member_expression":
 		property := n.ChildByFieldName("property")
-		return &MemberExpr{Pos: pos, X: c.expr(n.ChildByFieldName("object")), Name: c.text(property), Optional: n.ChildByFieldName("optional_chain") != nil}
+		return c.postfix(c.expr(n.ChildByFieldName("object")), func(x Expr) Expr {
+			return &MemberExpr{Pos: x.ExprPos(), X: x, Name: c.text(property), Optional: n.ChildByFieldName("optional_chain") != nil}
+		})
 	case "subscript_expression":
-		return &IndexExpr{Pos: pos, X: c.expr(n.ChildByFieldName("object")), Index: c.expr(n.ChildByFieldName("index")),
-			Optional: n.ChildByFieldName("optional_chain") != nil}
+		index := c.expr(n.ChildByFieldName("index"))
+		return c.postfix(c.expr(n.ChildByFieldName("object")), func(x Expr) Expr {
+			return &IndexExpr{Pos: x.ExprPos(), X: x, Index: index, Optional: n.ChildByFieldName("optional_chain") != nil}
+		})
 	case "call_expression":
 		if n.ChildByFieldName("optional_chain") != nil {
 			c.unsupported(n, "optional call")
@@ -1206,7 +1283,8 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 			c.unsupported(n, "tagged template")
 			return &CallExpr{Pos: pos, Fn: c.expr(fn)}
 		}
-		call := &CallExpr{Pos: pos, Fn: c.expr(fn)}
+		callee := c.expr(fn)
+		call := &CallExpr{Pos: pos}
 		for _, ta := range namedChildren(n.ChildByFieldName("type_arguments")) {
 			call.TypeArgs = append(call.TypeArgs, c.typeExpr(ta))
 		}
@@ -1217,7 +1295,13 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 			}
 			call.Args = append(call.Args, c.expr(arg))
 		}
-		return call
+		return c.postfix(callee, func(x Expr) Expr {
+			call.Fn = x
+			if c.tails[callee] != nil {
+				call.Pos = x.ExprPos()
+			}
+			return call
+		})
 	case "new_expression":
 		ctor := n.ChildByFieldName("constructor")
 		e := &NewExpr{Pos: pos, Name: c.text(ctor)}
@@ -1294,7 +1378,19 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 		a.Type = c.typeExpr(kids[1])
 		return a
 	case "non_null_expression":
-		return &AssertExpr{Pos: pos, X: c.expr(namedChildren(n)[0]), Op: "!"}
+		inner := namedChildren(n)[0]
+		x := c.expr(inner)
+		if slot := rightmost(x, inner); slot != nil && c.tails[x] == nil {
+			// a - b!: tree-sitter reads (a - b)!, TypeScript a - (b!).
+			*slot = &AssertExpr{Pos: (*slot).ExprPos(), X: *slot, Op: "!"}
+			if c.tails == nil {
+				c.tails, c.loose = map[Expr]*Expr{}, map[Expr]bool{}
+			}
+			c.tails[x] = slot
+			c.loose[x] = true
+			return x
+		}
+		return c.postfix(x, func(x Expr) Expr { return &AssertExpr{Pos: x.ExprPos(), X: x, Op: "!"} })
 	case "this":
 		return &Ident{Pos: pos, Name: "this"}
 	case "super":
