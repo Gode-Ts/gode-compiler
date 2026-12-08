@@ -380,21 +380,27 @@ type Checker struct {
 	// instances pendingClasses lists until their bodies are checked.
 	genericClasses map[string]*genericClass
 	enums          map[string]*enumInfo
+	// funcGoNames are the Go names of the program's functions, which a
+	// type of the same name, as Point for point(), keeps apart from.
+	funcGoNames map[string]bool
 	// thisClass is the class whose members are being typed.
 	thisClass      *ClassInfo
 	pendingClasses []*ClassInfo
 	// callExpected is the type expected of the call being checked.
 	callExpected *Type
-	Info         *Info
-	diags        diagnostics.List
-	path         string
-	named        map[string]*namedType
-	module       *scope
-	scope        *scope
-	fn           *funcCtx
-	libs         []Library
-	usedLib      Library
-	funcs        map[string]*FuncInfo
+	// resultExpected keeps it for each call, for the type parameters of a
+	// generic function that only its result mentions: fail<T>(): R<T>.
+	resultExpected map[*syntax.CallExpr]*Type
+	Info           *Info
+	diags          diagnostics.List
+	path           string
+	named          map[string]*namedType
+	module         *scope
+	scope          *scope
+	fn             *funcCtx
+	libs           []Library
+	usedLib        Library
+	funcs          map[string]*FuncInfo
 	// inDistribute counts the distributed conditional types being
 	// resolved, in which a never drops a member.
 	inDistribute int
@@ -489,6 +495,12 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 	c.scope = c.module
 
 	asyncArrowFuncs(files)
+	c.funcGoNames = map[string]bool{}
+	for _, f := range files {
+		for _, fd := range f.Funcs {
+			c.funcGoNames[names.Exported(fd.Name)] = true
+		}
+	}
 	c.declareEnums(files)
 	c.collectModules(files)
 	for _, f := range files {
@@ -508,7 +520,8 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 	for _, f := range files {
 		c.path = f.Path
 		for _, td := range f.Types {
-			if nt := c.named[td.Name]; nt != nil && nt.decl == td {
+			if nt := c.named[td.Name]; nt != nil && nt.decl == td && len(td.TypeParams) == 0 {
+				// A generic type is built for each set of arguments.
 				c.resolveNamed(td.Name, td.Pos)
 			}
 		}
@@ -640,7 +653,7 @@ func (c *Checker) resolveNamed(name string, pos syntax.Pos) *Type {
 		return nt.resolved
 	}
 	if nt.decl.Type != nil && nt.decl.Type.Kind == syntax.TypeObject {
-		st := &Struct{Name: name, GoName: names.Exported(name), External: nt.decl.Declare, Incomplete: nt.decl.Type.Incomplete}
+		st := &Struct{Name: name, GoName: c.typeGoName(name), External: nt.decl.Declare, Incomplete: nt.decl.Type.Incomplete}
 		if nt.goName != "" {
 			st.Name, st.GoName = nt.display, nt.goName
 		}
@@ -747,6 +760,11 @@ func (c *Checker) instance(nt *namedType, args []*Type, pos syntax.Pos) *Type {
 	}
 	display := name + "<" + strings.Join(shown, ", ") + ">"
 	goName := fmt.Sprintf("%s_%d", nt.goName, len(nt.insts)+1)
+	if nt.goName == "" {
+		// A type of the program, apart from the instances of a generic
+		// function of the same name, pair<A, B>() returning Pair<A, B>.
+		goName = fmt.Sprintf("%s_T%d", c.typeGoName(nt.decl.Name), len(nt.insts)+1)
+	}
 	bind := bindParams(nt.decl.TypeParams, args)
 	if nt.decl.Handle {
 		t := &Type{Kind: KHandle, Class: &JSClass{Name: display, GoName: goName, Module: nt.module, decl: nt.decl, path: nt.path, Of: nt, Args: args, TypeArgs: bind}}
@@ -3062,4 +3080,14 @@ func nonNullAssign(c *Checker, a *syntax.AssignStmt) bool {
 	}
 	t := c.Info.Types[a.Value]
 	return t != nil && t.Kind != KNullable && t.Kind != KNull && t.Kind != KInvalid && t.Kind != KUnknown
+}
+
+// typeGoName is the Go name of a type or class of the program: T added
+// when a function has its name.
+func (c *Checker) typeGoName(name string) string {
+	goName := names.Exported(goLocal(name))
+	if c.funcGoNames[goName] {
+		goName += "T"
+	}
+	return goName
 }

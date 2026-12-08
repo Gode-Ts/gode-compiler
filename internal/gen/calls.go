@@ -489,6 +489,34 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 		}
 		g.use("slices")
 		return "slices.Clone(" + arg(0) + ")"
+	case "Object.fromEntries":
+		at := g.typeOf(e.Args[0])
+		rec := g.temp()
+		g.helper("godeRecord")
+		g.line("%s := godeNewRecord[%s]()", rec, g.goType(g.typeOf(e).Elem))
+		key := func(k string, t *check.Type) string { return g.strOf(k, t) }
+		if at.Kind == check.KMap {
+			g.line("for it := %s.Iter(); it.Next(); {", paren(arg(0)))
+			g.line("%s.Set(%s, it.V)", rec, key("it.K", at.Key))
+			g.line("}")
+			return rec
+		}
+		elems := arg(0)
+		if at.Kind == check.KIter {
+			elems = g.collectionElems(elems, at)
+		}
+		g.line("for _, kv := range %s {", elems)
+		if at.Elem.Kind == check.KArray {
+			g.line("var v %s", g.goType(at.Elem.Elem))
+			g.line("if len(kv) > 1 {")
+			g.line("v = kv[1]")
+			g.line("}")
+			g.line("%s.Set(%s, v)", rec, key("kv[0]", at.Elem.Elem))
+		} else {
+			g.line("%s.Set(%s, kv.V1)", rec, key("kv.V0", at.Elem.Members[0]))
+		}
+		g.line("}")
+		return rec
 	case "Object.entries":
 		t := g.typeOf(e).Elem
 		r := g.temp()
@@ -771,6 +799,30 @@ func (g *gen) arrayMethod(e *syntax.CallExpr, recvType *check.Type, method strin
 		return helper("godeConcat", g.expr(e.Args[0]))
 	case "map":
 		return helper("godeMap", callback(0, elem, check.Number))
+	case "flatMap":
+		if g.info.Arrows[e.Args[0].(*syntax.ArrowFunc)].Type.Result.Kind == check.KArray {
+			return helper("godeFlatMap", callback(0, elem, check.Number))
+		}
+		return helper("godeMap", callback(0, elem, check.Number))
+	case "flat":
+		// Each level is a copy of the arrays one level down.
+		nesting := func(t *check.Type) int {
+			n := 0
+			for ; t.Kind == check.KArray; t = t.Elem {
+				n++
+			}
+			return n
+		}
+		out := recv
+		for range nesting(recvType) - nesting(g.typeOf(e)) {
+			g.helper("godeFlat")
+			out = "godeFlat(" + out + ")"
+		}
+		if out == recv {
+			g.use("slices")
+			return "slices.Clone(" + recv + ")"
+		}
+		return out
 	case "filter":
 		out := helper("godeFilter", callback(0, elem, check.Number))
 		// A guard narrows the elements: unknown ones to a primitive,

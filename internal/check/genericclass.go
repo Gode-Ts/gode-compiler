@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/Gode-Ts/gode-compiler/internal/names"
 	"github.com/Gode-Ts/gode-compiler/internal/syntax"
 )
 
@@ -21,7 +20,7 @@ type genericClass struct {
 }
 
 func (c *Checker) declareGenericClass(path string, cd *syntax.ClassDecl) {
-	gc := &genericClass{decl: cd, path: path, goName: names.Exported(goLocal(cd.Name)), insts: map[string]*ClassInfo{}}
+	gc := &genericClass{decl: cd, path: path, goName: c.typeGoName(cd.Name), insts: map[string]*ClassInfo{}}
 	c.genericClasses[cd.Name] = gc
 	c.module.syms[cd.Name] = &Symbol{Name: cd.Name, GoName: gc.goName, Kind: SymClass, Type: Invalid, Const: true}
 	if cd.Extends != "" {

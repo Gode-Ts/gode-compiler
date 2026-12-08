@@ -55,7 +55,8 @@ Generated Go keeps TypeScript semantics where the languages differ:
   constructor runs the parameter properties, then the field initializers,
   then its body, and may throw. `console.log` writes `Point { x: 1 }`,
   with declared optional properties as `undefined`, and `JSON.stringify`
-  leaves `#private` fields out. Generic classes are not supported yet.
+  leaves `#private` fields out. `x.constructor.name` is the name of the
+  class `x` was made of.
 - Inheritance: `class B extends A`, `super(...)` (a statement of its own
   in the constructor; a class without a constructor passes its
   arguments on), `super.method()` and `super.getter`, overriding methods,
@@ -86,6 +87,16 @@ Generated Go keeps TypeScript semantics where the languages differ:
   32-bit integers, as JavaScript converts numbers. `charCodeAt`,
   `codePointAt`, `String.fromCharCode` and `String.fromCodePoint` work on
   UTF-16 code units, as JavaScript strings are.
+- Generic interfaces and type aliases (`interface Result<T> { value?: T }`,
+  `type Pair<A, B> = { first: A; second: B }`) are a Go struct for each
+  set of type arguments (`Result_T1`). A generic function whose type
+  parameters only its result mentions, `fail<T>(e: string): Result<T>`,
+  takes them from the type expected of the call. A type or class named
+  as a function (`type Point` and `function point`) is `PointT` in Go.
+- `xs.flat()` (or `flat(n)`), `xs.flatMap(f)`, and `Object.fromEntries`
+  of a Map, of `[key, value]` pairs or of an iterator of them. Template
+  strings and `+` write a missing `T | null` as `null` and a missing
+  `T | undefined` as `undefined`.
 - Generic classes, `class Stack<T>`, `class Cache<K, V = number>`: each
   use with type arguments (`Stack<number>`, `new Stack<string>()`, or
   `new Box(5)` and `const s: Stack<Point> = new Stack()`, which tell

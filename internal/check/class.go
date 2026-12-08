@@ -187,7 +187,7 @@ func (c *Checker) declareClasses(files []*syntax.File) {
 				c.declareGenericClass(f.Path, cd)
 				continue
 			}
-			ci := &ClassInfo{Name: cd.Name, GoName: names.Exported(goLocal(cd.Name)), Decl: cd, path: f.Path,
+			ci := &ClassInfo{Name: cd.Name, GoName: c.typeGoName(cd.Name), Decl: cd, path: f.Path,
 				Methods: map[string]*FuncInfo{}, Getters: map[string]*FuncInfo{}, Setters: map[string]*FuncInfo{}}
 			ci.Struct = &Struct{Name: cd.Name, GoName: ci.GoName, Class: ci}
 			ci.Type = &Type{Kind: KStruct, Struct: ci.Struct}

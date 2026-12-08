@@ -79,7 +79,7 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 	case *syntax.TemplateLit:
 		for _, x := range e.Exprs {
 			t := c.expr(x, nil)
-			if !isPrintable(t) {
+			if !isPrintable(t) && !printableOrNull(t) {
 				c.errorf(x.ExprPos(), "GODE_TYPE_002", "cannot put a %s in a template string; convert it first", t)
 			}
 		}
@@ -257,6 +257,12 @@ func isPrintable(t *Type) bool {
 	return classOf(t) != nil && classOf(t).IsError()
 }
 
+// printableOrNull is a printable T | null or T | undefined: in a string
+// it is "null" or "undefined" when missing.
+func printableOrNull(t *Type) bool {
+	return t.Kind == KNullable && isPrintable(t.Elem) && t.Elem.Kind != KInvalid
+}
+
 // truthy checks a condition.
 func (c *Checker) truthy(e syntax.Expr) {
 	c.truthyType(e.ExprPos(), c.expr(e, nil))
@@ -369,7 +375,7 @@ func (c *Checker) binary(e *syntax.BinaryExpr, expected *Type) *Type {
 		if x.Kind == KNumber && y.Kind == KNumber {
 			return Number
 		}
-		if (x.Kind == KString && isPrintable(y)) || (y.Kind == KString && isPrintable(x)) {
+		if (x.Kind == KString && (isPrintable(y) || printableOrNull(y))) || (y.Kind == KString && (isPrintable(x) || printableOrNull(x))) {
 			return String
 		}
 		c.errorf(e.Pos, "GODE_TYPE_002", "operator + needs numbers or a string, got %s and %s", x, y)
@@ -415,6 +421,16 @@ func (c *Checker) binary(e *syntax.BinaryExpr, expected *Type) *Type {
 }
 
 func (c *Checker) member(e *syntax.MemberExpr) *Type {
+	if ctor, ok := e.X.(*syntax.MemberExpr); ok && ctor.Name == "constructor" && e.Name == "name" && !ctor.Optional && !e.Optional {
+		// x.constructor.name: the class x was made of.
+		if t := c.expr(ctor.X, nil); classOf(t) != nil && t.Kind != KNullable {
+			c.Info.Members[e] = &MemberInfo{Builtin: "class.name"}
+			return String
+		} else if t.Kind != KInvalid {
+			c.errorf(ctor.Pos, "GODE_SUBSET_001", "constructor.name is supported on class instances, not %s", t)
+		}
+		return Invalid
+	}
 	if id, ok := e.X.(*syntax.Ident); ok {
 		if sym := c.scope.lookup(id.Name); isNamespace(sym, id.Name) {
 			c.Info.Uses[id] = sym
@@ -570,6 +586,12 @@ func describe(e syntax.Expr) string {
 // ---- calls ----
 
 func (c *Checker) call(e *syntax.CallExpr, awaited bool) *Type {
+	if c.callExpected != nil {
+		if c.resultExpected == nil {
+			c.resultExpected = map[*syntax.CallExpr]*Type{}
+		}
+		c.resultExpected[e] = c.callExpected
+	}
 	t := c.call0(e, awaited)
 	c.Info.Types[e] = t
 	return t

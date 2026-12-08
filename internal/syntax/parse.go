@@ -86,14 +86,18 @@ func (c *converter) topLevel(file *File, n *tree_sitter.Node, exported bool) {
 		}
 		c.unsupported(n, "export form")
 	case "type_alias_declaration":
-		file.Types = append(file.Types, &TypeDecl{Pos: c.pos(n), Name: c.text(n.ChildByFieldName("name")), Exported: exported, Type: c.typeExpr(n.ChildByFieldName("value"))})
-	case "interface_declaration":
-		if n.ChildByFieldName("type_parameters") != nil {
-			c.unsupported(n, "generic interface")
-			return
+		td := &TypeDecl{Pos: c.pos(n), Name: c.text(n.ChildByFieldName("name")), Exported: exported, Type: c.typeExpr(n.ChildByFieldName("value"))}
+		if tp := n.ChildByFieldName("type_parameters"); tp != nil {
+			td.TypeParams = c.typeParams(tp)
 		}
+		file.Types = append(file.Types, td)
+	case "interface_declaration":
 		body := n.ChildByFieldName("body")
-		file.Types = append(file.Types, &TypeDecl{Pos: c.pos(n), Name: c.text(n.ChildByFieldName("name")), Exported: exported, Type: c.objectType(body)})
+		td := &TypeDecl{Pos: c.pos(n), Name: c.text(n.ChildByFieldName("name")), Exported: exported, Type: c.objectType(body)}
+		if tp := n.ChildByFieldName("type_parameters"); tp != nil {
+			td.TypeParams = c.typeParams(tp)
+		}
+		file.Types = append(file.Types, td)
 	case "function_declaration":
 		file.Funcs = append(file.Funcs, c.funcDecl(n, exported, false))
 	case "enum_declaration":

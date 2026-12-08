@@ -1689,6 +1689,26 @@ func godeReverse[T any](xs []T) []T {
 	return xs
 }`},
 
+	"godeFlat": {code: `
+// godeFlat is xs.flat(): the elements of the arrays xs holds, in a new
+// array.
+func godeFlat[T any](xs [][]T) []T {
+	out := []T{}
+	for _, x := range xs {
+		out = append(out, x...)
+	}
+	return out
+}`},
+
+	"godeFlatMap": {code: `
+func godeFlatMap[T, R any](xs []T, f func(T, float64) []R) []R {
+	out := []R{}
+	for i, x := range xs {
+		out = append(out, f(x, float64(i))...)
+	}
+	return out
+}`},
+
 	"godeMap": {code: `
 func godeMap[T, R any](xs []T, f func(T, float64) R) []R {
 	out := make([]R, len(xs))

@@ -1,6 +1,7 @@
 package check
 
 import (
+	"math"
 	"strings"
 
 	"github.com/Gode-Ts/gode-compiler/internal/names"
@@ -78,7 +79,7 @@ var arrayMethods = map[string]bool{
 	"push": true, "pop": true, "includes": true, "indexOf": true, "join": true, "slice": true,
 	"map": true, "filter": true, "find": true, "findIndex": true, "some": true, "every": true,
 	"forEach": true, "reduce": true, "concat": true, "sort": true, "toSorted": true,
-	"reverse": true, "toReversed": true, "at": true,
+	"reverse": true, "toReversed": true, "at": true, "flat": true, "flatMap": true,
 }
 
 func (c *Checker) fixedArgs(e *syntax.CallExpr, name string, sig methodSig) *Type {
@@ -253,6 +254,37 @@ func (c *Checker) arrayCall(e *syntax.CallExpr, recv *Type, method string) *Type
 			return Invalid
 		}
 		return ArrayOf(result)
+	case "flatMap":
+		extra(1)
+		result := cb(0, nil)
+		switch result.Kind {
+		case KVoid:
+			c.errorf(e.Pos, "GODE_TYPE_002", "flatMap callback must return a value")
+			return Invalid
+		case KArray:
+			return ArrayOf(result.Elem)
+		}
+		return ArrayOf(result)
+	case "flat":
+		if len(e.Args) > 1 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "flat takes at most a depth")
+		}
+		depth := 1.0
+		if len(e.Args) == 1 {
+			n, ok := e.Args[0].(*syntax.NumberLit)
+			if !ok || n.Value != math.Trunc(n.Value) || n.Value < 0 {
+				c.errorf(e.Args[0].ExprPos(), "GODE_SUBSET_001", "the depth of flat must be a whole number written out")
+				c.expr(e.Args[0], Number)
+				return Invalid
+			}
+			c.expr(e.Args[0], Number)
+			depth = n.Value
+		}
+		t := recv
+		for ; depth > 0 && t.Elem.Kind == KArray; depth-- {
+			t = t.Elem
+		}
+		return t
 	case "filter":
 		extra(1)
 		cb(0, Bool)
@@ -439,6 +471,31 @@ func (c *Checker) namespaceCall(e *syntax.CallExpr, ns, method string) *Type {
 		return Bool
 	case "Array.from":
 		return c.arrayFrom(e)
+	case "Object.fromEntries":
+		if len(e.Args) != 1 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "Object.fromEntries takes the entries")
+			c.args(e.Args)
+			return Invalid
+		}
+		t := c.expr(e.Args[0], nil)
+		var key, val *Type
+		switch {
+		case t.Kind == KMap:
+			key, val = t.Key, t.Elem
+		case (t.Kind == KArray || t.Kind == KIter) && t.Elem.Kind == KTuple && len(t.Elem.Members) == 2:
+			key, val = t.Elem.Members[0], t.Elem.Members[1]
+		case t.Kind == KArray && t.Elem.Kind == KArray && (t.Elem.Elem.Kind == KString || t.Elem.Elem.Kind == KNumber):
+			// [[k, v], ...] typed string[][], as TypeScript types
+			// xs.map(([k, v]) => [v, k]).
+			key, val = t.Elem.Elem, t.Elem.Elem
+		}
+		if key == nil || key.Kind != KString && key.Kind != KNumber {
+			if t.Kind != KInvalid {
+				c.errorf(e.Args[0].ExprPos(), "GODE_SUBSET_001", "Object.fromEntries needs a Map or [key, value] pairs with string or number keys, got %s", t)
+			}
+			return Invalid
+		}
+		return RecordOf(val)
 	case "Object.entries":
 		if len(e.Args) != 1 {
 			c.errorf(e.Pos, "GODE_TYPE_002", "Object.entries takes one object")

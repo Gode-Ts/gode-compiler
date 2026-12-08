@@ -119,6 +119,20 @@ func (c *Checker) progGenericCall(e *syntax.CallExpr, tmpl *FuncInfo, awaited bo
 			}
 		}
 	}
+	if exp := c.resultExpected[e]; exp != nil && fd.Result != nil && !fd.Async {
+		// What the call is expected to return infers the rest.
+		open := map[string]bool{}
+		for name := range vars {
+			if bind[name] == nil {
+				open[name] = true
+			}
+		}
+		if len(open) > 0 {
+			mark := len(c.diags)
+			c.infer(e.Pos, fd.Result, NonNull(exp), bind, open)
+			c.diags = c.diags[:mark]
+		}
+	}
 	for _, tp := range fd.TypeParams {
 		if bind[tp.Name] != nil {
 			continue

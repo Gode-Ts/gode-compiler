@@ -468,6 +468,10 @@ func (c *Checker) infer(pos syntax.Pos, te *syntax.TypeExpr, t *Type, bind map[s
 // arguments; from another struct, its properties.
 func (c *Checker) inferGeneric(pos syntax.Pos, te *syntax.TypeExpr, t *Type, bind map[string]*Type, vars map[string]bool) {
 	nt := c.named[npmTypeKey(c.inferIn, te.Name)]
+	if c.inferIn == "" {
+		// A generic type of the program.
+		nt = c.named[te.Name]
+	}
 	if nt == nil || len(nt.decl.TypeParams) == 0 {
 		return
 	}

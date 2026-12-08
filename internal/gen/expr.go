@@ -834,6 +834,18 @@ func typeofName(t *check.Type) string {
 // ---- members ----
 
 func (g *gen) member(e *syntax.MemberExpr) string {
+	if info := g.info.Members[e]; info != nil && info.Builtin == "class.name" {
+		x := e.X.(*syntax.MemberExpr).X
+		ci := check.ClassOf(g.typeOf(x))
+		v := g.expr(x)
+		if !ci.Hierarchy() {
+			if !isSimple(v) {
+				g.line("_ = %s", v)
+			}
+			return strconv.Quote(ci.Name)
+		}
+		return paren(v) + ".GodeSelf().(interface{ GodeClass() string }).GodeClass()"
+	}
 	if !e.Optional && !(g.typeOf(e.X).Kind == check.KNullable && check.InOptChain(e.X)) {
 		return g.memberOn(g.expr(e.X), e)
 	}
