@@ -1125,9 +1125,17 @@ func (g *gen) object(e *syntax.ObjectLit) string {
 				src = s
 			}
 			for _, f := range srcType.Struct.Fields {
-				if !later[f.Name] {
-					g.line("%s.%s = %s.%s", tmp, fieldNamed(st, f.Name).GoName, src, f.GoName)
+				if later[f.Name] {
+					continue
 				}
+				to := fieldNamed(st, f.Name)
+				if f.Optional && !srcType.Struct.External && !(to.Optional && !st.External) {
+					// ...partial: only the properties it has.
+					from := check.NullableOf(f.Type)
+					g.line("if %s.%s != nil {\n%s.%s = %s\n}", src, f.GoName, tmp, to.GoName, g.narrowTo(src+"."+f.GoName, from, to.Type))
+					continue
+				}
+				g.line("%s.%s = %s.%s", tmp, to.GoName, src, f.GoName)
 			}
 			continue
 		}

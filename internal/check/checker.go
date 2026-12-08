@@ -1108,6 +1108,28 @@ func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 	case "Promise":
 		c.errorf(te.Pos, "GODE_TYPE_002", "Promise<T> is only supported as the return type of an async function")
 		return Invalid
+	case "Partial", "Required", "Readonly":
+		if c.typeModule == "" {
+			// Partial<Opts>: Opts with every property optional, Required
+			// with none, Readonly as it is.
+			if !arity(1) {
+				return Invalid
+			}
+			t := c.resolveType(te.Args[0])
+			if t.Kind != KStruct || te.Name == "Readonly" {
+				if t.Kind != KInvalid && te.Name != "Readonly" {
+					c.errorf(te.Pos, "GODE_TYPE_001", "%s needs an object type, got %s", te.Name, t)
+				}
+				return t
+			}
+			fields := make([]*Field, len(t.Struct.Fields))
+			for i, f := range t.Struct.Fields {
+				g := *f
+				g.Optional = te.Name == "Partial"
+				fields[i] = &g
+			}
+			return &Type{Kind: KStruct, Struct: &Struct{Fields: fields}}
+		}
 	}
 	if c.typeModule != "" {
 		if key := npmTypeKey(c.typeModule, te.Name); c.named[key] != nil {

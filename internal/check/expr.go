@@ -397,6 +397,9 @@ func (c *Checker) binary(e *syntax.BinaryExpr, expected *Type) *Type {
 			return x
 		}
 		if !Assignable(y, x) {
+			if u := primUnion([]*Type{x.Elem, y}, false); u != nil {
+				return u // port ?? "-": a number or a string
+			}
 			c.errorf(e.Y.ExprPos(), "GODE_TYPE_002", "expected %s, got %s", x.Elem, y)
 			return Invalid
 		}
@@ -1187,7 +1190,9 @@ func (c *Checker) structLiteral(e *syntax.ObjectLit, target *Type) *Type {
 	spread := false
 	for _, p := range e.Props {
 		if p.Spread {
-			c.want(p.Value, c.expr(p.Value, target), target)
+			if t := c.expr(p.Value, target); !Assignable(t, target) && !spreadFits(t, target) {
+				c.want(p.Value, t, target)
+			}
 			spread = true
 			continue
 		}
@@ -1612,6 +1617,9 @@ func (c *Checker) spreadObject(e *syntax.ObjectLit) (*Type, bool) {
 				continue
 			}
 			for _, f := range base.Struct.Fields {
+				if old := fieldNamed(st, f.Name); old != nil && f.Optional && !old.Optional && Assignable(f.Type, old.Type) {
+					continue // {...base, ...partial}: still there
+				}
 				copied := *f
 				set(&copied)
 			}
@@ -1699,4 +1707,26 @@ func (c *Checker) numberFormatType() *Type {
 // and told apart with instanceof by their name.
 var NativeErrors = map[string]bool{
 	"RangeError": true, "TypeError": true, "SyntaxError": true, "ReferenceError": true, "EvalError": true, "URIError": true,
+}
+
+// spreadFits reports whether ...src may be spread into an object of type
+// dst: an object whose properties dst has, of their types, as a
+// Partial<T> of it.
+func spreadFits(src, dst *Type) bool {
+	src = NonNull(src)
+	if src.Kind != KStruct || dst.Kind != KStruct {
+		return false
+	}
+	for _, f := range src.Struct.Fields {
+		var to *Field
+		for _, g := range dst.Struct.Fields {
+			if g.Name == f.Name {
+				to = g
+			}
+		}
+		if to == nil || !Assignable(f.Type, to.Type) {
+			return false
+		}
+	}
+	return true
 }

@@ -36,6 +36,11 @@ Generated Go keeps TypeScript semantics where the languages differ:
   code units.
 - Object types are Go struct pointers, so objects are shared by reference.
   Types declared with `declare type` are defined in Go and stay values.
+- `Partial<T>`, `Required<T>` and `Readonly<T>` of the program's object
+  types. A `Partial<T>` spreads into a `T` (`{ ...defaults, ...overrides }`)
+  setting only the properties it has, and `Object.assign({}, a, b)` is the
+  new object `{ ...a, ...b }` (assigning into an existing object is not
+  supported). `x ?? y` of a number and a string is a `number | string`.
 - `a && b` and `a || b` of operands of different types are supported where
   they are only tested, as conditions (`if (cur && cur.length > 9)`,
   `while`, `!`, `?:`): each operand is tested as JavaScript does.

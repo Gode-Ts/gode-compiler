@@ -1294,6 +1294,9 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 			}
 			call.Args = append(call.Args, c.expr(arg))
 		}
+		if obj := objectAssign(callee, call.Args); obj != nil {
+			return obj
+		}
 		return c.postfix(callee, func(x Expr) Expr {
 			call.Fn = x
 			if c.tails[callee] != nil {
@@ -1543,4 +1546,30 @@ func snippet(text string) string {
 		return text[:57] + "..."
 	}
 	return text
+}
+
+// objectAssign is Object.assign({}, a, b) as the object literal
+// {...a, ...b}: a new object with their properties, later ones first.
+// nil for other calls, and when the target is not a new object.
+func objectAssign(fn Expr, args []Expr) Expr {
+	m, ok := fn.(*MemberExpr)
+	if !ok || m.Name != "assign" || len(args) < 2 {
+		return nil
+	}
+	if id, ok := m.X.(*Ident); !ok || id.Name != "Object" {
+		return nil
+	}
+	target, ok := args[0].(*ObjectLit)
+	if !ok || len(target.Props) > 0 {
+		return nil
+	}
+	out := &ObjectLit{Pos: m.Pos}
+	for _, a := range args[1:] {
+		if lit, ok := a.(*ObjectLit); ok {
+			out.Props = append(out.Props, lit.Props...)
+			continue
+		}
+		out.Props = append(out.Props, &Prop{Pos: a.ExprPos(), Value: a, Spread: true})
+	}
+	return out
 }
