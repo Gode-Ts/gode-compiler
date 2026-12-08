@@ -251,7 +251,13 @@ func (c *Checker) arrayCall(e *syntax.CallExpr, recv *Type, method string) *Type
 		return recv
 	case "map":
 		extra(1)
-		result := cb(0, nil)
+		var want *Type
+		if exp := c.resultExpected[e]; exp != nil && NonNull(exp).Kind == KArray && isContextual(NonNull(exp).Elem) {
+			// xs.map(x => ({...})) where a T[] is expected: the objects
+			// are Ts.
+			want = NonNull(exp).Elem
+		}
+		result := cb(0, want)
 		if result.Kind == KVoid {
 			c.errorf(e.Pos, "GODE_TYPE_002", "map callback must return a value")
 			return Invalid
@@ -797,4 +803,11 @@ func (c *Checker) wrapCallback(e *syntax.CallExpr, i, most int) {
 	}
 	arrow.Expr = call
 	e.Args[i] = arrow
+}
+
+// isContextual reports whether a callback's result is typed by what is
+// expected of it: an object type, which a literal would not name.
+func isContextual(t *Type) bool {
+	t = NonNull(t)
+	return t.Kind == KStruct && t.Struct.Name != "" || t.Kind == KOneOf
 }
