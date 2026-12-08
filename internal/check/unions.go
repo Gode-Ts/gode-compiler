@@ -2,6 +2,7 @@ package check
 
 import (
 	"slices"
+	"strconv"
 
 	"github.com/Gode-Ts/gode-compiler/internal/names"
 	"github.com/Gode-Ts/gode-compiler/internal/syntax"
@@ -202,8 +203,14 @@ func commonField(t *Type, name string) (*Field, *Type) {
 // it does not, the others.
 func (c *Checker) narrowDisc(left, right syntax.Expr, eq bool) []*Symbol {
 	m, ok := left.(*syntax.MemberExpr)
+	if !ok || m.Optional {
+		return nil
+	}
+	if b, isBool := right.(*syntax.BoolLit); isBool {
+		return c.narrowUnion(m, []string{strconv.FormatBool(b.Value)}, !eq)
+	}
 	lit, isLit := right.(*syntax.StringLit)
-	if !ok || !isLit || m.Optional {
+	if !isLit {
 		return nil
 	}
 	return c.narrowUnion(m, []string{lit.Value}, !eq)

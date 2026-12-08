@@ -165,7 +165,7 @@ func (c *Checker) arrayCall(e *syntax.CallExpr, recv *Type, method string) *Type
 		}
 		t := c.inlineArrow(arrow, callback(result, true))
 		c.Info.Types[arrow] = t
-		if result != nil && result.Kind != KInvalid {
+		if result != nil && result.Kind != KInvalid && result != pairHint {
 			c.want(arrow, t.Func.Result, result)
 		}
 		return t.Func.Result
@@ -259,7 +259,9 @@ func (c *Checker) arrayCall(e *syntax.CallExpr, recv *Type, method string) *Type
 	case "map":
 		extra(1)
 		var want *Type
-		if exp := c.resultExpected[e]; exp != nil && NonNull(exp).Kind == KArray && isContextual(NonNull(exp).Elem) {
+		if exp := c.resultExpected[e]; exp != nil && exp.Kind == KArray && exp.Elem == pairHint {
+			want = pairHint
+		} else if exp := c.resultExpected[e]; exp != nil && NonNull(exp).Kind == KArray && isContextual(NonNull(exp).Elem) {
 			// xs.map(x => ({...})) where a T[] is expected: the objects
 			// are Ts.
 			want = NonNull(exp).Elem
@@ -530,7 +532,7 @@ func (c *Checker) namespaceCall(e *syntax.CallExpr, ns, method string) *Type {
 			c.args(e.Args)
 			return Invalid
 		}
-		t := c.expr(e.Args[0], nil)
+		t := c.expr(e.Args[0], ArrayOf(pairHint))
 		var key, val *Type
 		switch {
 		case t.Kind == KMap:

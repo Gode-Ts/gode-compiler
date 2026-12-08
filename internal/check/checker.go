@@ -214,6 +214,9 @@ type Info struct {
 	ValuesThrow bool
 	// Labels tells how break and continue use each label.
 	Labels map[*syntax.LabeledStmt]LabelUse
+	// SelfRefs are the variables holding an arrow that calls itself:
+	// declared before the arrow is set.
+	SelfRefs map[*syntax.VarStmt]bool
 	// Hoists are the callbacks made of a call's result, xs.sort(byKeys(f)):
 	// the call runs once, into Sym, before the method's.
 	Hoists map[*syntax.ArrowFunc]*Hoist
@@ -372,7 +375,10 @@ func jsonReadable(t *Type, seen map[*Struct]bool) bool {
 
 // funcCtx is the function whose body is being checked.
 type funcCtx struct {
-	result   *Type // expected result; nil while an arrow's result is inferred
+	result *Type // expected result; nil while an arrow's result is inferred
+	// hint is expected of the returned values of an arrow whose result
+	// is inferred: pairHint, for [k, v].
+	hint     *Type
 	inferred []*Type
 	async    bool
 	canThrow bool
@@ -520,6 +526,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 			ErrorNames:  map[*syntax.BinaryExpr]string{},
 			Lookups:     map[syntax.Expr]bool{},
 			Hoists:      map[*syntax.ArrowFunc]*Hoist{},
+			SelfRefs:    map[*syntax.VarStmt]bool{},
 			News:        map[*syntax.NewExpr]*FuncInfo{},
 			Supers:      map[*syntax.CallExpr]*FuncInfo{},
 			InstanceOf:  map[*syntax.BinaryExpr]*ClassInfo{},
@@ -881,6 +888,10 @@ func (c *Checker) fields(te *syntax.TypeExpr) []*Field {
 		field := &Field{Name: f.Name, GoName: names.Exported(f.Name), Type: typ, Optional: f.Optional}
 		if f.Type != nil && f.Type.Kind == syntax.TypeLiteral && len(f.Type.Name) >= 2 && (f.Type.Name[0] == '"' || f.Type.Name[0] == '\'') {
 			field.Literal = f.Type.Name[1 : len(f.Type.Name)-1]
+		}
+		if f.Type != nil && f.Type.Kind == syntax.TypeLiteral && (f.Type.Name == "true" || f.Type.Name == "false") {
+			// ok: true | ok: false tells a union's members apart too.
+			field.Literal = f.Type.Name
 		}
 		out = append(out, field)
 	}
@@ -1734,19 +1745,6 @@ func (c *Checker) narrowedUnder(key string) []*Symbol {
 	return out
 }
 
-// loopNarrowing is what the condition of a loop narrows in its body: a
-// name the body assigns only when Go holds it as a reference, which the
-// assignment can make nil again as it is.
-func (c *Checker) loopNarrowing(cond syntax.Expr, body []syntax.Stmt) []*Symbol {
-	var narrowed []*Symbol
-	for _, sym := range c.narrowing(cond, true) {
-		if sym.Type.IsReference() || !assigned(body, sym.Name) {
-			narrowed = append(narrowed, sym)
-		}
-	}
-	return narrowed
-}
-
 // declNames lists the names a variable statement declares.
 func declNames(v *syntax.VarStmt) []string {
 	if v.Names == nil {
@@ -1814,8 +1812,9 @@ func (c *Checker) stmt(s syntax.Stmt) {
 		}
 		if s.Cond != nil {
 			c.truthy(s.Cond)
-			// The condition narrows the body and the step after it.
-			if narrowed := c.loopNarrowing(s.Cond, append([]syntax.Stmt{s.Post}, s.Body.Stmts...)); len(narrowed) > 0 {
+			// The condition narrows the body and the step after it; an
+			// assignment there makes the name nullable again after it.
+			if narrowed := c.narrowing(s.Cond, true); len(narrowed) > 0 {
 				c.push()
 				for _, sym := range narrowed {
 					c.scope.syms[sym.Name] = sym
@@ -1871,7 +1870,7 @@ func (c *Checker) stmt(s syntax.Stmt) {
 		}
 		c.truthy(s.Cond)
 		// while (x !== null) narrows x in the body.
-		if narrowed := c.loopNarrowing(s.Cond, s.Body.Stmts); len(narrowed) > 0 {
+		if narrowed := c.narrowing(s.Cond, true); len(narrowed) > 0 {
 			c.push()
 			for _, sym := range narrowed {
 				c.scope.syms[sym.Name] = sym
@@ -2019,6 +2018,16 @@ func (c *Checker) localVar(v *syntax.VarStmt) {
 		c.tupleVar(v)
 		return
 	}
+	if self := c.selfArrow(v); self != nil {
+		// const visit = (n: string): string[] => ... visit(d) ...: the
+		// arrow calls itself, so its name is there in its body.
+		sym := &Symbol{Name: v.Name, GoName: goLocal(v.Name), Kind: SymLocal, Type: self, Const: v.Const}
+		c.define(v.Pos, sym)
+		c.Info.Defs[v] = []*Symbol{sym}
+		c.Info.SelfRefs[v] = true
+		c.want(v.Value, c.varType(v), self)
+		return
+	}
 	typ := c.varType(v)
 	sym := &Symbol{Name: v.Name, GoName: goLocal(v.Name), Kind: SymLocal, Type: typ, Const: v.Const}
 	if lit, ok := v.Value.(*syntax.StringLit); ok && v.Const && v.Type == nil {
@@ -2026,6 +2035,37 @@ func (c *Checker) localVar(v *syntax.VarStmt) {
 	}
 	c.define(v.Pos, sym)
 	c.Info.Defs[v] = []*Symbol{sym}
+}
+
+// selfArrow is the type of const f = (x: T): R => ..., an arrow with its
+// types written that uses its own name; nil for other variables.
+func (c *Checker) selfArrow(v *syntax.VarStmt) *Type {
+	arrow, ok := v.Value.(*syntax.ArrowFunc)
+	if !ok || v.Type != nil || arrow.Result == nil || arrow.Async || arrow.Ref != nil {
+		return nil
+	}
+	for _, p := range arrow.Params {
+		if p.Type == nil || p.Default != nil || p.Optional {
+			return nil
+		}
+	}
+	uses := false
+	syntax.Walk(arrow, func(n any) bool {
+		if id, ok := n.(*syntax.Ident); ok && id.Name == v.Name {
+			uses = true
+		}
+		return !uses
+	})
+	if !uses {
+		return nil
+	}
+	fn := &Func{Result: c.resolveType(arrow.Result)}
+	for _, p := range arrow.Params {
+		fn.Params = append(fn.Params, c.resolveType(p.Type))
+		fn.Names = append(fn.Names, p.Name)
+		fn.Rest = p.Rest
+	}
+	return &Type{Kind: KFunc, Func: fn}
 }
 
 // tupleVar checks const [a, , b] = t for a tuple t: each name is its
@@ -2176,22 +2216,6 @@ func rereadable(e syntax.Expr) bool {
 	return false
 }
 
-// assigned reports whether stmts assign the name or path, or a name it
-// starts with, anywhere in them.
-func assigned(stmts []syntax.Stmt, name string) bool {
-	for _, s := range stmts {
-		if s == nil {
-			continue
-		}
-		for _, k := range assignedNames(s) {
-			if k == name || strings.HasPrefix(name, k+".") {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 func (c *Checker) assignStmt(s *syntax.AssignStmt) {
 	var target *Type
 	switch t := s.Target.(type) {
@@ -2310,7 +2334,7 @@ func (c *Checker) returnStmt(s *syntax.ReturnStmt) {
 		if s.Value == nil {
 			fn.inferred = append(fn.inferred, Void)
 		} else {
-			fn.inferred = append(fn.inferred, c.expr(s.Value, nil))
+			fn.inferred = append(fn.inferred, c.expr(s.Value, fn.hint))
 		}
 		return
 	}
@@ -2497,6 +2521,10 @@ func (c *Checker) narrowing(cond syntax.Expr, want bool) []*Symbol {
 			return c.narrowIdent(e)
 		}
 	case *syntax.MemberExpr:
+		if syms := c.narrowUnion(e, []string{"true"}, !want); syms != nil {
+			// if (r.ok): r is the member with ok: true.
+			return syms
+		}
 		if want {
 			return c.narrowPath(e)
 		}

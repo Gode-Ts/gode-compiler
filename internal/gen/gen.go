@@ -641,7 +641,10 @@ func (g *gen) localVar(v *syntax.VarStmt, simple bool) {
 		}
 		return
 	}
-	if v.Value == nil {
+	if g.info.SelfRefs[v] {
+		g.line("var %s %s", sym.GoName, g.goType(t))
+		g.line("%s = %s", sym.GoName, g.valueAs(v.Value, t))
+	} else if v.Value == nil {
 		g.line("var %s %s", sym.GoName, g.goType(t))
 	} else if _, isNull := v.Value.(*syntax.NullLit); isNull && !simple {
 		g.line("var %s %s", sym.GoName, g.goType(t))

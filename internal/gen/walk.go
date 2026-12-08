@@ -66,7 +66,7 @@ func (w *reader) stmt(s syntax.Stmt) {
 	case *syntax.AssignStmt:
 		if id, isIdent := s.Target.(*syntax.Ident); !isIdent {
 			w.expr(s.Target)
-		} else if sym := w.g.info.Uses[id]; s.Op == "+=" && sym != nil && sym.Kind == check.SymLocal && sym.Type.Kind == check.KString && !w.loopVars[sym] {
+		} else if sym := w.g.info.Uses[id]; s.Op == "+=" && sym != nil && sym.Kind == check.SymLocal && sym.Type.Kind == check.KString && sym.NarrowedFrom == nil && !w.loopVars[sym] {
 			// Strings grown with += become strings.Builder values, which
 			// append in place; Go string concatenation copies every time.
 			w.g.builders[sym] = true

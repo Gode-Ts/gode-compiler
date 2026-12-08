@@ -267,6 +267,14 @@ func (g *gen) expr(e syntax.Expr) string {
 		return g.object(e)
 	case *syntax.ArrayLit:
 		t := g.typeOf(e)
+		if t.Kind == check.KSet || t.Kind == check.KMap {
+			// [] where an empty Set or Map stands for it (x ?? []).
+			g.collectionType(t)
+			if t.Kind == check.KMap {
+				return "godeNewMap[" + g.goType(t.Key) + ", " + g.goType(t.Elem) + "]()"
+			}
+			return "godeNewSet[" + g.goType(t.Elem) + "]()"
+		}
 		if t.Kind == check.KTuple {
 			elems := g.seq(len(e.Elems), func(i int) string { return g.valueAs(e.Elems[i], t.Members[i]) })
 			return g.tupleLit(elems, t)

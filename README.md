@@ -47,6 +47,15 @@ Generated Go keeps TypeScript semantics where the languages differ:
 - A non-null assertion binds as in TypeScript: `1 - d!.getTime()` and
   `1 + m.get(k)! * 2` (tree-sitter's grammar reads them as `(1 - d)!...`;
   the parser puts the `!` back on its operand).
+- Unions told apart by a boolean, `type Result<T> = { ok: true; value: T }
+  | { ok: false; error: string }`: `if (r.ok)`, `!r.ok`, `r.ok ===
+  false` and `r.ok ? ... : ...` narrow `r`.
+- `new Map(xs.map((x) => [k, v]))` and `Object.fromEntries(...)`: the
+  `[k, v]` a callback returns there is a pair, `[K, V]`.
+- A `const` arrow with its parameter and result types written may call
+  itself: `const visit = (n: string): string[] => ... visit(d) ...`.
+- `m.get(k) ?? []` of a Set or Map is an empty one of its kind, which
+  iterates as `[]` does (TypeScript lets the program only iterate it).
 - Iterators driven by hand: `it.next()` on a generator or an iterator
   gives `{ value, done }` (after the last element, `value` reads as the
   zero value of its type rather than `undefined`), and
@@ -83,9 +92,10 @@ Generated Go keeps TypeScript semantics where the languages differ:
   `json:",omitempty"` on optional fields. Checks such as `x !== null`,
   `if (!x) return` (or `break`, `continue`) and `x ?? fallback` narrow
   them, and so does the condition of `while` and `for` in the loop body:
-  `for (let n = head; n !== null; n = n.next)` and `while (node !== null)
-  { ...; node = node.next }`, where an assignment makes the name nullable
-  again until the next check. Assignments narrow as in TypeScript:
+  `for (let n = head; n !== null; n = n.next)`, `for (let k: string |
+  undefined = end; k !== undefined; k = prev[k])` and `while (node !==
+  null) { ...; node = node.next }`, where an assignment makes the name
+  nullable again until the next check. Assignments narrow as in TypeScript:
   after `x = 1`, `x += 1`, or `if (!x) x = new Cache()` (also
   `if (x === undefined) { ...; x = v; ... }`), `x`, a name or a property
   path, is not null. `xs[i]` read as `T | undefined` is

@@ -2,6 +2,7 @@ package check
 
 import (
 	"slices"
+	"strconv"
 
 	"github.com/Gode-Ts/gode-compiler/internal/syntax"
 )
@@ -404,7 +405,16 @@ func (c *Checker) binary(e *syntax.BinaryExpr, expected *Type) *Type {
 			// undefined, so ?? supplies the default.
 			x = NullableOf(x)
 		}
-		y := c.expr(e.Y, NonNull(x))
+		var y *Type
+		if lit, ok := e.Y.(*syntax.ArrayLit); ok && len(lit.Elems) == 0 && (NonNull(x).Kind == KSet || NonNull(x).Kind == KMap) {
+			// m.get(k) ?? [] of a Set or Map: TypeScript lets the program
+			// only iterate the result, and an empty one of the same
+			// kind iterates as [] does.
+			y = NonNull(x)
+			c.Info.Types[e.Y] = y
+		} else {
+			y = c.expr(e.Y, NonNull(x))
+		}
 		if x.Kind != KNullable {
 			// Never null: as in TypeScript, the default is never used.
 			return x
@@ -1050,6 +1060,11 @@ func oneOfExpected(e syntax.Expr, t *Type) *Type {
 						return m
 					}
 				}
+				if b, ok := p.Value.(*syntax.BoolLit); ok && p.Key == disc && !p.Spread {
+					if m := unionMembers(NonNull(t), []string{strconv.FormatBool(b.Value)}, false); m != nil {
+						return m
+					}
+				}
 			}
 		}
 		// Of several object types, the one with the literal's
@@ -1263,6 +1278,16 @@ func (c *Checker) structLiteral(e *syntax.ObjectLit, target *Type) *Type {
 }
 
 func (c *Checker) array(e *syntax.ArrayLit, expected *Type) *Type {
+	if expected == pairHint && len(e.Elems) == 2 && !slices.ContainsFunc(e.Elems, isSpread) {
+		// [k, v] where entries are expected: a pair.
+		return TupleOf(c.expr(e.Elems[0], nil), c.expr(e.Elems[1], nil))
+	}
+	var elemHint *Type
+	if expected == pairHint {
+		expected = nil
+	} else if expected != nil && expected.Kind == KArray && expected.Elem == pairHint {
+		expected, elemHint = nil, pairHint
+	}
 	if slices.ContainsFunc(e.Elems, isSpread) {
 		return c.spreadArray(e, expected)
 	}
@@ -1296,7 +1321,7 @@ func (c *Checker) array(e *syntax.ArrayLit, expected *Type) *Type {
 		c.errorf(e.Pos, "GODE_TYPE_001", "cannot infer the element type of []; annotate it, as in const xs: string[] = []")
 		return Invalid
 	}
-	first := c.expr(e.Elems[0], nil)
+	first := c.expr(e.Elems[0], elemHint)
 	for _, x := range e.Elems[1:] {
 		t := c.expr(x, first)
 		if !Identical(t, first) && t.Kind != KInvalid && first.Kind != KInvalid {
@@ -1554,8 +1579,13 @@ func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type
 		c.want(d.Value, c.expr(d.Value, d.Local.Type), d.Local.Type)
 		c.scope.syms[d.Local.Name] = d.Local
 	}
+	hint := result
+	if result == pairHint {
+		// A pair is expected, of types the callback's tells.
+		result, c.fn.result, c.fn.hint = nil, nil, pairHint
+	}
 	if e.Expr != nil {
-		t := c.expr(e.Expr, result)
+		t := c.expr(e.Expr, hint)
 		if result == nil {
 			result = t
 		} else if result.Kind != KVoid {
@@ -1835,3 +1865,8 @@ func (c *Checker) symbolIterator(e *syntax.CallExpr) (*Type, bool) {
 	}
 	return c.methodCall(e, e.Fn.(*syntax.MemberExpr), NonNull(t), false), true
 }
+
+// pairHint is expected of entries whose types are not known, as the
+// argument of new Map(...) or Object.fromEntries(...): an array literal
+// [k, v] there is a pair, [K, V], and xs.map(x => [k, v]) pairs.
+var pairHint = &Type{Kind: KTuple}

@@ -319,6 +319,10 @@ func (t *Type) str(seen map[*Struct]bool) string {
 			if f.Optional {
 				opt = "?"
 			}
+			if f.Literal != "" && f.Type.Kind == KBool {
+				parts = append(parts, fmt.Sprintf("%s%s: %s", f.Name, opt, f.Literal))
+				continue
+			}
 			if f.Literal != "" {
 				parts = append(parts, fmt.Sprintf("%s%s: %s", f.Name, opt, strconv.Quote(f.Literal)))
 				continue

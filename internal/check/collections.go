@@ -97,7 +97,7 @@ func (c *Checker) newCollection(e *syntax.NewExpr, expected *Type) *Type {
 				return t
 			}
 		}
-		got := c.expr(arg, nil)
+		got := c.expr(arg, ArrayOf(pairHint))
 		if got.Kind == KArray && got.Elem.Kind == KTuple && len(got.Elem.Members) == 2 {
 			return c.mapType(e.Pos, got.Elem.Members[0], got.Elem.Members[1])
 		}
