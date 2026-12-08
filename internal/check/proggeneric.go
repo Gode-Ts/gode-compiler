@@ -78,10 +78,33 @@ func (c *Checker) progGenericCall(e *syntax.CallExpr, tmpl *FuncInfo, awaited bo
 			}
 		}
 	}
-	if len(e.Args) > len(fd.Params) {
+	restAt := -1
+	if n := len(fd.Params); n > 0 && fd.Params[n-1].Rest {
+		restAt = n - 1
+	}
+	if restAt < 0 && len(e.Args) > len(fd.Params) {
 		c.errorf(e.Pos, "GODE_TYPE_002", "expected %d argument(s), got %d", len(fd.Params), len(e.Args))
 		c.args(e.Args)
 		return Invalid
+	}
+	// paramOf is the parameter argument i infers from, and the expression:
+	// an argument of ...xs: T[] is a T, a spread one a T[].
+	paramOf := func(i int) (*syntax.Param, syntax.Expr) {
+		a := e.Args[i]
+		if restAt < 0 || i < restAt {
+			return fd.Params[i], a
+		}
+		rest := fd.Params[restAt]
+		if sp, ok := a.(*syntax.SpreadExpr); ok {
+			return rest, sp.X
+		}
+		var elem *syntax.TypeExpr
+		if te := rest.Type; te != nil && te.Kind == syntax.TypeArray {
+			elem = te.Elem
+		} else if te != nil && te.Kind == syntax.TypeName && te.Name == "Array" && len(te.Args) == 1 {
+			elem = te.Args[0]
+		}
+		return &syntax.Param{Pos: rest.Pos, Name: rest.Name, Type: elem}, a
 	}
 	types := make([]*Type, len(e.Args))
 	// retype marks literals typed first only to infer from, as ["k", 2]
@@ -97,11 +120,11 @@ func (c *Checker) progGenericCall(e *syntax.CallExpr, tmpl *FuncInfo, awaited bo
 		return 0
 	}
 	for step := 0; step < 3; step++ {
-		for i, a := range e.Args {
+		for i := range e.Args {
+			p, a := paramOf(i)
 			if phase(a) != step {
 				continue
 			}
-			p := fd.Params[i]
 			var expected *Type
 			if p.Type != nil {
 				expected = c.paramExpected(p, bind, vars)
@@ -153,10 +176,18 @@ func (c *Checker) progGenericCall(e *syntax.CallExpr, tmpl *FuncInfo, awaited bo
 		c.errorf(e.Pos, "GODE_TYPE_002", "expected %d argument(s), got %d", len(inst.Type.Params), len(e.Args))
 	}
 	for i, a := range e.Args {
+		if restAt >= 0 && i >= restAt {
+			continue
+		}
 		if retype[i] {
 			types[i] = c.expr(a, inst.Type.Params[i])
 		}
 		c.want(a, types[i], inst.Type.Params[i])
+	}
+	if restAt >= 0 && len(e.Args) > restAt {
+		// The arguments of the rest, as the array they make.
+		lit := &syntax.ArrayLit{Pos: e.Args[restAt].ExprPos(), Elems: e.Args[restAt:]}
+		c.want(lit, c.expr(lit, inst.Type.Params[restAt]), inst.Type.Params[restAt])
 	}
 	c.Info.Calls[e] = &CallInfo{Kind: CallUser, Func: inst}
 	t := c.funcResult(inst)

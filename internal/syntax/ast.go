@@ -130,7 +130,7 @@ type Param struct {
 	Name     string
 	Type     *TypeExpr
 	Optional bool
-	// Rest is ...name, read only in declaration files.
+	// Rest is ...name: the arguments from here on, as an array.
 	Rest bool
 	// Property marks a constructor parameter that declares a property:
 	// constructor(public x: number), private, protected or readonly.

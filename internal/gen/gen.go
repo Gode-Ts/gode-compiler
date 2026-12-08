@@ -235,7 +235,11 @@ func (g *gen) signature(fi *check.FuncInfo, name string) string {
 		g.use("context")
 		params = append(params, "ctx context.Context")
 	}
-	for _, p := range fi.Params {
+	for i, p := range fi.Params {
+		if fi.Type.Rest && i == len(fi.Params)-1 {
+			params = append(params, p.GoName+" ..."+g.goType(p.Type.Elem))
+			continue
+		}
 		params = append(params, p.GoName+" "+g.goType(p.Type))
 	}
 	return fmt.Sprintf("func %s(%s)%s", name, strings.Join(params, ", "), g.results(fi.Type))
@@ -327,7 +331,12 @@ func (g *gen) paramDefaults(defaults []*check.ParamDefault) {
 func (g *gen) constructor(fi *check.FuncInfo) {
 	ci := fi.Recv
 	var params, args []string
-	for _, p := range fi.Params {
+	for i, p := range fi.Params {
+		if fi.Type.Rest && i == len(fi.Params)-1 {
+			params = append(params, p.GoName+" ..."+g.goType(p.Type.Elem))
+			args = append(args, p.GoName+"...")
+			continue
+		}
 		params = append(params, p.GoName+" "+g.goType(p.Type))
 		args = append(args, p.GoName)
 	}
@@ -433,7 +442,11 @@ func (g *gen) lockedWrapper(fi *check.FuncInfo, impl string) {
 	if fi.Type.Async {
 		args = append(args, "ctx")
 	}
-	for _, p := range fi.Params {
+	for i, p := range fi.Params {
+		if fi.Type.Rest && i == len(fi.Params)-1 {
+			args = append(args, p.GoName+"...")
+			continue
+		}
 		args = append(args, p.GoName)
 	}
 	g.line("%s {", g.signature(fi, fi.GoName))

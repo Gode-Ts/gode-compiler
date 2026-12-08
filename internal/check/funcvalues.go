@@ -196,6 +196,10 @@ func (c *Checker) refArrow(e *syntax.ArrowFunc, want *Func) (*Func, bool) {
 	}
 	var own *Func
 	if want == nil {
+		if sym.Func.Type.Rest {
+			c.errorf(e.Pos, "GODE_SUBSET_001", "%s has a rest parameter, so it is not supported as a value here; pass it where a function is expected, or wrap it in an arrow", e.Ref.Name)
+			return nil, true
+		}
 		if len(sym.Overloads) > 1 || sym.Func.generic != nil {
 			c.errorf(e.Pos, "GODE_TYPE_001", "%s is generic or overloaded, so its type needs a context: pass it where a function is expected, or declare it, as const f: (s: string) => string = %s", e.Ref.Name, e.Ref.Name)
 			return nil, true
@@ -212,6 +216,9 @@ func (c *Checker) refArrow(e *syntax.ArrowFunc, want *Func) (*Func, bool) {
 	}
 	for _, o := range overloads {
 		most = max(most, len(o.Type.Params))
+		if o.Type.Rest && want != nil {
+			most = max(most, len(want.Params)) // the rest takes them all
+		}
 		required := requiredArgs(o.Type)
 		if fewest < 0 || required < fewest {
 			fewest = required

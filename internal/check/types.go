@@ -170,6 +170,9 @@ type Func struct {
 	NilUndefined bool
 	// Guard is set for a type guard, returning x is T.
 	Guard *Guard
+	// Rest is set when the last parameter is ...xs: T[], an array of the
+	// arguments from there on.
+	Rest bool
 }
 
 // Guard says that where a function returns true, its parameter Param has
@@ -309,6 +312,9 @@ func (t *Type) String() string {
 			if i < len(t.Func.Names) {
 				name = t.Func.Names[i]
 			}
+			if t.Func.Rest && i == len(t.Func.Params)-1 {
+				name = "..." + name
+			}
 			params = append(params, name+": "+p.String())
 		}
 		result := t.Func.Result.String()
@@ -367,7 +373,7 @@ func Identical(a, b *Type) bool {
 		}
 		return true
 	case KFunc:
-		if len(a.Func.Params) != len(b.Func.Params) || a.Func.Async != b.Func.Async || !Identical(a.Func.Result, b.Func.Result) {
+		if len(a.Func.Params) != len(b.Func.Params) || a.Func.Async != b.Func.Async || a.Func.Rest != b.Func.Rest || !Identical(a.Func.Result, b.Func.Result) {
 			return false
 		}
 		for i := range a.Func.Params {

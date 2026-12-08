@@ -452,9 +452,9 @@ func (c *converter) params(n *tree_sitter.Node) []*Param {
 		switch p.Kind() {
 		case "required_parameter", "optional_parameter":
 			pattern := p.ChildByFieldName("pattern")
-			if c.decl && pattern != nil && pattern.Kind() == "rest_pattern" {
+			if pattern != nil && pattern.Kind() == "rest_pattern" {
 				if inner := namedChildren(pattern); len(inner) == 1 && inner[0].Kind() == "identifier" {
-					param := &Param{Pos: c.pos(p), Name: c.text(inner[0]), Optional: true, Rest: true}
+					param := &Param{Pos: c.pos(p), Name: c.text(inner[0]), Optional: c.decl, Rest: true}
 					if t := p.ChildByFieldName("type"); t != nil {
 						param.Type = c.typeAnnotation(t)
 					}

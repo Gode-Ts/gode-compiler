@@ -65,6 +65,8 @@ type Symbol struct {
 	// Key is the value of a const initialized with a string literal,
 	// which can name a property as the literal does.
 	Key string
+	// Rest is set on a rest parameter, an array no caller holds.
+	Rest bool
 }
 
 // FuncInfo describes a top-level function.
@@ -1162,7 +1164,7 @@ func (c *Checker) declareFunc(fd *syntax.FuncDecl) {
 // the name the body reads, set to the value or the default.
 func (c *Checker) params(fi *FuncInfo, params []*syntax.Param) {
 	for i, p := range params {
-		sym := &Symbol{Name: p.Name, GoName: goLocal(p.Name), Kind: SymParam, Type: fi.Type.Params[i]}
+		sym := &Symbol{Name: p.Name, GoName: goLocal(p.Name), Kind: SymParam, Type: fi.Type.Params[i], Rest: p.Rest}
 		fi.Params = append(fi.Params, sym)
 		if p.Default != nil {
 			sym.GoName += "_"
@@ -1174,9 +1176,21 @@ func (c *Checker) params(fi *FuncInfo, params []*syntax.Param) {
 
 func (c *Checker) signature(pos syntax.Pos, name string, params []*syntax.Param, result *syntax.TypeExpr, async, declare bool) *Func {
 	fn := &Func{Async: async}
-	for _, p := range params {
+	for i, p := range params {
 		var t *Type
 		switch {
+		case p.Rest && !declare:
+			if i != len(params)-1 {
+				c.errorf(p.Pos, "GODE_TYPE_002", "a rest parameter must be the last one")
+			}
+			fn.Rest = true
+			if p.Type == nil {
+				c.errorf(p.Pos, "GODE_TYPE_001", "parameter %q needs a type annotation", p.Name)
+				t = Invalid
+			} else if t = c.resolveType(p.Type); t.Kind != KArray && t.Kind != KInvalid {
+				c.errorf(p.Type.Pos, "GODE_SUBSET_001", "a rest parameter must be an array, T[], got %s", t)
+				t = Invalid
+			}
 		case p.Type != nil:
 			t = c.resolveType(p.Type)
 		case p.Default != nil && !declare:

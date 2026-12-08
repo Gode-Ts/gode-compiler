@@ -246,7 +246,7 @@ func (g *gen) expr(e syntax.Expr) string {
 			return g.newCollection(e)
 		}
 		if fi := g.info.News[e]; fi != nil && fi.Ctor {
-			args := g.args(e.Args, fi.Type.Params)
+			args := g.argsOf(e.Args, fi.Type)
 			return g.checkErr(fi.GoName+"("+strings.Join(args, ", ")+")", &check.Func{Result: g.typeOf(e), Throws: fi.Type.Throws})
 		}
 		if fi := g.info.News[e]; fi != nil {
@@ -1103,6 +1103,9 @@ func (g *gen) arrow(e *syntax.ArrowFunc, want *check.Func) string {
 			name = info.Params[i].GoName
 		}
 		params[i] = name + " " + g.goType(p)
+		if want.Rest && i == len(want.Params)-1 {
+			params[i] = name + " ..." + g.goType(p.Elem)
+		}
 	}
 	sig := fmt.Sprintf("func(%s)%s", strings.Join(params, ", "), g.results(fn))
 	saved := g.fn

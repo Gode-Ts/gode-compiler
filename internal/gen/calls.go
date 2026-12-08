@@ -29,7 +29,7 @@ func (g *gen) call(e *syntax.CallExpr) string {
 	}
 	if p := g.info.Supers[e]; p != nil {
 		// super(...): the parent's constructor, on this instance.
-		args := g.args(e.Args, p.Type.Params)
+		args := g.argsOf(e.Args, p.Type)
 		return g.checkErr("this.godeInit"+p.Recv.GoName+"("+strings.Join(args, ", ")+")", &check.Func{Result: check.Void, Throws: p.Type.Throws})
 	}
 	ci := g.info.Calls[e]
@@ -46,7 +46,7 @@ func (g *gen) call(e *syntax.CallExpr) string {
 	case check.CallValue:
 		ft := g.typeOf(e.Fn).Func
 		f := g.expr(e.Fn)
-		args := g.args(e.Args, ft.Params)
+		args := g.argsOf(e.Args, ft)
 		if ft.Async && ft.NPMCallback {
 			args = append([]string{g.ctx()}, args...)
 		}
@@ -92,7 +92,7 @@ func (g *gen) callParts(e *syntax.CallExpr) (string, string) {
 		// A method of a JavaScript object takes the object first.
 		recv = g.expr(e.Fn.(*syntax.MemberExpr).X)
 	}
-	args := g.args(e.Args, fi.Type.Params)
+	args := g.argsOf(e.Args, fi.Type)
 	if recv != "" {
 		args = append([]string{recv}, args...)
 	}
@@ -166,6 +166,32 @@ func (g *gen) ctx() string {
 	}
 	g.use("context")
 	return "context.Background()"
+}
+
+// argsOf writes the arguments of a call of fn: those of a rest parameter
+// one by one, or as a new slice when spread.
+func (g *gen) argsOf(args []syntax.Expr, fn *check.Func) []string {
+	if !fn.Rest {
+		return g.args(args, fn.Params)
+	}
+	n := len(fn.Params) - 1
+	elem := fn.Params[n].Elem
+	if len(args) <= n || !hasSpread(args[n:]) {
+		return g.seq(len(args), func(i int) string {
+			if i < n {
+				return g.valueAs(args[i], fn.Params[i])
+			}
+			return g.valueAs(args[i], elem)
+		})
+	}
+	head := g.args(args[:n], fn.Params[:n])
+	list := g.elemList(args[n:], elem)
+	if len(args) == n+1 {
+		// f(...xs): the callee gets its own array, as in JavaScript.
+		g.use("slices")
+		list = "slices.Clone(" + list + ")"
+	}
+	return append(head, list+"...")
 }
 
 func (g *gen) args(args []syntax.Expr, params []*check.Type) []string {

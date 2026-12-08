@@ -72,6 +72,12 @@ Generated Go keeps TypeScript semantics where the languages differ:
   extend classes of the program and `Error`, and a property read
   by A's constructor before B's initializer sets it is Go's zero value,
   not `undefined`.
+- Rest parameters (`...xs: T[]`) in functions, methods, constructors,
+  generic functions (inferring `T` from the arguments) and arrows kept as
+  values, written as Go variadic parameters. Calls pass arguments one by
+  one or spread (`f(1, ...xs, 2)`); the callee always gets an array of its
+  own, which it may push to. A function with a rest parameter can be
+  passed where a function of fixed parameters is expected.
 - Default parameter values (`greeting = "Hello"`, `end = start + 5`,
   `opts: Options = { ... }`) in functions, methods, constructors and
   arrows kept as values: callers may leave the parameter out or pass

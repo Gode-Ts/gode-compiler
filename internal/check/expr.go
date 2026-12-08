@@ -1047,6 +1047,9 @@ func (c *Checker) callArgs(e *syntax.CallExpr, fn *Func) *Type {
 func requiredArgs(fn *Func) int {
 	required := 0
 	for i, p := range fn.Params {
+		if fn.Rest && i == len(fn.Params)-1 {
+			break
+		}
 		if p.Kind != KNullable && p.Kind != KNull {
 			required = i + 1
 		}
@@ -1055,6 +1058,21 @@ func requiredArgs(fn *Func) int {
 }
 
 func (c *Checker) argsFor(pos syntax.Pos, args []syntax.Expr, fn *Func) *Type {
+	if fn.Rest {
+		// ...xs: T[]: the arguments from there on are the elements of an
+		// array literal, spreads included.
+		n := len(fn.Params) - 1
+		if required := requiredArgs(fn); len(args) < required {
+			c.errorf(pos, "GODE_TYPE_002", "expected at least %d argument(s), got %d", required, len(args))
+		}
+		head := args[:min(n, len(args))]
+		c.argsFor(pos, head, &Func{Params: fn.Params[:len(head)], Result: fn.Result})
+		if len(args) > n {
+			lit := &syntax.ArrayLit{Pos: args[n].ExprPos(), Elems: args[n:]}
+			c.want(lit, c.expr(lit, fn.Params[n]), fn.Params[n])
+		}
+		return fn.Result
+	}
 	required := requiredArgs(fn)
 	if len(args) < required || len(args) > len(fn.Params) {
 		c.errorf(pos, "GODE_TYPE_002", "expected %d argument(s), got %d", len(fn.Params), len(args))
@@ -1063,6 +1081,14 @@ func (c *Checker) argsFor(pos syntax.Pos, args []syntax.Expr, fn *Func) *Type {
 		if i >= len(fn.Params) {
 			c.expr(a, nil)
 			continue
+		}
+		if id, ok := a.(*syntax.Ident); ok && NonNull(fn.Params[i]).Kind == KFunc {
+			// A function with a rest parameter, passed as a function of
+			// fixed parameters: an arrow calling it.
+			if sym := c.scope.lookup(id.Name); sym != nil && sym.Kind == SymFunc && sym.Func != nil && sym.Func.Type.Rest {
+				a = &syntax.ArrowFunc{Pos: id.Pos, Ref: id}
+				args[i] = a
+			}
 		}
 		if f := NonNull(fn.Params[i]); f.Kind == KFunc && f.Func.NPMCallback {
 			t := c.expr(a, fn.Params[i])
@@ -1355,6 +1381,19 @@ func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type
 		}
 		var t *Type
 		switch {
+		case p.Rest:
+			// (...xs: T[]) => ...: only as a value of its own type.
+			if want != nil || i != len(e.Params)-1 {
+				c.errorf(p.Pos, "GODE_SUBSET_001", "a rest parameter is supported last, in an arrow kept as a value, as const f = (...xs: T[]) => ...")
+			}
+			fn.Rest = true
+			if p.Type == nil {
+				c.errorf(p.Pos, "GODE_TYPE_001", "parameter %q needs a type annotation", p.Name)
+				t = Invalid
+			} else if t = c.resolveType(p.Type); t.Kind != KArray && t.Kind != KInvalid {
+				c.errorf(p.Type.Pos, "GODE_SUBSET_001", "a rest parameter must be an array, T[], got %s", t)
+				t = Invalid
+			}
 		case p.Default != nil && want == nil:
 			// (x = 1) or (x: T = v): optional, the value or the default.
 			if p.Type != nil {
@@ -1380,7 +1419,7 @@ func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type
 		}
 		fn.Params = append(fn.Params, t)
 		fn.Names = append(fn.Names, p.Name)
-		sym := &Symbol{Name: p.Name, GoName: goLocal(p.Name), Kind: SymParam, Type: t}
+		sym := &Symbol{Name: p.Name, GoName: goLocal(p.Name), Kind: SymParam, Type: t, Rest: p.Rest}
 		c.scope.syms[p.Name] = sym
 		info.Params = append(info.Params, sym)
 		if p.Default != nil && want == nil {

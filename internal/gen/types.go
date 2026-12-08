@@ -55,6 +55,9 @@ func (g *gen) goType(t *check.Type) string {
 		params := make([]string, len(t.Func.Params))
 		for i, p := range t.Func.Params {
 			params[i] = g.goType(p)
+			if t.Func.Rest && i == len(t.Func.Params)-1 {
+				params[i] = "..." + g.goType(p.Elem)
+			}
 		}
 		result := ""
 		switch {

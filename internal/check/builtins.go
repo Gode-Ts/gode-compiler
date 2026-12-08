@@ -381,7 +381,7 @@ func (c *Checker) arrayCall(e *syntax.CallExpr, recv *Type, method string) *Type
 func (c *Checker) checkPushTarget(e *syntax.CallExpr) {
 	m := e.Fn.(*syntax.MemberExpr)
 	if id, ok := m.X.(*syntax.Ident); ok {
-		if sym := c.Info.Uses[id]; sym != nil && sym.Kind == SymParam {
+		if sym := c.Info.Uses[id]; sym != nil && sym.Kind == SymParam && !sym.Rest {
 			c.errorf(e.Pos, "GODE_SUBSET_001", "cannot push to or pop from parameter %q: the caller would not see the change; return a new array instead", id.Name)
 		}
 		return
