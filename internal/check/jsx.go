@@ -272,3 +272,10 @@ func (c *Checker) builtinComponent(e *syntax.JSXElement) *Type {
 	}
 	return c.componentHook(c, e)
 }
+
+// IsReactModule reports whether name is react or react-dom/server, which
+// gode gives itself.
+func IsReactModule(name string) bool {
+	_, ok := reactExports[name]
+	return ok
+}

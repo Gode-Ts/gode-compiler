@@ -193,7 +193,8 @@ func packageTypings(files []*syntax.File, cfg config.Config, srcDir string) ([]*
 	}
 	for _, f := range files {
 		for _, imp := range f.Imports {
-			if declared[imp.Source] || strings.HasPrefix(imp.Source, ".") || strings.HasPrefix(imp.Source, "/") {
+			if declared[imp.Source] || strings.HasPrefix(imp.Source, ".") || strings.HasPrefix(imp.Source, "/") ||
+				check.IsNextModule(imp.Source) || check.IsReactModule(imp.Source) || strings.HasPrefix(imp.Source, "@/") || strings.HasSuffix(imp.Source, ".css") {
 				continue
 			}
 			declared[imp.Source] = true
