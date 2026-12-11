@@ -13,6 +13,7 @@ import (
 	"github.com/Gode-Ts/gode-compiler/internal/diagnostics"
 	"github.com/Gode-Ts/gode-compiler/internal/dts"
 	"github.com/Gode-Ts/gode-compiler/internal/gen"
+	"github.com/Gode-Ts/gode-compiler/internal/goimport"
 	"github.com/Gode-Ts/gode-compiler/internal/syntax"
 )
 
@@ -124,7 +125,21 @@ func compileTyped(sources []sourceFile, cfg config.Config, srcDir string) (resul
 			return result
 		}
 	}
-	info, diags := check.Check(files, check.Gopress{})
+	libs := []check.Library{check.Gopress{}}
+	goRequires := map[string]string{}
+	if wanted := goImports(files); len(wanted) > 0 {
+		// import { NewString } from "go:github.com/google/uuid": the
+		// packages' types, read from what the go command builds.
+		pkgs, err := goimport.Load(wanted)
+		if err != nil {
+			pos := diagnostics.Position{Line: 1, Column: 1}
+			result.Diagnostics = append(result.Diagnostics, diagnostics.Errorf(sources[0].path, pos, "GODE_BIND_004", "loading the Go packages: %v", err))
+			return result
+		}
+		libs = append(libs, check.GoPackages(pkgs.ByPath))
+		goRequires = pkgs.Requires
+	}
+	info, diags := check.Check(files, libs...)
 	result.Diagnostics = append(result.Diagnostics, diags...)
 	if diags.HasErrors() && !cfg.EmitOnError {
 		return result
@@ -154,7 +169,10 @@ func compileTyped(sources []sourceFile, cfg config.Config, srcDir string) (resul
 	result.Gonext = gonextRoutes != nil
 	result.NPMModules = info.NPMModules
 	if info.UsesSQLite {
-		result.GoRequires = map[string]string{SQLiteGoModule: SQLiteGoVersion}
+		goRequires[SQLiteGoModule] = SQLiteGoVersion
+	}
+	if len(goRequires) > 0 {
+		result.GoRequires = goRequires
 	}
 	if _, ok := info.Lib.(*check.GopressLib); ok {
 		result.Metadata = typedRouteMetadata(files, info)
@@ -193,7 +211,7 @@ func packageTypings(files []*syntax.File, cfg config.Config, srcDir string) ([]*
 	}
 	for _, f := range files {
 		for _, imp := range f.Imports {
-			if declared[imp.Source] || strings.HasPrefix(imp.Source, ".") || strings.HasPrefix(imp.Source, "/") ||
+			if declared[imp.Source] || strings.HasPrefix(imp.Source, ".") || strings.HasPrefix(imp.Source, "/") || check.IsGoImport(imp.Source) ||
 				check.IsNextModule(imp.Source) || check.IsReactModule(imp.Source) || strings.HasPrefix(imp.Source, "@/") || strings.HasSuffix(imp.Source, ".css") {
 				continue
 			}
@@ -238,6 +256,24 @@ func collectTSFiles(root string) ([]string, error) {
 	})
 	sort.Strings(files)
 	return files, err
+}
+
+// goImports lists the Go packages the program imports, with the version
+// an import names ("go:path@v1.2.3"), "" for the latest.
+func goImports(files []*syntax.File) map[string]string {
+	wanted := map[string]string{}
+	for _, f := range files {
+		for _, imp := range f.Imports {
+			if !check.IsGoImport(imp.Source) {
+				continue
+			}
+			path, version := goimport.Split(imp.Source)
+			if wanted[path] == "" {
+				wanted[path] = version
+			}
+		}
+	}
+	return wanted
 }
 
 // importsModule reports whether a file imports the module name.

@@ -5,6 +5,7 @@ package check
 
 import (
 	"fmt"
+	"go/types"
 	"maps"
 	"slices"
 	"strconv"
@@ -47,6 +48,9 @@ const (
 	KIter
 	// KRegExp is a JavaScript RegExp (*godeRegExp).
 	KRegExp
+	// KGo is a value of a Go package the program imports as "go:path",
+	// of the Go type GoT: used through its methods and fields.
+	KGo
 )
 
 // Type is a TypeScript type the compiler understands.
@@ -74,6 +78,8 @@ type Type struct {
 	Match bool
 	// HTML marks a KString of HTML, a React node (see jsx.go).
 	HTML bool
+	// GoT is the Go type of a KGo.
+	GoT types.Type
 }
 
 // UndefOf is t | undefined.
@@ -261,6 +267,11 @@ func (t *Type) IsReference() bool {
 		return true
 	case KStruct:
 		return !t.Struct.External
+	case KGo:
+		switch t.GoT.Underlying().(type) {
+		case *types.Pointer, *types.Interface, *types.Map, *types.Slice, *types.Signature, *types.Chan:
+			return true
+		}
 	}
 	return false
 }
@@ -382,6 +393,8 @@ func (t *Type) str(seen map[*Struct]bool) string {
 		return t.Lib
 	case KHandle:
 		return t.Class.Name
+	case KGo:
+		return types.TypeString(t.GoT, func(p *types.Package) string { return p.Name() })
 	case KOneOf:
 		parts := make([]string, len(t.Members))
 		for i, m := range t.Members {
@@ -438,6 +451,8 @@ func Identical(a, b *Type) bool {
 		return a.Lib == b.Lib
 	case KHandle:
 		return a.Class == b.Class
+	case KGo:
+		return types.Identical(a.GoT, b.GoT)
 	case KOneOf, KTuple:
 		if len(a.Members) != len(b.Members) {
 			return false
@@ -491,6 +506,10 @@ func Assignable(src, dst *Type) bool {
 	}
 	if dst.Kind == KOneOf && src.Kind != KOneOf {
 		return OneOfMember(src, dst) != nil
+	}
+	if src.Kind == KGo && dst.Kind == KGo {
+		// As Go assigns: a *os.File where an io.Writer is expected.
+		return types.AssignableTo(src.GoT, dst.GoT)
 	}
 	if dst.Kind == KOneOf && src.Kind == KOneOf && (IsObjectUnion(dst) || IsMixedUnion(dst)) && (IsObjectUnion(src) || IsMixedUnion(src)) {
 		// Some of the members of a union, as a union of them.

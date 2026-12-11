@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/Gode-Ts/gode-compiler/internal/check"
+	"github.com/Gode-Ts/gode-compiler/internal/goimport"
 	"github.com/Gode-Ts/gode-compiler/internal/syntax"
 )
 
@@ -96,7 +97,24 @@ func compileProgram(path string, src []byte) (string, error) {
 	if diags.HasErrors() {
 		return "", diagError(diags.String())
 	}
-	info, diags := check.Check([]*syntax.File{file})
+	var libs []check.Library
+	wanted := map[string]string{}
+	for _, imp := range file.Imports {
+		if check.IsGoImport(imp.Source) {
+			path, version := goimport.Split(imp.Source)
+			wanted[path] = version
+		}
+	}
+	if len(wanted) > 0 {
+		// Programs that import Go packages (the standard library's, to
+		// stay offline) keep their output in name.out.
+		pkgs, err := goimport.Load(wanted)
+		if err != nil {
+			return "", err
+		}
+		libs = append(libs, check.GoPackages(pkgs.ByPath))
+	}
+	info, diags := check.Check([]*syntax.File{file}, libs...)
 	if diags.HasErrors() {
 		return "", diagError(diags.String())
 	}

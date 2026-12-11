@@ -48,6 +48,11 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 		case SymNamespace, SymGlobalFunc:
 			c.errorf(e.Pos, "GODE_SUBSET_001", "%s can only be called or used as %s.member", e.Name, e.Name)
 			return Invalid
+		case SymGo:
+			if sym.Type.Kind == KFunc {
+				c.errorf(e.Pos, "GODE_SUBSET_001", "the Go function %s can only be called; wrap it in an arrow function to pass it", e.Name)
+				return Invalid
+			}
 		case SymNPMObject:
 			c.errorf(e.Pos, "GODE_SUBSET_001", "%s can only be used to call its methods, as %s.method(...)", e.Name, e.Name)
 			return Invalid
@@ -605,6 +610,8 @@ func (c *Checker) memberOf(e *syntax.MemberExpr, x *Type) *Type {
 	switch x.Kind {
 	case KHandle:
 		return c.handleProperty(e, x.Class)
+	case KGo:
+		return c.goField(e, x)
 	case KOneOf:
 		if IsObjectUnion(x) {
 			if f, t := commonField(x, e.Name); f != nil {
@@ -769,6 +776,12 @@ func (c *Checker) call0(e *syntax.CallExpr, awaited bool) *Type {
 			c.Info.Calls[e] = &CallInfo{Kind: CallBuiltin, Builtin: fn.Name}
 			c.noAwait(e, awaited)
 			return c.globalCall(e, fn.Name)
+		case SymGo:
+			if sym.Type.Kind != KFunc {
+				break
+			}
+			c.noAwait(e, awaited)
+			return c.goCall(e, sym)
 		case SymLib:
 			if c.usedLib != nil {
 				if t, ok := c.usedLib.Call(c, e, sym.Type, ""); ok {
@@ -960,6 +973,9 @@ func (c *Checker) methodCall(e *syntax.CallExpr, fn *syntax.MemberExpr, recv *Ty
 			c.errorf(fn.Pos, "GODE_SUBSET_001", "%s.%s() is not supported", recv, fn.Name)
 		case KHandle:
 			return c.handleMethod(e, recv.Class, fn.Name, awaited)
+		case KGo:
+			c.noAwait(e, awaited)
+			return c.goMethodCall(e, fn, recv)
 		case KIter:
 			if fn.Name == "next" && len(e.Args) == 0 {
 				// it.next(): { value, done }; value is the element.

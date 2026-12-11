@@ -63,6 +63,8 @@ func (g *gen) goType(t *check.Type) string {
 		return "func(" + strings.Join(params, ", ") + ")" + g.funcValueResult(t.Func)
 	case check.KLib:
 		return g.libType(t)
+	case check.KGo:
+		return g.goTypeString(t.GoT)
 	case check.KHandle:
 		g.helper("godeJS")
 		return "*godeJSObject"

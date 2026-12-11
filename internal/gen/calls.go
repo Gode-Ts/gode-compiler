@@ -66,6 +66,8 @@ func (g *gen) call(e *syntax.CallExpr) string {
 		return g.builtin(e, ci)
 	case check.CallLib:
 		return g.libCall(e, ci)
+	case check.CallGo:
+		return g.goCall(e, ci)
 	}
 	panic("gen: unknown call kind")
 }

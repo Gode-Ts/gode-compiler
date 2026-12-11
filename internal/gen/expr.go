@@ -318,6 +318,9 @@ func (g *gen) ident(e *syntax.Ident) string {
 		g.use("math")
 		return sym.GoName
 	}
+	if sym.Kind == check.SymGo {
+		return g.fromGo(g.goObj(sym.GoObj), sym.GoObj.Type())
+	}
 	if sym.Kind == check.SymFunc {
 		if impl, ok := g.impl[sym.Func]; ok {
 			return impl
@@ -1057,6 +1060,9 @@ func (g *gen) memberOn(x string, e *syntax.MemberExpr) string {
 	}
 	if info.ClassGetter != nil {
 		return g.checkErr(g.classRecv(paren(x), e.X, info.ClassGetter)+"."+info.ClassGetter.GoName+"()", info.ClassGetter.Type)
+	}
+	if info.GoField != nil {
+		return g.fromGo(paren(x)+"."+info.GoField.Name(), info.GoField.Type())
 	}
 	switch info.Builtin {
 	case "string.length":

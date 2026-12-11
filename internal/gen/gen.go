@@ -67,6 +67,8 @@ type gen struct {
 	// jsxSelect holds the value of the <select> whose options are being
 	// written, "" outside one.
 	jsxSelect string
+	// goAliases name the Go packages the program imports, by path.
+	goAliases map[string]string
 	// jsxTag lets a framework write the elements it gives.
 	jsxTag     func(*syntax.JSXElement) (string, bool)
 	encoderSrc strings.Builder

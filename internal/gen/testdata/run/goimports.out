@@ -1,0 +1,12 @@
+HOLA GODE ababab
+3 a-b-c true
+ba7816bf8f01cfea
+42! "x\"y" 1.4142135623730951 3.141592653589793 2147483647
+13
+error: strconv.Atoi: parsing "zz": invalid syntax
+2024-03-15 10:30 2024 5
+10:31:30 90 true
+1970 c.txt
+key value true
+&lt;b&gt;hi&lt;/b&gt;
+x,y,7

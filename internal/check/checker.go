@@ -2,6 +2,7 @@ package check
 
 import (
 	"fmt"
+	"go/types"
 	"slices"
 	"sort"
 	"strconv"
@@ -32,6 +33,8 @@ const (
 	SymGlobalConst
 	// SymClass is a class of the program, used as new C().
 	SymClass
+	// SymGo is a function, constant or variable of a Go package, GoObj.
+	SymGo
 )
 
 // Symbol is a declared name.
@@ -67,6 +70,8 @@ type Symbol struct {
 	Key string
 	// Rest is set on a rest parameter, an array no caller holds.
 	Rest bool
+	// GoObj is what a SymGo names in its Go package.
+	GoObj types.Object
 }
 
 // FuncInfo describes a top-level function.
@@ -146,6 +151,7 @@ const (
 	CallValue                   // a local function value
 	CallBuiltin                 // String(x), Math.floor(x), s.trim(), xs.map(f), ...
 	CallLib                     // a library method such as res.json(v)
+	CallGo                      // a function or method of a Go package
 )
 
 // CallInfo is the resolution of a call expression.
@@ -159,6 +165,8 @@ type CallInfo struct {
 	// made.
 	OptRecv *Type
 	Inner   *Type
+	// Go is set for CallGo.
+	Go *GoCall
 }
 
 // MemberInfo is the resolution of a member access that is not a call.
@@ -175,9 +183,10 @@ type MemberInfo struct {
 	// Union is set when Field is read on a value of a union of object
 	// types, which has it on every member.
 	Union   *Type
-	Builtin string    // "string.length", "array.length", "Math.PI", "error.message", "record.key"
-	Lib     string    // library property
-	Getter  *FuncInfo // property of a JavaScript object
+	Builtin string     // "string.length", "array.length", "Math.PI", "error.message", "record.key"
+	Lib     string     // library property
+	Getter  *FuncInfo  // property of a JavaScript object
+	GoField *types.Var // a field of a Go struct
 }
 
 // Info is everything the emitter needs to know about a checked program.
@@ -458,6 +467,10 @@ type Checker struct {
 	enums         map[string]*enumInfo
 	numberFormat  *Type // Intl.NumberFormat, once used
 	dateFormat    *Type // Intl.DateTimeFormat, once used
+	// goPkgs are the Go packages the program imports, and goTypeNames
+	// the types it names from them.
+	goPkgs      GoPackages
+	goTypeNames map[string]*Type
 	// componentHook lets a library check the components it gives.
 	componentHook func(*Checker, *syntax.JSXElement) *Type
 	condCtx       map[*syntax.BinaryExpr]bool
@@ -590,6 +603,11 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 		valueCallee:    &FuncInfo{Name: "a function value", Type: &Func{Result: Invalid}, checked: true},
 		libs:           libs,
 		modules:        map[string]*npmModule{},
+	}
+	for _, l := range libs {
+		if gp, ok := l.(GoPackages); ok {
+			c.goPkgs = gp
+		}
 	}
 	c.module = &scope{parent: universe(), syms: map[string]*Symbol{}}
 	c.scope = c.module
@@ -755,6 +773,10 @@ func (c *Checker) bindImport(imp *syntax.Import) {
 				c.Declare(&Symbol{Name: name, GoName: name, Kind: SymGlobalFunc})
 			}
 		}
+		return
+	}
+	if IsGoImport(imp.Source) {
+		c.bindGo(imp)
 		return
 	}
 	if exports, ok := nextExports[imp.Source]; ok {
@@ -1217,6 +1239,9 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 
 func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 	if t, ok := c.typeArgs[te.Name]; ok && len(te.Args) == 0 {
+		return t
+	}
+	if t, ok := c.goTypeNames[te.Name]; ok && len(te.Args) == 0 && c.typeModule == "" {
 		return t
 	}
 	if ei := c.enums[te.Name]; ei != nil && c.typeModule == "" && len(te.Args) == 0 {

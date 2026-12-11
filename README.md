@@ -719,6 +719,52 @@ Not supported yet: client components (`"use client"`, event handlers,
 hooks), streaming and `loading.tsx`, parallel and intercepting routes,
 middleware, and `title.template` in metadata.
 
+## Go packages
+
+A program can import any Go package, from the standard library or a
+module, with a `go:` source; godec calls it directly, with no runtime in
+between:
+
+```ts
+import { ToUpper, Cut } from "go:strings"
+import { Sum256 } from "go:crypto/sha256"
+import { EncodeToString } from "go:encoding/hex"
+import { NewString, MustParse, UUID } from "go:github.com/google/uuid"
+import { GenerateFromPassword, DefaultCost } from "go:golang.org/x/crypto/bcrypt@v0.48.0"
+
+const id = NewString()
+const hash = GenerateFromPassword("secreto", DefaultCost) // throws on error
+const [key, value, found] = Cut("k=v", "=")
+const u: UUID = MustParse(id)
+console.log(u.String(), EncodeToString(Sum256("abc")))
+```
+
+godec reads the packages' types from the export data the go command
+writes (`go get` in a scratch module, at the version after `@` or the
+latest one that builds with the installed Go), and the modules they come
+from go to `require` in gode_npm.json for the build. Values cross as:
+
+| Go | TypeScript |
+| --- | --- |
+| `string`, `bool`, any integer or float (named too: `time.Duration`) | `string`, `boolean`, `number` |
+| `[]byte`, `[N]byte` | `string` (its bytes) |
+| `[]T`, `[N]T` | `T[]` |
+| `any` / `error` | `unknown` / `Error` |
+| `(T, error)` | `T`, and the error is thrown |
+| `(T, bool)` | `T \| undefined` |
+| `(A, B, ...)` | a tuple `[A, B, ...]` |
+| a variadic `...T` | a rest parameter (`...xs` spreads) |
+| any other type (`time.Time`, `*sql.DB`, `uuid.UUID`) | a Go value: call its methods, read its exported fields |
+
+A Go type's name can be imported to annotate with it (`const t: Time`); a
+struct its package passes by pointer is `*T` (`*strings.Replacer`),
+others `T` (`time.Time`), and a value is assignable where Go would accept
+it (an `*os.File` where an `io.Writer` is expected). Constants and
+variables are read as values. A Go function is called, not passed as a
+value (wrap it in an arrow function), and functions whose parameters or
+results have no counterpart (a channel, a func, an unnamed map) are
+reported when imported.
+
 ## npm packages
 
 A program can import pure JavaScript npm packages:
