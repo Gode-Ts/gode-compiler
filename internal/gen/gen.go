@@ -171,6 +171,8 @@ func Generate(files []*syntax.File, info *check.Info, opts Options) (string, err
 	}
 	if _, ok := info.Lib.(*check.GopressLib); ok {
 		g.gopressApp(files)
+	} else if len(info.SetupCalls) > 0 {
+		g.setup(files)
 	}
 	if opts.Gonext != nil {
 		g.gonextApp(opts.Gonext)

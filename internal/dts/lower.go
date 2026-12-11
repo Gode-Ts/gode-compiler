@@ -654,21 +654,25 @@ func (l *loader) lowerType(t *syntax.TypeExpr, s *fileScope, sub substs, m mode)
 			if r, ok := l.aliases[key]; ok {
 				return r.t, r.err
 			}
-			if l.expanding[e.typ] {
+			if under := l.expanding[e.typ]; len(under) >= 2 || len(under) == 1 && under[0] == l.declDepth {
+				// Once more is fine through a declaration begun since:
+				// type ConfigType = string | Dayjs, with Dayjs's
+				// methods taking a ConfigType, meets Dayjs already
+				// named the second time.
 				return nil, fmt.Errorf("type %s refers to itself", t.Name)
 			}
 			asub, err := typeSubsts(td, e.scope, as)
 			if err != nil {
 				return nil, err
 			}
-			l.expanding[e.typ] = true
+			l.expanding[e.typ] = append(l.expanding[e.typ], l.declDepth)
 			var out *syntax.TypeExpr
 			if len(td.Extends) == 1 {
 				out, err = l.lowerType(td.Extends[0], e.scope, asub, m)
 			} else {
 				out, err = l.lowerType(td.Type, e.scope, asub, m)
 			}
-			delete(l.expanding, e.typ)
+			l.expanding[e.typ] = l.expanding[e.typ][:len(l.expanding[e.typ])-1]
 			l.aliases[key] = aliasResult{out, err}
 			return out, err
 		}
@@ -1837,7 +1841,9 @@ func (l *loader) typeName(d *syntax.Decl, s *fileScope, want string, args []*syn
 	l.instantiating[d]++
 	savedField := l.funcField
 	l.funcField = noFunc
+	l.declDepth++
 	out, err := l.lowerDecl(td, s, sub, name)
+	l.declDepth--
 	l.funcField = savedField
 	l.instantiating[d]--
 	if err != nil {

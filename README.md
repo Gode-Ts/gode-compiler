@@ -329,8 +329,10 @@ Generated Go keeps TypeScript semantics where the languages differ:
   `number`. Its Go uses database/sql with modernc.org/sqlite (pure Go, no
   cgo), which godec lists in `gode_npm.json` for the build. SQL errors are
   thrown as `Error`s.
-- In a gopress app, a top-level call of a function of the program, such as
-  `initDb()`, runs once as the app is built, before it serves requests.
+- A top-level call, such as `initDb()`, runs once: in a gopress app as the
+  app is built, before it serves requests; elsewhere (a gonext app, a
+  program) when the program starts, after the module variables are set, in
+  source order. It cannot be an async call.
 - Dates as a locale writes them: `d.toLocaleDateString(locales?, options?)`,
   `toLocaleTimeString`, `toLocaleString` and `new Intl.DateTimeFormat(...)`
   with `.format(d)`. The options are an object literal of literal values:
@@ -760,7 +762,9 @@ A Go type's name can be imported to annotate with it (`const t: Time`); a
 struct its package passes by pointer is `*T` (`*strings.Replacer`),
 others `T` (`time.Time`), and a value is assignable where Go would accept
 it (an `*os.File` where an `io.Writer` is expected). Constants and
-variables are read as values. A Go function is called, not passed as a
+variables are read as values. `new T()` of a Go struct type makes its zero
+value (`const b = new Builder()` is a `*strings.Builder`, which
+`csv.NewWriter(b)` takes as an `io.Writer`). A Go function is called, not passed as a
 value (wrap it in an arrow function), and functions whose parameters or
 results have no counterpart (a channel, a func, an unnamed map) are
 reported when imported.

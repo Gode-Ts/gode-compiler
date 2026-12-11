@@ -183,6 +183,9 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 		c.callExpected = expected
 		return c.call(e, false)
 	case *syntax.NewExpr:
+		if t, ok := c.goTypeNames[e.Name]; ok && c.scope.lookup(e.Name) == nil {
+			return c.newGo(e, t)
+		}
 		if sym := c.scope.lookup(e.Name); sym != nil && sym.Kind == SymNPMClass {
 			return c.newHandle(e, sym, expected)
 		}

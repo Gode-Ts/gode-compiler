@@ -448,6 +448,30 @@ func (Gopress) TopLevel(c *Checker, stmt syntax.Stmt) bool {
 
 func (Gopress) Finish(c *Checker) {}
 
+// setupStmt checks a top-level statement of a program that is not a
+// gopress app: a call, as initDb(), run once when the program starts,
+// after its module variables are set.
+func (c *Checker) setupStmt(stmt syntax.Stmt) {
+	es, ok := stmt.(*syntax.ExprStmt)
+	call, isCall := func() (*syntax.CallExpr, bool) {
+		if !ok {
+			return nil, false
+		}
+		ce, ok := es.X.(*syntax.CallExpr)
+		return ce, ok
+	}()
+	if !isCall {
+		c.errorf(stmt.StmtPos(), "GODE_SUBSET_001", "top-level statements can only call functions, as initDb(); move this into a function")
+		return
+	}
+	c.expr(call, nil)
+	if ci := c.Info.Calls[call]; ci != nil && ci.Kind == CallUser && ci.Func != nil && ci.Func.Type.Async {
+		c.errorf(stmt.StmtPos(), "GODE_SUBSET_001", "a top-level call cannot be async; make %s synchronous", ci.Func.Name)
+		return
+	}
+	c.Info.SetupCalls = append(c.Info.SetupCalls, call)
+}
+
 // GopressApp reports the app a gopress program exports: the default export
 // if any, else the first app it creates.
 func GopressApp(files []*syntax.File, info *Info) *Symbol {

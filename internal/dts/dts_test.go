@@ -142,6 +142,13 @@ func TestLoad(t *testing.T) {
 				"describe(v: T): T extends string ? {text} : {value}",
 				"settled(): number extends object ? string : boolean"},
 		},
+		// An alias that names a class whose methods take the alias.
+		"cyclekit": {
+			handles: map[string][]string{
+				"Moment": {"diff: (other?: string | number | Moment | null | undefined, unit?: string) => number"},
+			},
+			classes: map[string]string{"Moment": "Moment"},
+		},
 		// ESM classes, one the default export.
 		"tally": {
 			handles: map[string][]string{

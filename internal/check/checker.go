@@ -230,6 +230,8 @@ type Info struct {
 	NPMModules []string
 	// News maps new C(...) of npm classes to their constructors.
 	News map[*syntax.NewExpr]*FuncInfo
+	// GoNews are new T() of Go struct types: T's zero value.
+	GoNews map[*syntax.NewExpr]*Type
 	// ValuesThrow is set when a function value may throw: every call of
 	// a function value then recovers the error.
 	ValuesThrow bool
@@ -590,6 +592,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 			SelfRefs:     map[*syntax.VarStmt]bool{},
 			IndexMembers: map[*syntax.IndexExpr]*syntax.MemberExpr{},
 			News:         map[*syntax.NewExpr]*FuncInfo{},
+			GoNews:       map[*syntax.NewExpr]*Type{},
 			Supers:       map[*syntax.CallExpr]*FuncInfo{},
 			InstanceOf:   map[*syntax.BinaryExpr]*ClassInfo{},
 			ErrorSupers:  map[*syntax.CallExpr]bool{},
@@ -691,7 +694,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 				continue
 			}
 			if c.usedLib == nil || !c.usedLib.TopLevel(c, stmt) {
-				c.errorf(stmt.StmtPos(), "GODE_SUBSET_001", "top-level statements are only supported in gopress apps; move this into a function")
+				c.setupStmt(stmt)
 			}
 		}
 	}

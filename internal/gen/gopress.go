@@ -60,6 +60,27 @@ func (g *gen) gopressApp(files []*syntax.File) {
 	g.line("")
 }
 
+// setup writes the top-level calls of a program that is not a gopress app
+// as an init function: they run once, after the module variables are set.
+func (g *gen) setup(files []*syntax.File) {
+	calls := map[*syntax.CallExpr]bool{}
+	for _, c := range g.info.SetupCalls {
+		calls[c] = true
+	}
+	g.line("func init() {")
+	for _, f := range files {
+		for _, s := range f.Stmts {
+			if es, ok := s.(*syntax.ExprStmt); ok {
+				if ce, ok := es.X.(*syntax.CallExpr); ok && calls[ce] {
+					g.stmt(s)
+				}
+			}
+		}
+	}
+	g.line("}")
+	g.line("")
+}
+
 func (g *gen) libMember(x string, e *syntax.MemberExpr, info *check.MemberInfo) string {
 	switch info.Lib {
 	case "request.params", "request.query", "request.headers", "request.cookies", "request.body":

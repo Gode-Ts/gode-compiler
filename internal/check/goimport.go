@@ -361,3 +361,23 @@ func hasMethods(t types.Type) bool {
 // HasGoMethods reports whether the Go type t stays a Go value although
 // its underlying type is a slice or an array.
 func HasGoMethods(t types.Type) bool { return hasMethods(t) }
+
+// newGo checks new T() of an imported Go struct type: its zero value, or a
+// pointer to one when the program names T as *T.
+func (c *Checker) newGo(e *syntax.NewExpr, t *Type) *Type {
+	c.args(e.Args)
+	st := t.GoT
+	if p, ok := st.(*types.Pointer); ok {
+		st = p.Elem()
+	}
+	if t.Kind != KGo || len(e.Args) > 0 {
+		c.errorf(e.Pos, "GODE_SUBSET_001", "new %s() makes a Go struct's zero value, with no arguments; call the package's constructor function", e.Name)
+		return Invalid
+	}
+	if _, ok := st.Underlying().(*types.Struct); !ok {
+		c.errorf(e.Pos, "GODE_SUBSET_001", "new %s(): %s is not a struct; call the package's constructor function", e.Name, st)
+		return Invalid
+	}
+	c.Info.GoNews[e] = t
+	return t
+}

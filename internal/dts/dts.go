@@ -43,7 +43,7 @@ func LoadNames(module string, names []string, dirs ...string) (*syntax.ModuleDec
 	if entry == "" {
 		return nil, nil
 	}
-	l := &loader{files: map[string]*fileScope{}, typeNames: map[string]string{}, taken: map[string]bool{}, handles: map[string]bool{}, mergedDecls: map[string]*syntax.Decl{}, aliases: map[string]aliasResult{}, expanding: map[*syntax.Decl]bool{}, instantiating: map[*syntax.Decl]int{}}
+	l := &loader{files: map[string]*fileScope{}, typeNames: map[string]string{}, taken: map[string]bool{}, handles: map[string]bool{}, mergedDecls: map[string]*syntax.Decl{}, aliases: map[string]aliasResult{}, expanding: map[*syntax.Decl][]int{}, instantiating: map[*syntax.Decl]int{}}
 	root, err := l.file(entry)
 	if err != nil {
 		return nil, err
@@ -288,7 +288,9 @@ type loader struct {
 	mergedDecls map[string]*syntax.Decl
 	// aliases caches alias expansions; expanding holds those under way.
 	aliases   map[string]aliasResult
-	expanding map[*syntax.Decl]bool
+	expanding map[*syntax.Decl][]int
+	// declDepth counts the type declarations being lowered.
+	declDepth int
 	// instantiating counts the instantiations of each type under way.
 	instantiating map[*syntax.Decl]int
 }

@@ -2,6 +2,7 @@ package gen
 
 import (
 	"fmt"
+	"go/types"
 	"math"
 	"strconv"
 	"strings"
@@ -228,6 +229,12 @@ func (g *gen) expr(e syntax.Expr) string {
 	case *syntax.AwaitExpr:
 		return g.expr(e.X)
 	case *syntax.NewExpr:
+		if t := g.info.GoNews[e]; t != nil {
+			if p, ok := t.GoT.(*types.Pointer); ok {
+				return "new(" + g.goTypeString(p.Elem()) + ")"
+			}
+			return g.goTypeString(t.GoT) + "{}"
+		}
 		if e.Name == "Date" && g.info.News[e] == nil {
 			return g.newDate(e)
 		}
