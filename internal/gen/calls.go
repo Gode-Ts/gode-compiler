@@ -367,6 +367,9 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 		}
 		return fmt.Sprintf("%s(%s)", fn, numbers())
 	}
+	if check.IsNextIntrinsic(name) {
+		return g.nextCall(e, name)
+	}
 	switch name {
 	case "String":
 		return g.str(e.Args[0])

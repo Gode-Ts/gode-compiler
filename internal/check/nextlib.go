@@ -1,0 +1,487 @@
+package check
+
+// The Next.js modules (next, next/server, next/navigation, next/headers,
+// next/cache, next/link, next/image) and the Web API a route handler uses
+// (Request, Response, Headers, FormData, URL, URLSearchParams) are
+// TypeScript of the program, NextSource, added to it when it is a gonext
+// app or imports a next module. They read the request being served
+// through functions of github.com/Gode-Ts/gonext, by its handle.
+
+// NextFile is the file NextSource is added as.
+const NextFile = "gode_next.tsx"
+
+// nextExports lists what each module gives; nextDefaults names a
+// module's default export.
+var nextExports = map[string]map[string]bool{
+	"next":            {"Metadata": true, "NextPage": true},
+	"next/server":     {"NextRequest": true, "NextResponse": true},
+	"next/navigation": {"notFound": true, "redirect": true, "permanentRedirect": true},
+	"next/headers":    {"cookies": true, "headers": true},
+	"next/cache":      {"revalidatePath": true, "revalidateTag": true},
+	"next/link":       {},
+	"next/image":      {},
+}
+
+var nextDefaults = map[string]string{"next/link": "Link", "next/image": "Image"}
+
+// IsNextModule reports whether name is a module NextSource gives.
+func IsNextModule(name string) bool {
+	_, ok := nextExports[name]
+	return ok
+}
+
+// NextSource is the library's TypeScript.
+const NextSource = `// gode's Next.js: the Web API of route handlers and the next modules.
+export type Metadata = {
+  title?: string
+  description?: string
+  keywords?: string[]
+  robots?: string
+}
+
+export interface ResponseInit {
+  status?: number
+  statusText?: string
+  headers?: Record<string, string>
+}
+
+export interface RequestInit {
+  method?: string
+  body?: string
+  headers?: Record<string, string>
+}
+
+// Headers are the request's (read through its handle) or a list of their
+// own.
+export class Headers {
+  private handle: number
+  private list: string[][]
+
+  constructor(init?: Record<string, string>) {
+    this.handle = -1
+    this.list = []
+    if (init !== undefined) {
+      for (const k of Object.keys(init)) {
+        this.list.push([k.toLowerCase(), init[k]])
+      }
+    }
+  }
+
+  static gonextOf(handle: number): Headers {
+    const h = new Headers()
+    h.handle = handle
+    return h
+  }
+
+  get(name: string): string | null {
+    if (this.handle >= 0) {
+      return __gonextHeader(this.handle, name)
+    }
+    const n = name.toLowerCase()
+    const vs: string[] = []
+    for (const kv of this.list) {
+      if (kv[0] === n) {
+        vs.push(kv[1])
+      }
+    }
+    return vs.length > 0 ? vs.join(", ") : null
+  }
+
+  has(name: string): boolean {
+    return this.get(name) !== null
+  }
+
+  set(name: string, value: string): void {
+    this.delete(name)
+    this.list.push([name.toLowerCase(), value])
+  }
+
+  append(name: string, value: string): void {
+    this.list.push([name.toLowerCase(), value])
+  }
+
+  delete(name: string): void {
+    const n = name.toLowerCase()
+    this.list = this.list.filter((kv) => kv[0] !== n)
+  }
+
+  keys(): string[] {
+    if (this.handle >= 0) {
+      return __gonextHeaderNames(this.handle)
+    }
+    return this.list.map((kv) => kv[0])
+  }
+
+  gonextFlat(): string[] {
+    const out: string[] = []
+    for (const kv of this.list) {
+      out.push(kv[0])
+      out.push(kv[1])
+    }
+    return out
+  }
+}
+
+export class URLSearchParams {
+  private query: string
+
+  constructor(init?: string) {
+    const q = init ?? ""
+    this.query = q.startsWith("?") ? q.slice(1) : q
+  }
+
+  get(name: string): string | null {
+    return __gonextQueryGet(this.query, name)
+  }
+
+  getAll(name: string): string[] {
+    return __gonextQueryAll(this.query, name)
+  }
+
+  has(name: string): boolean {
+    return __gonextQueryGet(this.query, name) !== null
+  }
+
+  keys(): string[] {
+    return __gonextQueryKeys(this.query)
+  }
+
+  toString(): string {
+    return this.query
+  }
+}
+
+export class URL {
+  href: string
+  origin: string
+  protocol: string
+  host: string
+  hostname: string
+  port: string
+  pathname: string
+  search: string
+  hash: string
+  searchParams: URLSearchParams
+
+  constructor(url: string, base?: string) {
+    const b = base ?? ""
+    this.href = __gonextURL(url, b, "href")
+    this.origin = __gonextURL(url, b, "origin")
+    this.protocol = __gonextURL(url, b, "protocol")
+    this.host = __gonextURL(url, b, "host")
+    this.hostname = __gonextURL(url, b, "hostname")
+    this.port = __gonextURL(url, b, "port")
+    this.pathname = __gonextURL(url, b, "pathname")
+    this.search = __gonextURL(url, b, "search")
+    this.hash = __gonextURL(url, b, "hash")
+    this.searchParams = new URLSearchParams(this.search)
+  }
+
+  toString(): string {
+    return this.href
+  }
+}
+
+// FormData is the form a request posted (read through its handle) or
+// fields of its own.
+export class FormData {
+  private handle: number
+  private list: string[][]
+
+  constructor() {
+    this.handle = -1
+    this.list = []
+  }
+
+  static gonextOf(handle: number): FormData {
+    const f = new FormData()
+    f.handle = handle
+    return f
+  }
+
+  get(name: string): string | null {
+    if (this.handle >= 0) {
+      return __gonextForm(this.handle, name)
+    }
+    for (const kv of this.list) {
+      if (kv[0] === name) {
+        return kv[1]
+      }
+    }
+    return null
+  }
+
+  getAll(name: string): string[] {
+    if (this.handle >= 0) {
+      return __gonextFormAll(this.handle, name)
+    }
+    return this.list.filter((kv) => kv[0] === name).map((kv) => kv[1])
+  }
+
+  has(name: string): boolean {
+    return this.get(name) !== null
+  }
+
+  keys(): string[] {
+    if (this.handle >= 0) {
+      return __gonextFormKeys(this.handle)
+    }
+    return this.list.map((kv) => kv[0])
+  }
+
+  set(name: string, value: string): void {
+    this.list = this.list.filter((kv) => kv[0] !== name)
+    this.list.push([name, value])
+  }
+
+  append(name: string, value: string): void {
+    this.list.push([name, value])
+  }
+}
+
+export class Request {
+  method: string
+  url: string
+  headers: Headers
+  protected handle: number
+  private bodyText: string
+
+  constructor(input: string, init?: RequestInit) {
+    this.url = input
+    this.method = init?.method ?? "GET"
+    this.headers = new Headers(init?.headers)
+    this.handle = -1
+    this.bodyText = init?.body ?? ""
+  }
+
+  static gonextOf(handle: number): Request {
+    const r = new Request(__gonextReq(handle, "url"), { method: __gonextReq(handle, "method") })
+    r.handle = handle
+    r.headers = Headers.gonextOf(handle)
+    return r
+  }
+
+  async text(): Promise<string> {
+    return this.handle >= 0 ? __gonextReq(this.handle, "body") : this.bodyText
+  }
+
+  async json<T>(): Promise<T> {
+    const body = this.handle >= 0 ? __gonextReq(this.handle, "body") : this.bodyText
+    return JSON.parse(body) as T
+  }
+
+  async formData(): Promise<FormData> {
+    return FormData.gonextOf(this.handle)
+  }
+}
+
+export type RequestCookie = {
+  name: string
+  value: string
+}
+
+export interface CookieOptions {
+  maxAge?: number
+  path?: string
+  httpOnly?: boolean
+  secure?: boolean
+  sameSite?: string
+}
+
+// RequestCookies are the cookies of the request being served; set and
+// delete go on the response, in a server action or a route handler.
+export class RequestCookies {
+  private handle: number
+
+  constructor(handle: number) {
+    this.handle = handle
+  }
+
+  get(name: string): RequestCookie | undefined {
+    const v = __gonextCookie(this.handle, name)
+    if (v === null) {
+      return undefined
+    }
+    return { name: name, value: v }
+  }
+
+  has(name: string): boolean {
+    return __gonextCookie(this.handle, name) !== null
+  }
+
+  getAll(): RequestCookie[] {
+    const out: RequestCookie[] = []
+    for (const name of __gonextCookieNames(this.handle)) {
+      const v = __gonextCookie(this.handle, name)
+      if (v !== null) {
+        out.push({ name: name, value: v })
+      }
+    }
+    return out
+  }
+
+  set(name: string, value: string, options?: CookieOptions): void {
+    __gonextSetCookie(this.handle, name, value, options?.maxAge ?? 0, options?.path ?? "/", options?.httpOnly ?? false, options?.secure ?? false, options?.sameSite ?? "")
+  }
+
+  delete(name: string): void {
+    __gonextSetCookie(this.handle, name, "", -1, "/", false, false, "")
+  }
+}
+
+export class NextURL extends URL {
+  constructor(url: string) {
+    super(url)
+  }
+}
+
+export class NextRequest extends Request {
+  nextUrl: NextURL
+  cookies: RequestCookies
+
+  constructor(input: string, init?: RequestInit) {
+    super(input, init)
+    this.nextUrl = new NextURL(input)
+    this.cookies = new RequestCookies(-1)
+  }
+
+  static gonextOfNext(handle: number): NextRequest {
+    const r = new NextRequest(__gonextReq(handle, "url"), { method: __gonextReq(handle, "method") })
+    r.handle = handle
+    r.headers = Headers.gonextOf(handle)
+    r.cookies = new RequestCookies(handle)
+    return r
+  }
+}
+
+export class Response {
+  status: number
+  statusText: string
+  headers: Headers
+  private bodyText: string
+
+  constructor(body?: string | null, init?: ResponseInit) {
+    this.bodyText = body ?? ""
+    this.status = init?.status ?? 200
+    this.statusText = init?.statusText ?? ""
+    this.headers = new Headers(init?.headers)
+    const given = body ?? null
+    if (given !== null && !this.headers.has("content-type")) {
+      this.headers.set("content-type", "text/plain;charset=UTF-8")
+    }
+  }
+
+  get ok(): boolean {
+    return this.status >= 200 && this.status < 300
+  }
+
+  async text(): Promise<string> {
+    return this.bodyText
+  }
+
+  async json<T>(): Promise<T> {
+    return JSON.parse(this.bodyText) as T
+  }
+
+  static json<T>(data: T, init?: ResponseInit): Response {
+    const r = new Response(JSON.stringify(data), init)
+    r.headers.set("content-type", "application/json")
+    return r
+  }
+
+  static redirect(url: string, status?: number): Response {
+    const r = new Response(null, { status: status ?? 302 })
+    r.headers.set("location", url)
+    return r
+  }
+
+  gonextSend(handle: number): void {
+    __gonextSend(handle, this.status, this.headers.gonextFlat(), this.bodyText)
+  }
+}
+
+export class NextResponse extends Response {
+  constructor(body?: string | null, init?: ResponseInit) {
+    super(body, init)
+  }
+
+  static json<T>(data: T, init?: ResponseInit): NextResponse {
+    const r = new NextResponse(JSON.stringify(data), init)
+    r.headers.set("content-type", "application/json")
+    return r
+  }
+
+  static redirect(url: string, status?: number): NextResponse {
+    const r = new NextResponse(null, { status: status ?? 307 })
+    r.headers.set("location", url)
+    return r
+  }
+}
+
+// next/navigation: notFound() and redirect() end the render with the
+// errors Next.js throws, which the runtime answers.
+export function notFound(): never {
+  throw new Error("NEXT_HTTP_ERROR_FALLBACK;404")
+}
+
+export function redirect(url: string, type?: string): never {
+  throw new Error("NEXT_REDIRECT;" + (type ?? "replace") + ";" + url + ";307")
+}
+
+export function permanentRedirect(url: string, type?: string): never {
+  throw new Error("NEXT_REDIRECT;" + (type ?? "replace") + ";" + url + ";308")
+}
+
+// next/cache: every request renders anew, so there is nothing to
+// revalidate.
+export function revalidatePath(path: string, type?: string): void {}
+
+export function revalidateTag(tag: string): void {}
+
+// next/headers
+export async function cookies(): Promise<RequestCookies> {
+  return new RequestCookies(__gonextCtxHandle())
+}
+
+export async function headers(): Promise<Headers> {
+  return Headers.gonextOf(__gonextCtxHandle())
+}
+
+// next/link: without client JavaScript, a link is an <a>.
+export type LinkProps = {
+  href: string
+  children?: React.ReactNode
+  className?: string
+  id?: string
+  title?: string
+  target?: string
+  rel?: string
+  prefetch?: boolean
+  replace?: boolean
+  scroll?: boolean
+}
+
+export function Link({ href, children, className, id, title, target, rel }: LinkProps): React.ReactNode {
+  return (
+    <a href={href} className={className} id={id} title={title} target={target} rel={rel}>
+      {children}
+    </a>
+  )
+}
+
+// next/image: an <img> as Next.js writes it, without optimization.
+export type ImageProps = {
+  src: string
+  alt: string
+  width?: number
+  height?: number
+  className?: string
+  priority?: boolean
+}
+
+export function Image({ src, alt, width, height, className, priority }: ImageProps): React.ReactNode {
+  return (
+    <img alt={alt} loading={priority === true ? undefined : "lazy"} width={width} height={height} decoding="async" data-nimg="1" className={className} style={{ color: "transparent" }} src={src} />
+  )
+}
+`

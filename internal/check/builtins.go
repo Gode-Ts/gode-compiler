@@ -21,6 +21,9 @@ func universe() *scope {
 		"__godeSqliteOpen", "__godeSqliteExec", "__godeSqliteQuery"} {
 		s.syms[fn] = &Symbol{Name: fn, Kind: SymGlobalFunc, Type: Invalid, Const: true}
 	}
+	for fn := range nextIntrinsics {
+		s.syms[fn] = &Symbol{Name: fn, Kind: SymGlobalFunc, Type: Invalid, Const: true}
+	}
 	s.syms["NaN"] = &Symbol{Name: "NaN", GoName: "math.NaN()", Kind: SymGlobalConst, Type: Number, Const: true}
 	s.syms["Infinity"] = &Symbol{Name: "Infinity", GoName: "math.Inf(1)", Kind: SymGlobalConst, Type: Number, Const: true}
 	return s
@@ -487,6 +490,9 @@ func (c *Checker) globalCall(e *syntax.CallExpr, name string) *Type {
 			return Invalid
 		}
 		return c.expr(e.Args[0], nil)
+	}
+	if IsNextIntrinsic(name) {
+		return c.nextCall(e, name)
 	}
 	switch name {
 	case "__godeSqliteOpen", "__godeSqliteExec", "__godeSqliteQuery":

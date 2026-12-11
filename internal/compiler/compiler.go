@@ -26,6 +26,9 @@ type Result struct {
 	// GoRequires are Go modules the generated code imports besides the
 	// framework's, by version.
 	GoRequires map[string]string
+	// Gonext is set for a Next.js app: the Go has BuildGonextApp, and
+	// imports github.com/Gode-Ts/gonext.
+	Gonext bool
 }
 
 // SQLiteGoModule is the SQLite driver of gode:sqlite, pure Go; this version
@@ -83,6 +86,29 @@ func compileTyped(sources []sourceFile, cfg config.Config, srcDir string) (resul
 	if result.Diagnostics.HasErrors() {
 		return result
 	}
+	var gonextRoutes []gen.GonextRoute
+	app := ""
+	if cfg.Framework == "gonext" || cfg.Framework == "" {
+		app = appDir(srcDir)
+	}
+	if app != "" {
+		kept, synth, routes, original, diags := prepareGonext(files, app)
+		result.Diagnostics = append(result.Diagnostics, diags...)
+		if diags.HasErrors() {
+			return result
+		}
+		files = append(kept, synth)
+		gonextRoutes = routes
+		defer func() { unrename(result.Diagnostics, original) }()
+	}
+	if app != "" || usesNext(files) {
+		// The next modules and the Web API are TypeScript of their own.
+		file, diags := syntax.Parse(filepath.Join(srcDir, check.NextFile), []byte(check.NextSource))
+		if diags.HasErrors() {
+			panic(fmt.Sprintf("the next library does not parse: %v", diags))
+		}
+		files = append(files, file)
+	}
 	if importsModule(files, check.SQLiteModule) {
 		// gode:sqlite is TypeScript of its own, added to the program.
 		file, diags := syntax.Parse(filepath.Join(srcDir, check.SQLiteFile), []byte(check.SQLiteSource))
@@ -118,13 +144,14 @@ func compileTyped(sources []sourceFile, cfg config.Config, srcDir string) (resul
 			}
 		}
 	}()
-	goSrc, err := gen.Generate(files, info, gen.Options{Package: cfg.Package})
+	goSrc, err := gen.Generate(files, info, gen.Options{Package: cfg.Package, Gonext: gonextRoutes})
 	if err != nil {
 		pos := diagnostics.Position{Line: 1, Column: 1}
 		result.Diagnostics = append(result.Diagnostics, diagnostics.Errorf(sources[0].path, pos, "GODE_CODEGEN_001", "internal compiler error: %v", err))
 		return result
 	}
 	result.Go = goSrc
+	result.Gonext = gonextRoutes != nil
 	result.NPMModules = info.NPMModules
 	if info.UsesSQLite {
 		result.GoRequires = map[string]string{SQLiteGoModule: SQLiteGoVersion}

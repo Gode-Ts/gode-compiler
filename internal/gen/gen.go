@@ -20,6 +20,8 @@ import (
 // Options controls generation.
 type Options struct {
 	Package string
+	// Gonext lists the files of a Next.js app, for BuildGonextApp.
+	Gonext []GonextRoute
 }
 
 type gen struct {
@@ -65,10 +67,8 @@ type gen struct {
 	// jsxSelect holds the value of the <select> whose options are being
 	// written, "" outside one.
 	jsxSelect string
-	// jsxTag and jsxAction let a framework write the elements it gives,
-	// as next/link's Link, and its server actions.
+	// jsxTag lets a framework write the elements it gives.
 	jsxTag     func(*syntax.JSXElement) (string, bool)
-	jsxAction  func(w *jsxWriter, name string, a *syntax.JSXAttr, fn *check.FuncInfo)
 	encoderSrc strings.Builder
 	// adapters are the functions written for an instance of a class
 	// passed as an interface it implements, by name.
@@ -169,6 +169,9 @@ func Generate(files []*syntax.File, info *check.Info, opts Options) (string, err
 	}
 	if _, ok := info.Lib.(*check.GopressLib); ok {
 		g.gopressApp(files)
+	}
+	if opts.Gonext != nil {
+		g.gonextApp(opts.Gonext)
 	}
 
 	var file strings.Builder
@@ -518,9 +521,11 @@ func endsInExit(stmts []syntax.Stmt) bool {
 	if len(stmts) == 0 {
 		return false
 	}
-	switch stmts[len(stmts)-1].(type) {
+	switch s := stmts[len(stmts)-1].(type) {
 	case *syntax.ReturnStmt, *syntax.ThrowStmt:
 		return true
+	case *syntax.ExprStmt:
+		return s.NoReturn
 	}
 	return false
 }
@@ -530,6 +535,12 @@ func endsInExit(stmts []syntax.Stmt) bool {
 func (g *gen) stmts(list []syntax.Stmt) {
 	for _, s := range list {
 		g.stmt(s)
+	}
+	if n := len(list); n > 0 {
+		if s, ok := list[n-1].(*syntax.ExprStmt); ok && s.NoReturn {
+			// After a call of a function returning never, as notFound().
+			g.line("panic(\"unreachable\")")
+		}
 	}
 }
 

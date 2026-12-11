@@ -240,7 +240,9 @@ type Info struct {
 	// JSX are the components' elements, by element.
 	JSX map[*syntax.JSXElement]*JSXInfo
 	// Actions are the server actions given to forms, by attribute.
-	Actions map[*syntax.JSXAttr]*FuncInfo
+	Actions map[*syntax.JSXAttr]*ActionInfo
+	// UsesNext is set when the program calls the gonext runtime.
+	UsesNext bool
 	// Lookups marks rec[k] and xs[i] read as T | undefined: undefined when
 	// the key or index is not there, as in JavaScript.
 	Lookups map[syntax.Expr]bool
@@ -456,9 +458,7 @@ type Checker struct {
 	enums         map[string]*enumInfo
 	numberFormat  *Type // Intl.NumberFormat, once used
 	dateFormat    *Type // Intl.DateTimeFormat, once used
-	// actionHook and componentHook let a library check server actions
-	// and the components it gives.
-	actionHook    func(*Checker, *syntax.JSXAttr, *Type) bool
+	// componentHook lets a library check the components it gives.
 	componentHook func(*Checker, *syntax.JSXElement) *Type
 	condCtx       map[*syntax.BinaryExpr]bool
 	// nullChecked are the names the program compares with null or
@@ -573,7 +573,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 			Hoists:       map[*syntax.ArrowFunc]*Hoist{},
 			DateFormats:  map[syntax.Expr]*DateFormat{},
 			JSX:          map[*syntax.JSXElement]*JSXInfo{},
-			Actions:      map[*syntax.JSXAttr]*FuncInfo{},
+			Actions:      map[*syntax.JSXAttr]*ActionInfo{},
 			SelfRefs:     map[*syntax.VarStmt]bool{},
 			IndexMembers: map[*syntax.IndexExpr]*syntax.MemberExpr{},
 			News:         map[*syntax.NewExpr]*FuncInfo{},
@@ -595,6 +595,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 	c.scope = c.module
 
 	asyncArrowFuncs(files)
+	markNoReturn(files)
 	c.funcGoNames = map[string]bool{}
 	for _, f := range files {
 		for _, fd := range f.Funcs {
@@ -754,6 +755,10 @@ func (c *Checker) bindImport(imp *syntax.Import) {
 				c.Declare(&Symbol{Name: name, GoName: name, Kind: SymGlobalFunc})
 			}
 		}
+		return
+	}
+	if exports, ok := nextExports[imp.Source]; ok {
+		c.bindNext(imp, exports)
 		return
 	}
 	if imp.Source == "gode:sqlite" {
@@ -1264,6 +1269,9 @@ func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 		return HTML
 	case "RegExpMatchArray", "RegExpExecArray":
 		return MatchArray
+	case "never":
+		// The result of a function that does not return, as notFound().
+		return Void
 	case "any":
 		c.errorf(te.Pos, "GODE_TYPE_001", "any is not supported; use a concrete type or unknown")
 		return Invalid
@@ -2608,6 +2616,8 @@ func alwaysExits(stmts []syntax.Stmt) bool {
 	switch s := stmts[len(stmts)-1].(type) {
 	case *syntax.ReturnStmt, *syntax.ThrowStmt:
 		return true
+	case *syntax.ExprStmt:
+		return s.NoReturn
 	case *syntax.Block:
 		return alwaysExits(s.Stmts)
 	case *syntax.IfStmt:
@@ -3869,4 +3879,36 @@ func (c *Checker) literalKeys(te *syntax.TypeExpr) []string {
 		}
 	}
 	return nil
+}
+
+// markNoReturn marks the calls, as statements, of the functions that
+// return never.
+func markNoReturn(files []*syntax.File) {
+	never := map[string]bool{}
+	for _, f := range files {
+		for _, fd := range f.Funcs {
+			if r := fd.Result; r != nil && r.Kind == syntax.TypeName && r.Name == "never" && len(fd.TypeParams) == 0 {
+				never[fd.Name] = true
+			}
+		}
+	}
+	if len(never) == 0 {
+		return
+	}
+	for _, f := range files {
+		syntax.Walk(f, func(n any) bool {
+			if s, ok := n.(*syntax.ExprStmt); ok {
+				x := s.X
+				if a, ok := x.(*syntax.AwaitExpr); ok {
+					x = a.X
+				}
+				if call, ok := x.(*syntax.CallExpr); ok {
+					if id, ok := call.Fn.(*syntax.Ident); ok && never[id.Name] {
+						s.NoReturn = true
+					}
+				}
+			}
+			return true
+		})
+	}
 }

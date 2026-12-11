@@ -387,7 +387,12 @@ func (c *Checker) programClassMembers(ci *ClassInfo, cd *syntax.ClassDecl) {
 	}
 	for _, m := range cd.Methods {
 		key := m.Kind + " " + m.Name
-		if seen[key] || m.Kind == "method" && (seen[m.Name] || seen["get "+m.Name]) {
+		if m.Static {
+			// A static member and an instance member may share a name,
+			// as Response.json() and response.json().
+			key = "static " + key
+		}
+		if seen[key] || !m.Static && m.Kind == "method" && (seen[m.Name] || seen["get "+m.Name]) {
 			c.errorf(m.Pos, "GODE_BIND_001", "duplicate member %q", m.Name)
 			continue
 		}

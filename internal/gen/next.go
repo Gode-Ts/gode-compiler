@@ -1,0 +1,103 @@
+package gen
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/Gode-Ts/gode-compiler/internal/check"
+	"github.com/Gode-Ts/gode-compiler/internal/syntax"
+)
+
+// GonextPkg is the runtime of Next.js apps.
+const GonextPkg = "github.com/Gode-Ts/gonext"
+
+// nextCall writes a call of the gonext runtime: the request the program
+// reads by its handle.
+func (g *gen) nextCall(e *syntax.CallExpr, name string) string {
+	g.use(GonextPkg)
+	args := g.seq(len(e.Args), func(i int) string { return g.expr(e.Args[i]) })
+	fn := strings.TrimPrefix(name, "__gonext")
+	switch name {
+	case "__gonextCtxHandle":
+		return "gonext.HandleOf(" + g.fn.ctx + ")"
+	case "__gonextURL":
+		fn = "URLPart"
+	case "__gonextProps", "__gonextArg":
+		// JSON read as the type expected of it.
+		g.helper("godeJSONParse")
+		t := g.typeOf(e)
+		return g.checkErr("godeJSONParse["+g.goType(t)+"](gonext."+fn+"("+strings.Join(args, ", ")+"))", &check.Func{Result: t, Throws: true})
+	}
+	return "gonext." + fn + "(" + strings.Join(args, ", ") + ")"
+}
+
+// GonextRoute is a file of a Next.js app, as the compiler registers it
+// with the runtime.
+type GonextRoute struct {
+	// Kind is layout, page, notfound, route or css.
+	Kind string
+	// Path is the route, as /tasks/[id]; for a layout, its id.
+	Path string
+	// Method is the HTTP method of a route handler.
+	Method string
+	// Layouts are the ids of the layouts around a page, outermost first.
+	Layouts []string
+	// Func and Meta name the TypeScript functions that render it and
+	// read its metadata; Meta may be empty.
+	Func, Meta string
+	// CSS is the stylesheet's content, for css.
+	CSS string
+}
+
+// gonextApp writes BuildGonextApp, which registers the app's files with
+// the runtime.
+func (g *gen) gonextApp(routes []GonextRoute) {
+	g.use(GonextPkg)
+	funcs := map[string]string{}
+	for _, fi := range g.info.Funcs {
+		funcs[fi.Name] = fi.GoName
+	}
+	ref := func(name string) string {
+		if name == "" {
+			return "nil"
+		}
+		goName, ok := funcs[name]
+		if !ok {
+			panic("gen: no function " + name)
+		}
+		return goName
+	}
+	layouts := func(ids []string) string {
+		q := make([]string, len(ids))
+		for i, id := range ids {
+			q[i] = strconv.Quote(id)
+		}
+		return "[]string{" + strings.Join(q, ", ") + "}"
+	}
+	g.line("// BuildGonextApp registers the files of src/app.")
+	g.line("func BuildGonextApp(app *gonext.App) {")
+	for _, r := range routes {
+		switch r.Kind {
+		case "css":
+			g.line("app.CSS(%s, %s)", strconv.Quote(r.Path), strconv.Quote(r.CSS))
+		case "layout":
+			g.line("app.Layout(%s, %s, %s)", strconv.Quote(r.Path), ref(r.Func), ref(r.Meta))
+		case "page":
+			g.line("app.Page(%s, %s, %s, %s)", strconv.Quote(r.Path), layouts(r.Layouts), ref(r.Func), ref(r.Meta))
+		case "notfound":
+			g.line("app.NotFound(%s, %s, %s)", layouts(r.Layouts), ref(r.Func), ref(r.Meta))
+		case "route":
+			g.line("app.Route(%s, %s, %s)", strconv.Quote(r.Method), strconv.Quote(r.Path), ref(r.Func))
+		default:
+			panic(fmt.Sprintf("gen: unknown gonext file kind %q", r.Kind))
+		}
+	}
+	for _, fi := range check.ServerActions(g.info) {
+		if w, ok := funcs["__gonextAction_"+fi.Name]; ok {
+			g.line("app.Action(%s, %s)", strconv.Quote(fi.Name), w)
+		}
+	}
+	g.line("}")
+	g.line("")
+}

@@ -267,8 +267,8 @@ func (g *gen) jsxAttr(w *jsxWriter, tag string, a *syntax.JSXAttr) {
 		// <input disabled />: true.
 		a = &syntax.JSXAttr{Pos: a.Pos, Name: a.Name, Value: &syntax.BoolLit{Pos: a.Pos, Value: true}}
 	}
-	if fn := g.info.Actions[a]; fn != nil && g.jsxAction != nil {
-		g.jsxAction(w, name, a, fn)
+	if ai := g.info.Actions[a]; ai != nil {
+		g.jsxServerAction(w, name, ai)
 		return
 	}
 	if a.Name == "style" {
@@ -559,4 +559,31 @@ func (g *gen) truthOf(x string, t *check.Type) string {
 		return "false"
 	}
 	return "true"
+}
+
+// jsxServerAction writes a form's server action: the form posts to the
+// action's path of gonext, with the arguments bound to it, as JSON, in
+// the query.
+func (g *gen) jsxServerAction(w *jsxWriter, name string, ai *check.ActionInfo) {
+	w.lit(" " + name + `="/_gonext/action/` + escHTML(ai.Func.Name))
+	if len(ai.Bound) > 0 {
+		args := g.seq(len(ai.Bound), func(i int) string { return g.expr(ai.Bound[i]) })
+		parts := make([]string, len(args))
+		for i, x := range args {
+			if enc := g.jsonBytes(x, g.typeOf(ai.Bound[i]), 64); enc != "" {
+				parts[i] = "string(" + enc + ")"
+			} else {
+				g.helper("godeJSON")
+				parts[i] = "godeJSON(" + x + ")"
+			}
+		}
+		g.use("net/url")
+		w.code(`"?args=" + url.QueryEscape("[" + ` + strings.Join(parts, ` + "," + `) + ` + "]")`)
+	}
+	w.lit(`"`)
+	if name == "action" {
+		w.lit(` method="post"`)
+	} else {
+		w.lit(` formMethod="post"`)
+	}
 }

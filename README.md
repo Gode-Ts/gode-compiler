@@ -353,7 +353,15 @@ Generated Go keeps TypeScript semantics where the languages differ:
   of react-dom/server gives the HTML. Imports starting with `@/` are files
   of the program, as Next.js's alias.
 - `import { Request, Response } from "gonext"` gives the types of gonext
-  pages and API routes (gode-server's file-routed framework on gopress).
+  pages and API routes (gode-server's first file-routed framework on
+  gopress, kept for its projects).
+- `export default function Page` and `export default async function () {}`
+  are the file's default export. `await r.json<T>()` reads as the await
+  of the call. Qualified type names, as `React.ReactNode`, are allowed.
+- A function returning `never`, as `notFound()`, ends the code after its
+  call: `if (!task) notFound()` narrows `task` as a throw would.
+- A static method and an instance method can share a name
+  (`Response.json()` and `response.json()`).
 - Generic methods can be abstract and overridden (the visitor pattern's
   `accept<R>(v: Visitor<R>): R`): each instance of the base method makes
   the same instance of every override under it, with one Go name, so a
@@ -659,6 +667,57 @@ Not supported yet: generic arrows, `any`, unions of other
 types besides `T | null`, primitive unions, literal unions,
 discriminated unions and their mixes with primitives, and
 async callbacks of built-in methods other than in `Promise.all(xs.map(...))`.
+
+## Next.js apps (gonext)
+
+A program with a Next.js App Router `app/` folder (under the source
+folder, or its `src/`) compiles to a Next.js app served by
+github.com/Gode-Ts/gonext, a Go runtime. The files are written as in
+Next.js:
+
+- `page.tsx`, `layout.tsx` (nested), `not-found.tsx` and `route.ts`, in
+  folders that make the routes: `[id]`, `[...slug]`, `[[...slug]]`,
+  route groups `(name)`; `_private` folders are not routes. `error`,
+  `loading`, `template` and `default` files, which run in the browser or
+  stream, are left out.
+- A page or layout is its default export. Its props are read from the
+  request: `params` and `searchParams`, typed as Next.js types them
+  (`params: Promise<{ id: string }>`, which `await` reads), and a
+  layout's `children`.
+- `export const metadata: Metadata = { title, description, keywords,
+  robots }` or `export async function generateMetadata(props)`; a page's
+  values override its layouts'.
+- `route.ts` exports `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD` and
+  `OPTIONS`, of `(request: Request | NextRequest, { params })`, returning
+  a `Response` or `NextResponse` (`NextResponse.json(data, { status })`,
+  `new Response(body, init)`, `Response.redirect`). `request.json<T>()`,
+  `text()`, `formData()`, `headers.get()`, `nextUrl.searchParams`,
+  `cookies`.
+- Server actions: the async functions a `"use server"` file exports, or
+  whose body starts with `"use server"`. `<form action={create}>` posts the
+  form to the action, which gets its `FormData`;
+  `action={remove.bind(null, id)}` binds arguments, sent as JSON. After the
+  action the browser goes back to the page, or where it `redirect()`s.
+- `next/navigation`'s `notFound()`, `redirect()`, `permanentRedirect()`;
+  `next/headers`'s `cookies()` (get, set, delete) and `headers()`;
+  `next/cache`'s `revalidatePath` and `revalidateTag` (every request
+  renders anew); `next/link`'s `Link` (an `<a>`) and `next/image`'s
+  `Image` (an `<img>`). `import "./globals.css"` links the stylesheet in
+  every page.
+- Each file's own names stay its own: the compiler renames those of the
+  convention files apart, as the files of a program share their names
+  otherwise, and diagnostics show them as written.
+
+The compiler writes `BuildGonextApp(app *gonext.App)`, which registers
+each file with the runtime. Each request runs in its own goroutine, and
+a page's layouts, the page and their metadata render in parallel, the
+layouts around a marker for their children, replaced once all are done;
+the first error ends the rest through the context. Functions that change
+module state run one at a time, as gode's other frameworks do.
+
+Not supported yet: client components (`"use client"`, event handlers,
+hooks), streaming and `loading.tsx`, parallel and intercepting routes,
+middleware, and `title.template` in metadata.
 
 ## npm packages
 

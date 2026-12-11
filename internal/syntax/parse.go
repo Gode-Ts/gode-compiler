@@ -47,7 +47,42 @@ func Parse(path string, src []byte) (*File, diagnostics.List) {
 		c.topLevel(file, n, false)
 	}
 	patternParams(file)
+	directives(file)
 	return file, c.diags
+}
+
+// directives reads and drops the "use server" and "use client"
+// directives of Next.js: of the file, and of a function's body.
+func directives(file *File) {
+	if len(file.Stmts) > 0 {
+		switch directive(file.Stmts[0]) {
+		case "use server":
+			file.Stmts = file.Stmts[1:]
+			for _, fd := range file.Funcs {
+				if fd.Exported && fd.Async {
+					fd.ServerAction = true
+				}
+			}
+		case "use client":
+			file.Stmts = file.Stmts[1:]
+			file.Client = true
+		}
+	}
+	for _, fd := range file.Funcs {
+		if fd.Body != nil && len(fd.Body.Stmts) > 0 && directive(fd.Body.Stmts[0]) == "use server" {
+			fd.Body.Stmts = fd.Body.Stmts[1:]
+			fd.ServerAction = true
+		}
+	}
+}
+
+func directive(s Stmt) string {
+	if es, ok := s.(*ExprStmt); ok {
+		if lit, ok := es.X.(*StringLit); ok && (lit.Value == "use server" || lit.Value == "use client") {
+			return lit.Value
+		}
+	}
+	return ""
 }
 
 type converter struct {
@@ -150,10 +185,28 @@ func (c *converter) topLevel(file *File, n *tree_sitter.Node, exported bool) {
 	case "export_statement":
 		if decl := n.ChildByFieldName("declaration"); decl != nil {
 			c.topLevel(file, decl, true)
+			if hasToken(n, "default") {
+				// export default function Page() {...}
+				switch decl.Kind() {
+				case "function_declaration", "generator_function_declaration", "class_declaration", "abstract_class_declaration":
+					file.DefaultExport = c.text(decl.ChildByFieldName("name"))
+				}
+			}
 			return
 		}
 		if value := n.ChildByFieldName("value"); value != nil && value.Kind() == "identifier" {
 			file.DefaultExport = c.text(value)
+			return
+		}
+		if value := n.ChildByFieldName("value"); value != nil && value.Kind() == "function_expression" && hasToken(n, "default") {
+			// export default async function () {...}: a function named
+			// Default.
+			fd := c.funcDecl(value, true, false)
+			if fd.Name == "" {
+				fd.Name = "Default"
+			}
+			file.Funcs = append(file.Funcs, fd)
+			file.DefaultExport = fd.Name
 			return
 		}
 		c.unsupported(n, "export form")
@@ -722,9 +775,9 @@ func (c *converter) typeExpr(n *tree_sitter.Node) *TypeExpr {
 			return &TypeExpr{Pos: pos, Kind: TypeName, Name: "keyof", Args: []*TypeExpr{c.typeExpr(parts[0])}}
 		}
 	case "nested_type_identifier":
-		if c.decl || c.text(n) == "Intl.NumberFormat" {
-			return &TypeExpr{Pos: pos, Kind: TypeName, Name: c.text(n)}
-		}
+		// Intl.NumberFormat, React.ReactNode: the checker knows the ones
+		// it supports.
+		return &TypeExpr{Pos: pos, Kind: TypeName, Name: c.text(n)}
 	case "type_query":
 		if c.decl {
 			if inner := namedChildren(n); len(inner) == 1 && (inner[0].Kind() == "identifier" || inner[0].Kind() == "member_expression") {
@@ -1363,9 +1416,24 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 			c.unsupported(n, "tagged template")
 			return &CallExpr{Pos: pos, Fn: c.expr(fn)}
 		}
+		typeArgs := n.ChildByFieldName("type_arguments")
+		if fn.Kind() == "instantiation_expression" {
+			// r.json<{ title: string }>(), as tree-sitter reads it:
+			// (r.json<...>)().
+			if inner := fn.ChildByFieldName("function"); inner != nil {
+				typeArgs = fn.ChildByFieldName("type_arguments")
+				fn = inner
+			}
+		}
+		awaited := false
+		if fn.Kind() == "await_expression" && typeArgs != nil && len(namedChildren(fn)) == 1 {
+			// await r.json<T>(), which tree-sitter reads as
+			// (await r.json)<T>(): the await of the call.
+			fn, awaited = namedChildren(fn)[0], true
+		}
 		callee := c.expr(fn)
 		call := &CallExpr{Pos: pos}
-		for _, ta := range namedChildren(n.ChildByFieldName("type_arguments")) {
+		for _, ta := range namedChildren(typeArgs) {
 			call.TypeArgs = append(call.TypeArgs, c.typeExpr(ta))
 		}
 		for _, arg := range namedChildren(args) {
@@ -1377,6 +1445,10 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 		}
 		if obj := objectAssign(callee, call.Args); obj != nil {
 			return obj
+		}
+		if awaited {
+			call.Fn = callee
+			return &AwaitExpr{Pos: pos, X: call}
 		}
 		return c.postfix(callee, func(x Expr) Expr {
 			call.Fn = x

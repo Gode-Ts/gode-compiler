@@ -25,6 +25,8 @@ type File struct {
 	Modules []*ModuleDecl
 	Classes []*ClassDecl
 	Enums   []*EnumDecl
+	// Client marks a "use client" file of Next.js.
+	Client bool
 }
 
 // EnumDecl is enum Level { Debug, Info = 2 } or enum Color { Red = "red" }.
@@ -115,6 +117,9 @@ type FuncDecl struct {
 	Generator bool
 	// TypeParams make a generic function: each call checks an instance.
 	TypeParams []*TypeParam
+	// ServerAction marks a Next.js server action: a function of a
+	// "use server" file, or one whose body starts with "use server".
+	ServerAction bool
 }
 
 // TypeParam is <T extends Constraint = Default>.
@@ -235,6 +240,9 @@ type (
 	ExprStmt struct {
 		Pos Pos
 		X   Expr
+		// NoReturn marks a call of a function returning never, as
+		// notFound(): the statements after it do not run.
+		NoReturn bool
 	}
 	// AssignStmt is `target op value` with op "=", "+=", "-=", ... It also
 	// represents x++ and x-- as statements (op "+=" / "-=" with value 1).

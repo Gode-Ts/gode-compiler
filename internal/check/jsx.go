@@ -87,26 +87,21 @@ func (c *Checker) jsxAttr(e *syntax.JSXElement, a *syntax.JSXAttr) {
 		}
 		return
 	}
+	if (a.Name == "action" || a.Name == "formAction") && c.jsxServerAction(a) {
+		return
+	}
 	t := c.expr(a.Value, nil)
 	if t.Kind == KFunc {
 		if strings.HasPrefix(a.Name, "on") {
 			c.errorf(a.Pos, "GODE_SUBSET_001", "%s: event handlers run in the browser, in a client component, which gonext does not support yet; use a <form> with a server action", a.Name)
 		} else if a.Name == "action" || a.Name == "formAction" {
-			c.jsxAction(a, t)
+			c.errorf(a.Pos, "GODE_SUBSET_001", "%s takes a server action of gonext: a function of a \"use server\" file", a.Name)
 		} else {
 			c.errorf(a.Pos, "GODE_TYPE_002", "%s takes a string, a number or a boolean, got %s", a.Name, t)
 		}
 		return
 	}
 	c.jsxValueType(a.Value.ExprPos(), t, a.Name)
-}
-
-// jsxAction checks a server action given to a form: a function declared
-// in a "use server" file, of the form's FormData or of nothing.
-func (c *Checker) jsxAction(a *syntax.JSXAttr, t *Type) {
-	if c.actionHook == nil || !c.actionHook(c, a, t) {
-		c.errorf(a.Pos, "GODE_SUBSET_001", "%s takes a server action of gonext: a function of a \"use server\" file", a.Name)
-	}
 }
 
 func (c *Checker) jsxValue(e syntax.Expr, what string) {
