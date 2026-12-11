@@ -482,6 +482,7 @@ type Checker struct {
 	writingClasses map[string]bool
 	readOnlyVars   map[string]bool
 	writtenFields  map[string]bool // names of fields the program assigns
+	reactSuspense  bool            // Suspense is imported from react
 	// goPkgs are the Go packages the program imports, and goTypeNames
 	// the types it names from them.
 	goPkgs      GoPackages
@@ -785,6 +786,9 @@ func (c *Checker) bindImport(imp *syntax.Import) {
 		for i, name := range imp.Names {
 			if i < len(imp.Locals) && imp.Locals[i] != name {
 				c.errorf(imp.Pos, "GODE_SUBSET_001", "renaming %s on import is not supported", name)
+			}
+			if name == "Suspense" {
+				c.reactSuspense = true
 			}
 			if name == "renderToStaticMarkup" {
 				c.Declare(&Symbol{Name: name, GoName: name, Kind: SymGlobalFunc})

@@ -203,7 +203,8 @@ func main() {
 	log.Fatal(app.Listen(os.Args[2]))
 }
 `))
-	requires := "require github.com/Gode-Ts/gonext v0.0.0\n"
+	// x/sync as gode's builder pins it: newer versions need Go 1.26.
+	requires := "require github.com/Gode-Ts/gonext v0.0.0\nrequire golang.org/x/sync v0.15.0\n"
 	for mod, v := range result.GoRequires {
 		requires += "require " + mod + " " + v + "\n"
 	}
@@ -305,5 +306,75 @@ func TestGonextClient(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != 200 || !strings.Contains(string(b), "gode-island") || resp.Header.Get("Content-Type") != "text/javascript; charset=utf-8" {
 		t.Errorf("client script: %d %s", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+}
+
+// TestGonextStreaming serves an app with a loading.tsx and <Suspense>
+// boundaries, and checks the response streams as React's does.
+func TestGonextStreaming(t *testing.T) {
+	result := compiler.CompileDir("testdata/gonext-stream/src", config.Default().WithPackage("main").WithFramework("gonext"))
+	if result.Diagnostics.HasErrors() {
+		t.Fatalf("diagnostics:\n%s", result.Diagnostics.String())
+	}
+	if !strings.Contains(result.Go, `app.Loading("app/lento/loading", GonextLoading`) || !strings.Contains(result.Go, `app.Page("/lento", []string{"app/layout", "app/lento/loading"}`) {
+		i := strings.Index(result.Go, "func BuildGonextApp")
+		t.Fatalf("loading not registered:\n%s", result.Go[i:])
+	}
+	base := serveGonext(t, result, nil, t.TempDir())
+	get := func(path string) (string, []time.Duration) {
+		t.Helper()
+		start := time.Now()
+		resp, err := http.Get(base + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var body strings.Builder
+		var at []time.Duration
+		buf := make([]byte, 1<<16)
+		for {
+			n, err := resp.Body.Read(buf)
+			if n > 0 {
+				body.Write(buf[:n])
+				at = append(at, time.Since(start))
+			}
+			if err != nil {
+				break
+			}
+		}
+		return body.String(), at
+	}
+	page, at := get("/lento")
+	for _, want := range []string{
+		`<body><nav>menú</nav><!--$?--><template id="B:0"></template><p class="loading">Cargando...</p><!--/$--><script id="_R_">`,
+		`<div hidden id="S:0"><main><h1>Lento</h1><!--$?--><template id="B:1"></template><p>cargando stats…</p><!--/$--></main></div><script>$RB=[];`,
+		`$RC("B:0","S:0")</script><div hidden id="S:1"><section><h2>Stats</h2><ul><li>tardó 200 ms</li></ul></section></div><script>$RC("B:1","S:1")</script></body></html>`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("missing %s in:\n%s", want, page)
+		}
+	}
+	if len(at) < 3 || at[0] > 80*time.Millisecond {
+		t.Errorf("not streamed: chunks at %v", at)
+	}
+	list, at := get("/lista")
+	if !strings.Contains(list, `<div><ul><li>1</li><li>2</li></ul><ul><li>3</li><li>4</li><li>5</li></ul></div>`) {
+		t.Errorf("async items: %s", list)
+	}
+	if d := at[len(at)-1]; d > 400*time.Millisecond {
+		t.Errorf("the async items did not render at once: %v", d)
+	}
+}
+
+func TestSuspenseOutsideGonext(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "main.tsx"), []byte(`import { Suspense } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
+function A() { return <Suspense fallback={<p>x</p>}><b>y</b></Suspense> }
+export function main(): void { console.log(renderToStaticMarkup(<A />)) }
+`), 0o644)
+	result := compiler.CompileDir(dir, config.Default().WithPackage("main"))
+	if want := "<Suspense> streams in gonext apps"; !strings.Contains(result.Diagnostics.String(), want) {
+		t.Fatalf("want %q in:\n%s", want, result.Diagnostics.String())
 	}
 }

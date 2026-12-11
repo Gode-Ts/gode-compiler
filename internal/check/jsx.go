@@ -20,7 +20,7 @@ func IsHTML(t *Type) bool { return t != nil && t.Kind == KString && t.HTML }
 // reactExports are what the program may import of react and
 // react-dom/server.
 var reactExports = map[string]map[string]bool{
-	"react":            {"ReactNode": true, "ReactElement": true, "JSX": true},
+	"react":            {"ReactNode": true, "ReactElement": true, "JSX": true, "Suspense": true},
 	"react-dom/server": {"renderToStaticMarkup": true},
 }
 
@@ -187,6 +187,9 @@ func (c *Checker) jsxComponent(e *syntax.JSXElement) *Type {
 			fn = &syntax.MemberExpr{Pos: e.TagPos, X: fn, Name: p}
 		}
 	}
+	if e.Tag == "Suspense" && c.reactSuspense {
+		return c.jsxSuspense(e)
+	}
 	if b := c.builtinComponent(e); b != nil {
 		return b
 	}
@@ -278,4 +281,40 @@ func (c *Checker) builtinComponent(e *syntax.JSXElement) *Type {
 func IsReactModule(name string) bool {
 	_, ok := reactExports[name]
 	return ok
+}
+
+// jsxSuspense checks <Suspense fallback={f}>{children}</Suspense> of
+// react, which gonext streams: the page is sent with the fallback where
+// the children go, and the children once they are rendered.
+func (c *Checker) jsxSuspense(e *syntax.JSXElement) *Type {
+	var fallback syntax.Expr = &syntax.JSXElement{Pos: e.Pos}
+	for _, a := range e.Attrs {
+		switch {
+		case a.Name == "fallback" && a.Value != nil:
+			if _, null := a.Value.(*syntax.NullLit); null {
+				continue
+			}
+			fallback = a.Value
+			if _, isEl := a.Value.(*syntax.JSXElement); !isEl {
+				fallback = &syntax.JSXElement{Pos: a.Value.ExprPos(), Children: []syntax.Expr{a.Value}}
+			}
+		case a.Name == "key" && a.Value != nil:
+			c.expr(a.Value, nil)
+		default:
+			c.errorf(a.Pos, "GODE_SUBSET_001", "<Suspense> takes fallback and children")
+		}
+	}
+	if _, ok := c.module.syms["NextResponse"]; !ok {
+		c.errorf(e.TagPos, "GODE_SUBSET_001", "<Suspense> streams in gonext apps (a Next.js app/ folder); elsewhere render its children")
+		for _, k := range e.Children {
+			c.jsxChild(k)
+		}
+		return HTML
+	}
+	content := &syntax.ArrowFunc{Pos: e.Pos, Async: true, Expr: &syntax.JSXElement{Pos: e.Pos, Children: e.Children}}
+	handle := &syntax.CallExpr{Pos: e.Pos, Fn: &syntax.Ident{Pos: e.Pos, Name: "__gonextCtxHandle"}}
+	call := &syntax.CallExpr{Pos: e.Pos, Fn: &syntax.Ident{Pos: e.Pos, Name: "__gonextSuspense"}, Args: []syntax.Expr{handle, fallback, content}}
+	c.expr(call, nil)
+	c.Info.JSX[e] = &JSXInfo{Call: call}
+	return HTML
 }

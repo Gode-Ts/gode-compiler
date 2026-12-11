@@ -23,6 +23,20 @@ func (g *gen) nextCall(e *syntax.CallExpr, name string) string {
 		return "gonext.HandleOf(" + g.fn.ctx + ")"
 	case "__gonextURL":
 		fn = "URLPart"
+	case "__gonextSuspense":
+		// The boundary's content renders after the function around it has
+		// returned, so without its lock: it takes the lock it needs.
+		if arrow, ok := e.Args[2].(*syntax.ArrowFunc); ok {
+			if info := g.info.Arrows[arrow]; info != nil && (info.UsesModuleState || info.ReadsState) {
+				g.helper("godeMu")
+				lock := "godeMu.RLock()\ndefer godeMu.RUnlock()\n"
+				if info.UsesModuleState {
+					lock = "godeMu.Lock()\ndefer godeMu.Unlock()\n"
+				}
+				i := strings.Index(args[2], "{\n")
+				args[2] = args[2][:i+2] + lock + args[2][i+2:]
+			}
+		}
 	case "__gonextProps", "__gonextArg":
 		// JSON read as the type expected of it.
 		g.helper("godeJSONParse")
@@ -35,7 +49,7 @@ func (g *gen) nextCall(e *syntax.CallExpr, name string) string {
 // GonextRoute is a file of a Next.js app, as the compiler registers it
 // with the runtime.
 type GonextRoute struct {
-	// Kind is layout, page, notfound, route or css.
+	// Kind is layout, loading, page, notfound, route or css.
 	Kind string
 	// Path is the route, as /tasks/[id]; for a layout, its id.
 	Path string
@@ -83,6 +97,8 @@ func (g *gen) gonextApp(routes []GonextRoute) {
 			g.line("app.CSS(%s, %s)", strconv.Quote(r.Path), strconv.Quote(r.CSS))
 		case "layout":
 			g.line("app.Layout(%s, %s, %s)", strconv.Quote(r.Path), ref(r.Func), ref(r.Meta))
+		case "loading":
+			g.line("app.Loading(%s, %s)", strconv.Quote(r.Path), ref(r.Func))
 		case "page":
 			g.line("app.Page(%s, %s, %s, %s)", strconv.Quote(r.Path), layouts(r.Layouts), ref(r.Func), ref(r.Meta))
 		case "notfound":

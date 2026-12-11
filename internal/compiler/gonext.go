@@ -126,7 +126,12 @@ func prepareGonext(files []*syntax.File, app string) ([]*syntax.File, *syntax.Fi
 		case base == "page" || base == "layout" || base == "not-found" || base == "route":
 			special = append(special, &appFile{file: f, kind: base, dir: dir})
 			kept = append(kept, f)
-		case base == "error" || base == "global-error" || base == "loading" || base == "template" || base == "default":
+		case base == "loading":
+			// A Suspense boundary around the folder's page and nested
+			// layouts, streamed.
+			special = append(special, &appFile{file: f, kind: base, dir: dir})
+			kept = append(kept, f)
+		case base == "error" || base == "global-error" || base == "template" || base == "default":
 			// Client components and streaming fallbacks: a page renders
 			// whole on the server, and an error is the runtime's.
 		default:
@@ -144,12 +149,18 @@ func prepareGonext(files []*syntax.File, app string) ([]*syntax.File, *syntax.Fi
 
 	used := map[string]bool{}
 	layouts := map[string]bool{}
+	loadings := map[string]bool{}
 	for _, sf := range special {
-		if sf.kind == "layout" {
+		switch sf.kind {
+		case "layout":
 			layouts[sf.dir] = true
+		case "loading":
+			loadings[sf.dir] = true
 		}
 	}
-	layoutsOf := func(dir string) []string {
+	// layoutsOf lists the layouts around a page in dir, outermost first,
+	// each folder's loading boundary inside its layout.
+	layoutsOf := func(dir string, loading bool) []string {
 		var out []string
 		segs := []string{""}
 		if dir != "" {
@@ -161,6 +172,9 @@ func prepareGonext(files []*syntax.File, app string) ([]*syntax.File, *syntax.Fi
 		for _, d := range segs {
 			if layouts[d] {
 				out = append(out, layoutID(d))
+			}
+			if loading && loadings[d] {
+				out = append(out, loadingID(d))
 			}
 		}
 		return out
@@ -211,7 +225,7 @@ func prepareGonext(files []*syntax.File, app string) ([]*syntax.File, *syntax.Fi
 		if len(fd.Params) > 0 {
 			props = "__gonextProps(h)"
 		}
-		w := fmt.Sprintf("__gonext%s%d", map[string]string{"page": "Page", "layout": "Layout", "not-found": "NotFound"}[sf.kind], n)
+		w := fmt.Sprintf("__gonext%s%d", map[string]string{"page": "Page", "layout": "Layout", "not-found": "NotFound", "loading": "Loading"}[sf.kind], n)
 		fmt.Fprintf(&src, "export async function %s(h: number): Promise<React.ReactNode> {\n  return %s%s(%s)\n}\n", w, awaitIf(fd), fd.Name, props)
 		meta := ""
 		if m := names["metadata"]; m != "" && varNamed(sf.file, m) {
@@ -227,12 +241,14 @@ func prepareGonext(files []*syntax.File, app string) ([]*syntax.File, *syntax.Fi
 		}
 		switch sf.kind {
 		case "page":
-			routes = append(routes, gen.GonextRoute{Kind: "page", Path: route, Layouts: layoutsOf(sf.dir), Func: w, Meta: meta})
+			routes = append(routes, gen.GonextRoute{Kind: "page", Path: route, Layouts: layoutsOf(sf.dir, true), Func: w, Meta: meta})
 		case "layout":
 			routes = append(routes, gen.GonextRoute{Kind: "layout", Path: layoutID(sf.dir), Func: w, Meta: meta})
+		case "loading":
+			routes = append(routes, gen.GonextRoute{Kind: "loading", Path: loadingID(sf.dir), Func: w})
 		case "not-found":
 			if sf.dir == "" {
-				routes = append(routes, gen.GonextRoute{Kind: "notfound", Layouts: layoutsOf(""), Func: w, Meta: meta})
+				routes = append(routes, gen.GonextRoute{Kind: "notfound", Layouts: layoutsOf("", false), Func: w, Meta: meta})
 			}
 		}
 	}
@@ -241,7 +257,7 @@ func prepareGonext(files []*syntax.File, app string) ([]*syntax.File, *syntax.Fi
 		hasNotFound = hasNotFound || r.Kind == "notfound"
 	}
 	if !hasNotFound {
-		routes = append(routes, gen.GonextRoute{Kind: "notfound", Layouts: layoutsOf("")})
+		routes = append(routes, gen.GonextRoute{Kind: "notfound", Layouts: layoutsOf("", false)})
 	}
 	// The server actions, called with the form's data and the arguments
 	// bound to them.
@@ -295,6 +311,14 @@ func layoutID(dir string) string {
 		return "app/layout"
 	}
 	return "app/" + dir + "/layout"
+}
+
+// loadingID is the id of the loading boundary of the folder dir.
+func loadingID(dir string) string {
+	if dir == "" {
+		return "app/loading"
+	}
+	return "app/" + dir + "/loading"
 }
 
 func awaitIf(fd *syntax.FuncDecl) string {

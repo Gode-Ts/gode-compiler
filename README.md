@@ -690,9 +690,9 @@ Next.js:
 
 - `page.tsx`, `layout.tsx` (nested), `not-found.tsx` and `route.ts`, in
   folders that make the routes: `[id]`, `[...slug]`, `[[...slug]]`,
-  route groups `(name)`; `_private` folders are not routes. `error`,
-  `loading`, `template` and `default` files, which run in the browser or
-  stream, are left out.
+  route groups `(name)`; `_private` folders are not routes. A folder's
+  `loading.tsx` streams its page (see Streaming). `error`, `template` and
+  `default` files are left out.
 - A page or layout is its default export. Its props are read from the
   request: `params` and `searchParams`, typed as Next.js types them
   (`params: Promise<{ id: string }>`, which `await` reads), and a
@@ -758,10 +758,30 @@ client code imports go to the browser only.
   (`import Counter from "./Counter"` for `export default function
   Counter`), as the files of a program share their names.
 
-Not supported yet: streaming and `loading.tsx`, parallel and
-intercepting routes, middleware, `title.template` in metadata, and in
-client code `usePathname`, `useSearchParams` and server actions passed as
-props.
+### Streaming
+
+`<Suspense fallback={...}>` of react, and a folder's `loading.tsx`
+(a Suspense boundary around its page and nested layouts, inside its
+layout), stream as React's `renderToReadableStream` does. Each boundary
+renders in its own goroutine; one done when the rest of the page is goes
+in place (`<!--$-->...<!--/$-->`), and one still rendering is sent as its
+fallback (`<!--$?--><template id="B:0">`), its content following in the
+same response, with React's own `$RC` script, as soon as it is done, in
+the order boundaries finish. As in Next.js, `notFound()` or `redirect()`
+before the page is sent gives a 404 or a redirect; after it, the status is
+200: notFound shows the not-found page's content with a robots noindex,
+redirect sends the browser on.
+
+A component that renders an async component, or a `<Suspense>`, waits
+for it: the compiler makes it async, as React lets a component be. A
+child `{xs.map((x) => <Item x={x} />)}` whose callback renders an async
+component renders its items at once (`await Promise.all`). A boundary's
+content runs after the function around it returns, and takes the module
+lock it needs itself.
+
+Not supported yet: parallel and intercepting routes, middleware,
+`title.template` in metadata, and in client code `usePathname`,
+`useSearchParams` and server actions passed as props.
 
 ## Go packages
 

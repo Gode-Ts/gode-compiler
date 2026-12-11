@@ -36,6 +36,9 @@ var nextIntrinsics = map[string]struct {
 	"__gonextQueryAll":    {[]*Type{String, String}, ArrayOf(String)},
 	"__gonextQueryKeys":   {[]*Type{String}, ArrayOf(String)},
 	"__gonextCtxHandle":   {nil, Number},
+	// <Suspense fallback={f}>{children}</Suspense>: the boundary's
+	// fallback, and its content, rendered apart and streamed.
+	"__gonextSuspense": {[]*Type{Number, HTML, {Kind: KFunc, Func: &Func{Async: true, Result: HTML}}}, HTML},
 	// The props of a page or layout, and an argument bound to a server
 	// action: JSON read as the type expected of them.
 	"__gonextProps": {[]*Type{Number}, nil},
