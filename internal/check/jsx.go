@@ -1,0 +1,279 @@
+package check
+
+import (
+	"strings"
+
+	"github.com/Gode-Ts/gode-compiler/internal/syntax"
+)
+
+// JSX: an element is HTML, written as React's renderToStaticMarkup writes
+// it. A component is a function of its props called where its element is,
+// awaited when it is async.
+
+// HTML is a React node: HTML text, as JSX makes it. A string is not one;
+// JSX escapes the strings it is given.
+var HTML = &Type{Kind: KString, HTML: true}
+
+// IsHTML reports whether t is a React node.
+func IsHTML(t *Type) bool { return t != nil && t.Kind == KString && t.HTML }
+
+// reactExports are what the program may import of react and
+// react-dom/server.
+var reactExports = map[string]map[string]bool{
+	"react":            {"ReactNode": true, "ReactElement": true, "JSX": true},
+	"react-dom/server": {"renderToStaticMarkup": true},
+}
+
+// JSX lists how the elements of the program are made.
+type JSXInfo struct {
+	// Call is the call of a component's element: Card({...props}), in an
+	// await when Card is async.
+	Call syntax.Expr
+}
+
+func (c *Checker) jsxElement(e *syntax.JSXElement) *Type {
+	if syntax.IsComponent(e.Tag) {
+		return c.jsxComponent(e)
+	}
+	for _, a := range e.Attrs {
+		c.jsxAttr(e, a)
+	}
+	for _, k := range e.Children {
+		c.jsxChild(k)
+	}
+	return HTML
+}
+
+// jsxAttr checks an attribute of an HTML element.
+func (c *Checker) jsxAttr(e *syntax.JSXElement, a *syntax.JSXAttr) {
+	if a.Spread {
+		c.expr(a.Value, nil)
+		c.errorf(a.Pos, "GODE_SUBSET_001", "spreading attributes on <%s> is not supported; write them out", e.Tag)
+		return
+	}
+	if a.Value == nil {
+		return
+	}
+	switch a.Name {
+	case "key", "ref", "suppressHydrationWarning", "suppressContentEditableWarning":
+		c.expr(a.Value, nil)
+		return
+	case "style":
+		lit, ok := a.Value.(*syntax.ObjectLit)
+		if !ok {
+			if t := c.expr(a.Value, nil); NonNull(t).Kind != KString && t.Kind != KInvalid {
+				c.errorf(a.Value.ExprPos(), "GODE_SUBSET_001", "style is an object literal, as style={{ color: \"red\" }}, or a string")
+			}
+			return
+		}
+		for _, p := range lit.Props {
+			if p.Spread || p.KeyExpr != nil {
+				c.errorf(p.Pos, "GODE_SUBSET_001", "style properties are written out")
+				continue
+			}
+			c.jsxValue(p.Value, "style property "+p.Key)
+		}
+		return
+	case "dangerouslySetInnerHTML":
+		lit, ok := a.Value.(*syntax.ObjectLit)
+		if !ok || len(lit.Props) != 1 || lit.Props[0].Key != "__html" {
+			c.expr(a.Value, nil)
+			c.errorf(a.Value.ExprPos(), "GODE_SUBSET_001", "dangerouslySetInnerHTML is written {{ __html: text }}")
+			return
+		}
+		c.want(lit.Props[0].Value, c.expr(lit.Props[0].Value, String), String)
+		if len(e.Children) > 0 {
+			c.errorf(a.Pos, "GODE_TYPE_002", "an element with dangerouslySetInnerHTML has no children")
+		}
+		return
+	}
+	t := c.expr(a.Value, nil)
+	if t.Kind == KFunc {
+		if strings.HasPrefix(a.Name, "on") {
+			c.errorf(a.Pos, "GODE_SUBSET_001", "%s: event handlers run in the browser, in a client component, which gonext does not support yet; use a <form> with a server action", a.Name)
+		} else if a.Name == "action" || a.Name == "formAction" {
+			c.jsxAction(a, t)
+		} else {
+			c.errorf(a.Pos, "GODE_TYPE_002", "%s takes a string, a number or a boolean, got %s", a.Name, t)
+		}
+		return
+	}
+	c.jsxValueType(a.Value.ExprPos(), t, a.Name)
+}
+
+// jsxAction checks a server action given to a form: a function declared
+// in a "use server" file, of the form's FormData or of nothing.
+func (c *Checker) jsxAction(a *syntax.JSXAttr, t *Type) {
+	if c.actionHook == nil || !c.actionHook(c, a, t) {
+		c.errorf(a.Pos, "GODE_SUBSET_001", "%s takes a server action of gonext: a function of a \"use server\" file", a.Name)
+	}
+}
+
+func (c *Checker) jsxValue(e syntax.Expr, what string) {
+	c.jsxValueType(e.ExprPos(), c.expr(e, nil), what)
+}
+
+func (c *Checker) jsxValueType(pos syntax.Pos, t *Type, what string) {
+	switch NonNull(t).Kind {
+	case KString, KNumber, KBool, KNull, KInvalid:
+		if IsHTML(NonNull(t)) {
+			c.errorf(pos, "GODE_TYPE_002", "%s takes text, not a React node", what)
+		}
+		return
+	case KUnknown:
+		if len(t.Members) > 0 {
+			return
+		}
+	}
+	c.errorf(pos, "GODE_TYPE_002", "%s takes a string, a number or a boolean, got %s", what, t)
+}
+
+// jsxChild checks a child of an element: text, a string, a number, a
+// node, an array of them, or nothing (null, undefined, a boolean). In
+// c ? a : b, a && b, a || b and a ?? b each side is a child.
+func (c *Checker) jsxChild(e syntax.Expr) {
+	switch e := e.(type) {
+	case *syntax.JSXText:
+		return
+	case *syntax.CondExpr:
+		c.truthy(e.Cond)
+		for i, x := range []syntax.Expr{e.Then, e.Else} {
+			c.push()
+			for _, sym := range c.narrowing(e.Cond, i == 0) {
+				c.scope.syms[sym.Name] = sym
+			}
+			c.jsxChild(x)
+			c.pop()
+		}
+		return
+	case *syntax.BinaryExpr:
+		switch e.Op {
+		case "&&", "||":
+			c.jsxChild(e.X)
+			c.push()
+			for _, sym := range c.narrowing(e.X, e.Op == "&&") {
+				c.scope.syms[sym.Name] = sym
+			}
+			c.jsxChild(e.Y)
+			c.pop()
+			return
+		case "??":
+			c.jsxChild(e.X)
+			c.jsxChild(e.Y)
+			return
+		}
+	}
+	t := c.expr(e, nil)
+	if !renderable(t) {
+		c.errorf(e.ExprPos(), "GODE_TYPE_002", "JSX cannot show a %s; give it a string, a number, an element or an array of them", t)
+	}
+}
+
+// renderable reports whether a value of type t can be a child.
+func renderable(t *Type) bool {
+	switch t.Kind {
+	case KString, KNumber, KBool, KNull, KInvalid, KVoid:
+		return true
+	case KNullable, KArray:
+		return renderable(t.Elem)
+	case KUnknown:
+		return len(t.Members) > 0
+	}
+	return false
+}
+
+// jsxComponent checks <Card a={1}>children</Card> as Card({ a: 1,
+// children: <>children</> }).
+func (c *Checker) jsxComponent(e *syntax.JSXElement) *Type {
+	var fn syntax.Expr = &syntax.Ident{Pos: e.TagPos, Name: e.Tag}
+	if parts := strings.Split(e.Tag, "."); len(parts) > 1 {
+		fn = &syntax.Ident{Pos: e.TagPos, Name: parts[0]}
+		for _, p := range parts[1:] {
+			fn = &syntax.MemberExpr{Pos: e.TagPos, X: fn, Name: p}
+		}
+	}
+	if b := c.builtinComponent(e); b != nil {
+		return b
+	}
+	mark := len(c.diags)
+	ft := c.expr(fn, nil)
+	c.diags = c.diags[:mark]
+	if ft.Kind != KFunc {
+		if ft.Kind != KInvalid {
+			c.errorf(e.TagPos, "GODE_TYPE_002", "<%s> needs a component: a function of its props returning JSX, got %s", e.Tag, ft)
+		} else {
+			c.unknownName(e.TagPos, "component", e.Tag)
+		}
+		for _, a := range e.Attrs {
+			if a.Value != nil {
+				c.expr(a.Value, nil)
+			}
+		}
+		return HTML
+	}
+	var props *Type
+	if len(ft.Func.Params) > 0 {
+		props = NonNull(ft.Func.Params[0])
+	}
+	field := func(name string) *Type {
+		if props != nil && props.Kind == KStruct {
+			for _, f := range props.Struct.Fields {
+				if f.Name == name {
+					return NonNull(f.Type)
+				}
+			}
+		}
+		return nil
+	}
+	call := &syntax.CallExpr{Pos: e.Pos, Fn: fn}
+	if len(ft.Func.Params) > 0 {
+		obj := &syntax.ObjectLit{Pos: e.Pos}
+		for _, a := range e.Attrs {
+			if a.Spread {
+				obj.Props = append(obj.Props, &syntax.Prop{Pos: a.Pos, Value: a.Value, Spread: true})
+				continue
+			}
+			if a.Name == "key" {
+				if a.Value != nil {
+					c.expr(a.Value, nil)
+				}
+				continue
+			}
+			v := a.Value
+			if v == nil {
+				v = &syntax.BoolLit{Pos: a.Pos, Value: true}
+			}
+			if _, isEl := v.(*syntax.JSXElement); !isEl && IsHTML(field(a.Name)) {
+				// A string or a number where a node is expected: JSX
+				// shows it as text.
+				v = &syntax.JSXElement{Pos: v.ExprPos(), Children: []syntax.Expr{v}}
+			}
+			obj.Props = append(obj.Props, &syntax.Prop{Pos: a.Pos, Key: a.Name, Value: v})
+		}
+		if len(e.Children) > 0 {
+			obj.Props = append(obj.Props, &syntax.Prop{Pos: e.Pos, Key: "children", Value: &syntax.JSXElement{Pos: e.Pos, Children: e.Children}})
+		}
+		call.Args = []syntax.Expr{obj}
+	} else if len(e.Attrs) > 0 || len(e.Children) > 0 {
+		c.errorf(e.Pos, "GODE_TYPE_002", "<%s> takes no props", e.Tag)
+	}
+	var x syntax.Expr = call
+	if ft.Func.Async {
+		x = &syntax.AwaitExpr{Pos: e.Pos, X: call}
+	}
+	t := c.expr(x, nil)
+	c.Info.JSX[e] = &JSXInfo{Call: x}
+	if !IsHTML(NonNull(t)) && t.Kind != KInvalid && t.Kind != KNull {
+		c.errorf(e.TagPos, "GODE_TYPE_002", "<%s> needs a component returning JSX (React.ReactNode), got %s", e.Tag, t)
+	}
+	return HTML
+}
+
+// builtinComponent checks the components a library gives, as next/link's
+// Link; nil for others.
+func (c *Checker) builtinComponent(e *syntax.JSXElement) *Type {
+	if c.componentHook == nil {
+		return nil
+	}
+	return c.componentHook(c, e)
+}

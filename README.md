@@ -331,6 +331,27 @@ Generated Go keeps TypeScript semantics where the languages differ:
   thrown as `Error`s.
 - In a gopress app, a top-level call of a function of the program, such as
   `initDb()`, runs once as the app is built, before it serves requests.
+- Dates as a locale writes them: `d.toLocaleDateString(locales?, options?)`,
+  `toLocaleTimeString`, `toLocaleString` and `new Intl.DateTimeFormat(...)`
+  with `.format(d)`. The options are an object literal of literal values:
+  weekday, year, month (numeric, 2-digit, short, long), day, hour, minute,
+  second, hour12, dateStyle, timeStyle and timeZone (UTC or an IANA name;
+  the local zone when left out). The formats of 66 locales come from
+  Node's ICU (internal/datefmt, made by gen.mjs); a literal locale gode
+  does not know is an error, and with no locales the default one is read
+  from LC_ALL, LC_MESSAGES or LANG, as Node does.
+- JSX in .tsx files, written as React's `renderToStaticMarkup` writes it:
+  an element is HTML (type `React.ReactNode`, `JSX.Element`), built in a
+  `strings.Builder` with its static parts joined at compile time. Strings
+  and numbers are escaped as React escapes them; `className`, `htmlFor`,
+  boolean and booleanish attributes, `style={{...}}`,
+  `dangerouslySetInnerHTML`, `<select value>`, `<textarea value>` and void
+  elements follow React. A component is a function of its props, called
+  where its element is (awaited when async); `c ? a : b`, `a && b`,
+  `a || b`, `a ?? b` and arrays are children. Event handlers (`onClick`)
+  are not supported: they need client components. `renderToStaticMarkup`
+  of react-dom/server gives the HTML. Imports starting with `@/` are files
+  of the program, as Next.js's alias.
 - `import { Request, Response } from "gonext"` gives the types of gonext
   pages and API routes (gode-server's file-routed framework on gopress).
 - Generic methods can be abstract and overridden (the visitor pattern's

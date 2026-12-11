@@ -1,6 +1,7 @@
 package check
 
 import (
+	"github.com/Gode-Ts/gode-compiler/internal/datefmt"
 	"slices"
 	"strconv"
 
@@ -26,6 +27,10 @@ func (c *Checker) expr(e syntax.Expr, expected *Type) *Type {
 
 func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 	switch e := e.(type) {
+	case *syntax.JSXElement:
+		return c.jsxElement(e)
+	case *syntax.JSXText:
+		return String
 	case *syntax.Ident:
 		if c.tdz(e.Pos, e.Name) {
 			return Invalid
@@ -217,6 +222,10 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 			}
 			c.numberFormatArgs(e.Args)
 			return c.numberFormatType()
+		}
+		if e.Name == "Intl.DateTimeFormat" {
+			c.dateFormatArgs(e, e.Args, datefmt.Format, "new Intl.DateTimeFormat")
+			return c.dateFormatType()
 		}
 
 		if e.Name != "Error" && !NativeErrors[e.Name] {

@@ -59,7 +59,16 @@ type gen struct {
 	hintVars    []string
 	hints       int
 	// encoders maps Go types to their generated JSON encoders.
-	encoders   map[string]string
+	encoders map[string]string
+	// dateTables names the tables of date formats, by key and locales.
+	dateTables map[string]string
+	// jsxSelect holds the value of the <select> whose options are being
+	// written, "" outside one.
+	jsxSelect string
+	// jsxTag and jsxAction let a framework write the elements it gives,
+	// as next/link's Link, and its server actions.
+	jsxTag     func(*syntax.JSXElement) (string, bool)
+	jsxAction  func(w *jsxWriter, name string, a *syntax.JSXAttr, fn *check.FuncInfo)
 	encoderSrc strings.Builder
 	// adapters are the functions written for an instance of a class
 	// passed as an interface it implements, by name.
@@ -100,8 +109,9 @@ func Generate(files []*syntax.File, info *check.Info, opts Options) (string, err
 		goLabels:     map[syntax.Stmt]string{},
 		impl:         map[*check.FuncInfo]string{},
 
-		builders: map[*check.Symbol]bool{},
-		encoders: map[string]string{},
+		builders:   map[*check.Symbol]bool{},
+		encoders:   map[string]string{},
+		dateTables: map[string]string{},
 
 		builderHint: map[*check.Symbol]string{},
 	}

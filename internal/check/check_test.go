@@ -162,7 +162,7 @@ export function main(): void {
 }
 `)
 	for _, want := range []string{
-		"in.ts:3:10 GODE_SUBSET_001 error: Date method toString() is not supported; use toISOString, toUTCString or toDateString",
+		"in.ts:3:10 GODE_SUBSET_001 error: Date method toString() is not supported; use toISOString, toUTCString, toDateString or toLocaleString",
 		"in.ts:6:22 GODE_TYPE_002 error: new Date takes a number, a string or a Date, got boolean",
 		"cannot put a Date in a template string",
 		"Date method getYear() is not supported",

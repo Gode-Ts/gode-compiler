@@ -491,6 +491,12 @@ func (c *Checker) globalCall(e *syntax.CallExpr, name string) *Type {
 	switch name {
 	case "__godeSqliteOpen", "__godeSqliteExec", "__godeSqliteQuery":
 		return c.sqliteCall(e, name)
+	case "renderToStaticMarkup":
+		// react-dom/server: the HTML of a node, which gode has already.
+		if t := one(); !IsHTML(NonNull(t)) && t.Kind != KInvalid {
+			c.errorf(e.Pos, "GODE_TYPE_002", "renderToStaticMarkup takes a React node, got %s", t)
+		}
+		return String
 	case "structuredClone":
 		// A deep copy of data: objects, arrays, Maps, Sets, Dates.
 		t := one()

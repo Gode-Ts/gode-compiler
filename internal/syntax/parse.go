@@ -12,7 +12,10 @@ import (
 	"github.com/Gode-Ts/gode-compiler/internal/diagnostics"
 )
 
-var tsLanguage = tree_sitter.NewLanguage(tree_sitter_typescript.LanguageTypescript())
+var (
+	tsLanguage  = tree_sitter.NewLanguage(tree_sitter_typescript.LanguageTypescript())
+	tsxLanguage = tree_sitter.NewLanguage(tree_sitter_typescript.LanguageTSX())
+)
 
 // Parse parses one TypeScript file. Constructs outside the supported subset
 // are reported as diagnostics at their position; parsing continues so one run
@@ -20,7 +23,11 @@ var tsLanguage = tree_sitter.NewLanguage(tree_sitter_typescript.LanguageTypescri
 func Parse(path string, src []byte) (*File, diagnostics.List) {
 	p := tree_sitter.NewParser()
 	defer p.Close()
-	if err := p.SetLanguage(tsLanguage); err != nil {
+	lang := tsLanguage
+	if strings.HasSuffix(path, ".tsx") {
+		lang = tsxLanguage
+	}
+	if err := p.SetLanguage(lang); err != nil {
 		return nil, diagnostics.List{diagnostics.Errorf(path, diagnostics.Position{Line: 1, Column: 1}, "GODE_PARSE_001", "failed to load TypeScript grammar: %v", err)}
 	}
 	tree := p.Parse(src, nil)
@@ -1281,6 +1288,8 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 		return &Ident{Pos: pos, Name: c.text(n)}
 	case "undefined":
 		return &NullLit{Pos: pos, Undefined: true}
+	case "jsx_element", "jsx_self_closing_element":
+		return c.jsx(n)
 	case "null":
 		return &NullLit{Pos: pos}
 	case "true", "false":

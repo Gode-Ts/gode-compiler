@@ -72,6 +72,8 @@ type Type struct {
 	// Match marks the string array of a RegExp match, which also has
 	// index, input and groups.
 	Match bool
+	// HTML marks a KString of HTML, a React node (see jsx.go).
+	HTML bool
 }
 
 // UndefOf is t | undefined.
@@ -280,6 +282,9 @@ func (t *Type) str(seen map[*Struct]bool) string {
 	case KNumber:
 		return "number"
 	case KString:
+		if t.HTML {
+			return "React.ReactNode"
+		}
 		if t.Keys != nil {
 			quoted := make([]string, len(t.Keys))
 			for i, k := range t.Keys {
@@ -395,7 +400,7 @@ func Identical(a, b *Type) bool {
 	if a == b {
 		return true
 	}
-	if a.Kind != b.Kind {
+	if a.Kind != b.Kind || a.HTML != b.HTML {
 		return false
 	}
 	switch a.Kind {
@@ -451,6 +456,10 @@ func Identical(a, b *Type) bool {
 func Assignable(src, dst *Type) bool {
 	if src.Kind == KInvalid || dst.Kind == KInvalid {
 		return true
+	}
+	if IsHTML(dst) && !IsHTML(src) {
+		// A node is HTML JSX made: a string becomes one in JSX, escaped.
+		return false
 	}
 	if dst.Kind == KUnknown && len(dst.Members) > 0 {
 		// string | number: one of its members, or a union of some.

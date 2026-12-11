@@ -1,10 +1,17 @@
 package check
 
-import "github.com/Gode-Ts/gode-compiler/internal/syntax"
+import (
+	"fmt"
+	"strings"
+	"time"
 
-// dateMethods are the methods of Date the subset supports. toString,
-// toTimeString and the toLocale methods are left out: their text depends on
-// the name of the time zone and on the locale.
+	"github.com/Gode-Ts/gode-compiler/internal/datefmt"
+	"github.com/Gode-Ts/gode-compiler/internal/syntax"
+)
+
+// dateMethods are the methods of Date the subset supports, with the
+// toLocale methods in dateCall. toString and toTimeString are left out:
+// their text names the time zone.
 var dateMethods = map[string]methodSig{
 	"getTime":            {nil, 0, Number},
 	"valueOf":            {nil, 0, Number},
@@ -50,12 +57,17 @@ var dateMethods = map[string]methodSig{
 var DateISO = &FuncInfo{Name: "toISOString", GoName: "toISOString", Type: &Func{Result: String, Throws: true}}
 
 func (c *Checker) dateCall(e *syntax.CallExpr, method string) *Type {
+	if kind, ok := localeKinds[method]; ok {
+		c.Info.Calls[e] = &CallInfo{Kind: CallBuiltin, Builtin: "date." + method, Recv: DateT}
+		c.dateFormatArgs(e, e.Args, kind, method)
+		return String
+	}
 	sig, ok := dateMethods[method]
 	if !ok {
 		hint := ""
 		switch method {
-		case "toString", "toTimeString", "toLocaleString", "toLocaleDateString", "toLocaleTimeString", "toJSON":
-			hint = "; use toISOString, toUTCString or toDateString, whose text does not depend on the time zone's name or the locale"
+		case "toString", "toTimeString", "toJSON":
+			hint = "; use toISOString, toUTCString, toDateString or toLocaleString, whose text does not name the time zone"
 		}
 		c.errorf(e.Fn.ExprPos(), "GODE_SUBSET_001", "Date method %s() is not supported%s", method, hint)
 		c.args(e.Args)
@@ -92,4 +104,109 @@ func (c *Checker) newDate(e *syntax.NewExpr) *Type {
 		}
 	}
 	return DateT
+}
+
+var localeKinds = map[string]int{
+	"toLocaleDateString": datefmt.DateString,
+	"toLocaleTimeString": datefmt.TimeString,
+	"toLocaleString":     datefmt.String,
+}
+
+// A DateFormat is how a call writes dates: the key of its options in the
+// tables of datefmt, its time zone ("" for the local one), and the locales
+// its text may take: those a literal names, or all of them when they are
+// known only as the program runs.
+type DateFormat struct {
+	Key, TimeZone string
+	Locales       []string
+}
+
+// dateFormatArgs checks (locales?, options?) of a Date's toLocale methods
+// and of new Intl.DateTimeFormat: locales a string, an array of strings or
+// undefined; options an object literal of literal values, whose formats
+// gode knows for its locales.
+func (c *Checker) dateFormatArgs(at syntax.Expr, args []syntax.Expr, kind int, what string) {
+	if len(args) > 2 {
+		c.errorf(at.ExprPos(), "GODE_TYPE_002", "%s takes locales and options", what)
+	}
+	f := &DateFormat{}
+	if len(args) > 0 {
+		t := c.expr(args[0], nil)
+		if t.Kind != KString && t.Kind != KNull && !(t.Kind == KArray && t.Elem.Kind == KString) && t.Kind != KInvalid {
+			c.errorf(args[0].ExprPos(), "GODE_TYPE_002", "locales must be a string, an array of strings or undefined, got %s", t)
+		}
+		var tags []syntax.Expr
+		switch x := args[0].(type) {
+		case *syntax.StringLit:
+			tags = []syntax.Expr{x}
+		case *syntax.ArrayLit:
+			tags = x.Elems
+		}
+		for _, tag := range tags {
+			s, ok := tag.(*syntax.StringLit)
+			if !ok {
+				f.Locales = nil
+				break
+			}
+			loc, ok := datefmt.Resolve(s.Value)
+			if !ok {
+				c.errorf(s.Pos, "GODE_SUBSET_001", "gode does not know how locale %q writes dates; it knows %s", s.Value, strings.Join(datefmt.Locales(), ", "))
+				continue
+			}
+			f.Locales = append(f.Locales, loc)
+		}
+	}
+	opts := map[string]string{}
+	if len(args) > 1 {
+		lit, ok := args[1].(*syntax.ObjectLit)
+		if !ok {
+			c.errorf(args[1].ExprPos(), "GODE_SUBSET_001", "date format options must be an object literal")
+			c.expr(args[1], nil)
+			return
+		}
+		for _, p := range lit.Props {
+			if p.Spread {
+				c.errorf(p.Pos, "GODE_SUBSET_001", "date format options are written out, not spread")
+				continue
+			}
+			switch v := p.Value.(type) {
+			case *syntax.StringLit:
+				if p.Key == "timeZone" {
+					if _, err := time.LoadLocation(v.Value); err != nil || v.Value == "" || v.Value == "Local" {
+						c.errorf(v.Pos, "GODE_TYPE_002", "invalid time zone %q", v.Value)
+					} else if v.Value != "UTC" {
+						f.TimeZone = v.Value
+					} else {
+						f.TimeZone = "UTC"
+					}
+					continue
+				}
+				opts[p.Key] = v.Value
+			case *syntax.BoolLit:
+				opts[p.Key] = fmt.Sprint(v.Value)
+			default:
+				c.expr(p.Value, nil)
+				c.errorf(p.Value.ExprPos(), "GODE_SUBSET_001", "date format option %s must be written as a literal", p.Key)
+			}
+		}
+	}
+	key, err := datefmt.Key(kind, opts)
+	if err != nil {
+		c.errorf(at.ExprPos(), "GODE_SUBSET_001", "%s: %v", what, err)
+		return
+	}
+	f.Key = key
+	c.Info.DateFormats[at] = f
+}
+
+// dateFormatType is Intl.DateTimeFormat: an object whose format writes a
+// date as the locales and options it was made with say.
+func (c *Checker) dateFormatType() *Type {
+	if c.dateFormat == nil {
+		format := &Type{Kind: KFunc, Func: &Func{Params: []*Type{DateT}, Names: []string{"date"}, Result: String}}
+		st := &Struct{Name: "DateTimeFormat", GoName: "GodeIntlDateTimeFormat", Fields: []*Field{{Name: "format", GoName: "Format", Type: format}}}
+		c.dateFormat = &Type{Kind: KStruct, Struct: st}
+		c.Info.Structs = append(c.Info.Structs, st)
+	}
+	return c.dateFormat
 }

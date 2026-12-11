@@ -31,6 +31,10 @@ func TestProgramsMatchNode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// JSX programs: their output is React's, kept in name.out (made by
+	// running the program with react-dom/server).
+	tsx, _ := filepath.Glob(filepath.Join("testdata", "run", "*.tsx"))
+	cases = append(cases, tsx...)
 	root := t.TempDir()
 	// A minimal errgroup keeps the test offline.
 	gomod := "module run\n\ngo 1.22\n\nrequire golang.org/x/sync v0.0.0\n\nreplace golang.org/x/sync => ./xsync\n"
@@ -39,7 +43,7 @@ func TestProgramsMatchNode(t *testing.T) {
 	writeFile(t, filepath.Join(root, "xsync", "errgroup", "errgroup.go"), errgroupStub)
 	var built []string
 	for _, path := range cases {
-		name := strings.TrimSuffix(filepath.Base(path), ".ts")
+		name := strings.TrimSuffix(strings.TrimSuffix(filepath.Base(path), ".tsx"), ".ts")
 		src, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
@@ -62,6 +66,12 @@ func TestProgramsMatchNode(t *testing.T) {
 			got, err := exec.Command(filepath.Join(root, "bin", name)).CombinedOutput()
 			if err != nil {
 				t.Fatalf("go program: %v\n%s", err, got)
+			}
+			if golden, err := os.ReadFile(filepath.Join("testdata", "run", name+".out")); err == nil {
+				if !bytes.Equal(got, golden) {
+					t.Errorf("output differs\n--- react\n%s--- go\n%s", golden, got)
+				}
+				return
 			}
 			script := filepath.Join(root, name+".ts")
 			src, _ := os.ReadFile(filepath.Join("testdata", "run", name+".ts"))

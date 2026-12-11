@@ -1,6 +1,7 @@
 package gen
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/Gode-Ts/gode-compiler/internal/check"
@@ -68,6 +69,16 @@ func (g *gen) newDate(e *syntax.NewExpr) string {
 
 func (g *gen) dateMethod(e *syntax.CallExpr, method string) string {
 	g.helper("godeDate")
+	if strings.HasPrefix(method, "toLocale") {
+		d := g.expr(e.Fn.(*syntax.MemberExpr).X)
+		if !isSimple(d) {
+			tmp := g.temp()
+			g.line("%s := %s", tmp, d)
+			d = tmp
+		}
+		locales, table, zone := g.dateFormat(e, e.Args)
+		return fmt.Sprintf("godeDateFormat(%s, %s, %s, %s)", d, locales, table, zone)
+	}
 	all := append([]syntax.Expr{e.Fn.(*syntax.MemberExpr).X}, e.Args...)
 	v := g.seq(len(all), func(i int) string { return g.expr(all[i]) })
 	recv, args := paren(v[0]), v[1:]

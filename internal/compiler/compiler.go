@@ -203,7 +203,7 @@ func collectTSFiles(root string) ([]string, error) {
 			}
 			return nil
 		}
-		if strings.HasSuffix(path, ".ts") {
+		if strings.HasSuffix(path, ".ts") || strings.HasSuffix(path, ".tsx") {
 			files = append(files, path)
 		}
 		return nil

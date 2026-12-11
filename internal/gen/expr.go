@@ -138,6 +138,10 @@ func (g *gen) expr(e syntax.Expr) string {
 		return g.number(v)
 	}
 	switch e := e.(type) {
+	case *syntax.JSXElement:
+		return g.jsx(e)
+	case *syntax.JSXText:
+		return strconv.Quote(e.Value)
 	case *syntax.Ident:
 		return g.ident(e)
 	case *syntax.StringLit:
@@ -245,6 +249,15 @@ func (g *gen) expr(e syntax.Expr) string {
 			o := g.temp()
 			g.line("%s := %s", o, opts)
 			return fmt.Sprintf("(&GodeIntlNumberFormat{Format: func(n float64) string { return godeNumFormat(n, %s, %s) }})", locales, o)
+		}
+		if e.Name == "Intl.DateTimeFormat" {
+			locales, table, zone := g.dateFormat(e, e.Args)
+			if !isSimple(locales) {
+				tmp := g.temp()
+				g.line("%s := %s", tmp, locales)
+				locales = tmp
+			}
+			return fmt.Sprintf("(&GodeIntlDateTimeFormat{Format: func(d *godeDate) string { return godeDateFormat(d, %s, %s, %s) }})", locales, table, zone)
 		}
 		if (e.Name == "Map" || e.Name == "Set") && g.info.News[e] == nil {
 			return g.newCollection(e)

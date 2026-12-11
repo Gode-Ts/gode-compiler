@@ -234,6 +234,13 @@ type Info struct {
 	// Hoists are the callbacks made of a call's result, xs.sort(byKeys(f)):
 	// the call runs once, into Sym, before the method's.
 	Hoists map[*syntax.ArrowFunc]*Hoist
+	// DateFormats are the formats of toLocaleDateString and its kin, by
+	// call, and of new Intl.DateTimeFormat.
+	DateFormats map[syntax.Expr]*DateFormat
+	// JSX are the components' elements, by element.
+	JSX map[*syntax.JSXElement]*JSXInfo
+	// Actions are the server actions given to forms, by attribute.
+	Actions map[*syntax.JSXAttr]*FuncInfo
 	// Lookups marks rec[k] and xs[i] read as T | undefined: undefined when
 	// the key or index is not there, as in JavaScript.
 	Lookups map[syntax.Expr]bool
@@ -448,6 +455,11 @@ type Checker struct {
 	methodInstIDs map[string]map[string]int
 	enums         map[string]*enumInfo
 	numberFormat  *Type // Intl.NumberFormat, once used
+	dateFormat    *Type // Intl.DateTimeFormat, once used
+	// actionHook and componentHook let a library check server actions
+	// and the components it gives.
+	actionHook    func(*Checker, *syntax.JSXAttr, *Type) bool
+	componentHook func(*Checker, *syntax.JSXElement) *Type
 	condCtx       map[*syntax.BinaryExpr]bool
 	// nullChecked are the names the program compares with null or
 	// undefined: a const set to rec[k] may then be undefined.
@@ -559,6 +571,9 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 			ErrorNames:   map[*syntax.BinaryExpr]string{},
 			Lookups:      map[syntax.Expr]bool{},
 			Hoists:       map[*syntax.ArrowFunc]*Hoist{},
+			DateFormats:  map[syntax.Expr]*DateFormat{},
+			JSX:          map[*syntax.JSXElement]*JSXInfo{},
+			Actions:      map[*syntax.JSXAttr]*FuncInfo{},
 			SelfRefs:     map[*syntax.VarStmt]bool{},
 			IndexMembers: map[*syntax.IndexExpr]*syntax.MemberExpr{},
 			News:         map[*syntax.NewExpr]*FuncInfo{},
@@ -709,7 +724,7 @@ func (c *Checker) errorf(pos syntax.Pos, code, format string, args ...any) {
 }
 
 func (c *Checker) bindImport(imp *syntax.Import) {
-	if strings.HasPrefix(imp.Source, "./") || strings.HasPrefix(imp.Source, "../") {
+	if strings.HasPrefix(imp.Source, "./") || strings.HasPrefix(imp.Source, "../") || strings.HasPrefix(imp.Source, "@/") {
 		// Another file of the program, which shares its names: what it
 		// exports is there already.
 		if imp.Default != "" {
@@ -718,6 +733,25 @@ func (c *Checker) bindImport(imp *syntax.Import) {
 		for i, name := range imp.Names {
 			if i < len(imp.Locals) && imp.Locals[i] != name {
 				c.errorf(imp.Pos, "GODE_SUBSET_001", "renaming %s on import is not supported: the files of a program share their names", name)
+			}
+		}
+		return
+	}
+	if exports, ok := reactExports[imp.Source]; ok {
+		for _, name := range imp.Names {
+			if !exports[name] {
+				c.errorf(imp.Pos, "GODE_BIND_003", "%s has no export %q gode supports", imp.Source, name)
+			}
+		}
+		if imp.Default != "" && imp.Source != "react" {
+			c.errorf(imp.Pos, "GODE_BIND_003", "%s has no default export", imp.Source)
+		}
+		for i, name := range imp.Names {
+			if i < len(imp.Locals) && imp.Locals[i] != name {
+				c.errorf(imp.Pos, "GODE_SUBSET_001", "renaming %s on import is not supported", name)
+			}
+			if name == "renderToStaticMarkup" {
+				c.Declare(&Symbol{Name: name, GoName: name, Kind: SymGlobalFunc})
 			}
 		}
 		return
@@ -1218,6 +1252,10 @@ func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 		return RegExpT
 	case "Intl.NumberFormat":
 		return c.numberFormatType()
+	case "Intl.DateTimeFormat":
+		return c.dateFormatType()
+	case "React.ReactNode", "ReactNode", "JSX.Element", "React.JSX.Element", "React.ReactElement", "ReactElement":
+		return HTML
 	case "RegExpMatchArray", "RegExpExecArray":
 		return MatchArray
 	case "any":

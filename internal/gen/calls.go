@@ -569,6 +569,8 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 			result = check.Number
 		}
 		return g.checkErr(fn+"("+strings.Join(args, ", ")+")", &check.Func{Result: result, Throws: true})
+	case "renderToStaticMarkup":
+		return arg(0)
 	case "structuredClone":
 		g.helper("godeClone")
 		return "godeClone(" + arg(0) + ")"
