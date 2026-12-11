@@ -501,7 +501,17 @@ Generated Go keeps TypeScript semantics where the languages differ:
   `toTimeString` and the `toLocale` methods are not supported: their text
   depends on the time zone's name and the locale.
 - Functions that read or write mutable module variables run under one lock,
-  because requests run concurrently in Go but never in JavaScript.
+  because requests run concurrently in Go but never in JavaScript: a
+  synchronous function runs whole, as in Node. Module values that never
+  change after they are made take no lock: a `const` instance of a class
+  whose fields are strings, numbers or booleans only its constructor
+  assigns (`const db = new Database(path)`), a `const` array of primitives
+  that is only read (`includes`, `map`, `length`, `xs[i]`, `for...of`,
+  spreads), and a `const` object only passed to `JSON.stringify` (Next's
+  `metadata`). Functions that only query a `gode:sqlite` database share the
+  lock with each other (a read lock), and those that write take it alone;
+  a file database has one writing connection and as many reading ones as
+  CPUs (queries inside `BEGIN ... COMMIT` use the writing one).
 
 Supported library surface: `String`, `Number`, `Boolean`, `parseInt`,
 `parseFloat`, `isNaN`, `isFinite`, `NaN`, `Infinity`, `Number.isInteger`,
@@ -715,7 +725,8 @@ each file with the runtime. Each request runs in its own goroutine, and
 a page's layouts, the page and their metadata render in parallel, the
 layouts around a marker for their children, replaced once all are done;
 the first error ends the rest through the context. Functions that change
-module state run one at a time, as gode's other frameworks do.
+module state run one at a time, as gode's other frameworks do; pages that
+only read a database render in parallel.
 
 Not supported yet: client components (`"use client"`, event handlers,
 hooks), streaming and `loading.tsx`, parallel and intercepting routes,
@@ -925,6 +936,15 @@ wrapper: arguments and results cross as JSON-shaped values and are checked
 against the declaration, so a package returning a number where the
 declaration says string raises an error instead of corrupting data. A
 JavaScript exception becomes an error that `try/catch` catches.
+
+A runtime runs one call at a time, as Node runs one JavaScript thread.
+`GODE_JS_RUNTIMES=N` at run time gives N runtimes, each with the packages
+loaded, so requests call packages in parallel: a goroutine keeps to one
+runtime, an object a package returns stays in the runtime that made it,
+and a module variable made from literals (`const md = new Marked({ gfm:
+true })`) is made again in each runtime that uses it. It suits packages
+whose calls do not depend on settings an earlier call left in the package
+(`dayjs.extend`, `marked.use` reach one runtime only); the default is one.
 
 What crosses between Go and JavaScript: functions, objects with methods
 (`export const x: { m(): T }`, namespaces), values made of primitives,

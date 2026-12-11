@@ -106,9 +106,8 @@ func (g *gen) callParts(e *syntax.CallExpr) (string, string) {
 
 // npmName is the wrapper to call for the npm function fi here.
 func (g *gen) npmName(fi *check.FuncInfo) string {
-	if g.fn != nil && g.fn.npmHeld {
-		return fi.GoName + "Held"
-	}
+	// In a callback the package called, the wrapper finds the runtime
+	// the goroutine holds.
 	return fi.GoName
 }
 

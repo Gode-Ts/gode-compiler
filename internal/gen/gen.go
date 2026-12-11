@@ -154,7 +154,7 @@ func Generate(files []*syntax.File, info *check.Info, opts Options) (string, err
 		g.line("")
 	}
 	for _, fi := range info.Funcs {
-		if fi.UsesModuleState && !fi.Declare && fi.Owner == nil {
+		if (fi.UsesModuleState || fi.ReadsState) && !fi.Declare && fi.Owner == nil {
 			g.impl[fi] = "impl" + fi.GoName
 		}
 	}
@@ -271,6 +271,15 @@ func (g *gen) moduleVar(mv *check.ModuleVar) {
 	}
 	var val string
 	pre := g.capture(func() { val = g.valueAs(mv.Stmt.Value, sym.Type) })
+	if ne, ok := mv.Stmt.Value.(*syntax.NewExpr); ok && sym.Type.Kind == check.KHandle && sym.Const && allLiteral(ne.Args) {
+		if fi := g.info.News[ne]; fi != nil && fi.NPM != nil {
+			// const md = new Marked({ gfm: true }): made again in each
+			// JavaScript runtime that uses it.
+			held := strings.ReplaceAll(pre+"return "+val, fi.GoName+"(", fi.GoName+"Held(godeJS, ")
+			g.line("var %s = godeJSReplica(func(godeJS *godeJSRT) *godeJSObject {\n%s\n})", sym.GoName, held)
+			return
+		}
+	}
 	if pre != "" {
 		g.line("var %s %s = func() %s {\n%sreturn %s\n}()", sym.GoName, t, t, pre, val)
 		return
@@ -510,8 +519,14 @@ func (g *gen) lockedWrapper(fi *check.FuncInfo, impl string) {
 		args = append(args, p.GoName)
 	}
 	g.line("%s {", g.signature(fi, fi.GoName))
-	g.line("godeMu.Lock()")
-	g.line("defer godeMu.Unlock()")
+	if fi.UsesModuleState {
+		g.line("godeMu.Lock()")
+		g.line("defer godeMu.Unlock()")
+	} else {
+		// It only reads: it runs beside other readers.
+		g.line("godeMu.RLock()")
+		g.line("defer godeMu.RUnlock()")
+	}
 	call := fmt.Sprintf("%s(%s)", impl, strings.Join(args, ", "))
 	if g.results(fi.Type) == "" {
 		g.line(call)
@@ -1449,4 +1464,35 @@ func (g *gen) growable(x syntax.Expr) bool {
 		return info != nil && info.Field != nil && !x.Optional && !info.Field.Optional
 	}
 	return false
+}
+
+// allLiteral reports whether the expressions are literals, or arrays and
+// objects of them, which give the same value each time.
+func allLiteral(es []syntax.Expr) bool {
+	for _, e := range es {
+		switch e := e.(type) {
+		case *syntax.StringLit, *syntax.NumberLit, *syntax.BoolLit, *syntax.NullLit:
+		case *syntax.TemplateLit:
+			if len(e.Exprs) > 0 {
+				return false
+			}
+		case *syntax.UnaryExpr:
+			if _, ok := e.X.(*syntax.NumberLit); !ok || e.Op != "-" {
+				return false
+			}
+		case *syntax.ArrayLit:
+			if !allLiteral(e.Elems) {
+				return false
+			}
+		case *syntax.ObjectLit:
+			for _, p := range e.Props {
+				if p.Spread || p.KeyExpr != nil || !allLiteral([]syntax.Expr{p.Value}) {
+					return false
+				}
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }

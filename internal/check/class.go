@@ -979,3 +979,111 @@ func (c *Checker) implCopies() {
 		}
 	}
 }
+
+// findWrites records the module variables written through, as x.f = v or
+// x[i] = v, and the classes whose methods other than the constructor
+// assign this.f.
+func (c *Checker) findWrites(files []*syntax.File) {
+	c.writtenVars = map[string]bool{}
+	c.writingClasses = map[string]bool{}
+	target := func(a *syntax.AssignStmt) syntax.Expr {
+		switch t := a.Target.(type) {
+		case *syntax.MemberExpr:
+			return t.X
+		case *syntax.IndexExpr:
+			return t.X
+		}
+		return nil
+	}
+	// Uses of a name that only read through it, as xs.includes(x),
+	// xs.length, xs[i], for (const x of xs) and [...xs].
+	safe := map[*syntax.Ident]bool{}
+	uses := map[string][]*syntax.Ident{}
+	readOnly := func(e syntax.Expr) {
+		if id, ok := e.(*syntax.Ident); ok {
+			safe[id] = true
+		}
+	}
+	for _, f := range files {
+		syntax.Walk(f, func(n any) bool {
+			switch n := n.(type) {
+			case *syntax.AssignStmt:
+				if id, ok := target(n).(*syntax.Ident); ok {
+					c.writtenVars[id.Name] = true
+				}
+			case *syntax.Ident:
+				uses[n.Name] = append(uses[n.Name], n)
+			case *syntax.CallExpr:
+				if m, ok := n.Fn.(*syntax.MemberExpr); ok && readingMethods[m.Name] {
+					readOnly(m.X)
+				}
+				if m, ok := n.Fn.(*syntax.MemberExpr); ok && m.Name == "stringify" && len(n.Args) >= 1 {
+					if id, ok := m.X.(*syntax.Ident); ok && id.Name == "JSON" {
+						readOnly(n.Args[0]) // JSON.stringify(metadata)
+					}
+				}
+			case *syntax.MemberExpr:
+				if n.Name == "length" {
+					readOnly(n.X)
+				}
+			case *syntax.IndexExpr:
+				readOnly(n.X)
+			case *syntax.ForOfStmt:
+				readOnly(n.Iter)
+			case *syntax.SpreadExpr:
+				readOnly(n.X)
+			}
+			return true
+		})
+		for _, cd := range f.Classes {
+			for _, m := range cd.Methods {
+				syntax.Walk(m, func(n any) bool {
+					if a, ok := n.(*syntax.AssignStmt); ok {
+						if id, ok := target(a).(*syntax.Ident); ok && id.Name == "this" {
+							c.writingClasses[cd.Name] = true
+						}
+					}
+					return true
+				})
+			}
+		}
+	}
+	c.readOnlyVars = map[string]bool{}
+	for name, ids := range uses {
+		all := true
+		for _, id := range ids {
+			if !safe[id] {
+				all = false
+				break
+			}
+		}
+		c.readOnlyVars[name] = all && !c.writtenVars[name]
+	}
+}
+
+// readingMethods are the array methods that neither change the array nor
+// return it.
+var readingMethods = map[string]bool{
+	"includes": true, "indexOf": true, "lastIndexOf": true, "join": true, "map": true, "filter": true,
+	"some": true, "every": true, "find": true, "findIndex": true, "findLast": true, "findLastIndex": true,
+	"forEach": true, "reduce": true, "slice": true, "concat": true, "at": true, "flatMap": true,
+	"toSorted": true, "toReversed": true, "entries": true, "keys": true, "values": true,
+}
+
+// immutableInstance reports whether an instance of ci held in the const
+// name never changes after its constructor: its fields are strings,
+// numbers or booleans that only the constructor assigns, in a class that
+// extends none.
+func (c *Checker) immutableInstance(ci *ClassInfo, name string) bool {
+	if ci.Decl == nil || ci.Parent != nil || ci.Decl.Extends != "" || c.writtenVars[name] || c.writingClasses[ci.Decl.Name] {
+		return false
+	}
+	for _, f := range ci.Struct.Fields {
+		switch f.Type.Kind {
+		case KString, KNumber, KBool:
+		default:
+			return false
+		}
+	}
+	return true
+}

@@ -107,7 +107,11 @@ type FuncInfo struct {
 	generic *npmGeneric
 	// UsesModuleState is set when the function reads or writes a mutable
 	// module variable, directly or through the functions it calls.
+	// ReadsState is set when it only reads state outside the program that
+	// other requests may write, as a query of a database: such functions
+	// run together, and apart from those that write.
 	UsesModuleState bool
+	ReadsState      bool
 	calls           []*FuncInfo
 	throwCalls      []*FuncInfo // calls outside try blocks
 	throwsDirectly  bool
@@ -139,6 +143,7 @@ type ArrowInfo struct {
 	// throws as a panic too, which a call of a function value recovers.
 	Value           bool
 	UsesModuleState bool
+	ReadsState      bool
 	calls           []*FuncInfo
 	throwCalls      []*FuncInfo
 }
@@ -469,6 +474,10 @@ type Checker struct {
 	enums         map[string]*enumInfo
 	numberFormat  *Type // Intl.NumberFormat, once used
 	dateFormat    *Type // Intl.DateTimeFormat, once used
+	// writtenVars and writingClasses are what findWrites found.
+	writtenVars    map[string]bool
+	writingClasses map[string]bool
+	readOnlyVars   map[string]bool
 	// goPkgs are the Go packages the program imports, and goTypeNames
 	// the types it names from them.
 	goPkgs      GoPackages
@@ -671,6 +680,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 		c.path = f.Path
 		c.staticFields(f)
 	}
+	c.findWrites(files)
 	for _, f := range files {
 		c.path = f.Path
 		for _, stmt := range f.Stmts {
@@ -1653,6 +1663,10 @@ func (c *Checker) propagate() {
 						fi.UsesModuleState = true
 						changed = true
 					}
+					if callee.ReadsState && !fi.ReadsState {
+						fi.ReadsState = true
+						changed = true
+					}
 				}
 			}
 		}
@@ -1661,6 +1675,9 @@ func (c *Checker) propagate() {
 			for _, callee := range arrow.calls {
 				if callee.UsesModuleState {
 					arrow.UsesModuleState = true
+				}
+				if callee.ReadsState {
+					arrow.ReadsState = true
 				}
 			}
 			for _, callee := range arrow.throwCalls {
@@ -1714,6 +1731,19 @@ func (c *Checker) moduleVar(v *syntax.VarStmt) {
 	}
 	typ := c.varType(v)
 	mutable := !v.Const || typ.Kind == KArray || typ.Kind == KRecord || typ.Kind == KMap || typ.Kind == KSet || (typ.Kind == KStruct && !typ.Struct.External)
+	if v.Const && typ.Kind == KStruct && typ.Struct.Class != nil && c.immutableInstance(typ.Struct.Class, v.Name) {
+		// const db = new Database(path): an object whose fields never
+		// change after its constructor, which requests share safely.
+		mutable = false
+	}
+	if v.Const && typ.Kind == KStruct && typ.Struct.Class == nil && !typ.Struct.External && c.readOnlyVars[v.Name] && allBasicFields(typ.Struct) {
+		// export const metadata = { title: "..." }, only serialized.
+		mutable = false
+	}
+	if v.Const && typ.Kind == KArray && goBasic0(typ.Elem) && c.readOnlyVars[v.Name] {
+		// const PRIORITIES = ["alta", ...], only read: shared safely.
+		mutable = false
+	}
 	sym := &Symbol{Name: v.Name, GoName: goModuleVar(v.Name), Kind: SymModuleVar, Type: typ, Const: v.Const, Mutable: mutable}
 	c.module.syms[v.Name] = sym
 	c.Info.Defs[v] = []*Symbol{sym}
@@ -3939,4 +3969,24 @@ func markNoReturn(files []*syntax.File) {
 			return true
 		})
 	}
+}
+
+// goBasic0 reports whether t is a string, a number or a boolean.
+func goBasic0(t *Type) bool {
+	return t.Kind == KString || t.Kind == KNumber || t.Kind == KBool
+}
+
+// allBasicFields reports whether the fields of st hold strings, numbers,
+// booleans, or arrays of them, possibly missing.
+func allBasicFields(st *Struct) bool {
+	for _, f := range st.Fields {
+		t := NonNull(f.Type)
+		if t.Kind == KArray {
+			t = t.Elem
+		}
+		if !goBasic0(t) {
+			return false
+		}
+	}
+	return true
 }

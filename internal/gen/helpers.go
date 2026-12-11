@@ -62,8 +62,8 @@ func (g *gen) helperSource() string {
 var helperDefs = map[string]helperDef{
 	"godeMu": {imports: []string{"sync"}, code: `
 // godeMu serializes functions that touch module state, which JavaScript
-// never runs concurrently.
-var godeMu sync.Mutex`},
+// never runs concurrently; those that only read a database run together.
+var godeMu sync.RWMutex`},
 
 	"godeLookup": {code: `
 // godeLookup reads a request map; a missing key is undefined.
@@ -165,15 +165,21 @@ func godeBuilderString(b *strings.Builder, hint *atomic.Int64) string {
 	return b.String()
 }`},
 
-	"godeJS": {deps: []string{"godeRecord"}, imports: []string{"crypto/rand", "embed", "encoding/json", "errors", "fmt", "os", "runtime", "strings", "sync", "sync/atomic", "github.com/dop251/goja"}, code: `
+	"godeJS": {deps: []string{"godeRecord"}, imports: []string{"crypto/rand", "embed", "encoding/json", "errors", "fmt", "os", "runtime", "strconv", "strings", "sync", "sync/atomic", "github.com/dop251/goja"}, code: `
 //go:embed gode_npm_bundle.js
 var godeJSFiles embed.FS
 
-// godeJS is the JavaScript runtime that runs the npm packages the program
+// godeJSRT is a JavaScript runtime that runs the npm packages the program
 // imports. It starts on first use and runs one call at a time, as Node runs
-// one JavaScript thread.
-var godeJS struct {
+// one JavaScript thread. GODE_JS_RUNTIMES sets how many there are (1 by
+// default): with more, calls run in parallel, each package loaded in each
+// runtime, which suits packages whose calls do not depend on settings a
+// call left in the package (dayjs.extend, marked.use). A goroutine keeps
+// to one runtime; an object a package returns stays in the runtime that
+// made it, and calls on it run there.
+type godeJSRT struct {
 	sync.Mutex
+	id        int
 	started   bool
 	err       error
 	vm        *goja.Runtime
@@ -190,29 +196,82 @@ var godeJS struct {
 	ownerSet  bool
 }
 
-// godeJSLock takes the runtime and reports whether it did: a Go callback
-// called by JavaScript already holds it, on the same goroutine.
-func godeJSLock() bool {
-	if godeJS.callbacks.Load() > 0 && godeJS.owner.Load() == godeGoroutine() {
-		return false
+var godeJSPool = func() []*godeJSRT {
+	n := 1
+	if v, err := strconv.Atoi(os.Getenv("GODE_JS_RUNTIMES")); err == nil && v > 1 {
+		n = v
 	}
-	godeJS.Lock()
-	godeJS.ownerSet = false
-	return true
+	pool := make([]*godeJSRT, n)
+	for i := range pool {
+		pool[i] = &godeJSRT{id: i}
+	}
+	return pool
+}()
+
+// godeJSInCallback counts the Go callbacks running inside any runtime.
+var godeJSInCallback atomic.Int32
+
+// godeJSLock takes a runtime for a call: pin's when the call works on an
+// object of it, else a free one. unlock is false when the goroutine holds
+// the runtime already, in a Go callback JavaScript called.
+func godeJSLock(pin *godeJSRT) (rt *godeJSRT, unlock bool) {
+	if godeJSInCallback.Load() > 0 {
+		if held := godeJSOwned(); held != nil && (pin == nil || pin == held) {
+			return held, false
+		}
+	}
+	if pin == nil {
+		// Each goroutine (a request, a branch of Promise.all) keeps to one
+		// runtime, so the objects it makes can meet in its calls.
+		pin = godeJSPool[0]
+		if n := int64(len(godeJSPool)); n > 1 {
+			pin = godeJSPool[godeGoroutine()%n]
+		}
+	}
+	pin.Lock()
+	pin.ownerSet = false
+	return pin, true
+}
+
+// godeJSOwned is the runtime the current goroutine holds while a Go
+// callback runs in it, or nil.
+func godeJSOwned() *godeJSRT {
+	id := godeGoroutine()
+	for _, rt := range godeJSPool {
+		if rt.callbacks.Load() > 0 && rt.owner.Load() == id {
+			return rt
+		}
+	}
+	return nil
+}
+
+// godeJSPin is the runtime of the first of the arguments that is an npm
+// object, or nil.
+func godeJSPin(args ...any) *godeJSRT {
+	for _, a := range args {
+		if o, ok := a.(*godeJSObject); ok && o != nil && o.rt != nil {
+			return o.rt
+		}
+	}
+	return nil
 }
 
 // godeJSEnterCallback marks a Go callback running inside JavaScript. Only
 // the goroutine holding the runtime calls it; owner is stored before the
 // count, so a goroutine that sees the count sees its owner.
-func godeJSEnterCallback() {
+func godeJSEnterCallback(godeJS *godeJSRT) {
 	if !godeJS.ownerSet {
 		godeJS.owner.Store(godeGoroutine())
 		godeJS.ownerSet = true
 	}
 	godeJS.callbacks.Add(1)
+	godeJSInCallback.Add(1)
 }
 
-func godeJSLeaveCallback() { godeJS.callbacks.Add(-1) }
+func godeJSLeaveCallback(godeJS *godeJSRT) {
+	godeJS.callbacks.Add(-1)
+	godeJSInCallback.Add(-1)
+}
 
 // godeJSUndefined is what a callback returns for undefined, where Go's
 // nil is null.
@@ -237,7 +296,7 @@ func godeGoroutine() int64 {
 
 // godeJSThrow is the JavaScript exception for an error a Go callback
 // returned, thrown into the package by panicking with it.
-func godeJSThrow(err error) goja.Value {
+func godeJSThrow(godeJS *godeJSRT, err error) goja.Value {
 	obj, e := godeJS.vm.New(godeJS.vm.Get("Error"), godeJS.vm.ToValue(err.Error()))
 	if e != nil {
 		return godeJS.vm.ToValue(err.Error())
@@ -251,7 +310,7 @@ type godeJSFunc struct {
 }
 
 // godeJSStart loads the bundle. The caller holds godeJS.
-func godeJSStart() error {
+func godeJSStart(godeJS *godeJSRT) error {
 	if godeJS.started {
 		return godeJS.err
 	}
@@ -328,8 +387,8 @@ const godeJSShims = ` + "`" + `(function () {
 
 // godeJSLookup returns the function at path in the bundle's module m. The
 // caller holds godeJS.
-func godeJSLookup(what, m string, path ...string) (godeJSFunc, error) {
-	if err := godeJSStart(); err != nil {
+func godeJSLookup(godeJS *godeJSRT, what, m string, path ...string) (godeJSFunc, error) {
+	if err := godeJSStart(godeJS); err != nil {
 		return godeJSFunc{}, err
 	}
 	key := m + "." + strings.Join(path, ".")
@@ -337,7 +396,7 @@ func godeJSLookup(what, m string, path ...string) (godeJSFunc, error) {
 		return f, nil
 	}
 	var this goja.Value = goja.Undefined()
-	v := godeJSModule(m, path)
+	v := godeJSModule(godeJS, m, path)
 	for i, p := range path {
 		if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
 			break
@@ -359,47 +418,86 @@ func godeJSLookup(what, m string, path ...string) (godeJSFunc, error) {
 
 // godeJSObject is a JavaScript object the program holds, such as a class
 // instance returned by an npm package.
-type godeJSObject struct{ v *goja.Object }
+type godeJSObject struct {
+	v  *goja.Object
+	rt *godeJSRT
+	// init makes the object of a module variable, const md = new
+	// Marked({...}), in each runtime that uses it: reps holds them.
+	init func(*godeJSRT) *godeJSObject
+	reps []*goja.Object
+}
+
+// godeJSReplica is the object of a module variable that init makes. With
+// one runtime it is made at once, as Node makes it; with more, each
+// runtime makes its own when a call there first uses it.
+func godeJSReplica(init func(*godeJSRT) *godeJSObject) *godeJSObject {
+	if len(godeJSPool) == 1 {
+		rt := godeJSPool[0]
+		rt.Lock()
+		defer rt.Unlock()
+		return init(rt)
+	}
+	return &godeJSObject{init: init, reps: make([]*goja.Object, len(godeJSPool))}
+}
+
+// in is o in the runtime godeJS, which the caller holds.
+func (o *godeJSObject) in(godeJS *godeJSRT) *goja.Object {
+	if o.init == nil {
+		return o.v
+	}
+	if o.reps[godeJS.id] == nil {
+		o.reps[godeJS.id] = o.init(godeJS).v
+	}
+	return o.reps[godeJS.id]
+}
 
 // godeJSHandle keeps the result v, which must be an object.
-func godeJSHandle(v goja.Value, what string) (*godeJSObject, error) {
+func godeJSHandle(godeJS *godeJSRT, v goja.Value, what string) (*godeJSObject, error) {
 	if obj, ok := v.(*goja.Object); ok {
-		return &godeJSObject{v: obj}, nil
+		return &godeJSObject{v: obj, rt: godeJS}, nil
 	}
 	return nil, fmt.Errorf("%s returned %s, not an object", what, godeJSTypeOf(v))
 }
 
 // godeJSArg is the JavaScript value of o; nil is undefined.
-func godeJSArg(o *godeJSObject) goja.Value {
+func godeJSArg(godeJS *godeJSRT, o *godeJSObject) goja.Value {
 	if o == nil {
 		return goja.Undefined()
+	}
+	if o.init != nil {
+		return o.in(godeJS)
+	}
+	if o.rt != godeJS {
+		panic(godeJSThrow(godeJS, errors.New("an npm object made in one JavaScript runtime was passed to another; run with GODE_JS_RUNTIMES=1")))
 	}
 	return o.v
 }
 
 // godeJSMethod looks up the method name of this.
-func godeJSMethod(this *godeJSObject, name, what string) (godeJSFunc, error) {
+func godeJSMethod(godeJS *godeJSRT, this *godeJSObject, name, what string) (godeJSFunc, error) {
 	if this == nil {
 		return godeJSFunc{}, fmt.Errorf("TypeError: Cannot read properties of undefined (reading '%s')", name)
 	}
 	var v goja.Value
-	if ex := godeJS.vm.Try(func() { v = this.v.Get(name) }); ex != nil {
+	obj := this.in(godeJS) // which may start a runtime, for a module variable
+	if ex := godeJS.vm.Try(func() { v = obj.Get(name) }); ex != nil {
 		return godeJSFunc{}, godeJSThrown(ex.Value())
 	}
 	fn, ok := goja.AssertFunction(v)
 	if !ok {
 		return godeJSFunc{}, fmt.Errorf("TypeError: %s is not a function", what)
 	}
-	return godeJSFunc{this: this.v, fn: fn}, nil
+	return godeJSFunc{this: obj, fn: fn}, nil
 }
 
 // godeJSGet reads the property name of this, running its getter.
-func godeJSGet(this *godeJSObject, name string) (goja.Value, error) {
+func godeJSGet(godeJS *godeJSRT, this *godeJSObject, name string) (goja.Value, error) {
 	if this == nil {
 		return nil, fmt.Errorf("TypeError: Cannot read properties of undefined (reading '%s')", name)
 	}
 	var v goja.Value
-	if ex := godeJS.vm.Try(func() { v = this.v.Get(name) }); ex != nil {
+	obj := this.in(godeJS) // which may start a runtime, for a module variable
+	if ex := godeJS.vm.Try(func() { v = obj.Get(name) }); ex != nil {
 		return nil, godeJSThrown(ex.Value())
 	}
 	if v == nil {
@@ -409,11 +507,11 @@ func godeJSGet(this *godeJSObject, name string) (goja.Value, error) {
 }
 
 // godeJSNew calls the class at path of module m with new.
-func godeJSNew(what, m string, path []string, args ...goja.Value) (goja.Value, error) {
-	if err := godeJSStart(); err != nil {
+func godeJSNew(godeJS *godeJSRT, what, m string, path []string, args ...goja.Value) (goja.Value, error) {
+	if err := godeJSStart(godeJS); err != nil {
 		return nil, err
 	}
-	v := godeJSModule(m, path)
+	v := godeJSModule(godeJS, m, path)
 	for _, p := range path {
 		if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
 			break
@@ -441,7 +539,7 @@ func godeJSNew(what, m string, path []string, args ...goja.Value) (goja.Value, e
 // godeJSModule returns the namespace of module m to look path up in. A
 // package without a default export is its own default, as a CommonJS
 // package is in Node.
-func godeJSModule(m string, path []string) goja.Value {
+func godeJSModule(godeJS *godeJSRT, m string, path []string) goja.Value {
 	ns := godeJS.modules.Get(m)
 	if len(path) > 1 && path[0] == "default" {
 		if obj, ok := ns.(*goja.Object); ok {
@@ -536,12 +634,12 @@ func godeJSBool(v goja.Value, what string) (bool, error) {
 }
 
 // godeJSEncode turns JSON into a JavaScript value.
-func godeJSEncode(b []byte) (goja.Value, error) {
+func godeJSEncode(godeJS *godeJSRT, b []byte) (goja.Value, error) {
 	return godeJS.parse(goja.Undefined(), godeJS.vm.ToValue(string(b)))
 }
 
 // godeJSDecode stores the JavaScript value v in out through JSON.
-func godeJSDecode(v goja.Value, out any, what string, nullable bool) error {
+func godeJSDecode(godeJS *godeJSRT, v goja.Value, out any, what string, nullable bool) error {
 	if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
 		if nullable {
 			return nil

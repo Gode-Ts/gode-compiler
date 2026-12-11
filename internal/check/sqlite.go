@@ -75,6 +75,19 @@ func (c *Checker) sqliteCall(e *syntax.CallExpr, name string) *Type {
 	}
 	c.noteCall(e.Pos, SQLiteCall)
 	c.Info.UsesSQLite = true
+	// A query reads the database, which other requests may write; the
+	// other calls write it.
+	if c.fn != nil {
+		read := name == "__godeSqliteQuery"
+		if c.fn.info != nil {
+			c.fn.info.ReadsState = c.fn.info.ReadsState || read
+			c.fn.info.UsesModuleState = c.fn.info.UsesModuleState || !read
+		}
+		if c.fn.arrow != nil {
+			c.fn.arrow.ReadsState = c.fn.arrow.ReadsState || read
+			c.fn.arrow.UsesModuleState = c.fn.arrow.UsesModuleState || !read
+		}
+	}
 	if name == "__godeSqliteOpen" {
 		return Number
 	}

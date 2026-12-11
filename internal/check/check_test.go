@@ -173,3 +173,62 @@ export function main(): void {
 		}
 	}
 }
+
+// Module values that never change after they are made are shared without
+// a lock; a database's queries read and its other calls write.
+func TestCheckSharedModuleValues(t *testing.T) {
+	info, diags := checkSrc(t, `
+class Config {
+  private name: string
+  constructor(name: string) {
+    this.name = name
+  }
+  label(): string {
+    return "<" + this.name + ">"
+  }
+}
+class Counter {
+  private n: number
+  constructor() {
+    this.n = 0
+  }
+  next(): number {
+    this.n++
+    return this.n
+  }
+}
+const config = new Config("app")
+const counter = new Counter()
+const LEVELS = ["low", "high"]
+const NAMES = ["a", "b"]
+const metadata = { title: "Tareas" }
+const meta2 = { title: "x" }
+function useConfig(): string {
+  return config.label()
+}
+function useCounter(): number {
+  return counter.next()
+}
+function hasLevel(l: string): boolean {
+  return LEVELS.includes(l) && LEVELS.length > 0 && LEVELS[0] !== ""
+}
+function addName(n: string): void {
+  NAMES.push(n)
+}
+function meta(): string {
+  return JSON.stringify(metadata)
+}
+function touchMeta(): void {
+  meta2.title = "y"
+}
+`)
+	if diags != "" {
+		t.Fatal(diags)
+	}
+	want := map[string]bool{"useConfig": false, "useCounter": true, "hasLevel": false, "addName": true, "meta": false, "touchMeta": true}
+	for _, fi := range info.Funcs {
+		if w, ok := want[fi.Name]; ok && fi.UsesModuleState != w {
+			t.Errorf("%s: state=%v, want %v", fi.Name, fi.UsesModuleState, w)
+		}
+	}
+}

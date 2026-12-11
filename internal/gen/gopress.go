@@ -251,7 +251,7 @@ func (g *gen) handlerArg(e syntax.Expr) string {
 		for i, p := range info.Params {
 			names[i] = p.GoName
 		}
-		return g.handlerFunc(h.Error, names, info.UsesModuleState, func(ctx string) {
+		return g.handlerFunc(h.Error, names, info.UsesModuleState || info.ReadsState, func(ctx string) {
 			saved := g.fn
 			g.fn = &fnState{result: check.Void, hasErr: true, ctx: ctx}
 			body := h.Arrow.Body
@@ -370,7 +370,7 @@ func (g *gen) fastRoute(e *syntax.CallExpr, recv, method string) string {
 		names[i] = p.GoName
 	}
 	path := g.expr(e.Args[0])
-	fn := g.handlerFuncTypes(false, true, names, info.UsesModuleState, func(ctx string) {
+	fn := g.handlerFuncTypes(false, true, names, info.UsesModuleState || info.ReadsState, func(ctx string) {
 		saved := g.fn
 		g.fn = &fnState{result: check.Void, hasErr: true, ctx: ctx}
 		if h.Arrow.Expr != nil {

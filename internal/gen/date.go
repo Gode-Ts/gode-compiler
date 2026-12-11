@@ -12,10 +12,10 @@ func init() {
 	helperDefs["godeDate"] = helperDef{imports: []string{"errors", "fmt", "math", "strconv", "strings", "time"}, deps: []string{"godeNamedError"}, code: godeDateSrc}
 	helperDefs["godeJSDate"] = helperDef{deps: []string{"godeJS", "godeDate"}, imports: []string{"fmt", "math", "github.com/dop251/goja"}, code: `
 // JSValue makes a Date passed as unknown a JavaScript Date.
-func (d *godeDate) JSValue() goja.Value { return godeJSDate(d) }
+func (d *godeDate) JSValue(godeJS *godeJSRT) goja.Value { return godeJSDate(godeJS, d) }
 
 // godeJSDate is a JavaScript Date for d.
-func godeJSDate(d *godeDate) goja.Value {
+func godeJSDate(godeJS *godeJSRT, d *godeDate) goja.Value {
 	v, err := godeJS.vm.New(godeJS.vm.Get("Date"), godeJS.vm.ToValue(d.ms))
 	if err != nil {
 		return goja.Undefined()

@@ -79,4 +79,10 @@ func TestNPMProgramMatchesNode(t *testing.T) {
 	if !bytes.Equal(got, want) {
 		t.Errorf("output differs\n--- node\n%s--- go\n%s", want, got)
 	}
+	// With a pool of runtimes, as GODE_JS_RUNTIMES sets, the same.
+	pooled := exec.Command(filepath.Join(root, "prog"))
+	pooled.Env = append(os.Environ(), "GODE_JS_RUNTIMES=3")
+	if got, err := pooled.CombinedOutput(); err != nil || !bytes.Equal(got, want) {
+		t.Errorf("with 3 runtimes: %v\n--- node\n%s--- go\n%s", err, want, got)
+	}
 }

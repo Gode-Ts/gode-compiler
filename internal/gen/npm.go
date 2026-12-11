@@ -56,11 +56,22 @@ func (g *gen) npmFunc(fi *check.FuncInfo) {
 	// GoName takes the runtime; GoNameHeld runs with it held, as code
 	// written in a callback the package called does.
 	g.line("func %s(%s)%s {", fi.GoName, strings.Join(sig, ", "), g.results(fi.Type))
-	g.line("if godeJSLock() {\ndefer godeJS.Unlock()\n}")
-	g.line("return %sHeld(%s)", fi.GoName, strings.Join(names, ", "))
+	pin := "nil"
+	var handles []string
+	for i, p := range fi.Params {
+		if t := check.NonNull(p.Type); t.Kind == check.KHandle || t.Kind == check.KOneOf && slices.ContainsFunc(t.Members, func(m *check.Type) bool { return m.Kind == check.KHandle }) {
+			handles = append(handles, names[i+boolInt(fi.Type.Async)])
+		}
+	}
+	if len(handles) > 0 {
+		pin = "godeJSPin(" + strings.Join(handles, ", ") + ")"
+	}
+	g.line("godeJS, unlock := godeJSLock(%s)", pin)
+	g.line("if unlock {\ndefer godeJS.Unlock()\n}")
+	g.line("return %sHeld(%s)", fi.GoName, strings.Join(append([]string{"godeJS"}, names...), ", "))
 	g.line("}")
 	g.line("")
-	g.line("func %sHeld(%s)%s {", fi.GoName, strings.Join(sig, ", "), g.results(fi.Type))
+	g.line("func %sHeld(%s)%s {", fi.GoName, strings.Join(append([]string{"godeJS *godeJSRT"}, sig...), ", "), g.results(fi.Type))
 	ref := fi.NPM
 	params := fi.Params
 	first := 0
@@ -69,7 +80,7 @@ func (g *gen) npmFunc(fi *check.FuncInfo) {
 		first = 1
 	}
 	if ref.Getter {
-		g.line("r, err := godeJSGet(this, %q)", ref.Member)
+		g.line("r, err := godeJSGet(godeJS, this, %q)", ref.Member)
 		g.line("if err != nil {\n%s\n}", fail)
 		g.npmResult("r", result, what)
 		g.line("}")
@@ -86,16 +97,16 @@ func (g *gen) npmFunc(fi *check.FuncInfo) {
 	switch {
 	case ref.New:
 		// Arguments are encoded in the runtime, so it starts first.
-		g.line("err := godeJSStart()")
+		g.line("err := godeJSStart(godeJS)")
 		g.line("if err != nil {\n%s\n}", fail)
 		argsCode()
 		path := []string{}
 		if ref.Class.Export != "" {
 			path = append(path, fmt.Sprintf("%q", ref.Class.Export))
 		}
-		call = fmt.Sprintf("godeJSNew(%q, \"m%d\", []string{%s}%s)", what, module, strings.Join(path, ", "), strings.Join(append([]string{""}, args...), ", "))
+		call = fmt.Sprintf("godeJSNew(godeJS, %q, \"m%d\", []string{%s}%s)", what, module, strings.Join(path, ", "), strings.Join(append([]string{""}, args...), ", "))
 	case ref.Class != nil:
-		g.line("f, err := godeJSMethod(this, %q, %q)", ref.Member, what)
+		g.line("f, err := godeJSMethod(godeJS, this, %q, %q)", ref.Member, what)
 		g.line("if err != nil {\n%s\n}", fail)
 		argsCode()
 		call = "godeJSCall(f" + strings.Join(append([]string{""}, args...), ", ") + ")"
@@ -104,7 +115,7 @@ func (g *gen) npmFunc(fi *check.FuncInfo) {
 		for i, p := range ref.Path {
 			path[i] = fmt.Sprintf("%q", p)
 		}
-		g.line("f, err := godeJSLookup(%q, \"m%d\", %s)", what, module, strings.Join(path, ", "))
+		g.line("f, err := godeJSLookup(godeJS, %q, \"m%d\", %s)", what, module, strings.Join(path, ", "))
 		g.line("if err != nil {\n%s\n}", fail)
 		argsCode()
 		call = "godeJSCall(f" + strings.Join(append([]string{""}, args...), ", ") + ")"
@@ -150,16 +161,16 @@ func (g *gen) npmArg(name, x string, t *check.Type, fail string) {
 		g.line("%s := godeJS.vm.ToValue(%s)", name, x)
 		return
 	case check.KHandle:
-		g.line("%s := godeJSArg(%s)", name, x)
+		g.line("%s := godeJSArg(godeJS, %s)", name, x)
 		return
 	}
-	g.line("%s, err := %s(%s)", name, g.toJS(t), x)
+	g.line("%s, err := %s(godeJS, %s)", name, g.toJS(t), x)
 	g.line("if err != nil {\n%s\n}", fail)
 }
 
 // npmResult writes the return of the Go value of r, of type t.
 func (g *gen) npmResult(r string, t *check.Type, what string) {
-	g.line("return %s(%s, %q)", g.fromJS(t), r, what)
+	g.line("return %s(godeJS, %s, %q)", g.fromJS(t), r, what)
 }
 
 // toJS returns the generated function that converts a Go value of type t
@@ -174,7 +185,7 @@ func (g *gen) toJS(t *check.Type) string {
 	var body strings.Builder
 	saved := g.out
 	g.out = &body
-	g.line("func %s(x %s) (goja.Value, error) {", name, g.goType(t))
+	g.line("func %s(godeJS *godeJSRT, x %s) (goja.Value, error) {", name, g.goType(t))
 	g.toJSBody("x", t)
 	g.line("}")
 	g.out = saved
@@ -188,11 +199,11 @@ func (g *gen) toJSBody(x string, t *check.Type) {
 		g.line("return godeJS.vm.ToValue(%s), nil", x)
 		return
 	case check.KHandle:
-		g.line("return godeJSArg(%s), nil", x)
+		g.line("return godeJSArg(godeJS, %s), nil", x)
 		return
 	case check.KDate:
 		g.helper("godeJSDate")
-		g.line("return godeJSDate(%s), nil", x)
+		g.line("return godeJSDate(godeJS, %s), nil", x)
 		return
 	case check.KFunc:
 		g.callbackToJS(x, t.Func)
@@ -213,7 +224,7 @@ func (g *gen) toJSBody(x string, t *check.Type) {
 				continue
 			}
 			seen[gt] = true
-			g.line("case %s:\nreturn %s(v)", gt, g.toJS(m))
+			g.line("case %s:\nreturn %s(godeJS, v)", gt, g.toJS(m))
 		}
 		g.line("}")
 		g.line("return goja.Undefined(), nil")
@@ -231,7 +242,7 @@ func (g *gen) toJSBody(x string, t *check.Type) {
 		t = t.Elem
 		if t.Kind == check.KDate {
 			g.helper("godeJSDate")
-			g.line("return godeJSDate(%s), nil", x)
+			g.line("return godeJSDate(godeJS, %s), nil", x)
 			return
 		}
 	}
@@ -239,7 +250,7 @@ func (g *gen) toJSBody(x string, t *check.Type) {
 		if t.Kind == check.KArray {
 			g.line("a := make([]any, len(%s))", x)
 			g.line("for i, e := range %s {", x)
-			g.line("v, err := %s(e)", g.toJS(t.Elem))
+			g.line("v, err := %s(godeJS, e)", g.toJS(t.Elem))
 			g.line("if err != nil {\nreturn nil, err\n}")
 			g.line("a[i] = v")
 			g.line("}")
@@ -250,15 +261,15 @@ func (g *gen) toJSBody(x string, t *check.Type) {
 		return
 	}
 	if enc := g.jsonEncoder(t); enc != "" {
-		g.line("return godeJSEncode(%s(nil, %s))", enc, x)
+		g.line("return godeJSEncode(godeJS, %s(nil, %s))", enc, x)
 		return
 	}
 	// unknown values have no static shape.
 	g.helper("godeJSON")
 	if t.Kind == check.KUnknown {
-		g.line("if j, ok := %s.(interface{ JSValue() goja.Value }); ok {\nreturn j.JSValue(), nil\n}", x)
+		g.line("if j, ok := %s.(interface{ JSValue(*godeJSRT) goja.Value }); ok {\nreturn j.JSValue(godeJS), nil\n}", x)
 	}
-	g.line("return godeJSEncode([]byte(godeJSON(%s)))", x)
+	g.line("return godeJSEncode(godeJS, []byte(godeJSON(%s)))", x)
 }
 
 // convKey spells t for caching converters: its Go type, except that a
@@ -306,7 +317,7 @@ func (g *gen) objectToJS(x string, st *check.Struct) {
 		if f.Optional && !st.External {
 			ft = check.NullableOf(ft)
 		}
-		g.line("if v, err := %s(%s.%s); err != nil {", g.toJS(ft), x, f.GoName)
+		g.line("if v, err := %s(godeJS, %s.%s); err != nil {", g.toJS(ft), x, f.GoName)
 		g.line("return nil, err")
 		g.line("} else if !goja.IsUndefined(v) {")
 		g.line("o.Set(%q, v)", f.Name)
@@ -321,8 +332,8 @@ func (g *gen) objectToJS(x string, st *check.Struct) {
 func (g *gen) callbackToJS(f string, fn *check.Func) {
 	g.line("if %s == nil {\nreturn goja.Undefined(), nil\n}", f)
 	g.line("return godeJS.vm.ToValue(func(call goja.FunctionCall) goja.Value {")
-	g.line("godeJSEnterCallback()")
-	g.line("defer godeJSLeaveCallback()")
+	g.line("godeJSEnterCallback(godeJS)")
+	g.line("defer godeJSLeaveCallback(godeJS)")
 	args := make([]string, len(fn.Params))
 	for i, p := range fn.Params {
 		args[i] = fmt.Sprintf("p%d", i)
@@ -331,19 +342,19 @@ func (g *gen) callbackToJS(f string, fn *check.Func) {
 		g.line("var %s %s", args[i], g.goType(p))
 		g.line("if len(call.Arguments) > %d {", i)
 		g.line("var err error")
-		g.line("%s, err = %s(call.Arguments[%d], %q)", args[i], g.fromJS(p), i, fmt.Sprintf("callback argument %d", i+1))
-		g.line("if err != nil {\npanic(godeJSThrow(err))\n}")
+		g.line("%s, err = %s(godeJS, call.Arguments[%d], %q)", args[i], g.fromJS(p), i, fmt.Sprintf("callback argument %d", i+1))
+		g.line("if err != nil {\npanic(godeJSThrow(godeJS, err))\n}")
 		g.line("}")
 	}
 	call := f + "(" + strings.Join(args, ", ") + ")"
 	if fn.Result.Kind == check.KVoid {
-		g.line("if err := %s; err != nil {\npanic(godeJSThrow(err))\n}", call)
+		g.line("if err := %s; err != nil {\npanic(godeJSThrow(godeJS, err))\n}", call)
 		g.line("return goja.Undefined()")
 		g.line("}), nil")
 		return
 	}
 	g.line("r, err := %s", call)
-	g.line("if err != nil {\npanic(godeJSThrow(err))\n}")
+	g.line("if err != nil {\npanic(godeJSThrow(godeJS, err))\n}")
 	if g.goType(fn.Result) == "any" {
 		// undefined, as the callback wrote it.
 		g.line("if r == godeJSUndefined {\nreturn goja.Undefined()\n}")
@@ -357,8 +368,8 @@ func (g *gen) callbackToJS(f string, fn *check.Func) {
 		}
 		g.line("if r == nil {\nreturn %s\n}", missing)
 	}
-	g.line("v, err := %s(r)", g.toJS(fn.Result))
-	g.line("if err != nil {\npanic(godeJSThrow(err))\n}")
+	g.line("v, err := %s(godeJS, r)", g.toJS(fn.Result))
+	g.line("if err != nil {\npanic(godeJSThrow(godeJS, err))\n}")
 	g.line("return v")
 	g.line("}), nil")
 }
@@ -375,7 +386,7 @@ func (g *gen) fromJS(t *check.Type) string {
 	var body strings.Builder
 	saved := g.out
 	g.out = &body
-	g.line("func %s(v goja.Value, what string) (%s, error) {", name, g.goType(t))
+	g.line("func %s(godeJS *godeJSRT, v goja.Value, what string) (%s, error) {", name, g.goType(t))
 	switch t.Kind {
 	case check.KNumber:
 		g.line("return godeJSNumber(v, what)")
@@ -384,35 +395,35 @@ func (g *gen) fromJS(t *check.Type) string {
 	case check.KBool:
 		g.line("return godeJSBool(v, what)")
 	case check.KHandle:
-		g.line("return godeJSHandle(v, what)")
+		g.line("return godeJSHandle(godeJS, v, what)")
 	case check.KDate:
 		g.helper("godeJSDate")
 		g.line("return godeJSDateOf(v, what)")
 	case check.KUnknown:
 		g.line("var out %s", g.goType(t))
-		g.line("err := godeJSDecode(v, &out, what, true)")
+		g.line("err := godeJSDecode(godeJS, v, &out, what, true)")
 		g.line("return out, err")
 	case check.KNullable:
 		switch {
 		case t.Elem.Kind == check.KHandle:
 			g.line("if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {\nreturn nil, nil\n}")
-			g.line("return godeJSHandle(v, what)")
+			g.line("return godeJSHandle(godeJS, v, what)")
 		case t.Elem.Kind == check.KDate:
 			g.helper("godeJSDate")
 			g.line("if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {\nreturn nil, nil\n}")
 			g.line("return godeJSDateOf(v, what)")
 		case !t.Elem.IsReference():
 			g.line("if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {\nreturn nil, nil\n}")
-			g.line("x, err := %s(v, what)", g.fromJS(t.Elem))
+			g.line("x, err := %s(godeJS, v, what)", g.fromJS(t.Elem))
 			g.line("return &x, err")
 		default:
 			g.line("var out %s", g.goType(t))
-			g.line("err := godeJSDecode(v, &out, what, true)")
+			g.line("err := godeJSDecode(godeJS, v, &out, what, true)")
 			g.line("return out, err")
 		}
 	default:
 		g.line("var out %s", g.goType(t))
-		g.line("err := godeJSDecode(v, &out, what, false)")
+		g.line("err := godeJSDecode(godeJS, v, &out, what, false)")
 		g.line("return out, err")
 	}
 	g.line("}")

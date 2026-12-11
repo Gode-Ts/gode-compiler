@@ -44,9 +44,9 @@ export function run(s: string): string {
 	}
 	for _, want := range []string{
 		"func npmLib(x0 string, x1 *NpmLibOpts) (string, error) {",
-		`godeJSLookup("lib()", "m0", "default")`,
+		`godeJSLookup(godeJS, "lib()", "m0", "default")`,
 		"func npmLibObjRun(x0 float64) (float64, error) {",
-		`godeJSLookup("obj.run()", "m0", "obj", "run")`,
+		`godeJSLookup(godeJS, "obj.run()", "m0", "obj", "run")`,
 		"//go:embed gode_npm_bundle.js",
 	} {
 		if !strings.Contains(result.Go, want) {
