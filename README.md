@@ -411,7 +411,15 @@ Generated Go keeps TypeScript semantics where the languages differ:
   when the timer fires. Arrows can be async at the top
   level (a top-level `const f = async (...) => ...` is a function) and
   inside async functions, whose context they keep; they are called with
-  `await`.
+  `await`. A function type returning `Promise<T>`, as
+  `(n: number) => Promise<number>`, is an async function: an async arrow
+  or an async function passes as one, and runs in the context of the code
+  that passed it.
+- A promise the program is handed is already settled: `Promise<T>`
+  elsewhere than a result, as the `params: Promise<{ id: string }>` Next.js
+  gives a page, is `T`; `await` of a value is the value, and
+  `Promise.resolve(v)` is `v`.
+- Static methods can be generic: `static json<T>(data: T): Response`.
 - Tuples (`[number, number]`, `[string, T][]`, `[string, number?]`, up to 8
   elements) are Go structs with a field per element, written and read as
   JSON arrays. They are indexed by number literals (`r[0]`), destructured

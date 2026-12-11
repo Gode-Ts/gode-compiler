@@ -398,6 +398,11 @@ func (c *Checker) programClassMembers(ci *ClassInfo, cd *syntax.ClassDecl) {
 			c.errorf(m.Pos, "GODE_SUBSET_001", "static setters are not supported")
 		case m.Static && m.Kind == "get" && len(m.Params) != 0:
 			c.errorf(m.Pos, "GODE_TYPE_002", "a getter takes no parameters")
+		case m.Static && len(m.TypeParams) > 0 && !m.StaticBlock && m.Kind == "method":
+			// A generic static method is a generic function of the
+			// program named Class.method.
+			fd := &syntax.FuncDecl{Pos: m.Pos, Name: display, Async: m.Async, Params: m.Params, Result: m.Result, Body: m.Body, TypeParams: m.TypeParams}
+			c.declareGenericAs(fd, ci.GoName+"_"+names.Exported(goLocal(m.Name)))
 		case m.Static:
 			fi := method(m, display, ci.GoName+"_"+names.Exported(goLocal(m.Name)))
 			if m.StaticBlock {

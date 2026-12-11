@@ -60,7 +60,7 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 				return Invalid
 			}
 			c.funcResult(sym.Func)
-			if sym.Func.Type.Async || sym.Func.Declare {
+			if sym.Func.Declare {
 				c.errorf(e.Pos, "GODE_SUBSET_001", "%s can only be called, not used as a value", e.Name)
 			}
 		}
@@ -250,10 +250,20 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 			}
 			return c.promiseAll(call)
 		}
+		if ok {
+			if m, isMember := call.Fn.(*syntax.MemberExpr); isMember && m.Name == "resolve" {
+				if id, isIdent := m.X.(*syntax.Ident); isIdent && id.Name == "Promise" {
+					ok = false // await Promise.resolve(v): v
+				}
+			}
+		}
 		if !ok {
-			c.expr(e.X, nil)
-			c.errorf(e.Pos, "GODE_TYPE_002", "await target must be a call returning Promise<T>")
-			return Invalid
+			// await of a value is the value: a settled promise, such as
+			// the params Next.js passes a page, or a plain value.
+			if c.fn == nil || !c.fn.async {
+				c.errorf(e.Pos, "GODE_SUBSET_001", "await is only valid inside async functions")
+			}
+			return c.expr(e.X, expected)
 		}
 		if c.fn == nil || !c.fn.async {
 			c.errorf(e.Pos, "GODE_SUBSET_001", "await is only valid inside async functions")

@@ -26,11 +26,17 @@ type progGeneric struct {
 const maxInstances = 64
 
 func (c *Checker) declareGeneric(fd *syntax.FuncDecl) {
+	c.declareGenericAs(fd, names.Exported(fd.Name))
+}
+
+// declareGenericAs declares a generic function whose instances are named
+// goName_N.
+func (c *Checker) declareGenericAs(fd *syntax.FuncDecl, goName string) {
 	if fd.Declare {
 		c.errorf(fd.Pos, "GODE_SUBSET_001", "generic declare function is not supported")
 		return
 	}
-	fi := &FuncInfo{Decl: fd, Name: fd.Name, GoName: names.Exported(fd.Name), path: c.path, checked: true,
+	fi := &FuncInfo{Decl: fd, Name: fd.Name, GoName: goName, path: c.path, checked: true,
 		progGeneric: &progGeneric{decl: fd, insts: map[string]*FuncInfo{}}}
 	unknown := map[string]*Type{}
 	for _, tp := range fd.TypeParams {

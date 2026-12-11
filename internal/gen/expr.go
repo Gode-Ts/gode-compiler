@@ -322,6 +322,11 @@ func (g *gen) ident(e *syntax.Ident) string {
 		if impl, ok := g.impl[sym.Func]; ok {
 			return impl
 		}
+		if ft := sym.Func.Type; ft.Async {
+			// An async function as a value: like an async arrow, it runs
+			// in the context it is taken in.
+			return g.asyncValue(sym.GoName, ft)
+		}
 		return sym.GoName
 	}
 	if g.builders[sym] {
@@ -1521,4 +1526,27 @@ func fieldOf(st *check.Struct, name string) *check.Field {
 		}
 	}
 	return nil
+}
+
+// asyncValue wraps the async function name, which takes a context, as a
+// function value that uses the context of the code taking it.
+func (g *gen) asyncValue(name string, ft *check.Func) string {
+	ctx := "context.Background()"
+	if g.fn != nil && g.fn.ctx != "" {
+		ctx = g.fn.ctx
+	} else {
+		g.use("context")
+	}
+	params := make([]string, len(ft.Params))
+	args := []string{ctx}
+	for i, p := range ft.Params {
+		pn := fmt.Sprintf("gode_a%d", i)
+		params[i] = pn + " " + g.goType(p)
+		if ft.Rest && i == len(ft.Params)-1 {
+			params[i] = pn + " ..." + g.goType(p.Elem)
+			pn += "..."
+		}
+		args = append(args, pn)
+	}
+	return "func(" + strings.Join(params, ", ") + ")" + g.funcValueResult(ft) + " { return " + name + "(" + strings.Join(args, ", ") + ") }"
 }

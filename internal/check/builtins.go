@@ -753,6 +753,14 @@ func (c *Checker) namespaceCall(e *syntax.CallExpr, ns, method string) *Type {
 			return ArrayOf(String)
 		}
 		return ArrayOf(t.Elem)
+	case "Promise.resolve":
+		// A settled promise is its value.
+		if len(e.Args) != 1 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "Promise.resolve takes one argument")
+			c.args(e.Args)
+			return Invalid
+		}
+		return c.expr(e.Args[0], nil)
 	case "Promise.all":
 		c.errorf(e.Pos, "GODE_SUBSET_001", "Promise.all is only supported as const [a, b] = await Promise.all([...])")
 		c.args(e.Args)

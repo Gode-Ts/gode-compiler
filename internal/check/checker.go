@@ -1193,7 +1193,13 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 			fn.Names = append(fn.Names, p.Name)
 			fn.Rest = p.Rest
 		}
-		fn.Result = c.resolveType(te.Result)
+		if r := te.Result; r != nil && r.Kind == syntax.TypeName && r.Name == "Promise" && len(r.Args) == 1 {
+			// () => Promise<T>: an async function.
+			fn.Async = true
+			fn.Result = c.resolveType(r.Args[0])
+		} else {
+			fn.Result = c.resolveType(te.Result)
+		}
 		if fn.Result.Kind == KStruct && fn.Result.Struct == nil {
 			fn.Result = Invalid
 		}
@@ -1292,8 +1298,13 @@ func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 		}
 		return RecordOf(c.resolveType(te.Args[1]))
 	case "Promise":
-		c.errorf(te.Pos, "GODE_TYPE_002", "Promise<T> is only supported as the return type of an async function")
-		return Invalid
+		// A promise the program is given, as Next.js passes a page its
+		// params, is already settled: Promise<T> is T, and await of it
+		// the value.
+		if !arity(1) {
+			return Invalid
+		}
+		return c.resolveType(te.Args[0])
 	case "Partial", "Required", "Readonly":
 		if c.typeModule == "" {
 			// Partial<Opts>: Opts with every property optional, Required

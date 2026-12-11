@@ -93,7 +93,7 @@ export async function loadUser(id: string): Promise<User> {
 	}
 }
 
-func TestAwaitNonCallIsRejected(t *testing.T) {
+func TestAwaitOfValueIsTheValue(t *testing.T) {
 	src := []byte(`
 export async function loadValue(id: string): Promise<string> {
   const value: string = id
@@ -102,11 +102,11 @@ export async function loadValue(id: string): Promise<string> {
 `)
 
 	result := compiler.CompileFile("input.ts", src, config.Default().WithPackage("api"))
-	if !result.Diagnostics.HasErrors() {
-		t.Fatalf("expected diagnostics for await on non-call, got Go:\n%s", result.Go)
+	if result.Diagnostics.HasErrors() {
+		t.Fatalf("await of a value is the value, got:\n%s", result.Diagnostics.String())
 	}
-	if !strings.Contains(result.Diagnostics.String(), `GODE_TYPE_002`) || !strings.Contains(result.Diagnostics.String(), `await target must be a call returning Promise<T>`) {
-		t.Fatalf("unexpected diagnostics:\n%s", result.Diagnostics.String())
+	if !strings.Contains(result.Go, "return value, nil") {
+		t.Fatalf("unexpected Go:\n%s", result.Go)
 	}
 }
 

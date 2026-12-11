@@ -60,21 +60,7 @@ func (g *gen) goType(t *check.Type) string {
 				params[i] = "..." + g.goType(p.Elem)
 			}
 		}
-		result := ""
-		switch {
-		case t.Func.NPMCallback && t.Func.Result.Kind == check.KVoid:
-			result = " error"
-		case t.Func.NPMCallback:
-			result = " (" + g.goType(t.Func.Result) + ", error)"
-		case t.Func.Async && t.Func.Result.Kind == check.KVoid:
-			// An async arrow, which uses the context it was made in.
-			result = " error"
-		case t.Func.Async:
-			result = " (" + g.goType(t.Func.Result) + ", error)"
-		case t.Func.Result.Kind != check.KVoid:
-			result = " " + g.goType(t.Func.Result)
-		}
-		return "func(" + strings.Join(params, ", ") + ")" + result
+		return "func(" + strings.Join(params, ", ") + ")" + g.funcValueResult(t.Func)
 	case check.KLib:
 		return g.libType(t)
 	case check.KHandle:
@@ -406,4 +392,22 @@ func (g *gen) paramTypes(fn *check.Func) string {
 		out[i] = g.goType(p)
 	}
 	return strings.Join(out, ", ")
+}
+
+// funcValueResult spells the results of a function value of type f.
+func (g *gen) funcValueResult(f *check.Func) string {
+	switch {
+	case f.NPMCallback && f.Result.Kind == check.KVoid:
+		return " error"
+	case f.NPMCallback:
+		return " (" + g.goType(f.Result) + ", error)"
+	case f.Async && f.Result.Kind == check.KVoid:
+		// An async arrow, which uses the context it was made in.
+		return " error"
+	case f.Async:
+		return " (" + g.goType(f.Result) + ", error)"
+	case f.Result.Kind != check.KVoid:
+		return " " + g.goType(f.Result)
+	}
+	return ""
 }
