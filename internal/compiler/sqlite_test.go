@@ -57,7 +57,7 @@ func TestImportDiagnostics(t *testing.T) {
 		"renamed relative": {`import { a as b } from "./x"
 export function main(): void {}`, "renaming a on import is not supported"},
 		"default relative": {`import x from "./x"
-export function main(): void {}`, "import a file of the program by its names"},
+export function main(): void {}`, "./x has no default export"},
 		"unknown sqlite export": {`import { Table } from "gode:sqlite"
 export function main(): void {}`, `gode:sqlite has no export "Table"`},
 		"gonext default": {`import next from "gonext"

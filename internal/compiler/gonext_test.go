@@ -16,6 +16,8 @@ import (
 
 	"github.com/Gode-Ts/gode-compiler/internal/compiler"
 	"github.com/Gode-Ts/gode-compiler/internal/config"
+	"github.com/Gode-Ts/gode-compiler/internal/gen"
+	"github.com/Gode-Ts/gode-compiler/internal/npm"
 )
 
 func compileGonextApp(t *testing.T) compiler.Result {
@@ -70,9 +72,19 @@ func TestGonextConventions(t *testing.T) {
 			"app/page.tsx": `async function save(f: FormData) {}
 export default function P() { return <form action={save}></form> }`,
 		}, "save is not a server action"},
+		"function prop of a client component": {map[string]string{
+			"app/b.tsx": "\"use client\"\nexport function B({ onPick }: { onPick: () => void }) { return <button onClick={onPick}>x</button> }",
+			"app/page.tsx": `import { B } from "./b"
+export default function P() { return <B onPick={() => {}} /> }`,
+		}, "the prop onPick of the client component B is a function"},
+		"default import by another name": {map[string]string{
+			"app/c.tsx": "export default function Card() { return <p>x</p> }",
+			"app/page.tsx": `import Tarjeta from "./c"
+export default function P() { return <Tarjeta /> }`,
+		}, "import the default export of ./c by its name, Card"},
 		"event handler": {map[string]string{
 			"app/page.tsx": `export default function P() { return <button onClick={() => {}}>x</button> }`,
-		}, "event handlers run in the browser"},
+		}, "event handlers run in the browser: move this JSX to a client component"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -93,71 +105,10 @@ export default function P() { return <form action={save}></form> }`,
 // TestGonextServes builds the app with the gonext runtime next to this
 // repository and checks it over HTTP.
 func TestGonextServes(t *testing.T) {
-	runtime, _ := filepath.Abs("../../../gonext")
-	if _, err := os.Stat(filepath.Join(runtime, "go.mod")); err != nil {
-		t.Skip("the gonext runtime is not at ../gonext")
-	}
-	if _, err := exec.LookPath("go"); err != nil {
-		t.Skip("no go command")
-	}
 	result := compileGonextApp(t)
-	dir := t.TempDir()
-	write := func(name, src string) {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write("gode_gen.go", result.Go)
-	write("main.go", `package main
-
-import (
-	"log"
-	"os"
-
-	"github.com/Gode-Ts/gonext"
-)
-
-func main() {
-	app := gonext.New()
-	app.Public(os.Args[1])
-	BuildGonextApp(app)
-	log.Fatal(app.Listen(os.Args[2]))
-}
-`)
-	write("go.mod", fmt.Sprintf("module app\n\ngo 1.23.0\n\nrequire github.com/Gode-Ts/gonext v0.0.0\n\nreplace github.com/Gode-Ts/gonext => %s\n", runtime))
-	build := exec.Command("go", "build", "-o", "app", ".")
-	build.Dir = dir
-	build.Env = append(os.Environ(), "GOFLAGS=-mod=mod", "GOTOOLCHAIN=local")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build: %v\n%s", err, out)
-	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := ln.Addr().String()
-	ln.Close()
 	public, _ := filepath.Abs("testdata/gonext/public")
-	ctx, cancel := context.WithCancel(context.Background())
-	srv := exec.CommandContext(ctx, filepath.Join(dir, "app"), public, addr)
-	if err := srv.Start(); err != nil {
-		cancel()
-		t.Fatal(err)
-	}
-	defer func() {
-		cancel()
-		srv.Wait()
-	}()
-	base := "http://" + addr
+	base := serveGonext(t, result, nil, public)
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	for i := 0; ; i++ {
-		if _, err := client.Get(base + "/robots.txt"); err == nil {
-			break
-		} else if i > 100 {
-			t.Fatal(err)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
 	do := func(method, path, body string, hdr ...string) (int, http.Header, string) {
 		t.Helper()
 		req, _ := http.NewRequest(method, base+path, strings.NewReader(body))
@@ -212,4 +163,147 @@ func main() {
 	}
 	code, _, robots := do("GET", "/robots.txt", "")
 	expect("public", code == 200 && robots == "User-agent: *\n", code, robots)
+}
+
+// serveGonext builds the compiled app, with files written next to its Go,
+// against the gonext runtime next to this repository, and serves it with
+// public as its static files. It returns the server's URL.
+func serveGonext(t *testing.T, result compiler.Result, files map[string][]byte, public string) string {
+	t.Helper()
+	runtime, _ := filepath.Abs("../../../gonext")
+	if _, err := os.Stat(filepath.Join(runtime, "go.mod")); err != nil {
+		t.Skip("the gonext runtime is not at ../gonext")
+	}
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("no go command")
+	}
+	dir := t.TempDir()
+	write := func(name string, src []byte) {
+		if err := os.WriteFile(filepath.Join(dir, name), src, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("gode_gen.go", []byte(result.Go))
+	for name, b := range files {
+		write(name, b)
+	}
+	write("main.go", []byte(`package main
+
+import (
+	"log"
+	"os"
+
+	"github.com/Gode-Ts/gonext"
+)
+
+func main() {
+	app := gonext.New()
+	app.Public(os.Args[1])
+	BuildGonextApp(app)
+	log.Fatal(app.Listen(os.Args[2]))
+}
+`))
+	requires := "require github.com/Gode-Ts/gonext v0.0.0\n"
+	for mod, v := range result.GoRequires {
+		requires += "require " + mod + " " + v + "\n"
+	}
+	write("go.mod", []byte(fmt.Sprintf("module app\n\ngo 1.23.0\n\n%s\nreplace github.com/Gode-Ts/gonext => %s\n", requires, runtime)))
+	build := exec.Command("go", "build", "-o", "app", ".")
+	build.Dir = dir
+	build.Env = append(os.Environ(), "GOFLAGS=-mod=mod", "GOTOOLCHAIN=local")
+	if out, err := build.CombinedOutput(); err != nil {
+		if strings.Contains(string(out), "dial tcp") || strings.Contains(string(out), "no such host") {
+			t.Skipf("a module is not in the module cache and the network is unreachable:\n%s", out)
+		}
+		t.Fatalf("go build: %v\n%s", err, out)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	ln.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	srv := exec.CommandContext(ctx, filepath.Join(dir, "app"), public, addr)
+	if err := srv.Start(); err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cancel()
+		srv.Wait()
+	})
+	base := "http://" + addr
+	for i := 0; ; i++ {
+		conn, err := net.Dial("tcp", addr)
+		if err == nil {
+			conn.Close()
+			break
+		} else if i > 200 {
+			t.Fatal(err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return base
+}
+
+// TestGonextClient compiles an app with client components ("use client"),
+// renders them with the stand-in React of its node_modules, and checks the
+// islands the browser hydrates.
+func TestGonextClient(t *testing.T) {
+	result := compiler.CompileDir("testdata/gonext-client/src", config.Default().WithPackage("main").WithFramework("gonext"))
+	if result.Diagnostics.HasErrors() {
+		t.Fatalf("diagnostics:\n%s", result.Diagnostics.String())
+	}
+	var comps []string
+	for _, c := range result.Client {
+		comps = append(comps, filepath.Base(c.File)+":"+c.Export)
+	}
+	if got := strings.Join(comps, " "); got != "Box.tsx:Box Counter.tsx:default" {
+		t.Errorf("client components: %s", got)
+	}
+	for _, want := range []string{"func Counter(props *Props) (string, error) {", "return godeIsland(0, ", `"children")`, "app.Client(godeClientJS)"} {
+		if !strings.Contains(result.Go, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+	if strings.Contains(result.Go, "func Plural(") {
+		t.Error("ui/fmt.ts, which only client code imports, is in the Go program")
+	}
+	root, _ := filepath.Abs("testdata/gonext-client")
+	ssr, browser, err := npm.ClientBundles(result.Client, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := serveGonext(t, result, map[string][]byte{gen.ClientSSR: ssr, gen.ClientJS: browser}, t.TempDir())
+	resp, err := http.Get(base + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	page := string(b)
+	for _, want := range []string{
+		`<main><gode-island data-c="1" data-p="{&#34;initial&#34;:3,&#34;label&#34;:&#34;Clicks&#34;,&#34;tags&#34;:[&#34;go&#34;,&#34;ts&#34;]}"><div class="counter"><p>Clicks: 3 clicks</p><button>+1</button><ul><li>go</li><li>ts</li></ul></div></gode-island>`,
+		`<gode-island data-c="0" data-p="{&#34;title&#34;:&#34;Caja&#34;,&#34;children&#34;:&#34;&lt;p&gt;Server &lt;b&gt;HTML&lt;/b&gt;&lt;/p&gt;&#34;}" data-s="children"><section><h2>Caja</h2><div class="body"><gode-slot style="display:contents"><p>Server <b>HTML</b></p></gode-slot></div></section></gode-island></main>`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("missing %s in:\n%s", want, page)
+		}
+	}
+	i := strings.Index(page, `<script src="/_gonext/js/client-`)
+	if i < 0 {
+		t.Fatalf("no client script in:\n%s", page)
+	}
+	src := page[i+len(`<script src="`):]
+	src = src[:strings.IndexByte(src, '"')]
+	resp, err = http.Get(base + src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || !strings.Contains(string(b), "gode-island") || resp.Header.Get("Content-Type") != "text/javascript; charset=utf-8" {
+		t.Errorf("client script: %d %s", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
 }

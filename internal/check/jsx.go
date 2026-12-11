@@ -93,7 +93,7 @@ func (c *Checker) jsxAttr(e *syntax.JSXElement, a *syntax.JSXAttr) {
 	t := c.expr(a.Value, nil)
 	if t.Kind == KFunc {
 		if strings.HasPrefix(a.Name, "on") {
-			c.errorf(a.Pos, "GODE_SUBSET_001", "%s: event handlers run in the browser, in a client component, which gonext does not support yet; use a <form> with a server action", a.Name)
+			c.errorf(a.Pos, "GODE_SUBSET_001", "%s: event handlers run in the browser: move this JSX to a client component, a file starting with \"use client\", or use a <form> with a server action", a.Name)
 		} else if a.Name == "action" || a.Name == "formAction" {
 			c.errorf(a.Pos, "GODE_SUBSET_001", "%s takes a server action of gonext: a function of a \"use server\" file", a.Name)
 		} else {

@@ -93,6 +93,9 @@ func (g *gen) gonextApp(routes []GonextRoute) {
 			panic(fmt.Sprintf("gen: unknown gonext file kind %q", r.Kind))
 		}
 	}
+	if g.helpers["godeIsland"] {
+		g.line("app.Client(godeClientJS)")
+	}
 	for _, fi := range check.ServerActions(g.info) {
 		if w, ok := funcs["__gonextAction_"+fi.Name]; ok {
 			g.line("app.Action(%s, %s)", strconv.Quote(fi.Name), w)

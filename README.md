@@ -351,7 +351,8 @@ Generated Go keeps TypeScript semantics where the languages differ:
   elements follow React. A component is a function of its props, called
   where its element is (awaited when async); `c ? a : b`, `a && b`,
   `a || b`, `a ?? b` and arrays are children. Event handlers (`onClick`)
-  are not supported: they need client components. `renderToStaticMarkup`
+  run in the browser: in a gonext app they go in client components (see
+  below); elsewhere they are not supported. `renderToStaticMarkup`
   of react-dom/server gives the HTML. Imports starting with `@/` are files
   of the program, as Next.js's alias.
 - `import { Request, Response } from "gonext"` gives the types of gonext
@@ -728,9 +729,39 @@ the first error ends the rest through the context. Functions that change
 module state run one at a time, as gode's other frameworks do; pages that
 only read a database render in parallel.
 
-Not supported yet: client components (`"use client"`, event handlers,
-hooks), streaming and `loading.tsx`, parallel and intercepting routes,
-middleware, and `title.template` in metadata.
+### Client components
+
+A file starting with `"use client"` holds client components, as in
+Next.js: hooks (`useState`, `useEffect`, ...), event handlers, and any
+npm package, run by React itself. The server never compiles them to Go;
+in their place the program gets the components the file exports (named
+with a capital letter), typed by their props. Where a server component
+uses one, React renders it on the server, in a pool of goja runtimes, one
+per CPU, so renders run in parallel, and the HTML goes inside a
+`<gode-island>` with its props as JSON; the page then loads one script
+that hydrates every island with React's `hydrateRoot`. The files only
+client code imports go to the browser only.
+
+- React and react-dom come from the app's `node_modules` (`npm install
+  react react-dom`); godec bundles the components twice with esbuild,
+  into `gode_client_ssr.js` (the server's render) and `gode_client.js`
+  (served at `/_gonext/js/client-<hash>.js`, cached forever).
+- Props cross as JSON: strings, numbers, booleans, arrays and objects of
+  them. JSX given as a prop (`children`) is rendered on the server and
+  shown as is. A function, a `Date`, `Map`, `Set` or class instance is an
+  error, as functions are in Next.js; pass the data and define the
+  handler in the client component.
+- In client code `next/link`'s `Link` is an `<a>` and `next/navigation`'s
+  `useRouter()` has `push`, `replace`, `back`, `forward` and `refresh`
+  (a reload).
+- A file's default export is imported by its name
+  (`import Counter from "./Counter"` for `export default function
+  Counter`), as the files of a program share their names.
+
+Not supported yet: streaming and `loading.tsx`, parallel and
+intercepting routes, middleware, `title.template` in metadata, and in
+client code `usePathname`, `useSearchParams` and server actions passed as
+props.
 
 ## Go packages
 

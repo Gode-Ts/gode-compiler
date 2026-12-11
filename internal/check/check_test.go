@@ -221,11 +221,22 @@ function meta(): string {
 function touchMeta(): void {
   meta2.title = "y"
 }
+const FILTERS = [{ key: "all", label: "Todas" }, { key: "done", label: "Hechas" }]
+const ROWS = [{ id: 1, count: 0 }]
+function filterLabels(): string {
+  return FILTERS.map((f) => f.label).join(",") + FILTERS.length
+}
+function rowCount(): number {
+  for (const r of ROWS) {
+    r.count++
+  }
+  return ROWS[0].count
+}
 `)
 	if diags != "" {
 		t.Fatal(diags)
 	}
-	want := map[string]bool{"useConfig": false, "useCounter": true, "hasLevel": false, "addName": true, "meta": false, "touchMeta": true}
+	want := map[string]bool{"useConfig": false, "useCounter": true, "hasLevel": false, "addName": true, "meta": false, "touchMeta": true, "filterLabels": false, "rowCount": true}
 	for _, fi := range info.Funcs {
 		if w, ok := want[fi.Name]; ok && fi.UsesModuleState != w {
 			t.Errorf("%s: state=%v, want %v", fi.Name, fi.UsesModuleState, w)

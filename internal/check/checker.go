@@ -112,12 +112,15 @@ type FuncInfo struct {
 	// run together, and apart from those that write.
 	UsesModuleState bool
 	ReadsState      bool
-	calls           []*FuncInfo
-	throwCalls      []*FuncInfo // calls outside try blocks
-	throwsDirectly  bool
-	path            string
-	checking        bool
-	checked         bool
+	// Client is the index plus one of a component of a "use client"
+	// file, which React renders in JavaScript.
+	Client         int
+	calls          []*FuncInfo
+	throwCalls     []*FuncInfo // calls outside try blocks
+	throwsDirectly bool
+	path           string
+	checking       bool
+	checked        bool
 }
 
 // ArrowInfo describes an arrow function value.
@@ -478,6 +481,7 @@ type Checker struct {
 	writtenVars    map[string]bool
 	writingClasses map[string]bool
 	readOnlyVars   map[string]bool
+	writtenFields  map[string]bool // names of fields the program assigns
 	// goPkgs are the Go packages the program imports, and goTypeNames
 	// the types it names from them.
 	goPkgs      GoPackages
@@ -1430,7 +1434,7 @@ func (c *Checker) declareFunc(fd *syntax.FuncDecl) {
 		c.declareGeneric(fd)
 		return
 	}
-	fi := &FuncInfo{Decl: fd, Name: fd.Name, GoName: names.Exported(fd.Name), Declare: fd.Declare, path: c.path}
+	fi := &FuncInfo{Decl: fd, Name: fd.Name, GoName: names.Exported(fd.Name), Declare: fd.Declare, Client: fd.Client, path: c.path}
 	fi.Type = c.signature(fd.Pos, fd.Name, fd.Params, fd.Result, fd.Async, fd.Declare)
 	if fd.Generator {
 		switch {
@@ -1442,6 +1446,9 @@ func (c *Checker) declareFunc(fd *syntax.FuncDecl) {
 		}
 	}
 	c.params(fi, fd.Params)
+	if fi.Client > 0 && len(fi.Type.Params) > 0 {
+		c.clientProps(fd.Pos, fd.Name, fi.Type.Params[0])
+	}
 	c.funcs[fd.Name] = fi
 	c.Info.Funcs = append(c.Info.Funcs, fi)
 	c.module.syms[fd.Name] = &Symbol{Name: fd.Name, GoName: fi.GoName, Kind: SymFunc, Type: &Type{Kind: KFunc, Func: fi.Type}, Const: true, Func: fi}
@@ -1647,7 +1654,8 @@ func (c *Checker) inferResult(pos syntax.Pos, returns []*Type) *Type {
 func (c *Checker) propagate() {
 	for {
 		for _, fi := range c.Info.Funcs {
-			fi.Type.Throws = fi.throwsDirectly && !fi.Declare
+			// A client component renders in JavaScript, which may throw.
+			fi.Type.Throws = fi.throwsDirectly && !fi.Declare || fi.Client > 0
 		}
 		for changed := true; changed; {
 			changed = false
@@ -1742,6 +1750,11 @@ func (c *Checker) moduleVar(v *syntax.VarStmt) {
 	}
 	if v.Const && typ.Kind == KArray && goBasic0(typ.Elem) && c.readOnlyVars[v.Name] {
 		// const PRIORITIES = ["alta", ...], only read: shared safely.
+		mutable = false
+	}
+	if v.Const && typ.Kind == KArray && c.readOnlyVars[v.Name] && c.unwrittenStruct(typ.Elem) {
+		// const FILTERS = [{ key: "all", label: "Todas" }, ...], only
+		// read, and no object's key or label is ever assigned.
 		mutable = false
 	}
 	sym := &Symbol{Name: v.Name, GoName: goModuleVar(v.Name), Kind: SymModuleVar, Type: typ, Const: v.Const, Mutable: mutable}
@@ -3985,6 +3998,39 @@ func allBasicFields(st *Struct) bool {
 			t = t.Elem
 		}
 		if !goBasic0(t) {
+			return false
+		}
+	}
+	return true
+}
+
+// clientProps reports the props of a client component the server cannot
+// send to the browser, which gets them as JSON: functions, as in Next.js.
+func (c *Checker) clientProps(pos syntax.Pos, name string, props *Type) {
+	t := NonNull(props)
+	if t.Kind != KStruct {
+		return
+	}
+	for _, f := range t.Struct.Fields {
+		ft := NonNull(f.Type)
+		switch ft.Kind {
+		case KFunc:
+			c.errorf(pos, "GODE_SUBSET_001", "the prop %s of the client component %s is a function, which the server cannot send to the browser; make it a server action called by a form, or define it in a client component", f.Name, name)
+		case KGo, KLib, KHandle, KError, KDate, KMap, KSet, KRegExp:
+			c.errorf(pos, "GODE_SUBSET_001", "the prop %s of the client component %s is %s, which gonext sends to the browser only as JSON: pass it as strings, numbers, arrays or objects", f.Name, name, ft)
+		}
+	}
+}
+
+// unwrittenStruct reports whether t is an object literal's type, of
+// strings, numbers and booleans, none of whose fields the program assigns
+// on any object.
+func (c *Checker) unwrittenStruct(t *Type) bool {
+	if t.Kind != KStruct || t.Struct.Class != nil || t.Struct.External || !allBasicFields(t.Struct) || c.writtenFields["*"] {
+		return false
+	}
+	for _, f := range t.Struct.Fields {
+		if c.writtenFields[f.Name] {
 			return false
 		}
 	}

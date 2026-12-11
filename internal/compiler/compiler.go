@@ -14,6 +14,7 @@ import (
 	"github.com/Gode-Ts/gode-compiler/internal/dts"
 	"github.com/Gode-Ts/gode-compiler/internal/gen"
 	"github.com/Gode-Ts/gode-compiler/internal/goimport"
+	"github.com/Gode-Ts/gode-compiler/internal/npm"
 	"github.com/Gode-Ts/gode-compiler/internal/syntax"
 )
 
@@ -27,6 +28,10 @@ type Result struct {
 	// GoRequires are Go modules the generated code imports besides the
 	// framework's, by version.
 	GoRequires map[string]string
+	// Client are the client components ("use client") of a Next.js app, in
+	// the order the generated Go numbers them: React renders them, from
+	// the bundles gen.ClientSSR and gen.ClientJS.
+	Client []npm.Component
 	// Gonext is set for a Next.js app: the Go has BuildGonextApp, and
 	// imports github.com/Gode-Ts/gonext.
 	Gonext bool
@@ -91,6 +96,19 @@ func compileTyped(sources []sourceFile, cfg config.Config, srcDir string) (resul
 	app := ""
 	if cfg.Framework == "gonext" || cfg.Framework == "" {
 		app = appDir(srcDir)
+	}
+	if diags := defaultImports(files, srcDir); len(diags) > 0 {
+		result.Diagnostics = append(result.Diagnostics, diags...)
+		return result
+	}
+	var client []npm.Component
+	if app != "" {
+		kept, comps, diags := splitClient(files, srcDir)
+		result.Diagnostics = append(result.Diagnostics, diags...)
+		if diags.HasErrors() {
+			return result
+		}
+		files, client = kept, comps
 	}
 	if app != "" {
 		kept, synth, routes, original, diags := prepareGonext(files, app)
@@ -168,6 +186,10 @@ func compileTyped(sources []sourceFile, cfg config.Config, srcDir string) (resul
 	result.Go = goSrc
 	result.Gonext = gonextRoutes != nil
 	result.NPMModules = info.NPMModules
+	if len(client) > 0 {
+		result.Client = client
+		goRequires[npm.GojaModule] = npm.GojaVersion
+	}
 	if info.UsesSQLite {
 		goRequires[SQLiteGoModule] = SQLiteGoVersion
 	}

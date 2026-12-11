@@ -160,6 +160,10 @@ func Generate(files []*syntax.File, info *check.Info, opts Options) (string, err
 	}
 	for _, fi := range info.Funcs {
 		if fi.Declare {
+			if fi.Client > 0 {
+				g.clientComponent(fi)
+				g.line("")
+			}
 			continue
 		}
 		g.function(fi)

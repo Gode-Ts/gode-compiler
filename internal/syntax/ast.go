@@ -120,6 +120,9 @@ type FuncDecl struct {
 	// ServerAction marks a Next.js server action: a function of a
 	// "use server" file, or one whose body starts with "use server".
 	ServerAction bool
+	// Client is set, to its index plus one, on the declaration that
+	// stands for a component of a "use client" file, which React renders.
+	Client int
 }
 
 // TypeParam is <T extends Constraint = Default>.

@@ -985,6 +985,7 @@ func (c *Checker) implCopies() {
 // assign this.f.
 func (c *Checker) findWrites(files []*syntax.File) {
 	c.writtenVars = map[string]bool{}
+	c.writtenFields = map[string]bool{}
 	c.writingClasses = map[string]bool{}
 	target := func(a *syntax.AssignStmt) syntax.Expr {
 		switch t := a.Target.(type) {
@@ -1011,11 +1012,25 @@ func (c *Checker) findWrites(files []*syntax.File) {
 				if id, ok := target(n).(*syntax.Ident); ok {
 					c.writtenVars[id.Name] = true
 				}
+				// The fields the program writes, of any object.
+				switch t := n.Target.(type) {
+				case *syntax.MemberExpr:
+					c.writtenFields[t.Name] = true
+				case *syntax.IndexExpr:
+					if k, ok := t.Index.(*syntax.StringLit); ok {
+						c.writtenFields[k.Value] = true
+					}
+				}
 			case *syntax.Ident:
 				uses[n.Name] = append(uses[n.Name], n)
 			case *syntax.CallExpr:
 				if m, ok := n.Fn.(*syntax.MemberExpr); ok && readingMethods[m.Name] {
 					readOnly(m.X)
+				}
+				if m, ok := n.Fn.(*syntax.MemberExpr); ok && m.Name == "assign" && len(n.Args) >= 1 {
+					if _, lit := n.Args[0].(*syntax.ObjectLit); !lit {
+						c.writtenFields["*"] = true // Object.assign(x, ...)
+					}
 				}
 				if m, ok := n.Fn.(*syntax.MemberExpr); ok && m.Name == "stringify" && len(n.Args) >= 1 {
 					if id, ok := m.X.(*syntax.Ident); ok && id.Name == "JSON" {

@@ -111,6 +111,19 @@ func runCompileLike(args []string, stdout, stderr io.Writer, emit bool) int {
 			return 1
 		}
 	}
+	if len(result.Client) > 0 {
+		ssr, browser, err := npm.ClientBundles(result.Client, cfg.NPMRoot)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		for name, b := range map[string][]byte{gen.ClientSSR: ssr, gen.ClientJS: browser} {
+			if err := os.WriteFile(filepath.Join(cfg.Out, name), b, 0o644); err != nil {
+				fmt.Fprintf(stderr, "failed to write the client bundle: %v\n", err)
+				return 1
+			}
+		}
+	}
 	if len(result.NPMModules) == 0 && len(result.GoRequires) > 0 {
 		// Go modules the generated code needs, as the npm manifest lists
 		// them.

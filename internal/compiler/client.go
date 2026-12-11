@@ -1,0 +1,184 @@
+package compiler
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/Gode-Ts/gode-compiler/internal/diagnostics"
+	"github.com/Gode-Ts/gode-compiler/internal/npm"
+	"github.com/Gode-Ts/gode-compiler/internal/syntax"
+)
+
+// splitClient takes the "use client" files out of the Go program, with the
+// files only they import, and puts in their place declarations of the
+// components they export, with the types of their props. The components
+// are numbered as FuncDecl.Client says.
+func splitClient(files []*syntax.File, srcDir string) ([]*syntax.File, []npm.Component, diagnostics.List) {
+	byPath := map[string]*syntax.File{}
+	anyClient := false
+	for _, f := range files {
+		byPath[f.Path] = f
+		anyClient = anyClient || f.Client
+	}
+	if !anyClient {
+		return files, nil, nil
+	}
+	imports := func(f *syntax.File) []*syntax.File {
+		var out []*syntax.File
+		for _, imp := range f.Imports {
+			if t := resolveImport(f.Path, imp.Source, srcDir, byPath); t != nil {
+				out = append(out, t)
+			}
+		}
+		return out
+	}
+	// Files the client files import, through any file.
+	clientReach := map[*syntax.File]bool{}
+	var visitClient func(f *syntax.File)
+	visitClient = func(f *syntax.File) {
+		for _, t := range imports(f) {
+			if !clientReach[t] && !t.Client {
+				clientReach[t] = true
+				visitClient(t)
+			}
+		}
+	}
+	for _, f := range files {
+		if f.Client {
+			visitClient(f)
+		}
+	}
+	// Files the server's import, not through client files.
+	serverReach := map[*syntax.File]bool{}
+	var visitServer func(f *syntax.File)
+	visitServer = func(f *syntax.File) {
+		for _, t := range imports(f) {
+			if !serverReach[t] && !t.Client {
+				serverReach[t] = true
+				visitServer(t)
+			}
+		}
+	}
+	for _, f := range files {
+		if !f.Client && !clientReach[f] {
+			serverReach[f] = true
+			visitServer(f)
+		}
+	}
+	var kept []*syntax.File
+	var comps []npm.Component
+	var diags diagnostics.List
+	for _, f := range files {
+		switch {
+		case f.Client:
+			decl, found, ds := clientDecl(f, srcDir, byPath, serverReach, len(comps))
+			comps = append(comps, found...)
+			diags = append(diags, ds...)
+			kept = append(kept, decl)
+		case clientReach[f] && !serverReach[f]:
+			// Only client code imports it: it runs in the browser.
+		default:
+			kept = append(kept, f)
+		}
+	}
+	return kept, comps, diags
+}
+
+// clientDecl is the declaration file standing for the client file f: its
+// types, and a declaration for each component it exports.
+func clientDecl(f *syntax.File, srcDir string, byPath map[string]*syntax.File, server map[*syntax.File]bool, first int) (*syntax.File, []npm.Component, diagnostics.List) {
+	decl := &syntax.File{Path: f.Path, Types: f.Types, DefaultExport: f.DefaultExport}
+	for _, imp := range f.Imports {
+		// The types it imports, from the program's files.
+		t := resolveImport(f.Path, imp.Source, srcDir, byPath)
+		if t != nil && (server[t] || t.Client) {
+			decl.Imports = append(decl.Imports, imp)
+		}
+	}
+	var comps []npm.Component
+	var diags diagnostics.List
+	for _, fd := range f.Funcs {
+		isDefault := f.DefaultExport == fd.Name
+		if !fd.Exported && !isDefault || fd.Name == "" || !(fd.Name[0] >= 'A' && fd.Name[0] <= 'Z') {
+			continue
+		}
+		out := &syntax.FuncDecl{Pos: fd.Pos, Name: fd.Name, Exported: true, Declare: true, Result: fd.Result, Client: first + len(comps) + 1}
+		if out.Result == nil {
+			out.Result = &syntax.TypeExpr{Pos: fd.Pos, Kind: syntax.TypeName, Name: "React.ReactNode"}
+		}
+		if len(fd.Params) > 0 {
+			p := fd.Params[0]
+			if p.Type == nil {
+				pos := diagnostics.Position{Line: fd.Pos.Line, Column: fd.Pos.Col}
+				diags = append(diags, diagnostics.Errorf(f.Path, pos, "GODE_TYPE_001", "the props of the client component %s need a type", fd.Name))
+				continue
+			}
+			out.Params = []*syntax.Param{{Pos: p.Pos, Name: "props", Type: p.Type, Optional: p.Optional}}
+		}
+		export := fd.Name
+		if isDefault {
+			export = "default"
+		}
+		decl.Funcs = append(decl.Funcs, out)
+		comps = append(comps, npm.Component{File: f.Path, Export: export})
+	}
+	return decl, comps, diags
+}
+
+// resolveImport is the program file a relative or "@/" import names, or
+// nil.
+func resolveImport(from, source, srcDir string, byPath map[string]*syntax.File) *syntax.File {
+	var base string
+	switch {
+	case strings.HasPrefix(source, "./"), strings.HasPrefix(source, "../"):
+		base = filepath.Join(filepath.Dir(from), source)
+	case strings.HasPrefix(source, "@/"):
+		base = filepath.Join(srcDir, source[2:])
+	default:
+		return nil
+	}
+	for _, ext := range []string{"", ".ts", ".tsx", "/index.ts", "/index.tsx"} {
+		if f := byPath[base+ext]; f != nil {
+			if ext == "" {
+				if st, err := os.Stat(base); err == nil && st.IsDir() {
+					continue
+				}
+			}
+			return f
+		}
+	}
+	return nil
+}
+
+// defaultImports lets a file import the default export of another by its
+// name, as import Counter from "./Counter": the files of a program share
+// their names, so that import names it already.
+func defaultImports(files []*syntax.File, srcDir string) diagnostics.List {
+	byPath := map[string]*syntax.File{}
+	for _, f := range files {
+		byPath[f.Path] = f
+	}
+	var diags diagnostics.List
+	for _, f := range files {
+		for _, imp := range f.Imports {
+			if imp.Default == "" {
+				continue
+			}
+			t := resolveImport(f.Path, imp.Source, srcDir, byPath)
+			if t == nil {
+				continue
+			}
+			pos := diagnostics.Position{Line: imp.Pos.Line, Column: imp.Pos.Col}
+			switch t.DefaultExport {
+			case imp.Default:
+				imp.Default = ""
+			case "":
+				diags = append(diags, diagnostics.Errorf(f.Path, pos, "GODE_BIND_003", "%s has no default export", imp.Source))
+			default:
+				diags = append(diags, diagnostics.Errorf(f.Path, pos, "GODE_SUBSET_001", "import the default export of %s by its name, %s: the files of a program share their names", imp.Source, t.DefaultExport))
+			}
+		}
+	}
+	return diags
+}
