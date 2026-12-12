@@ -485,9 +485,9 @@ export type LinkProps = {
   scroll?: boolean
 }
 
-export function Link({ href, children, className, id, title, target, rel, replace, scroll }: LinkProps): React.ReactNode {
+export function Link({ href, children, className, id, title, target, rel, prefetch, replace, scroll }: LinkProps): React.ReactNode {
   return (
-    <a href={href} className={className} id={id} title={title} target={target} rel={rel} data-gode-link={(replace ? "replace" : "") + (scroll === false ? " noscroll" : "")}>
+    <a href={href} className={className} id={id} title={title} target={target} rel={rel} data-gode-link={(replace ? "replace" : "") + (scroll === false ? " noscroll" : "") + (prefetch === false ? " noprefetch" : "")}>
       {children}
     </a>
   )

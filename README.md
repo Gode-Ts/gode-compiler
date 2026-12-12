@@ -831,9 +831,13 @@ component renders its items at once (`await Promise.all`). A boundary's
 content runs after the function around it returns, and takes the module
 lock it needs itself.
 
-Not supported yet: parallel and intercepting routes, a middleware
-rewriting to another host, prefetching `Link`s, and `loading.tsx` during a
-client-side navigation (the page comes whole).
+A `Link` prefetches its page's loading state (the layouts and
+`loading.tsx`) when it shows or the pointer is on it, and a client-side
+navigation shows it until the page comes, as in Next.js; `prefetch={false}`
+renders `data-gode-link="noprefetch"` and turns it off.
+
+Not supported yet: parallel and intercepting routes, and a middleware
+rewriting to another host.
 
 ## Go packages
 

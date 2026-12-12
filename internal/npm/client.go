@@ -116,7 +116,7 @@ function hrefOf(href) {
   return (href.pathname || "") + q + (href.hash ? "#" + href.hash : "");
 }
 export default function Link({ href, children, prefetch, replace, scroll, ...rest }) {
-  return createElement("a", { href: hrefOf(href), ...rest, "data-gode-link": (replace ? "replace" : "") + (scroll === false ? " noscroll" : "") }, children);
+  return createElement("a", { href: hrefOf(href), ...rest, "data-gode-link": (replace ? "replace" : "") + (scroll === false ? " noscroll" : "") + (prefetch === false ? " noprefetch" : "") }, children);
 }`,
 	// On the server a component reading the URL renders with the
 	// request's, which __godeRender sets; in the browser it is location's.
@@ -147,7 +147,7 @@ export function useRouter() {
     back() { history.back(); },
     forward() { history.forward(); },
     refresh() { if (globalThis.__godeRefresh) globalThis.__godeRefresh(); else location.reload(); },
-    prefetch() {},
+    prefetch(url) { if (globalThis.__godePrefetch) globalThis.__godePrefetch(url); },
   };
 }`,
 }
@@ -304,9 +304,18 @@ globalThis.__godeRefresh = refresh;
 let navSeq = 0, shown = location.pathname + location.search;
 async function navigate(url, opts) {
   const u = new URL(url, location.href), seq = ++navSeq;
+  // The page's loading state (its loading.tsx), prefetched or asked for
+  // now, shows until the page comes, as in Next.js.
+  let arrived = false, painted = false;
+  loadingOf(u.href).then(function (shell) {
+    if (shell == null || arrived || seq !== navSeq) return;
+    painted = true;
+    show(u.href, shell, opts);
+  });
   let res, html;
   try {
     res = await fetch(u.href, { headers: { "X-Gonext-Refresh": "1" } });
+    arrived = true;
     if (seq !== navSeq) return;
     if (res.headers.get("X-Gonext-Reload") || !(res.headers.get("content-type") || "").startsWith("text/html")) {
       // Not a page (a route handler, a file): the browser loads it.
@@ -319,9 +328,56 @@ async function navigate(url, opts) {
     return;
   }
   if (seq !== navSeq) return;
-  show(res.redirected ? res.url : u.href, html, opts);
+  const href = res.redirected ? res.url : u.href;
+  if (!painted) { show(href, html, opts); return; }
+  // In place of the loading state, at the history entry it made.
+  if (href !== u.href) history.replaceState(history.state, "", href);
+  shown = location.pathname + location.search;
+  render(html, true);
 }
 globalThis.__godeNavigate = navigate;
+
+// Prefetch, as Next.js's Link: the loading state of the page a Link goes
+// to, when the Link shows or the pointer is on it, kept for 5 minutes (a
+// page without a loading.tsx has none: the server answers 204). The page
+// itself, dynamic, is asked for on the click.
+const loadings = new Map();
+function loadingOf(href) {
+  const u = new URL(href, location.href), key = u.pathname + u.search;
+  const had = loadings.get(key);
+  if (had && Date.now() - had.at < 300000) return had.p;
+  const p = fetch(u.href, { headers: { "X-Gonext-Refresh": "1", "X-Gonext-Loading": "1" } }).then(function (res) {
+    const page = res.status === 200 && !res.redirected && (res.headers.get("content-type") || "").startsWith("text/html");
+    return page ? res.text() : null;
+  }).catch(function () { return null; });
+  loadings.set(key, { at: Date.now(), p: p });
+  return p;
+}
+globalThis.__godePrefetch = loadingOf;
+function prefetchable(a) {
+  if (!a || !a.hasAttribute("data-gode-link") || a.getAttribute("data-gode-link").split(/\s+/).includes("noprefetch")) return false;
+  if (a.target && a.target !== "_self" || a.hasAttribute("download")) return false;
+  const u = new URL(a.href, location.href);
+  return u.origin === location.origin && !(u.pathname === location.pathname && u.search === location.search);
+}
+const seen = typeof IntersectionObserver === "function" ? new IntersectionObserver(function (entries) {
+  for (const e of entries) {
+    if (!e.isIntersecting) continue;
+    seen.unobserve(e.target);
+    if (prefetchable(e.target)) loadingOf(e.target.href);
+  }
+}) : null;
+function watchLinks() {
+  if (!seen) return;
+  for (const a of document.querySelectorAll("a[data-gode-link]")) if (!a.__godeSeen) { a.__godeSeen = true; seen.observe(a); }
+}
+function onPointer(e) {
+  const a = e.target.closest && e.target.closest("a[data-gode-link]");
+  if (prefetchable(a)) loadingOf(a.href);
+}
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", watchLinks); else watchLinks();
+document.addEventListener("pointerenter", onPointer, true);
+document.addEventListener("touchstart", onPointer, { capture: true, passive: true });
 // show puts page html, of href, in place of the one shown; opts.pop for
 // the browser's back or forward, to the scroll position opts.y.
 function show(href, html, opts) {
@@ -357,6 +413,7 @@ function render(html, nav) {
     navigating = false;
   }
   hydrate();
+  watchLinks();
 }
 // syncHead puts the metadata of the new page in the head, and its
 // stylesheets not there yet.
