@@ -500,6 +500,8 @@ type Checker struct {
 	// funcGoNames are the Go names of the program's functions, which a
 	// type of the same name, as Point for point(), keeps apart from.
 	funcGoNames map[string]bool
+	// funcGo is the Go name of each function of the program.
+	funcGo map[string]string
 	// thisClass is the class whose members are being typed.
 	thisClass      *ClassInfo
 	pendingClasses []*ClassInfo
@@ -631,12 +633,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 
 	asyncArrowFuncs(files)
 	markNoReturn(files)
-	c.funcGoNames = map[string]bool{}
-	for _, f := range files {
-		for _, fd := range f.Funcs {
-			c.funcGoNames[names.Exported(fd.Name)] = true
-		}
-	}
+	c.funcGoNames, c.funcGo = funcGoNames(files)
 	c.declareEnums(files)
 	c.nullChecked, c.truthChecked = nullCheckedNames(files)
 	c.collectModules(files)
@@ -1438,7 +1435,7 @@ func (c *Checker) declareFunc(fd *syntax.FuncDecl) {
 		c.declareGeneric(fd)
 		return
 	}
-	fi := &FuncInfo{Decl: fd, Name: fd.Name, GoName: names.Exported(fd.Name), Declare: fd.Declare, Client: fd.Client, path: c.path}
+	fi := &FuncInfo{Decl: fd, Name: fd.Name, GoName: c.funcGoName(fd.Name), Declare: fd.Declare, Client: fd.Client, path: c.path}
 	fi.Type = c.signature(fd.Pos, fd.Name, fd.Params, fd.Result, fd.Async, fd.Declare)
 	if fd.Generator {
 		switch {
@@ -3714,6 +3711,59 @@ func nonNullAssign(c *Checker, a *syntax.AssignStmt) bool {
 	}
 	t := c.Info.Types[a.Value]
 	return t != nil && t.Kind != KNullable && t.Kind != KNull && t.Kind != KInvalid && t.Kind != KUnknown
+}
+
+// funcGoNames gives the functions of files their Go names: exported, and
+// apart when two would be the same, as quickAdd and QuickAdd: the one
+// written as Go writes it keeps it, the others have Fn added.
+func funcGoNames(files []*syntax.File) (map[string]bool, map[string]string) {
+	byGo := map[string][]string{}
+	seen := map[string]bool{}
+	for _, f := range files {
+		for _, fd := range f.Funcs {
+			if fd.Name == "" || seen[fd.Name] {
+				continue
+			}
+			seen[fd.Name] = true
+			g := names.Exported(fd.Name)
+			byGo[g] = append(byGo[g], fd.Name)
+		}
+	}
+	taken := map[string]bool{}
+	for g := range byGo {
+		taken[g] = true
+	}
+	goNames := map[string]string{}
+	for g, ts := range byGo {
+		if len(ts) == 1 {
+			goNames[ts[0]] = g
+			continue
+		}
+		sort.Slice(ts, func(i, j int) bool {
+			if (ts[i] == g) != (ts[j] == g) {
+				return ts[i] == g
+			}
+			return ts[i] < ts[j]
+		})
+		goNames[ts[0]] = g
+		for _, t := range ts[1:] {
+			n := g + "Fn"
+			for i := 2; taken[n]; i++ {
+				n = g + "Fn" + itoa(i)
+			}
+			taken[n] = true
+			goNames[t] = n
+		}
+	}
+	return taken, goNames
+}
+
+// funcGoName is the Go name of the program's function name.
+func (c *Checker) funcGoName(name string) string {
+	if g, ok := c.funcGo[name]; ok {
+		return g
+	}
+	return names.Exported(name)
 }
 
 // typeGoName is the Go name of a type or class of the program: T added

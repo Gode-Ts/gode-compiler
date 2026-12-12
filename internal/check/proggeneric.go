@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/Gode-Ts/gode-compiler/internal/names"
 	"github.com/Gode-Ts/gode-compiler/internal/syntax"
 )
 
@@ -26,7 +25,7 @@ type progGeneric struct {
 const maxInstances = 64
 
 func (c *Checker) declareGeneric(fd *syntax.FuncDecl) {
-	c.declareGenericAs(fd, names.Exported(fd.Name))
+	c.declareGenericAs(fd, c.funcGoName(fd.Name))
 }
 
 // declareGenericAs declares a generic function whose instances are named
