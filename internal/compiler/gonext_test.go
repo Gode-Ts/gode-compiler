@@ -38,12 +38,13 @@ func TestGonextAppRoutes(t *testing.T) {
 		`func BuildGonextApp(app *gonext.App) {`,
 		`app.CSS("app/globals.css", "body { font-family: sans-serif; }\n")`,
 		`app.Layout("app/layout", GonextLayout1, GonextLayout1Meta)`,
-		`app.Page("/", []string{"app/layout"}, GonextPage2, nil)`,
-		`app.Route("GET", "/api/tasks", GonextRoute3GET)`,
-		`app.Route("POST", "/api/tasks", GonextRoute3POST)`,
-		`app.Page("/tasks/[id]", []string{"app/layout"}, GonextPage4, GonextPage4Meta)`,
+		`app.Page("/", []string{"app/layout"}, GonextPage3, nil)`,
+		`app.Route("GET", "/api/tasks", GonextRoute4GET)`,
+		`app.Route("POST", "/api/tasks", GonextRoute4POST)`,
+		`app.Page("/tasks/[id]", []string{"app/layout"}, GonextPage5, GonextPage5Meta)`,
 		`app.NotFound([]string{"app/layout"}, nil, nil)`,
 		`app.Action("createTask", GonextActionCreateTask)`,
+		`app.Middleware([]string{"/api/:path*"}, GonextMiddleware`,
 		`app.Action("toggle", GonextActionToggle)`,
 	} {
 		if !strings.Contains(result.Go, want) {
@@ -140,6 +141,14 @@ func TestGonextServes(t *testing.T) {
 	expect("task", code == 200 && strings.Contains(page, "<title>Escribir gonext</title>") && strings.Contains(page, "<main><article><h1>Escribir gonext</h1><p>Estado: hecha</p></article></main>"), code, page)
 	code, _, page = do("GET", "/tasks/99", "")
 	expect("notFound()", code == 404 && strings.Contains(page, "This page could not be found."), code, page)
+	code, hdr0, page := do("GET", "/api/old?q=PAN", "")
+	expect("middleware rewrite", code == 200 && page == `[{"id":"1","title":"Comprar pan","done":false}]` && hdr0.Get("x-mw") == "", code, page, hdr0)
+	code, _, page = do("GET", "/api/tasks", "", "x-block", "1")
+	expect("middleware response", code == 403 && page == `{"error":"blocked"}`, code, page)
+	_, hdr0, _ = do("GET", "/api/tasks", "")
+	expect("middleware next", hdr0.Get("x-mw") == "/api/tasks", hdr0)
+	_, hdr0, _ = do("GET", "/", "")
+	expect("middleware matcher", hdr0.Get("x-mw") == "", hdr0)
 	code, _, page = do("GET", "/api/tasks?q=PAN", "")
 	expect("GET route", code == 200 && page == `[{"id":"1","title":"Comprar pan","done":false}]`, code, page)
 	code, hdr, page := do("POST", "/api/tasks", `{"title":"Nueva"}`)

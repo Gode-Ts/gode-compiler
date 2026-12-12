@@ -13,7 +13,7 @@ const NextFile = "gode_next.tsx"
 // nextExports lists what each module gives; nextDefaults names a
 // module's default export.
 var nextExports = map[string]map[string]bool{
-	"next":            {"Metadata": true, "NextPage": true},
+	"next":            {"Metadata": true, "NextPage": true, "TemplateString": true},
 	"next/server":     {"NextRequest": true, "NextResponse": true},
 	"next/navigation": {"notFound": true, "redirect": true, "permanentRedirect": true},
 	"next/headers":    {"cookies": true, "headers": true},
@@ -32,8 +32,17 @@ func IsNextModule(name string) bool {
 
 // NextSource is the library's TypeScript.
 const NextSource = `// gode's Next.js: the Web API of route handlers and the next modules.
+// title.template of a layout applies to the titles below it ("%s ·
+// Tareas"); title.default is the layout's own; title.absolute skips the
+// templates above.
+export type TemplateString = {
+  default?: string
+  template?: string
+  absolute?: string
+}
+
 export type Metadata = {
-  title?: string
+  title?: string | TemplateString
   description?: string
   keywords?: string[]
   robots?: string
@@ -411,9 +420,23 @@ export class NextResponse extends Response {
     return r
   }
 
-  static redirect(url: string, status?: number): NextResponse {
+  static redirect(url: string | URL, status?: number): NextResponse {
     const r = new NextResponse(null, { status: status ?? 307 })
-    r.headers.set("location", url)
+    r.headers.set("location", typeof url === "string" ? url : url.href)
+    return r
+  }
+
+  // In a middleware: go on to the route, with this response's headers.
+  static next(init?: ResponseInit): NextResponse {
+    const r = new NextResponse(null, init)
+    r.headers.set("x-middleware-next", "1")
+    return r
+  }
+
+  // In a middleware: serve url, a path of the app, instead.
+  static rewrite(url: string | URL, init?: ResponseInit): NextResponse {
+    const r = new NextResponse(null, init)
+    r.headers.set("x-middleware-rewrite", typeof url === "string" ? url : url.href)
     return r
   }
 }

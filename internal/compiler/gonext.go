@@ -102,6 +102,14 @@ func prepareGonext(files []*syntax.File, app string) ([]*syntax.File, *syntax.Fi
 		}
 		f.Imports = imports
 
+		if filepath.Dir(f.Path) == filepath.Dir(app) {
+			// middleware.ts (proxy.ts in Next.js 16), next to app/.
+			if b := strings.TrimSuffix(filepath.Base(f.Path), filepath.Ext(f.Path)); b == "middleware" || b == "proxy" {
+				special = append(special, &appFile{file: f, kind: "middleware"})
+				kept = append(kept, f)
+				continue
+			}
+		}
 		rel, err := filepath.Rel(app, f.Path)
 		if err != nil || strings.HasPrefix(rel, "..") {
 			kept = append(kept, f)
@@ -215,6 +223,32 @@ func prepareGonext(files []*syntax.File, app string) ([]*syntax.File, *syntax.Fi
 				diags = append(diags, diagnostics.Errorf(sf.file.Path, pos(), "GODE_BIND_003", "a route.ts exports functions named for HTTP methods, as export async function GET(request: Request)"))
 			}
 			continue
+		case "middleware":
+			fd := funcNamed(sf.file, names["middleware"])
+			if fd == nil {
+				fd = funcNamed(sf.file, names["proxy"])
+			}
+			if fd == nil {
+				fd = funcNamed(sf.file, sf.file.DefaultExport)
+			}
+			if fd == nil {
+				diags = append(diags, diagnostics.Errorf(sf.file.Path, pos(), "GODE_BIND_003", "a middleware.ts exports its function, as export function middleware(request: NextRequest)"))
+				continue
+			}
+			matchers, d := matchersOf(sf.file, names["config"])
+			diags = append(diags, d...)
+			w := fmt.Sprintf("__gonextMiddleware%d", n)
+			arg := ""
+			if len(fd.Params) > 0 {
+				arg = "NextRequest.gonextOfNext(h)"
+			}
+			if returnsValue(fd) {
+				fmt.Fprintf(&src, "export async function %s(h: number): Promise<void> {\n  const res = %s%s(%s)\n  if (res) {\n    res.gonextSend(h)\n  }\n}\n", w, awaitIf(fd), fd.Name, arg)
+			} else {
+				fmt.Fprintf(&src, "export async function %s(h: number): Promise<void> {\n  %s%s(%s)\n}\n", w, awaitIf(fd), fd.Name, arg)
+			}
+			routes = append(routes, gen.GonextRoute{Kind: "middleware", Func: w, Matchers: matchers})
+			continue
 		}
 		fd := funcNamed(sf.file, sf.file.DefaultExport)
 		if fd == nil {
@@ -311,6 +345,64 @@ func layoutID(dir string) string {
 		return "app/layout"
 	}
 	return "app/" + dir + "/layout"
+}
+
+// matchersOf reads config.matcher of a middleware: a string or an array of
+// them, written as literals, as Next.js requires.
+func matchersOf(f *syntax.File, config string) ([]string, diagnostics.List) {
+	var v *syntax.VarStmt
+	for _, st := range f.Stmts {
+		if vs, ok := st.(*syntax.VarStmt); ok && config != "" && vs.Name == config {
+			v = vs
+		}
+	}
+	if v == nil {
+		return nil, nil
+	}
+	bad := func(pos syntax.Pos) diagnostics.List {
+		return diagnostics.List{diagnostics.Errorf(f.Path, diagnostics.Position{Line: pos.Line, Column: pos.Col}, "GODE_SUBSET_001", "config.matcher of a middleware is a string or an array of strings, written as literals")}
+	}
+	obj, ok := v.Value.(*syntax.ObjectLit)
+	if !ok {
+		return nil, bad(v.Pos)
+	}
+	for _, p := range obj.Props {
+		if p.Key != "matcher" {
+			continue
+		}
+		switch m := p.Value.(type) {
+		case *syntax.StringLit:
+			return []string{m.Value}, nil
+		case *syntax.ArrayLit:
+			var out []string
+			for _, e := range m.Elems {
+				s, ok := e.(*syntax.StringLit)
+				if !ok {
+					return nil, bad(p.Pos)
+				}
+				out = append(out, s.Value)
+			}
+			return out, nil
+		default:
+			return nil, bad(p.Pos)
+		}
+	}
+	return nil, nil
+}
+
+// returnsValue reports whether fd returns a value somewhere.
+func returnsValue(fd *syntax.FuncDecl) bool {
+	found := false
+	syntax.Walk(fd.Body, func(x any) bool {
+		switch x := x.(type) {
+		case *syntax.ArrowFunc:
+			return false
+		case *syntax.ReturnStmt:
+			found = found || x.Value != nil
+		}
+		return !found
+	})
+	return found
 }
 
 // loadingID is the id of the loading boundary of the folder dir.

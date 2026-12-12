@@ -699,7 +699,18 @@ Next.js:
   layout's `children`.
 - `export const metadata: Metadata = { title, description, keywords,
   robots }` or `export async function generateMetadata(props)`; a page's
-  values override its layouts'.
+  values override its layouts'. A layout's `title: { template: "%s ·
+  Tareas", default: "Tareas" }` applies to the titles below it;
+  `{ absolute }` skips the templates.
+- `middleware.ts` (or `proxy.ts`, as Next.js 16 names it) next to `app/`
+  runs before the requests its `config.matcher` takes (`"/admin/:path*"`,
+  `"/((?!api|_next).*)"`, a string or an array of them): its
+  `NextResponse` answers instead of the route, `NextResponse.next()` goes
+  on with the headers it set, `NextResponse.rewrite(url)` serves another
+  path, `NextResponse.redirect(new URL("/login", request.url))` redirects.
+  A server action meets the middleware of the page it was posted from (its
+  Referer), as in Next.js, where actions post to the page's URL; as Next.js
+  advises, check the session inside the action too.
 - `route.ts` exports `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD` and
   `OPTIONS`, of `(request: Request | NextRequest, { params })`, returning
   a `Response` or `NextResponse` (`NextResponse.json(data, { status })`,
@@ -779,8 +790,8 @@ component renders its items at once (`await Promise.all`). A boundary's
 content runs after the function around it returns, and takes the module
 lock it needs itself.
 
-Not supported yet: parallel and intercepting routes, middleware,
-`title.template` in metadata, and in client code `usePathname`,
+Not supported yet: parallel and intercepting routes, a middleware
+rewriting to another host, and in client code `usePathname`,
 `useSearchParams` and server actions passed as props.
 
 ## Go packages

@@ -49,7 +49,7 @@ func (g *gen) nextCall(e *syntax.CallExpr, name string) string {
 // GonextRoute is a file of a Next.js app, as the compiler registers it
 // with the runtime.
 type GonextRoute struct {
-	// Kind is layout, loading, page, notfound, route or css.
+	// Kind is layout, loading, page, notfound, route, middleware or css.
 	Kind string
 	// Path is the route, as /tasks/[id]; for a layout, its id.
 	Path string
@@ -62,6 +62,8 @@ type GonextRoute struct {
 	Func, Meta string
 	// CSS is the stylesheet's content, for css.
 	CSS string
+	// Matchers are a middleware's config.matcher.
+	Matchers []string
 }
 
 // gonextApp writes BuildGonextApp, which registers the app's files with
@@ -99,6 +101,12 @@ func (g *gen) gonextApp(routes []GonextRoute) {
 			g.line("app.Layout(%s, %s, %s)", strconv.Quote(r.Path), ref(r.Func), ref(r.Meta))
 		case "loading":
 			g.line("app.Loading(%s, %s)", strconv.Quote(r.Path), ref(r.Func))
+		case "middleware":
+			q := make([]string, len(r.Matchers))
+			for i, m := range r.Matchers {
+				q[i] = strconv.Quote(m)
+			}
+			g.line("app.Middleware([]string{%s}, %s)", strings.Join(q, ", "), ref(r.Func))
 		case "page":
 			g.line("app.Page(%s, %s, %s, %s)", strconv.Quote(r.Path), layouts(r.Layouts), ref(r.Func), ref(r.Meta))
 		case "notfound":
