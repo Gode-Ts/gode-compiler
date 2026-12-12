@@ -210,8 +210,10 @@ func imports(comps []Component) string {
 }
 // serverAction is the function a client component calls a server action
 // by: it posts the FormData it is given, and the other arguments after
-// those bound, as gonext's forms do; then the browser shows the page the
-// action redirected to, or the page again, rendered after it.
+// those bound, as gonext's forms do. An action returning a value gives it
+// (the state of useActionState) and the page stays; else the browser
+// shows the page the action redirected to, or the page again, rendered
+// after it.
 function serverAction(ref) {
   return async function () {
     let body = null;
@@ -223,8 +225,11 @@ function serverAction(ref) {
     const url = "/_gonext/action/" + encodeURIComponent(ref.id) + (args.length ? "?args=" + encodeURIComponent(JSON.stringify(args)) : "");
     const res = await fetch(url, { method: "POST", body: body || new FormData(), headers: { "x-gonext-action": "1" } });
     if (!res.ok) throw new Error("the server action " + ref.id + " failed: " + res.status);
+    if (!res.redirected && (res.headers.get("content-type") || "").startsWith("application/json")) return res.json();
     if (res.redirected && res.url !== location.href) location.assign(res.url);
     else location.reload();
+    // The page is going: what called the action waits for it.
+    return new Promise(function () {});
   };
 }
 `)

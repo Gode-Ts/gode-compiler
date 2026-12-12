@@ -271,7 +271,7 @@ func TestGonextClient(t *testing.T) {
 	for _, c := range result.Client {
 		comps = append(comps, filepath.Base(c.File)+":"+c.Export)
 	}
-	if got := strings.Join(comps, " "); got != "Box.tsx:Box Counter.tsx:default Crumbs.tsx:Crumbs Here.tsx:Here Notes.tsx:Notes Probe.tsx:Renders Probe.tsx:Lucky Probe.tsx:Stamp" {
+	if got := strings.Join(comps, " "); got != "Box.tsx:Box Counter.tsx:default Crumbs.tsx:Crumbs Here.tsx:Here Notes.tsx:Notes Probe.tsx:Renders Probe.tsx:Lucky Probe.tsx:Stamp SignupForm.tsx:SignupForm" {
 		t.Errorf("client components: %s", got)
 	}
 	for _, want := range []string{
@@ -343,6 +343,32 @@ func TestGonextClient(t *testing.T) {
 	}
 	if len(luck) < 2 {
 		t.Errorf("renders reading Math.random or the time are kept: %v", luck)
+	}
+	// A server action returning a value (useActionState): a client
+	// component's call gets its JSON; a form's post is sent back.
+	post := func(header bool) (int, string, string) {
+		req, _ := http.NewRequest("POST", base+"/_gonext/action/signup?args="+url.QueryEscape(`[{"ok":false,"message":"","tries":2}]`), strings.NewReader("email=ana%40x.org"))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Referer", base+"/")
+		if header {
+			req.Header.Set("X-Gonext-Action", "1")
+		}
+		resp, err := (&http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		return resp.StatusCode, resp.Header.Get("Content-Type"), string(b)
+	}
+	if code, ct, body := post(true); code != 200 || ct != "application/json" || body != `{"ok":true,"message":"hola ana@x.org","tries":3}` {
+		t.Errorf("action result: %d %s %s", code, ct, body)
+	}
+	if code, _, _ := post(false); code != 303 {
+		t.Errorf("a form's post of an action returning a value: %d", code)
+	}
+	if !strings.Contains(page, `data-s="!action"><form class="signup"><p></p></form></gode-island>`) {
+		t.Errorf("no SignupForm in:\n%s", page)
 	}
 	// useParams: the route's params, also on the island for the browser.
 	docs := func() string {
@@ -475,7 +501,7 @@ export default function Page() {
 	result := compiler.CompileDir(dir, config.Default().WithPackage("main").WithFramework("gonext"))
 	got := result.Diagnostics.String()
 	for _, want := range []string{
-		"the prop label of the client component Pick is a function returning string; a function prop holds a server action",
+		"the prop label of the client component Pick is a function returning string; a function prop holds a server action, an async function",
 		"the prop label of the client component Pick is a function: give it a server action",
 		"onPick={local}: local is not a server action",
 	} {

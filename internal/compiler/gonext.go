@@ -308,6 +308,12 @@ func prepareGonext(files []*syntax.File, app string) ([]*syntax.File, *syntax.Fi
 				}
 				args = append(args, fmt.Sprintf("__gonextArg(h, %d)", i))
 			}
+			if actionReturns(fd) {
+				// What it returns goes to the browser, as JSON: the state
+				// of useActionState.
+				fmt.Fprintf(&src, "export async function __gonextAction_%s(h: number): Promise<void> {\n  const result = %s%s(%s)\n  __gonextActionResult(h, JSON.stringify(result) ?? \"null\")\n}\n", fd.Name, awaitIf(fd), fd.Name, strings.Join(args, ", "))
+				continue
+			}
 			fmt.Fprintf(&src, "export async function __gonextAction_%s(h: number): Promise<void> {\n  %s%s(%s)\n}\n", fd.Name, awaitIf(fd), fd.Name, strings.Join(args, ", "))
 		}
 	}
@@ -388,6 +394,19 @@ func matchersOf(f *syntax.File, config string) ([]string, diagnostics.List) {
 		}
 	}
 	return nil, nil
+}
+
+// actionReturns reports whether the server action fd returns a value: its
+// type says so, or, with none, a return of it does.
+func actionReturns(fd *syntax.FuncDecl) bool {
+	r := fd.Result
+	if r == nil {
+		return returnsValue(fd)
+	}
+	if r.Kind == syntax.TypeName && r.Name == "Promise" && len(r.Args) == 1 {
+		r = r.Args[0]
+	}
+	return !(r.Kind == syntax.TypeName && (r.Name == "void" || r.Name == "undefined"))
 }
 
 // returnsValue reports whether fd returns a value somewhere.

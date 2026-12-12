@@ -766,9 +766,13 @@ client code imports go to the browser only.
   is the form, other arguments follow those bound (as JSON). Then the
   browser shows the page the action redirected to, or the page again,
   rendered after it; `<form action={fn}>`, `useTransition` and
-  `startTransition` work with it. Any other function given is an error,
-  and so is a function prop returning a value (actions return nothing
-  here: `useActionState` is not supported yet).
+  `startTransition` work with it. An action returning a value, as
+  `async function add(prev: State, formData: FormData): Promise<State>`,
+  gives its JSON to the call and the page stays as it is: React's
+  `useActionState(action, initial)` shows it (the server-rendered parts
+  are rendered again at the next navigation). A form posting it without
+  JavaScript is sent back to its page. Any other function given is an
+  error, and so is a sync one.
 - In client code `next/link`'s `Link` is an `<a>` and `next/navigation`'s
   `useRouter()` has `push`, `replace`, `back`, `forward` and `refresh`
   (a reload). `useParams()` gives the route's dynamic params
@@ -808,8 +812,8 @@ content runs after the function around it returns, and takes the module
 lock it needs itself.
 
 Not supported yet: parallel and intercepting routes, a middleware
-rewriting to another host, and server actions returning values
-(`useActionState`).
+rewriting to another host, and refreshing the server-rendered parts of
+the page after an action returning a value.
 
 ## Go packages
 

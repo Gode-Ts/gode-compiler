@@ -4023,8 +4023,12 @@ func (c *Checker) clientProps(pos syntax.Pos, name string, props *Type) *Type {
 		ft := NonNull(f.Type)
 		switch ft.Kind {
 		case KFunc:
-			if r := ft.Func.Result; r.Kind != KVoid && r.Kind != KUnknown {
-				c.errorf(pos, "GODE_SUBSET_001", "the prop %s of the client component %s is a function returning %s; a function prop holds a server action, which returns nothing", f.Name, name, r)
+			switch r := NonNull(ft.Func.Result); {
+			case r.Kind == KVoid || r.Kind == KUnknown:
+			case !ft.Func.Async:
+				c.errorf(pos, "GODE_SUBSET_001", "the prop %s of the client component %s is a function returning %s; a function prop holds a server action, an async function", f.Name, name, r)
+			case r.Kind == KFunc || r.Kind == KGo || r.Kind == KLib || r.Kind == KHandle || r.Kind == KDate || r.Kind == KMap || r.Kind == KSet || r.Kind == KRegExp:
+				c.errorf(pos, "GODE_SUBSET_001", "the prop %s of the client component %s is a server action returning %s, which the browser gets only as JSON", f.Name, name, r)
 			}
 			nf := *f
 			nf.Type, nf.Action = String, true

@@ -46,6 +46,8 @@ var nextIntrinsics = map[string]struct {
 	// The reference to a server action a client component gets as a prop:
 	// its id and the arguments bound to it, checked against it.
 	"__gonextActionRef": {nil, String},
+	// What a server action returned, as JSON, for the browser.
+	"__gonextActionResult": {[]*Type{Number, String}, Void},
 }
 
 // IsNextIntrinsic reports whether name is a function of the gonext
