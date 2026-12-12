@@ -21,6 +21,8 @@ func (g *gen) nextCall(e *syntax.CallExpr, name string) string {
 	switch name {
 	case "__gonextCtxHandle":
 		return "gonext.HandleOf(" + g.fn.ctx + ")"
+	case "__gonextActionRef":
+		return g.actionRef(e)
 	case "__gonextURL":
 		fn = "URLPart"
 	case "__gonextSuspense":
@@ -127,4 +129,25 @@ func (g *gen) gonextApp(routes []GonextRoute) {
 	}
 	g.line("}")
 	g.line("")
+}
+
+// actionRef is the reference a client component gets to a server action:
+// the JSON of {"id": name, "args": [bound...]}.
+func (g *gen) actionRef(e *syntax.CallExpr) string {
+	id := e.Args[0].(*syntax.StringLit).Value
+	head := strconv.Quote(`{"id":` + strconv.Quote(id) + `,"args":[`)
+	if len(e.Args) == 1 {
+		return strconv.Quote(`{"id":` + strconv.Quote(id) + `,"args":[]}`)
+	}
+	parts := make([]string, len(e.Args)-1)
+	for i, a := range e.Args[1:] {
+		x := g.expr(a)
+		if enc := g.jsonBytes(x, g.typeOf(a), 64); enc != "" {
+			parts[i] = "string(" + enc + ")"
+		} else {
+			g.helper("godeJSON")
+			parts[i] = "godeJSON(" + x + ")"
+		}
+	}
+	return "(" + head + " + " + strings.Join(parts, ` + "," + `) + ` + "]}")`
 }

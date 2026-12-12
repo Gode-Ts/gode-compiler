@@ -29,6 +29,12 @@ func (g *gen) clientComponent(fi *check.FuncInfo) {
 		if st := check.NonNull(p.Type); st.Kind == check.KStruct {
 			var names []string
 			for _, f := range st.Struct.Fields {
+				if f.Action {
+					// A server action: the browser makes the reference a
+					// function.
+					names = append(names, "!"+f.Name)
+					continue
+				}
 				if check.IsHTML(check.NonNull(f.Type)) {
 					// JSX given to it: server HTML it shows as is.
 					names = append(names, f.Name)
@@ -37,13 +43,13 @@ func (g *gen) clientComponent(fi *check.FuncInfo) {
 			slots = strings.Join(names, ",")
 		}
 	}
-	url := `""`
+	url, params := `""`, `""`
 	if fi.Type.Async {
 		// It reads the URL: it renders with the request's.
 		g.use(GonextPkg)
-		url = "gonext.URLOf(ctx)"
+		url, params = "gonext.URLOf(ctx)", "gonext.ParamsOf(ctx)"
 	}
-	g.line("return godeIsland(%d, %s, %s, %s)", fi.Client-1, props, strconv.Quote(slots), url)
+	g.line("return godeIsland(%d, %s, %s, %s, %s)", fi.Client-1, props, strconv.Quote(slots), url, params)
 	g.line("}")
 }
 
@@ -84,15 +90,18 @@ var godeIslandsMade = make(chan struct{}, runtime.NumCPU())
 // React renders are pure, so a render is kept and given again for the
 // same component, props and URL: unless it read the time or random numbers
 // (Date, Math.random, performance.now, crypto), which make each different.
-func godeIsland(i int, props, slots, url string) (string, error) {
+//
+// url and params, the JSON of the route's dynamic params, are those of the
+// request for a component reading them; else "".
+func godeIsland(i int, props, slots, url, params string) (string, error) {
 	var key string
-	if len(props)+len(url) <= godeIslandKeyMax {
-		key = strconv.Itoa(i) + "\x00" + slots + "\x00" + url + "\x00" + props
+	if len(props)+len(url)+len(params) <= godeIslandKeyMax {
+		key = strconv.Itoa(i) + "\x00" + slots + "\x00" + url + "\x00" + params + "\x00" + props
 		if out, ok := godeIslandCache.Load().Load(key); ok {
 			return out.(string), nil
 		}
 	}
-	out, pure, err := godeIslandRender(i, props, slots, url)
+	out, pure, err := godeIslandRender(i, props, slots, url, params)
 	if err == nil && pure && key != "" {
 		c := godeIslandCache.Load()
 		if godeIslandCached.Add(1) > godeIslandCacheMax {
@@ -116,7 +125,7 @@ var (
 	godeIslandCached atomic.Int64
 )
 
-func godeIslandRender(i int, props, slots, url string) (string, bool, error) {
+func godeIslandRender(i int, props, slots, url, params string) (string, bool, error) {
 	var vm *goja.Runtime
 	select {
 	case vm = <-godeIslands:
@@ -129,7 +138,7 @@ func godeIslandRender(i int, props, slots, url string) (string, bool, error) {
 	}
 	defer func() { godeIslands <- vm }()
 	render, _ := goja.AssertFunction(vm.Get("__godeRender"))
-	out, err := render(goja.Undefined(), vm.ToValue(i), vm.ToValue(props), vm.ToValue(slots), vm.ToValue(url))
+	out, err := render(goja.Undefined(), vm.ToValue(i), vm.ToValue(props), vm.ToValue(slots), vm.ToValue(url), vm.ToValue(params))
 	if err != nil {
 		var ex *goja.Exception
 		if errors.As(err, &ex) {
@@ -141,6 +150,10 @@ func godeIslandRender(i int, props, slots, url string) (string, bool, error) {
 	tag := "<gode-island data-c=\"" + strconv.Itoa(i) + "\" data-p=\"" + html.EscapeString(props) + "\""
 	if slots != "" {
 		tag += " data-s=\"" + slots + "\""
+	}
+	if params != "" && params != "{}" {
+		// The browser does not know the routes: the params cross.
+		tag += " data-r=\"" + html.EscapeString(params) + "\""
 	}
 	return tag + ">" + out.String() + "</gode-island>", pure, nil
 }

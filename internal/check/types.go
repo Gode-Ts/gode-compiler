@@ -176,6 +176,10 @@ type Field struct {
 	// Literal is the string of a property typed as a string literal,
 	// kind: "circle", which can tell apart the members of a union.
 	Literal string
+	// Action marks a function prop of a client component, which holds a
+	// server action: the server sends a reference to it, the JSON of
+	// {id, args} in a string, and the browser calls it by a POST.
+	Action bool
 }
 
 // Func is a function signature.

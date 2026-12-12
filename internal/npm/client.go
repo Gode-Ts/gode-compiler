@@ -134,6 +134,12 @@ export function useSearchParams() {
   const u = serverURL("useSearchParams"), i = u.indexOf("?");
   return new URLSearchParams(i < 0 ? "" : u.slice(i));
 }
+export function useParams() {
+  if (typeof window !== "undefined") return globalThis.__godeParams || (globalThis.__godeParams = {});
+  const p = globalThis.__godeParams;
+  if (p == null) throw new Error("useParams is read in a component gonext did not render with the request's route");
+  return p;
+}
 export function useRouter() {
   return {
     push(url) { location.assign(url); },
@@ -193,9 +199,33 @@ func imports(comps []Component) string {
 	b.WriteString(`function props(json, slots) {
   const p = JSON.parse(json);
   if (slots) for (const name of slots.split(",")) {
+    if (name[0] === "!") {
+      const n = name.slice(1);
+      if (typeof p[n] === "string") p[n] = serverAction(JSON.parse(p[n]));
+      continue;
+    }
     if (typeof p[name] === "string") p[name] = createElement("gode-slot", { style: { display: "contents" }, dangerouslySetInnerHTML: { __html: p[name] } });
   }
   return p;
+}
+// serverAction is the function a client component calls a server action
+// by: it posts the FormData it is given, and the other arguments after
+// those bound, as gonext's forms do; then the browser shows the page the
+// action redirected to, or the page again, rendered after it.
+function serverAction(ref) {
+  return async function () {
+    let body = null;
+    const args = ref.args.slice();
+    for (const a of arguments) {
+      if (typeof FormData !== "undefined" && a instanceof FormData) body = a;
+      else args.push(a === undefined ? null : a);
+    }
+    const url = "/_gonext/action/" + encodeURIComponent(ref.id) + (args.length ? "?args=" + encodeURIComponent(JSON.stringify(args)) : "");
+    const res = await fetch(url, { method: "POST", body: body || new FormData(), headers: { "x-gonext-action": "1" } });
+    if (!res.ok) throw new Error("the server action " + ref.id + " failed: " + res.status);
+    if (res.redirected && res.url !== location.href) location.assign(res.url);
+    else location.reload();
+  };
 }
 `)
 	return b.String()
@@ -203,12 +233,13 @@ func imports(comps []Component) string {
 
 // ClientBundles bundles the client components, with React from
 // node_modules above resolveDir: ssr renders them in the generated Go's
-// JavaScript runtime, as __godeRender(i, propsJSON, slots, url); browser
+// JavaScript runtime, as __godeRender(i, propsJSON, slots, url, params); browser
 // hydrates the elements the server rendered them in.
 func ClientBundles(comps []Component, resolveDir string) (ssr, browser []byte, err error) {
 	ssrEntry := imports(comps) + `import { renderToString } from "react-dom/server.browser";
-globalThis.__godeRender = function (i, json, slots, url) {
+globalThis.__godeRender = function (i, json, slots, url, params) {
   globalThis.__godeURL = url || null;
+  globalThis.__godeParams = params ? JSON.parse(params) : null;
   globalThis.__godeImpure = false;
   return renderToString(createElement(comps[i], props(json, slots)));
 };
@@ -218,6 +249,7 @@ function hydrate() {
   for (const el of document.querySelectorAll("gode-island")) {
     if (el.__gode) continue;
     el.__gode = true;
+    if (el.dataset.r && !globalThis.__godeParams) globalThis.__godeParams = JSON.parse(el.dataset.r);
     hydrateRoot(el, createElement(comps[+el.dataset.c], props(el.dataset.p, el.dataset.s)));
   }
 }
@@ -272,7 +304,7 @@ func explainClient(e api.Message) string {
 		return "  client components need React: npm install react react-dom (" + e.Text + ")"
 	}
 	if strings.Contains(e.Text, "No matching export") && strings.Contains(e.Text, "next/") {
-		return "  " + e.Text + ": client components get Link from next/link, and useRouter, usePathname and useSearchParams from next/navigation"
+		return "  " + e.Text + ": client components get Link from next/link, and useRouter, usePathname, useSearchParams and useParams from next/navigation"
 	}
 	return explain(e)
 }

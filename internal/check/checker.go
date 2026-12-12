@@ -1449,10 +1449,10 @@ func (c *Checker) declareFunc(fd *syntax.FuncDecl) {
 			fi.Type.Result = IterOf(Invalid)
 		}
 	}
-	c.params(fi, fd.Params)
 	if fi.Client > 0 && len(fi.Type.Params) > 0 {
-		c.clientProps(fd.Pos, fd.Name, fi.Type.Params[0])
+		fi.Type.Params[0] = c.clientProps(fd.Pos, fd.Name, fi.Type.Params[0])
 	}
+	c.params(fi, fd.Params)
 	c.funcs[fd.Name] = fi
 	c.Info.Funcs = append(c.Info.Funcs, fi)
 	c.module.syms[fd.Name] = &Symbol{Name: fd.Name, GoName: fi.GoName, Kind: SymFunc, Type: &Type{Kind: KFunc, Func: fi.Type}, Const: true, Func: fi}
@@ -4008,22 +4008,45 @@ func allBasicFields(st *Struct) bool {
 	return true
 }
 
-// clientProps reports the props of a client component the server cannot
-// send to the browser, which gets them as JSON: functions, as in Next.js.
-func (c *Checker) clientProps(pos syntax.Pos, name string, props *Type) {
+// clientProps is the type of the props of a client component as the
+// server holds them: a function prop holds a server action, which crosses
+// as a reference (Field.Action), as in Next.js. It reports the props the
+// server cannot send, which the browser gets as JSON.
+func (c *Checker) clientProps(pos syntax.Pos, name string, props *Type) *Type {
 	t := NonNull(props)
 	if t.Kind != KStruct {
-		return
+		return props
 	}
+	var fields []*Field
+	actions := false
 	for _, f := range t.Struct.Fields {
 		ft := NonNull(f.Type)
 		switch ft.Kind {
 		case KFunc:
-			c.errorf(pos, "GODE_SUBSET_001", "the prop %s of the client component %s is a function, which the server cannot send to the browser; make it a server action called by a form, or define it in a client component", f.Name, name)
+			if r := ft.Func.Result; r.Kind != KVoid && r.Kind != KUnknown {
+				c.errorf(pos, "GODE_SUBSET_001", "the prop %s of the client component %s is a function returning %s; a function prop holds a server action, which returns nothing", f.Name, name, r)
+			}
+			nf := *f
+			nf.Type, nf.Action = String, true
+			if f.Optional || f.Type.Kind == KNullable {
+				nf.Type = NullableOf(String)
+			}
+			fields = append(fields, &nf)
+			actions = true
+			continue
 		case KGo, KLib, KHandle, KError, KDate, KMap, KSet, KRegExp:
 			c.errorf(pos, "GODE_SUBSET_001", "the prop %s of the client component %s is %s, which gonext sends to the browser only as JSON: pass it as strings, numbers, arrays or objects", f.Name, name, ft)
 		}
+		fields = append(fields, f)
 	}
+	if !actions {
+		return props
+	}
+	out := &Type{Kind: KStruct, Struct: &Struct{Fields: fields}}
+	if props.Kind == KNullable {
+		return NullableOf(out)
+	}
+	return out
 }
 
 // unwrittenStruct reports whether t is an object literal's type, of

@@ -43,6 +43,9 @@ var nextIntrinsics = map[string]struct {
 	// action: JSON read as the type expected of them.
 	"__gonextProps": {[]*Type{Number}, nil},
 	"__gonextArg":   {[]*Type{Number, Number}, nil},
+	// The reference to a server action a client component gets as a prop:
+	// its id and the arguments bound to it, checked against it.
+	"__gonextActionRef": {nil, String},
 }
 
 // IsNextIntrinsic reports whether name is a function of the gonext
@@ -55,6 +58,10 @@ func IsNextIntrinsic(name string) bool {
 func (c *Checker) nextCall(e *syntax.CallExpr, name string) *Type {
 	want := c.callExpected
 	c.callExpected = nil
+	if name == "__gonextActionRef" {
+		c.Info.UsesNext = true
+		return String
+	}
 	sig := nextIntrinsics[name]
 	if len(e.Args) != len(sig.params) {
 		c.errorf(e.Pos, "GODE_TYPE_002", "%s takes %d arguments", name, len(sig.params))
@@ -105,7 +112,11 @@ func (c *Checker) bindNext(imp *syntax.Import, exports map[string]bool) {
 // jsxServerAction checks action={fn} or action={fn.bind(null, ...)} on a
 // form or a button, fn a server action. It reports false when the value
 // is not a function of the program, as action="/search".
-func (c *Checker) jsxServerAction(a *syntax.JSXAttr) bool {
+func (c *Checker) jsxServerAction(a *syntax.JSXAttr) bool { return c.jsxServerActionOf(a, false) }
+
+// jsxServerActionOf is jsxServerAction; for a client component's prop
+// (client), the browser gives the arguments after those bound.
+func (c *Checker) jsxServerActionOf(a *syntax.JSXAttr, client bool) bool {
 	fnExpr := a.Value
 	var bound []syntax.Expr
 	if call, ok := a.Value.(*syntax.CallExpr); ok {
@@ -147,6 +158,15 @@ func (c *Checker) jsxServerAction(a *syntax.JSXAttr) bool {
 		c.want(arg, c.expr(arg, ft.Params[i]), ft.Params[i])
 	}
 	switch rest := ft.Params[len(bound):]; {
+	case client:
+		for _, p := range rest {
+			if isFormData(p) {
+				continue
+			}
+			if k := NonNull(p).Kind; k == KFunc || k == KGo || k == KLib || k == KHandle || k == KDate || k == KMap || k == KSet || k == KRegExp {
+				c.errorf(a.Pos, "GODE_SUBSET_001", "the server action %s takes %s, which the browser cannot send: it sends JSON or a FormData", id.Name, p)
+			}
+		}
 	case len(rest) == 0:
 	case len(rest) == 1 && isFormData(rest[0]):
 	default:

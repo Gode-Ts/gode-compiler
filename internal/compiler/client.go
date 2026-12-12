@@ -118,7 +118,8 @@ func splitClient(files []*syntax.File, srcDir string) ([]*syntax.File, []npm.Com
 // clientDecl is the declaration file standing for the client file f: its
 // types, and a declaration for each component it exports.
 //
-// A component of a file reading the URL (usePathname, useSearchParams) is
+// A component of a file reading the URL (usePathname, useSearchParams,
+// useParams) is
 // async: it renders with the request, which async functions have.
 func clientDecl(f *syntax.File, srcDir string, byPath map[string]*syntax.File, server map[*syntax.File]bool, first int, location bool) (*syntax.File, []npm.Component, diagnostics.List) {
 	decl := &syntax.File{Path: f.Path, Types: f.Types, DefaultExport: f.DefaultExport}
@@ -164,7 +165,7 @@ func clientDecl(f *syntax.File, srcDir string, byPath map[string]*syntax.File, s
 }
 
 // locationHooks are the hooks of next/navigation that read the URL.
-var locationHooks = map[string]bool{"usePathname": true, "useSearchParams": true}
+var locationHooks = map[string]bool{"usePathname": true, "useSearchParams": true, "useParams": true}
 
 // resolveImport is the program file a relative or "@/" import names, or
 // nil.

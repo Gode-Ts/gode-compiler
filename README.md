@@ -759,12 +759,20 @@ client code imports go to the browser only.
   (served at `/_gonext/js/client-<hash>.js`, cached forever).
 - Props cross as JSON: strings, numbers, booleans, arrays and objects of
   them. JSX given as a prop (`children`) is rendered on the server and
-  shown as is. A function, a `Date`, `Map`, `Set` or class instance is an
-  error, as functions are in Next.js; pass the data and define the
-  handler in the client component.
+  shown as is. A `Date`, `Map`, `Set` or class instance is an error.
+- A function prop holds a server action, as in Next.js: `save={saveNote}`
+  or `toggle={toggleTask.bind(null, task.id)}`. The browser gets a
+  reference, and calling it posts to the action: a `FormData` it is given
+  is the form, other arguments follow those bound (as JSON). Then the
+  browser shows the page the action redirected to, or the page again,
+  rendered after it; `<form action={fn}>`, `useTransition` and
+  `startTransition` work with it. Any other function given is an error,
+  and so is a function prop returning a value (actions return nothing
+  here: `useActionState` is not supported yet).
 - In client code `next/link`'s `Link` is an `<a>` and `next/navigation`'s
   `useRouter()` has `push`, `replace`, `back`, `forward` and `refresh`
-  (a reload). `usePathname()` and `useSearchParams()` read the URL the
+  (a reload). `useParams()` gives the route's dynamic params
+  (`[...slug]` as an array); `usePathname()` and `useSearchParams()` read the URL the
   browser shows (before a middleware's rewrite), on the server too: the
   components of a file that imports them, or imports a file that does,
   render with the request, and the server components around them wait
@@ -800,8 +808,8 @@ content runs after the function around it returns, and takes the module
 lock it needs itself.
 
 Not supported yet: parallel and intercepting routes, a middleware
-rewriting to another host, and in client code `useParams` and server
-actions passed as props.
+rewriting to another host, and server actions returning values
+(`useActionState`).
 
 ## Go packages
 

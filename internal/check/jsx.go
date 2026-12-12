@@ -241,6 +241,12 @@ func (c *Checker) jsxComponent(e *syntax.JSXElement) *Type {
 			if v == nil {
 				v = &syntax.BoolLit{Pos: a.Pos, Value: true}
 			}
+			if props != nil && props.Kind == KStruct && fieldOf(props.Struct, a.Name) != nil && fieldOf(props.Struct, a.Name).Action {
+				// A server action given to a client component: the
+				// reference the browser calls it by.
+				obj.Props = append(obj.Props, &syntax.Prop{Pos: a.Pos, Key: a.Name, Value: c.actionRef(e.Tag, a)})
+				continue
+			}
 			if _, isEl := v.(*syntax.JSXElement); !isEl && IsHTML(field(a.Name)) {
 				// A string or a number where a node is expected: JSX
 				// shows it as text.
@@ -265,6 +271,23 @@ func (c *Checker) jsxComponent(e *syntax.JSXElement) *Type {
 		c.errorf(e.TagPos, "GODE_TYPE_002", "<%s> needs a component returning JSX (React.ReactNode), got %s", e.Tag, t)
 	}
 	return HTML
+}
+
+// actionRef checks the value of a, a prop of the client component comp
+// holding a server action (fn or fn.bind(null, ...)), and is the
+// expression of its reference: __gonextActionRef("fn", ...bound).
+func (c *Checker) actionRef(comp string, a *syntax.JSXAttr) syntax.Expr {
+	ref := &syntax.CallExpr{Pos: a.Pos, Fn: &syntax.Ident{Pos: a.Pos, Name: "__gonextActionRef"}}
+	if a.Value == nil || !c.jsxServerActionOf(a, true) {
+		c.errorf(a.Pos, "GODE_SUBSET_001", "the prop %s of the client component %s is a function: give it a server action, or fn.bind(null, ...) of one", a.Name, comp)
+		return &syntax.StringLit{Pos: a.Pos}
+	}
+	ai := c.Info.Actions[a]
+	if ai == nil {
+		return &syntax.StringLit{Pos: a.Pos}
+	}
+	ref.Args = append([]syntax.Expr{&syntax.StringLit{Pos: a.Pos, Value: ai.Func.Name}}, ai.Bound...)
+	return ref
 }
 
 // builtinComponent checks the components a library gives, as next/link's

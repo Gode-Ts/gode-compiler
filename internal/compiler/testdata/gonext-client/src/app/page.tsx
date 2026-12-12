@@ -1,6 +1,8 @@
 import Counter from "./ui/Counter"
 import { Box } from "./ui/Box"
 import { Renders, Lucky, Stamp } from "./ui/Probe"
+import { Notes } from "./ui/Notes"
+import { saveNote, rate } from "./actions"
 
 export default async function Page() {
   const items = ["go", "ts"]
@@ -12,6 +14,7 @@ export default async function Page() {
       </Box>
       <Renders n={1} /><Renders n={2} /><Renders n={1} />
       <Lucky /><Stamp />
+      <Notes title="Notas" save={saveNote} rate={rate.bind(null, 7)} />
     </main>
   )
 }

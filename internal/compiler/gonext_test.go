@@ -271,14 +271,14 @@ func TestGonextClient(t *testing.T) {
 	for _, c := range result.Client {
 		comps = append(comps, filepath.Base(c.File)+":"+c.Export)
 	}
-	if got := strings.Join(comps, " "); got != "Box.tsx:Box Counter.tsx:default Here.tsx:Here Probe.tsx:Renders Probe.tsx:Lucky Probe.tsx:Stamp" {
+	if got := strings.Join(comps, " "); got != "Box.tsx:Box Counter.tsx:default Crumbs.tsx:Crumbs Here.tsx:Here Notes.tsx:Notes Probe.tsx:Renders Probe.tsx:Lucky Probe.tsx:Stamp" {
 		t.Errorf("client components: %s", got)
 	}
 	for _, want := range []string{
-		"func Counter(props *Props) (string, error) {", "return godeIsland(0, ", `"children", "")`, "app.Client(godeClientJS)",
+		"func Counter(props *Props) (string, error) {", "return godeIsland(0, ", `"children", "", "")`, "app.Client(godeClientJS)",
 		// It reads the URL: it renders with the request, and the layout
 		// waits for it.
-		"func Here(ctx context.Context) (string, error) {", `return godeIsland(2, "null", "", gonext.URLOf(ctx))`,
+		"func Here(ctx context.Context) (string, error) {", `return godeIsland(3, "null", "", gonext.URLOf(ctx), gonext.ParamsOf(ctx))`,
 	} {
 		if !strings.Contains(result.Go, want) {
 			t.Errorf("missing %s", want)
@@ -301,7 +301,10 @@ func TestGonextClient(t *testing.T) {
 	resp.Body.Close()
 	page := string(b)
 	for _, want := range []string{
-		`<body><gode-island data-c="2" data-p="null"><p class="here">/ tab=uno n=2</p></gode-island>`,
+		`<body><gode-island data-c="3" data-p="null"><p class="here">/ tab=uno n=2</p></gode-island>`,
+		// Server actions as props: references, which the browser (and
+		// the server's render) makes functions.
+		`<gode-island data-c="4" data-p="{&#34;title&#34;:&#34;Notas&#34;,&#34;save&#34;:&#34;{\&#34;id\&#34;:\&#34;saveNote\&#34;,\&#34;args\&#34;:[]}&#34;,&#34;rate&#34;:&#34;{\&#34;id\&#34;:\&#34;rate\&#34;,\&#34;args\&#34;:[7]}&#34;}" data-s="!save,!rate"><form class="notes"><h3>Notas</h3><input name="note"></input><button type="button">function function</button></form></gode-island>`,
 		`<main><gode-island data-c="1" data-p="{&#34;initial&#34;:3,&#34;label&#34;:&#34;Clicks&#34;,&#34;tags&#34;:[&#34;go&#34;,&#34;ts&#34;]}"><div class="counter"><p>Clicks: 3 clicks</p><button>+1</button><ul><li>go</li><li>ts</li></ul></div></gode-island>`,
 		`<gode-island data-c="0" data-p="{&#34;title&#34;:&#34;Caja&#34;,&#34;children&#34;:&#34;&lt;p&gt;Server &lt;b&gt;HTML&lt;/b&gt;&lt;/p&gt;&#34;}" data-s="children"><section><h2>Caja</h2><div class="body"><gode-slot style="display:contents"><p>Server <b>HTML</b></p></gode-slot></div></section></gode-island>`,
 	} {
@@ -340,6 +343,19 @@ func TestGonextClient(t *testing.T) {
 	}
 	if len(luck) < 2 {
 		t.Errorf("renders reading Math.random or the time are kept: %v", luck)
+	}
+	// useParams: the route's params, also on the island for the browser.
+	docs := func() string {
+		resp, err := http.Get(base + "/docs/guia/inicio")
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		return string(b)
+	}()
+	if want := `<article><gode-island data-c="2" data-p="null" data-r="{&#34;slug&#34;:[&#34;guia&#34;,&#34;inicio&#34;]}"><ol class="crumbs"><li>guia</li><li>inicio</li></ol></gode-island></article>`; !strings.Contains(docs, want) {
+		t.Errorf("missing %s in:\n%s", want, docs)
 	}
 	i := strings.Index(page, `<script src="/_gonext/js/client-`)
 	if i < 0 {
@@ -425,5 +441,49 @@ export function main(): void { console.log(renderToStaticMarkup(<A />)) }
 	result := compiler.CompileDir(dir, config.Default().WithPackage("main"))
 	if want := "<Suspense> streams in gonext apps"; !strings.Contains(result.Diagnostics.String(), want) {
 		t.Fatalf("want %q in:\n%s", want, result.Diagnostics.String())
+	}
+}
+
+// TestClientActionProps checks what a client component's function prop
+// takes: a server action, bound or not, and nothing else.
+func TestClientActionProps(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, src string) {
+		p := filepath.Join(dir, name)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, []byte(src), 0o644)
+	}
+	write("app/layout.tsx", `export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return <html><body>{children}</body></html>
+}
+`)
+	write("app/actions.ts", `"use server"
+export async function save(formData: FormData): Promise<void> {}
+`)
+	write("app/Pick.tsx", `"use client"
+export function Pick({ onPick, label }: { onPick: (fd: FormData) => Promise<void>; label: (n: number) => string }) {
+  return <button>{label(1)}</button>
+}
+`)
+	write("app/page.tsx", `import { Pick } from "./Pick"
+import { save } from "./actions"
+function local(fd: FormData): Promise<void> { return Promise.resolve() }
+export default function Page() {
+  return <main><Pick onPick={save} label={(n: number) => "x"} /><Pick onPick={local} label={(n: number) => "y"} /></main>
+}
+`)
+	result := compiler.CompileDir(dir, config.Default().WithPackage("main").WithFramework("gonext"))
+	got := result.Diagnostics.String()
+	for _, want := range []string{
+		"the prop label of the client component Pick is a function returning string; a function prop holds a server action",
+		"the prop label of the client component Pick is a function: give it a server action",
+		"onPick={local}: local is not a server action",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("want %q in:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "onPick={save}") {
+		t.Errorf("a server action given as a prop is an error:\n%s", got)
 	}
 }
