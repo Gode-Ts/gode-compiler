@@ -146,7 +146,7 @@ export function useRouter() {
     replace(url) { location.replace(url); },
     back() { history.back(); },
     forward() { history.forward(); },
-    refresh() { location.reload(); },
+    refresh() { if (globalThis.__godeRefresh) globalThis.__godeRefresh(); else location.reload(); },
     prefetch() {},
   };
 }`,
@@ -208,6 +208,11 @@ func imports(comps []Component) string {
   }
   return p;
 }
+// samePage reports whether url is the page the browser shows.
+function samePage(url) {
+  const u = new URL(url, location.href);
+  return u.pathname === location.pathname && u.search === location.search;
+}
 // serverAction is the function a client component calls a server action
 // by: it posts the FormData it is given, and the other arguments after
 // those bound, as gonext's forms do. An action returning a value gives it
@@ -223,13 +228,21 @@ function serverAction(ref) {
       else args.push(a === undefined ? null : a);
     }
     const url = "/_gonext/action/" + encodeURIComponent(ref.id) + (args.length ? "?args=" + encodeURIComponent(JSON.stringify(args)) : "");
-    const res = await fetch(url, { method: "POST", body: body || new FormData(), headers: { "x-gonext-action": "1" } });
+    const res = await fetch(url, { method: "POST", body: body || new FormData(), headers: { "x-gonext-action": "1", "x-gonext-refresh": "1" } });
     if (!res.ok) throw new Error("the server action " + ref.id + " failed: " + res.status);
-    if (!res.redirected && (res.headers.get("content-type") || "").startsWith("application/json")) return res.json();
-    if (res.redirected && res.url !== location.href) location.assign(res.url);
-    else location.reload();
-    // The page is going: what called the action waits for it.
-    return new Promise(function () {});
+    const refresh = globalThis.__godeRefresh;
+    if (!res.redirected && (res.headers.get("content-type") || "").startsWith("application/json")) {
+      const result = await res.json();
+      if (refresh) await refresh();
+      return result;
+    }
+    if (res.redirected && !samePage(res.url) || !refresh) {
+      location.assign(res.url);
+      // The page is going: what called the action waits for it.
+      return new Promise(function () {});
+    }
+    // Sent back to this page, which the redirect gave rendered after it.
+    await refresh(await res.text());
   };
 }
 `)
@@ -253,12 +266,87 @@ globalThis.__godeRender = function (i, json, slots, url, params) {
 function hydrate() {
   for (const el of document.querySelectorAll("gode-island")) {
     if (el.__gode) continue;
-    el.__gode = true;
+    el.__gode = hydrateRoot(el, createElement(comps[+el.dataset.c], props(el.dataset.p, el.dataset.s)));
     if (el.dataset.r && !globalThis.__godeParams) globalThis.__godeParams = JSON.parse(el.dataset.r);
-    hydrateRoot(el, createElement(comps[+el.dataset.c], props(el.dataset.p, el.dataset.s)));
   }
 }
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", hydrate); else hydrate();
+
+// refresh puts the page as the server renders it now in place of what
+// changed, as Next.js does after a server action or router.refresh(): the
+// client components keep their state, and get the props it gives them.
+// html is the page, when the browser has it; else it is asked for.
+async function refresh(html) {
+  if (html == null) {
+    const res = await fetch(location.href, { headers: { "X-Gonext-Refresh": "1" } });
+    if (res.redirected && !samePage(res.url)) { location.assign(res.url); return; }
+    html = await res.text();
+  }
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  for (const s of doc.body.querySelectorAll("script")) if (!s.closest("gode-island")) s.remove();
+  if (doc.title) document.title = doc.title;
+  syncAttrs(document.body, doc.body);
+  morphChildren(document.body, doc.body);
+  hydrate();
+}
+globalThis.__godeRefresh = refresh;
+// keyOf matches the nodes of the page and of its new render: an island
+// by its component, an element by its id.
+function keyOf(n) {
+  if (n.nodeType !== 1) return "";
+  if (n.nodeName === "GODE-ISLAND") return "island:" + n.dataset.c;
+  return n.id ? "#" + n.id : "";
+}
+function syncAttrs(old, nu) {
+  for (const a of Array.from(old.attributes)) if (!nu.hasAttribute(a.name)) old.removeAttribute(a.name);
+  for (const a of Array.from(nu.attributes)) if (old.getAttribute(a.name) !== a.value) old.setAttribute(a.name, a.value);
+}
+function morph(old, nu) {
+  if (old.nodeType !== 1) {
+    if (old.nodeValue !== nu.nodeValue) old.nodeValue = nu.nodeValue;
+    return;
+  }
+  if (old.nodeName === "GODE-ISLAND") {
+    // React's: new props, if any, rendered by its root.
+    if (old.dataset.p !== nu.dataset.p || old.dataset.s !== nu.dataset.s) {
+      syncAttrs(old, nu);
+      old.__gode.render(createElement(comps[+old.dataset.c], props(old.dataset.p, old.dataset.s)));
+    }
+    return;
+  }
+  syncAttrs(old, nu);
+  morphChildren(old, nu);
+}
+function morphChildren(old, nu) {
+  const was = Array.from(old.childNodes), used = new Set();
+  let j = 0;
+  const out = [];
+  for (const n of Array.from(nu.childNodes)) {
+    const key = keyOf(n);
+    let match = null;
+    if (key) {
+      match = was.find((o) => !used.has(o) && keyOf(o) === key) || null;
+    } else {
+      while (j < was.length && (used.has(was[j]) || keyOf(was[j]))) j++;
+      if (j < was.length && was[j].nodeType === n.nodeType && was[j].nodeName === n.nodeName) match = was[j++];
+    }
+    if (match) {
+      used.add(match);
+      morph(match, n);
+      out.push(match);
+    } else {
+      out.push(document.importNode(n, true));
+    }
+  }
+  for (const o of was) {
+    if (used.has(o)) continue;
+    if (o.nodeType === 1) for (const el of [o, ...o.querySelectorAll("gode-island")]) if (el.__gode && el.__gode.unmount) el.__gode.unmount();
+    o.remove();
+  }
+  out.forEach((n, i) => {
+    if (old.childNodes[i] !== n) old.insertBefore(n, old.childNodes[i] || null);
+  });
+}
 `
 	build := func(entry string, browser bool) ([]byte, error) {
 		opts := api.BuildOptions{

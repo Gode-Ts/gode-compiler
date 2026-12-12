@@ -764,18 +764,21 @@ client code imports go to the browser only.
   or `toggle={toggleTask.bind(null, task.id)}`. The browser gets a
   reference, and calling it posts to the action: a `FormData` it is given
   is the form, other arguments follow those bound (as JSON). Then the
-  browser shows the page the action redirected to, or the page again,
-  rendered after it; `<form action={fn}>`, `useTransition` and
+  browser shows the page the action redirected to; when it is the same
+  page, or the action returned a value, the page as the server renders
+  it now goes in place of what changed, as in Next.js: the client
+  components keep their state and get their new props (gonext renders
+  it whole, `X-Gonext-Refresh`). `router.refresh()` does the same.
+  `<form action={fn}>`, `useTransition` and
   `startTransition` work with it. An action returning a value, as
   `async function add(prev: State, formData: FormData): Promise<State>`,
-  gives its JSON to the call and the page stays as it is: React's
-  `useActionState(action, initial)` shows it (the server-rendered parts
-  are rendered again at the next navigation). A form posting it without
+  gives its JSON to the call: React's `useActionState(action, initial)`
+  shows it, and the page is refreshed in place. A form posting it without
   JavaScript is sent back to its page. Any other function given is an
   error, and so is a sync one.
 - In client code `next/link`'s `Link` is an `<a>` and `next/navigation`'s
   `useRouter()` has `push`, `replace`, `back`, `forward` and `refresh`
-  (a reload). `useParams()` gives the route's dynamic params
+  (in place, as after an action). `useParams()` gives the route's dynamic params
   (`[...slug]` as an array); `usePathname()` and `useSearchParams()` read the URL the
   browser shows (before a middleware's rewrite), on the server too: the
   components of a file that imports them, or imports a file that does,
@@ -812,8 +815,8 @@ content runs after the function around it returns, and takes the module
 lock it needs itself.
 
 Not supported yet: parallel and intercepting routes, a middleware
-rewriting to another host, and refreshing the server-rendered parts of
-the page after an action returning a value.
+rewriting to another host, and client-side navigation (`Link` loads the
+page).
 
 ## Go packages
 
