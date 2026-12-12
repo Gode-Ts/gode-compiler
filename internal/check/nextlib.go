@@ -470,7 +470,8 @@ export async function headers(): Promise<Headers> {
   return Headers.gonextOf(__gonextCtxHandle())
 }
 
-// next/link: without client JavaScript, a link is an <a>.
+// next/link: an <a>, which gonext's script, on a page that has it, follows
+// without loading the page (data-gode-link: how).
 export type LinkProps = {
   href: string
   children?: React.ReactNode
@@ -484,9 +485,9 @@ export type LinkProps = {
   scroll?: boolean
 }
 
-export function Link({ href, children, className, id, title, target, rel }: LinkProps): React.ReactNode {
+export function Link({ href, children, className, id, title, target, rel, replace, scroll }: LinkProps): React.ReactNode {
   return (
-    <a href={href} className={className} id={id} title={title} target={target} rel={rel}>
+    <a href={href} className={className} id={id} title={title} target={target} rel={rel} data-gode-link={(replace ? "replace" : "") + (scroll === false ? " noscroll" : "")}>
       {children}
     </a>
   )

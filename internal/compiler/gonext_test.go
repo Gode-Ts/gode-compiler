@@ -136,7 +136,7 @@ func TestGonextServes(t *testing.T) {
 	code, _, home := do("GET", "/", "")
 	expect("home", code == 200 && strings.HasPrefix(home, `<!DOCTYPE html><html lang="es"><head><meta charSet="utf-8"/>`) &&
 		strings.Contains(home, `<title>Tareas</title><meta name="description" content="Gestor de tareas en gonext"/>`) &&
-		strings.Contains(home, `<body><nav><a href="/">Inicio</a></nav><main><div><h1>Tareas (2)</h1>`) &&
+		strings.Contains(home, `<body><nav><a href="/" data-gode-link="">Inicio</a></nav><main><div><h1>Tareas (2)</h1>`) &&
 		strings.Contains(home, `<form action="/_gonext/action/toggle?args=%5B%221%22%5D" method="post">`) &&
 		strings.Contains(home, `<form action="/_gonext/action/createTask" method="post">`), code, home)
 	code, _, page := do("GET", "/tasks/2", "")
@@ -162,7 +162,7 @@ func TestGonextServes(t *testing.T) {
 	code, hdr, _ = do("POST", "/_gonext/action/createTask", "title=", "Content-Type", "application/x-www-form-urlencoded")
 	expect("action redirect on error", code == 303 && hdr.Get("Location") == "/?error=empty", code, hdr)
 	_, _, home = do("GET", "/?error=empty", "")
-	expect("after actions", strings.Contains(home, `<h1>Tareas (4)</h1>`) && strings.Contains(home, `<li class="done"><a href="/tasks/1">Comprar pan</a>`) &&
+	expect("after actions", strings.Contains(home, `<h1>Tareas (4)</h1>`) && strings.Contains(home, `<li class="done"><a href="/tasks/1" data-gode-link="">Comprar pan</a>`) &&
 		strings.Contains(home, `<p class="error">Falta el título</p>`), home)
 	i := strings.Index(home, `<link rel="stylesheet" href="`)
 	expect("stylesheet link", i > 0, home)
@@ -301,12 +301,12 @@ func TestGonextClient(t *testing.T) {
 	resp.Body.Close()
 	page := string(b)
 	for _, want := range []string{
-		`<body><gode-island data-c="3" data-p="null"><p class="here">/ tab=uno n=2</p></gode-island>`,
+		`<body><gode-island data-k="l:app/layout" data-c="3" data-p="null"><p class="here">/ tab=uno n=2</p></gode-island>`,
 		// Server actions as props: references, which the browser (and
 		// the server's render) makes functions.
-		`<gode-island data-c="4" data-p="{&#34;title&#34;:&#34;Notas&#34;,&#34;save&#34;:&#34;{\&#34;id\&#34;:\&#34;saveNote\&#34;,\&#34;args\&#34;:[]}&#34;,&#34;rate&#34;:&#34;{\&#34;id\&#34;:\&#34;rate\&#34;,\&#34;args\&#34;:[7]}&#34;}" data-s="!save,!rate"><form class="notes"><h3>Notas</h3><input name="note"></input><button type="button">function function</button></form></gode-island>`,
-		`<main><gode-island data-c="1" data-p="{&#34;initial&#34;:3,&#34;label&#34;:&#34;Clicks&#34;,&#34;tags&#34;:[&#34;go&#34;,&#34;ts&#34;]}"><div class="counter"><p>Clicks: 3 clicks</p><button>+1</button><ul><li>go</li><li>ts</li></ul></div></gode-island>`,
-		`<gode-island data-c="0" data-p="{&#34;title&#34;:&#34;Caja&#34;,&#34;children&#34;:&#34;&lt;p&gt;Server &lt;b&gt;HTML&lt;/b&gt;&lt;/p&gt;&#34;}" data-s="children"><section><h2>Caja</h2><div class="body"><gode-slot style="display:contents"><p>Server <b>HTML</b></p></gode-slot></div></section></gode-island>`,
+		`<gode-island data-k="p:/" data-c="4" data-p="{&#34;title&#34;:&#34;Notas&#34;,&#34;save&#34;:&#34;{\&#34;id\&#34;:\&#34;saveNote\&#34;,\&#34;args\&#34;:[]}&#34;,&#34;rate&#34;:&#34;{\&#34;id\&#34;:\&#34;rate\&#34;,\&#34;args\&#34;:[7]}&#34;}" data-s="!save,!rate"><form class="notes"><h3>Notas</h3><input name="note"></input><button type="button">function function</button></form></gode-island>`,
+		`<main><gode-island data-k="p:/" data-c="1" data-p="{&#34;initial&#34;:3,&#34;label&#34;:&#34;Clicks&#34;,&#34;tags&#34;:[&#34;go&#34;,&#34;ts&#34;]}"><div class="counter"><p>Clicks: 3 clicks</p><button>+1</button><ul><li>go</li><li>ts</li></ul></div></gode-island>`,
+		`<gode-island data-k="p:/" data-c="0" data-p="{&#34;title&#34;:&#34;Caja&#34;,&#34;children&#34;:&#34;&lt;p&gt;Server &lt;b&gt;HTML&lt;/b&gt;&lt;/p&gt;&#34;}" data-s="children"><section><h2>Caja</h2><div class="body"><gode-slot style="display:contents"><p>Server <b>HTML</b></p></gode-slot></div></section></gode-island>`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("missing %s in:\n%s", want, page)
@@ -380,7 +380,7 @@ func TestGonextClient(t *testing.T) {
 		resp.Body.Close()
 		return string(b)
 	}()
-	if want := `<article><gode-island data-c="2" data-p="null" data-r="{&#34;slug&#34;:[&#34;guia&#34;,&#34;inicio&#34;]}"><ol class="crumbs"><li>guia</li><li>inicio</li></ol></gode-island></article>`; !strings.Contains(docs, want) {
+	if want := `<article><gode-island data-k="p:/docs/[...slug]/guia%2Finicio" data-c="2" data-p="null" data-r="{&#34;slug&#34;:[&#34;guia&#34;,&#34;inicio&#34;]}"><ol class="crumbs"><li>guia</li><li>inicio</li></ol></gode-island></article>`; !strings.Contains(docs, want) {
 		t.Errorf("missing %s in:\n%s", want, docs)
 	}
 	i := strings.Index(page, `<script src="/_gonext/js/client-`)

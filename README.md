@@ -725,7 +725,8 @@ Next.js:
 - `next/navigation`'s `notFound()`, `redirect()`, `permanentRedirect()`;
   `next/headers`'s `cookies()` (get, set, delete) and `headers()`;
   `next/cache`'s `revalidatePath` and `revalidateTag` (every request
-  renders anew); `next/link`'s `Link` (an `<a>`) and `next/image`'s
+  renders anew); `next/link`'s `Link` (an `<a>`, which the client script
+  follows without loading the page, see below) and `next/image`'s
   `Image` (an `<img>`). `import "./globals.css"` links the stylesheet in
   every page.
 - Each file's own names stay its own: the compiler renames those of the
@@ -776,7 +777,14 @@ client code imports go to the browser only.
   shows it, and the page is refreshed in place. A form posting it without
   JavaScript is sent back to its page. Any other function given is an
   error, and so is a sync one.
-- In client code `next/link`'s `Link` is an `<a>` and `next/navigation`'s
+- On a page with client components, `Link` (in server and client code;
+  `replace` and `scroll={false}` too), `router.push`, `router.replace`
+  and the browser's back and forward navigate as Next.js's router does:
+  the page, asked for whole, goes in place of the one shown; the client
+  components of the layouts both pages share keep their state, those of
+  the page are made anew. A plain `<a>` loads the page. A server
+  component's `<form action={serverAction}>` posts without loading the
+  page too. A `Link` to a route handler loads it. In client code
   `useRouter()` has `push`, `replace`, `back`, `forward` and `refresh`
   (in place, as after an action). `useParams()` gives the route's dynamic params
   (`[...slug]` as an array); `usePathname()` and `useSearchParams()` read the URL the
@@ -815,8 +823,8 @@ content runs after the function around it returns, and takes the module
 lock it needs itself.
 
 Not supported yet: parallel and intercepting routes, a middleware
-rewriting to another host, and client-side navigation (`Link` loads the
-page).
+rewriting to another host, prefetching `Link`s, and `loading.tsx` during a
+client-side navigation (the page comes whole).
 
 ## Go packages
 

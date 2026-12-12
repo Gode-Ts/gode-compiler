@@ -116,7 +116,7 @@ function hrefOf(href) {
   return (href.pathname || "") + q + (href.hash ? "#" + href.hash : "");
 }
 export default function Link({ href, children, prefetch, replace, scroll, ...rest }) {
-  return createElement("a", { href: hrefOf(href), ...rest }, children);
+  return createElement("a", { href: hrefOf(href), ...rest, "data-gode-link": (replace ? "replace" : "") + (scroll === false ? " noscroll" : "") }, children);
 }`,
 	// On the server a component reading the URL renders with the
 	// request's, which __godeRender sets; in the browser it is location's.
@@ -142,8 +142,8 @@ export function useParams() {
 }
 export function useRouter() {
   return {
-    push(url) { location.assign(url); },
-    replace(url) { location.replace(url); },
+    push(url, opts) { if (globalThis.__godeNavigate) globalThis.__godeNavigate(url, { scroll: !opts || opts.scroll !== false }); else location.assign(url); },
+    replace(url, opts) { if (globalThis.__godeNavigate) globalThis.__godeNavigate(url, { replace: true, scroll: !opts || opts.scroll !== false }); else location.replace(url); },
     back() { history.back(); },
     forward() { history.forward(); },
     refresh() { if (globalThis.__godeRefresh) globalThis.__godeRefresh(); else location.reload(); },
@@ -230,16 +230,21 @@ function serverAction(ref) {
     const url = "/_gonext/action/" + encodeURIComponent(ref.id) + (args.length ? "?args=" + encodeURIComponent(JSON.stringify(args)) : "");
     const res = await fetch(url, { method: "POST", body: body || new FormData(), headers: { "x-gonext-action": "1", "x-gonext-refresh": "1" } });
     if (!res.ok) throw new Error("the server action " + ref.id + " failed: " + res.status);
-    const refresh = globalThis.__godeRefresh;
+    const refresh = globalThis.__godeRefresh, show = globalThis.__godeShow;
     if (!res.redirected && (res.headers.get("content-type") || "").startsWith("application/json")) {
       const result = await res.json();
       if (refresh) await refresh();
       return result;
     }
-    if (res.redirected && !samePage(res.url) || !refresh) {
+    if (res.headers.get("x-gonext-reload") || !refresh) {
       location.assign(res.url);
       // The page is going: what called the action waits for it.
       return new Promise(function () {});
+    }
+    if (res.redirected && !samePage(res.url)) {
+      // To another page, which the browser goes to as by a Link.
+      show(res.url, await res.text(), {});
+      return;
     }
     // Sent back to this page, which the redirect gave rendered after it.
     await refresh(await res.text());
@@ -278,23 +283,153 @@ if (document.readyState === "loading") document.addEventListener("DOMContentLoad
 // html is the page, when the browser has it; else it is asked for.
 async function refresh(html) {
   if (html == null) {
+    const seq = ++navSeq;
     const res = await fetch(location.href, { headers: { "X-Gonext-Refresh": "1" } });
-    if (res.redirected && !samePage(res.url)) { location.assign(res.url); return; }
+    if (seq !== navSeq) return;
+    if (res.headers.get("X-Gonext-Reload")) { location.assign(res.url); return; }
     html = await res.text();
+    if (seq !== navSeq) return;
+    if (res.redirected && !samePage(res.url)) { show(res.url, html, {}); return; }
   }
-  const doc = new DOMParser().parseFromString(html, "text/html");
-  for (const s of doc.body.querySelectorAll("script")) if (!s.closest("gode-island")) s.remove();
-  if (doc.title) document.title = doc.title;
-  syncAttrs(document.body, doc.body);
-  morphChildren(document.body, doc.body);
-  hydrate();
+  render(html, false);
 }
 globalThis.__godeRefresh = refresh;
+
+// Navigation, as Next.js's router: a click on a Link (an <a> with
+// data-gode-link), router.push and router.replace, and the browser's back
+// and forward, ask the server for the page and put it in place of the one
+// shown, as refresh does. The client components of the layouts the pages
+// share keep their state; those of the page are made anew (see keyOf). A
+// plain <a> loads the page, as in Next.js.
+let navSeq = 0, shown = location.pathname + location.search;
+async function navigate(url, opts) {
+  const u = new URL(url, location.href), seq = ++navSeq;
+  let res, html;
+  try {
+    res = await fetch(u.href, { headers: { "X-Gonext-Refresh": "1" } });
+    if (seq !== navSeq) return;
+    if (res.headers.get("X-Gonext-Reload") || !(res.headers.get("content-type") || "").startsWith("text/html")) {
+      // Not a page (a route handler, a file): the browser loads it.
+      location.assign(res.redirected ? res.url : u.href);
+      return;
+    }
+    html = await res.text();
+  } catch (e) {
+    location.assign(u.href);
+    return;
+  }
+  if (seq !== navSeq) return;
+  show(res.redirected ? res.url : u.href, html, opts);
+}
+globalThis.__godeNavigate = navigate;
+// show puts page html, of href, in place of the one shown; opts.pop for
+// the browser's back or forward, to the scroll position opts.y.
+function show(href, html, opts) {
+  if (!opts.pop) {
+    saveScroll();
+    if (opts.replace) history.replaceState({ gode: 1 }, "", href);
+    else history.pushState({ gode: 1 }, "", href);
+  }
+  shown = location.pathname + location.search;
+  render(html, true);
+  if (opts.pop) scrollTo(0, opts.y || 0);
+  else if (opts.scroll !== false) {
+    const target = location.hash && document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    if (target) target.scrollIntoView(); else scrollTo(0, 0);
+  }
+}
+globalThis.__godeShow = show;
+// render puts page html in place of the one shown. On a navigation, the
+// client components kept render again: they may read the URL.
+let navigating = false;
+function render(html, nav) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  for (const s of doc.body.querySelectorAll("script")) if (!s.closest("gode-island")) s.remove();
+  const r = doc.querySelector("gode-island[data-r]");
+  globalThis.__godeParams = r ? JSON.parse(r.dataset.r) : null;
+  document.title = doc.title;
+  syncHead(doc);
+  syncAttrs(document.body, doc.body);
+  navigating = nav;
+  try {
+    morphChildren(document.body, doc.body);
+  } finally {
+    navigating = false;
+  }
+  hydrate();
+}
+// syncHead puts the metadata of the new page in the head, and its
+// stylesheets not there yet.
+function syncHead(doc) {
+  const meta = 'meta[name]:not([name="viewport"]), meta[property], link[rel="canonical"]';
+  for (const m of document.head.querySelectorAll(meta)) m.remove();
+  for (const m of doc.head.querySelectorAll(meta)) document.head.appendChild(document.importNode(m, true));
+  const have = new Set(Array.from(document.head.querySelectorAll('link[rel="stylesheet"]'), (l) => l.getAttribute("href")));
+  for (const l of doc.head.querySelectorAll('link[rel="stylesheet"]')) if (!have.has(l.getAttribute("href"))) document.head.appendChild(document.importNode(l, true));
+}
+let scrollTimer = 0;
+function saveScroll() {
+  clearTimeout(scrollTimer);
+  history.replaceState(Object.assign({}, history.state, { gode: 1, y: scrollY }), "");
+}
+if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+history.replaceState(Object.assign({}, history.state, { gode: 1 }), "");
+addEventListener("scroll", function () {
+  clearTimeout(scrollTimer);
+  scrollTimer = setTimeout(saveScroll, 150);
+}, { passive: true });
+addEventListener("popstate", function (e) {
+  // Only the hash changed: the browser's.
+  if (location.pathname + location.search === shown) return;
+  const y = e.state && e.state.y;
+  navSeq++;
+  const seq = navSeq;
+  fetch(location.href, { headers: { "X-Gonext-Refresh": "1" } }).then(async function (res) {
+    if (seq !== navSeq) return;
+    if (res.headers.get("X-Gonext-Reload")) { location.reload(); return; }
+    const html = await res.text();
+    if (seq === navSeq) show(location.href, html, { pop: true, y: y });
+  }).catch(function () { location.reload(); });
+});
+document.addEventListener("click", function (e) {
+  if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  const a = e.target.closest && e.target.closest("a[data-gode-link]");
+  if (!a || a.target && a.target !== "_self" || a.hasAttribute("download")) return;
+  const u = new URL(a.href, location.href);
+  if (u.origin !== location.origin) return;
+  // A hash of this page: the browser's.
+  if (u.hash && u.pathname === location.pathname && u.search === location.search) return;
+  e.preventDefault();
+  const mode = a.getAttribute("data-gode-link").split(/\s+/);
+  navigate(u.href, { replace: mode.includes("replace"), scroll: !mode.includes("noscroll") });
+});
+// A form posting to a server action, as a server component writes it,
+// posts without loading the page, as Next.js's: the browser then shows
+// the page the action redirected to, or this one again.
+document.addEventListener("submit", function (e) {
+  if (e.defaultPrevented) return;
+  const f = e.target, by = e.submitter;
+  const action = by && by.getAttribute("formaction") || f.getAttribute("action") || "";
+  if (!action.startsWith("/_gonext/action/") || f.method !== "post" || f.target && f.target !== "_self") return;
+  e.preventDefault();
+  let body;
+  try { body = new FormData(f, by); } catch (err) { body = new FormData(f); }
+  const seq = ++navSeq;
+  fetch(action, { method: "POST", body: body, headers: { "X-Gonext-Refresh": "1" } }).then(async function (res) {
+    if (seq !== navSeq) return;
+    if (res.headers.get("X-Gonext-Reload")) { location.assign(res.url); return; }
+    const html = await res.text();
+    if (seq !== navSeq) return;
+    if (res.redirected && !samePage(res.url)) show(res.url, html, {});
+    else render(html, false);
+  }).catch(function () { f.submit(); });
+});
 // keyOf matches the nodes of the page and of its new render: an island
-// by its component, an element by its id.
+// by its component and the segment it is of (the layout or the page that
+// rendered it), an element by its id.
 function keyOf(n) {
   if (n.nodeType !== 1) return "";
-  if (n.nodeName === "GODE-ISLAND") return "island:" + n.dataset.c;
+  if (n.nodeName === "GODE-ISLAND") return "island:" + n.dataset.c + ":" + (n.dataset.k || "");
   return n.id ? "#" + n.id : "";
 }
 function syncAttrs(old, nu) {
@@ -308,7 +443,7 @@ function morph(old, nu) {
   }
   if (old.nodeName === "GODE-ISLAND") {
     // React's: new props, if any, rendered by its root.
-    if (old.dataset.p !== nu.dataset.p || old.dataset.s !== nu.dataset.s) {
+    if (navigating || old.dataset.p !== nu.dataset.p || old.dataset.s !== nu.dataset.s) {
       syncAttrs(old, nu);
       old.__gode.render(createElement(comps[+old.dataset.c], props(old.dataset.p, old.dataset.s)));
     }
