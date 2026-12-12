@@ -608,6 +608,34 @@ func godeJSNew(godeJS *godeJSRT, what, m string, path []string, args ...goja.Val
 	return obj, nil
 }
 
+// godeJSValueOf is the export path of module m, as a value the program
+// gives other packages (a dayjs plugin). A CommonJS package's default is
+// its module.exports.
+func godeJSValueOf(godeJS *godeJSRT, pkg, m string, path ...string) *godeJSObject {
+	if err := godeJSStart(godeJS); err != nil {
+		panic(err)
+	}
+	v := godeJSModule(godeJS, m, path)
+	for i, p := range path {
+		if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
+			break
+		}
+		obj := v.ToObject(godeJS.vm)
+		next := obj.Get(p)
+		if p == "default" && i == 0 && len(path) == 1 && (next == nil || goja.IsUndefined(next)) {
+			next = obj
+		}
+		v = next
+	}
+	if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
+		panic(fmt.Errorf("%s of npm package %q is not in the installed package", strings.Join(path, "."), pkg))
+	}
+	return &godeJSObject{v: v.ToObject(godeJS.vm), rt: godeJS}
+}
+
+// JSValue is o for a package that takes it as unknown.
+func (o *godeJSObject) JSValue(godeJS *godeJSRT) goja.Value { return godeJSArg(godeJS, o) }
+
 // godeJSModule returns the namespace of module m to look path up in. A
 // package without a default export is its own default, as a CommonJS
 // package is in Node.

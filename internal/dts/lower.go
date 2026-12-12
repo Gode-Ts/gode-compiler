@@ -81,6 +81,11 @@ func (l *loader) export(name string, e *entity) error {
 		return nil
 	}
 	v, err := l.value(name, e, 0)
+	if err != nil && l.funcTyped(e) {
+		// A function gode cannot call, as a plugin, dayjs's PluginFunc:
+		// a value the program gives other packages, as unknown.
+		v, err = &syntax.VarStmt{Const: true, Type: named("unknown")}, nil
+	}
 	if err != nil {
 		return err
 	}
@@ -92,6 +97,19 @@ func (l *loader) export(name string, e *entity) error {
 		for _, fd := range v {
 			fd.Name, fd.Exported = name, true
 			l.out.Funcs = append(l.out.Funcs, fd)
+		}
+		if e.ns != nil {
+			// dayjs and dayjs.extend: the function's namespace, whose
+			// functions the program calls on it.
+			if ns, err := l.value(name, &entity{ns: e.ns, scope: e.scope}, 1); err == nil {
+				if obj, ok := ns.(*syntax.VarStmt); ok {
+					obj.Name = name
+					if l.out.Namespaces == nil {
+						l.out.Namespaces = map[string]*syntax.VarStmt{}
+					}
+					l.out.Namespaces[name] = obj
+				}
+			}
 		}
 	case *syntax.VarStmt:
 		v.Name, v.Exported = name, true
@@ -181,6 +199,24 @@ func (l *loader) value(name string, e *entity, depth int) (any, error) {
 		return nil, errors.New(reason(e.typ))
 	}
 	return nil, errors.New("it is not declared")
+}
+
+// funcTyped reports whether e is a const whose type is a function, or an
+// alias of one.
+func (l *loader) funcTyped(e *entity) bool {
+	if e.vars == nil || e.vars.Type == nil {
+		return false
+	}
+	t := e.vars.Type
+	if t.Kind == syntax.TypeFunc {
+		return true
+	}
+	if t.Kind == syntax.TypeName {
+		if te := l.member(e.scope, t.Name); te != nil && te.typ != nil && te.typ.TypeDecl != nil && te.typ.TypeDecl.Type != nil {
+			return te.typ.TypeDecl.Type.Kind == syntax.TypeFunc
+		}
+	}
+	return false
 }
 
 func funcOf(name string, t *syntax.TypeExpr) *syntax.FuncDecl {
@@ -902,6 +938,11 @@ func (l *loader) lowerType(t *syntax.TypeExpr, s *fileScope, sub substs, m mode)
 		}
 		return l.callback(t, s, sub)
 	case syntax.TypeQuery:
+		if m == result && !l.inCallback {
+			// marked.use(...): typeof marked, the function itself, for
+			// chaining: nothing the program reads.
+			return named("void"), nil
+		}
 		return nil, fmt.Errorf("typeof %s is not supported", t.Name)
 	}
 	return nil, fmt.Errorf("type %s is not supported", t.Name)
@@ -1371,6 +1412,11 @@ func (l *loader) callback(t *syntax.TypeExpr, s *fileScope, sub substs) (*syntax
 		}
 		pt, err := l.lowerType(p.Type, ps, psub, data)
 		if err != nil {
+			if p.Type.Kind == syntax.TypeQuery {
+				// A plugin, given the package's classes (typeof Dayjs): a
+				// value of another package, given as it is.
+				return named("unknown"), nil
+			}
 			break
 		}
 		name := p.Name

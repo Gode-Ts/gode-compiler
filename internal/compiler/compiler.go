@@ -239,7 +239,16 @@ func packageTypings(files []*syntax.File, cfg config.Config, srcDir string) ([]*
 				continue
 			}
 			declared[imp.Source] = true
-			md, err := dts.LoadNames(imp.Source, wanted[imp.Source], dirs...)
+			// The program's imports of the package's other modules (its
+			// plugins) may add to its types.
+			var augmenters []string
+			for other := range wanted {
+				if other != imp.Source && strings.HasPrefix(other, packageOf(imp.Source)+"/") {
+					augmenters = append(augmenters, other)
+				}
+			}
+			sort.Strings(augmenters)
+			md, err := dts.LoadAugmented(imp.Source, wanted[imp.Source], augmenters, dirs...)
 			if err != nil {
 				diags = append(diags, diagnostics.Errorf(f.Path, diagnostics.Position{Line: imp.Pos.Line, Column: imp.Pos.Col}, "GODE_BIND_004", "reading the types of %q: %v", imp.Source, err))
 				continue
@@ -250,6 +259,16 @@ func packageTypings(files []*syntax.File, cfg config.Config, srcDir string) ([]*
 		}
 	}
 	return out, diags
+}
+
+// packageOf is the package of an import: dayjs of dayjs/plugin/utc,
+// @scope/pkg of @scope/pkg/sub.
+func packageOf(source string) string {
+	parts := strings.SplitN(source, "/", 3)
+	if strings.HasPrefix(source, "@") && len(parts) >= 2 {
+		return parts[0] + "/" + parts[1]
+	}
+	return parts[0]
 }
 
 func collectTSFiles(root string) ([]string, error) {

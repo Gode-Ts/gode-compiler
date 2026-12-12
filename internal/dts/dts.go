@@ -30,6 +30,13 @@ func Load(module string, dirs ...string) (*syntax.ModuleDecl, error) {
 
 // LoadNames is Load for only the exports named, or all when names is nil.
 func LoadNames(module string, names []string, dirs ...string) (*syntax.ModuleDecl, error) {
+	return LoadAugmented(module, names, nil, dirs...)
+}
+
+// LoadAugmented is LoadNames with the declarations of the packages
+// augmenters read too, which may add to the module's (a dayjs plugin, with
+// declare module 'dayjs' { interface Dayjs { fromNow(): string } }).
+func LoadAugmented(module string, names, augmenters []string, dirs ...string) (*syntax.ModuleDecl, error) {
 	want := map[string]bool{}
 	for _, n := range names {
 		want[n] = true
@@ -47,6 +54,14 @@ func LoadNames(module string, names []string, dirs ...string) (*syntax.ModuleDec
 	root, err := l.file(entry)
 	if err != nil {
 		return nil, err
+	}
+	for _, a := range augmenters {
+		for _, dir := range dirs {
+			if e := findTypes(a, dir); e != "" {
+				l.file(e)
+				break
+			}
+		}
 	}
 	out := &syntax.ModuleDecl{Name: module, ExportedConsts: map[string]bool{}, Skipped: map[string]string{}, Classes: map[string]string{}, Typings: entry}
 	l.out = out
@@ -418,8 +433,15 @@ func (l *loader) lookup(s *fileScope, name string) *entity {
 func (l *loader) local(s *fileScope, name string) *entity {
 	e := &entity{scope: s}
 	var interfaces, namespaces []*syntax.Decl
+	var class *syntax.Decl
 	defer func() {
-		if len(interfaces) > 1 {
+		switch {
+		case class != nil && len(interfaces) > 0:
+			// A class and interfaces of its name, as a plugin's
+			// declare module 'dayjs' { interface Dayjs { fromNow() } }:
+			// the class, with their members too.
+			e.typ = l.merged(append([]*syntax.Decl{class}, interfaces...))
+		case len(interfaces) > 1:
 			e.typ = l.merged(interfaces)
 		}
 		if len(namespaces) > 1 {
@@ -441,6 +463,9 @@ func (l *loader) local(s *fileScope, name string) *entity {
 		case syntax.DeclType:
 			if d.Name == name {
 				e.typ = d
+				if d.TypeDecl != nil && d.TypeDecl.Class && d.Err == "" && d.TypeDecl.Type != nil {
+					class = d
+				}
 				if isInterface(d) {
 					interfaces = append(interfaces, d)
 				}

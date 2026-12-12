@@ -163,6 +163,13 @@ const (
 )
 
 // CallInfo is the resolution of a call expression.
+// NPMValue is a value of an npm package the program holds: Sym, of the
+// export Ref.
+type NPMValue struct {
+	Sym *Symbol
+	Ref *NPMRef
+}
+
 type CallInfo struct {
 	Kind    CallKind
 	Func    *FuncInfo
@@ -234,7 +241,10 @@ type Info struct {
 	Lib any
 	// NPMFuncs are the npm functions and methods the program uses, and
 	// NPMModules the packages they come from, sorted.
-	NPMFuncs   []*FuncInfo
+	NPMFuncs []*FuncInfo
+	// NPMValues are the values imported from npm packages that the program
+	// only passes on, as a dayjs plugin.
+	NPMValues  []*NPMValue
 	NPMModules []string
 	// News maps new C(...) of npm classes to their constructors.
 	News map[*syntax.NewExpr]*FuncInfo
@@ -535,6 +545,9 @@ type Checker struct {
 	// modules are the declare module blocks, by package name.
 	modules    map[string]*npmModule
 	pendingNPM []npmImport
+	// npmEffects are the npm modules imported for their effects alone,
+	// as import "dayjs/locale/es.js".
+	npmEffects []string
 	// typeModule is the package whose declarations are being resolved;
 	// type names there refer to the package's own types first.
 	typeModule string
@@ -814,6 +827,12 @@ func (c *Checker) bindImport(imp *syntax.Import) {
 			c.usedLib = lib
 			return
 		}
+	}
+	if imp.Default == "" && len(imp.Names) == 0 && !imp.TypeOnly && !strings.HasSuffix(imp.Source, ".css") {
+		// import "dayjs/locale/es.js": the module runs, in each
+		// JavaScript runtime, as Node runs it; it needs no types.
+		c.npmEffects = append(c.npmEffects, imp.Source)
+		return
 	}
 	if m, ok := c.modules[imp.Source]; ok {
 		c.bindNPMImport(imp, m)

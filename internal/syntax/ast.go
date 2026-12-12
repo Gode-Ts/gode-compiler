@@ -77,6 +77,10 @@ type ModuleDecl struct {
 	// Classes maps exports that are classes, whose constructors the
 	// program can call with new, to their type names.
 	Classes map[string]string
+	// Namespaces holds, for an exported function merged with a namespace
+	// (dayjs, with dayjs.extend), the namespace's functions, as the type
+	// of an object.
+	Namespaces map[string]*VarStmt
 }
 
 // TypeDecl is a type alias or an interface, or, in declarations of npm

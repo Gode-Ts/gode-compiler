@@ -204,6 +204,16 @@ func (c *Checker) bindNPMValues() {
 			}
 			fi := overloads[0]
 			sym = &Symbol{Name: p.local, GoName: fi.GoName, Kind: SymFunc, Type: &Type{Kind: KFunc, Func: fi.Type}, Const: true, Func: fi, Overloads: overloads}
+			if ns := m.decl.Namespaces[export]; ns != nil {
+				// dayjs.extend(...): the functions of its namespace.
+				sym.NPMObject = &npmObject{module: m, path: []string{p.name}, fields: ns.Type.Fields, methods: map[string][]*FuncInfo{}}
+			}
+		} else if v, ok := m.consts[export]; ok && v.Type != nil && v.Type.Kind == syntax.TypeName && v.Type.Name == "unknown" {
+			// A value the program only gives other packages, as a dayjs
+			// plugin: each JavaScript runtime's own.
+			exported = exported || m.decl.ExportedConsts[export]
+			sym = &Symbol{Name: p.local, GoName: npmGoName(m, []string{p.name}, 0) + "Value", Kind: SymModuleVar, Type: Unknown, Const: true}
+			c.Info.NPMValues = append(c.Info.NPMValues, &NPMValue{Sym: sym, Ref: &NPMRef{Module: m.decl.Name, Path: []string{p.name}}})
 		} else if v, ok := m.consts[export]; ok {
 			exported = exported || m.decl.ExportedConsts[export]
 			obj := c.npmObjectOf(m, v, []string{p.name})
@@ -228,6 +238,9 @@ func (c *Checker) bindNPMValues() {
 		}
 		c.module.syms[p.local] = sym
 		used[m.decl.Name] = true
+	}
+	for _, name := range c.npmEffects {
+		used[name] = true
 	}
 	for name := range used {
 		c.Info.NPMModules = append(c.Info.NPMModules, name)

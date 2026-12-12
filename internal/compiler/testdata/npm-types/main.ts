@@ -19,6 +19,13 @@ import { partition, toPairs, fromPairs, zip as zipPairs, stats, span, findBy, ma
 import { isText, isCount, isNil, keep, head, unwrap, wrapIt, peel, must } from "guardkit"
 import { box, unbox, zip, leaf, depth, List, listOf, Stack, Cache } from "boxkit"
 import type { Box as BoxOf } from "boxkit"
+import plugkit from "plugkit"
+import ago from "plugkit/plugin/ago.js"
+import "plugkit/plugin/hello.js"
+
+// A plugin and settings, for every JavaScript runtime.
+plugkit.extend(ago, { suffix: " atrás" })
+plugkit.use({ unit: "s" })
 
 function isPet(p: Pet | null): p is Pet {
   return p !== null
@@ -357,4 +364,6 @@ export async function main(): Promise<void> {
   const t1 = tidy("  hi ")
   const t2 = tidy("   ")
   console.log(typeof t1 === "string" ? t1.length : -1, t2 === false, yell("go"))
+  // Members a plugin added, and the function's namespace.
+  console.log(plugkit(5).ago(), plugkit(2).until(plugkit(9)), plugkit.label(plugkit(3)), plugkit().format())
 }

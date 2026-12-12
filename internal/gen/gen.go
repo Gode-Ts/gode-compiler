@@ -173,6 +173,23 @@ func Generate(files []*syntax.File, info *check.Info, opts Options) (string, err
 		g.npmFunc(fi)
 		g.line("")
 	}
+	for _, v := range info.NPMValues {
+		// A value of a package the program gives others: each runtime's.
+		g.helper("godeJS")
+		quoted := make([]string, len(v.Ref.Path))
+		for i, p := range v.Ref.Path {
+			quoted[i] = strconv.Quote(p)
+		}
+		module := 0
+		for i, m := range info.NPMModules {
+			if m == v.Ref.Module {
+				module = i
+			}
+		}
+		g.line("// %s is %s of the npm package %q.", v.Sym.GoName, strings.Join(v.Ref.Path, "."), v.Ref.Module)
+		g.line("var %s any = godeJSReplica(func(godeJS *godeJSRT) *godeJSObject {\nreturn godeJSValueOf(godeJS, %q, \"m%d\", %s)\n})", v.Sym.GoName, v.Ref.Module, module, strings.Join(quoted, ", "))
+		g.line("")
+	}
 	if _, ok := info.Lib.(*check.GopressLib); ok {
 		g.gopressApp(files)
 	} else if len(info.SetupCalls) > 0 {

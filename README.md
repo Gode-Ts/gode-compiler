@@ -1012,6 +1012,27 @@ error. A class merged with a namespace of option types (lru-cache's
 represent are left out with a reason, reported only if the program imports
 them.
 
+Plugins work as in Node. A function merged with a namespace (dayjs) is
+called and has the namespace's functions too (`dayjs.extend(...)`,
+`dayjs.unix(0)`); a result that is the function itself, for chaining
+(marked's `use`), is void. A package's own function that gode cannot call,
+as a plugin (`dayjs/plugin/relativeTime.js`, typed `PluginFunc`), is a value
+of type `unknown` the program passes on to the package, and the members a
+plugin's declarations add to the package's types (`declare module 'dayjs'
+{ interface Dayjs { fromNow(): string } }`) are there once the program
+imports the plugin. A module imported for its effects alone (`import
+"dayjs/locale/es.js"`) runs, as in Node, and needs no types:
+
+```ts
+import dayjs from "dayjs"
+import relativeTime from "dayjs/plugin/relativeTime.js"
+import "dayjs/locale/es.js"
+
+dayjs.extend(relativeTime)
+dayjs.locale("es")
+dayjs("2020-01-01").from(dayjs("2020-03-01")) // "hace 2 meses"
+```
+
 A `declare module` block in a `.d.ts` file next to the sources replaces a
 package's declarations, for packages without types or to type what gode
 skipped:
@@ -1043,8 +1064,9 @@ boundary's content) to its: the objects they make meet in their calls. An
 object a package returns stays in the runtime that made it, and calls on
 it run there. A module variable made from literals (`const md = new
 Marked({ gfm: true })`) is made again in each runtime that uses it, and a
-top-level call to a package with literal arguments (`configure({ locale:
-"es" })`) runs in each runtime when it starts, so each has the settings it
+top-level call to a package with literal arguments, or with values of
+packages (`configure({ locale: "es" })`, `dayjs.extend(relativeTime)`), runs
+in each runtime when it starts, so each has the settings and plugins it
 leaves. What a package keeps for itself between calls (a counter, a cache)
 is each runtime's own: a program that counts on one package state across
 requests runs with `GODE_JS_RUNTIMES=1`.

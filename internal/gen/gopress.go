@@ -72,7 +72,7 @@ func (g *gen) setup(files []*syntax.File) {
 		for _, s := range f.Stmts {
 			if es, ok := s.(*syntax.ExprStmt); ok {
 				if ce, ok := es.X.(*syntax.CallExpr); ok && calls[ce] {
-					if fi := g.info.Calls[ce].Func; fi != nil && fi.NPM != nil && fi.NPM.Class == nil && fi.Recv == nil && !fi.Type.Async && allLiteral(ce.Args) {
+					if fi := g.info.Calls[ce].Func; fi != nil && fi.NPM != nil && fi.NPM.Class == nil && fi.Recv == nil && !fi.Type.Async && g.setupArgs(ce.Args) {
 						g.npmSetup(ce, fi)
 						continue
 					}
@@ -83,6 +83,31 @@ func (g *gen) setup(files []*syntax.File) {
 	}
 	g.line("}")
 	g.line("")
+}
+
+// setupArgs reports whether a top-level call to a package takes only
+// literals and values of packages (dayjs.extend(relativeTime)), which each
+// runtime has.
+func (g *gen) setupArgs(args []syntax.Expr) bool {
+	for _, a := range args {
+		if id, ok := a.(*syntax.Ident); ok && g.npmValue(id) {
+			continue
+		}
+		if !allLiteral([]syntax.Expr{a}) {
+			return false
+		}
+	}
+	return true
+}
+
+func (g *gen) npmValue(id *syntax.Ident) bool {
+	sym := g.info.Uses[id]
+	for _, v := range g.info.NPMValues {
+		if v.Sym == sym {
+			return true
+		}
+	}
+	return false
 }
 
 // npmSetup writes a top-level call to a package, configure({ ... }), as

@@ -309,3 +309,53 @@ func TestLoadStopsAtMaxDecls(t *testing.T) {
 		t.Errorf("skipped[start] = %q, want the declarations too large", why)
 	}
 }
+
+// Typed like dayjs and its plugins: the function's namespace is an object
+// of functions, a plugin export a value of unknown type, and a plugin the
+// program imports adds its members to the package's class.
+func TestLoadPlugins(t *testing.T) {
+	md, err := LoadAugmented("plugkit", nil, []string{"plugkit/plugin/ago.js"}, fixtures)
+	if err != nil || md == nil {
+		t.Fatalf("Load: %v %v", md, err)
+	}
+	ns := md.Namespaces["default"]
+	if ns == nil {
+		t.Fatalf("no namespace: %+v", md.Namespaces)
+	}
+	var got []string
+	for _, f := range ns.Type.Fields {
+		got = append(got, f.Name+": "+typeString(f.Type))
+	}
+	// typeof Stamp in the plugin's type is unknown; typeof plugkit as a
+	// result, for chaining, is void.
+	for _, m := range []string{"extend: (plugin: unknown, option?: T) => Stamp", "use: (opts?: Options, opts2?: Options, opts3?: Options, opts4?: Options) => void", "label: (s: Stamp) => string"} {
+		if !contains(got, m) {
+			t.Errorf("missing %s in %q", m, got)
+		}
+	}
+	var members []string
+	for _, td := range md.Types {
+		if td.Name == "Stamp" {
+			for _, f := range td.Type.Fields {
+				members = append(members, f.Name)
+			}
+		}
+	}
+	for _, m := range []string{"format", "ago", "until"} {
+		if !contains(members, m) {
+			t.Errorf("Stamp lacks %s: %q", m, members)
+		}
+	}
+	plain, _ := Load("plugkit", fixtures)
+	for _, td := range plain.Types {
+		for _, f := range td.Type.Fields {
+			if td.Name == "Stamp" && f.Name == "ago" {
+				t.Errorf("ago without the plugin imported")
+			}
+		}
+	}
+	plugin, err := Load("plugkit/plugin/ago.js", fixtures)
+	if err != nil || plugin == nil || len(plugin.Consts) != 1 || plugin.Consts[0].Type.Name != "unknown" {
+		t.Fatalf("plugin: %+v %v", plugin, err)
+	}
+}
