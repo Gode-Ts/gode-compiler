@@ -27,6 +27,73 @@ var process = { env: { NODE_ENV: "production" } };
   g.MessageChannel = function () { this.port1 = new Port(); this.port2 = new Port(); this.port1.other = this.port2; this.port2.other = this.port1; };
   if (!g.setTimeout) { g.setTimeout = function (f) { var a = Array.prototype.slice.call(arguments, 2); Promise.resolve().then(function () { f.apply(null, a); }); return 0; }; g.clearTimeout = function () {}; }
   if (!g.queueMicrotask) g.queueMicrotask = function (f) { Promise.resolve().then(f); };
+  // A render that reads the time or random numbers is not kept: these
+  // mark it.
+  (function () {
+    var mark = function (f) { return function () { g.__godeImpure = true; return f.apply(this, arguments); }; };
+    var RealDate = g.Date;
+    var GodeDate = function Date() {
+      if (arguments.length === 0) g.__godeImpure = true;
+      if (!new.target) return RealDate();
+      return Reflect.construct(RealDate, arguments, new.target);
+    };
+    GodeDate.prototype = RealDate.prototype;
+    Object.defineProperty(RealDate.prototype, "constructor", { value: GodeDate, writable: true, configurable: true });
+    GodeDate.UTC = RealDate.UTC;
+    GodeDate.parse = RealDate.parse;
+    GodeDate.now = mark(RealDate.now);
+    g.Date = GodeDate;
+    Math.random = mark(Math.random);
+    if (g.performance && g.performance.now) g.performance.now = mark(g.performance.now);
+    if (g.crypto) {
+      if (g.crypto.getRandomValues) g.crypto.getRandomValues = mark(g.crypto.getRandomValues);
+      if (g.crypto.randomUUID) g.crypto.randomUUID = mark(g.crypto.randomUUID);
+    }
+  })();
+  if (!g.URLSearchParams) {
+    // As the WHATWG URL standard reads and writes form encoding.
+    var dec = function (s) { return decodeURIComponent(s.replace(/\+/g, " ")); };
+    var enc = function (s) {
+      return encodeURIComponent(String(s)).replace(/[!'()~]/g, function (c) { return "%" + c.charCodeAt(0).toString(16).toUpperCase(); }).replace(/%20/g, "+");
+    };
+    var P = function (init) {
+      this._l = [];
+      if (init == null) return;
+      if (typeof init === "object") {
+        var pairs = typeof init[Symbol.iterator] === "function" ? Array.from(init) : Object.keys(init).map(function (k) { return [k, init[k]]; });
+        for (var i = 0; i < pairs.length; i++) this._l.push([String(pairs[i][0]), String(pairs[i][1])]);
+        return;
+      }
+      var s = String(init);
+      if (s.charAt(0) === "?") s = s.slice(1);
+      var parts = s.split("&");
+      for (var j = 0; j < parts.length; j++) {
+        if (parts[j] === "") continue;
+        var k = parts[j].indexOf("=");
+        this._l.push(k < 0 ? [dec(parts[j]), ""] : [dec(parts[j].slice(0, k)), dec(parts[j].slice(k + 1))]);
+      }
+    };
+    P.prototype.get = function (n) { for (var i = 0; i < this._l.length; i++) if (this._l[i][0] === n) return this._l[i][1]; return null; };
+    P.prototype.getAll = function (n) { return this._l.filter(function (p) { return p[0] === n; }).map(function (p) { return p[1]; }); };
+    P.prototype.has = function (n) { return this.get(n) !== null; };
+    P.prototype.append = function (n, v) { this._l.push([String(n), String(v)]); };
+    P.prototype.delete = function (n) { this._l = this._l.filter(function (p) { return p[0] !== n; }); };
+    P.prototype.set = function (n, v) {
+      var i = this._l.findIndex(function (p) { return p[0] === n; });
+      if (i < 0) { this.append(n, v); return; }
+      this._l[i][1] = String(v);
+      this._l = this._l.filter(function (p, j) { return j <= i || p[0] !== n; });
+    };
+    P.prototype.sort = function () { this._l.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; }); };
+    P.prototype.forEach = function (f, t) { var l = this._l.slice(); for (var i = 0; i < l.length; i++) f.call(t, l[i][1], l[i][0], this); };
+    P.prototype.entries = function () { return this._l.map(function (p) { return [p[0], p[1]]; })[Symbol.iterator](); };
+    P.prototype.keys = function () { return this._l.map(function (p) { return p[0]; })[Symbol.iterator](); };
+    P.prototype.values = function () { return this._l.map(function (p) { return p[1]; })[Symbol.iterator](); };
+    P.prototype[Symbol.iterator] = P.prototype.entries;
+    P.prototype.toString = function () { return this._l.map(function (p) { return enc(p[0]) + "=" + enc(p[1]); }).join("&"); };
+    Object.defineProperty(P.prototype, "size", { get: function () { return this._l.length; } });
+    g.URLSearchParams = P;
+  }
   if (!g.TextEncoder) {
     g.TextEncoder = function () {};
     g.TextEncoder.prototype.encode = function (s) {
@@ -51,7 +118,23 @@ function hrefOf(href) {
 export default function Link({ href, children, prefetch, replace, scroll, ...rest }) {
   return createElement("a", { href: hrefOf(href), ...rest }, children);
 }`,
-	"next/navigation": `export function useRouter() {
+	// On the server a component reading the URL renders with the
+	// request's, which __godeRender sets; in the browser it is location's.
+	"next/navigation": `function serverURL(hook) {
+  const u = globalThis.__godeURL;
+  if (u == null) throw new Error(hook + " is read in a component gonext did not render with the request's URL");
+  return u;
+}
+export function usePathname() {
+  if (typeof window !== "undefined") return location.pathname;
+  return serverURL("usePathname").split("?")[0];
+}
+export function useSearchParams() {
+  if (typeof window !== "undefined") return new URLSearchParams(location.search);
+  const u = serverURL("useSearchParams"), i = u.indexOf("?");
+  return new URLSearchParams(i < 0 ? "" : u.slice(i));
+}
+export function useRouter() {
   return {
     push(url) { location.assign(url); },
     replace(url) { location.replace(url); },
@@ -120,11 +203,15 @@ func imports(comps []Component) string {
 
 // ClientBundles bundles the client components, with React from
 // node_modules above resolveDir: ssr renders them in the generated Go's
-// JavaScript runtime, as __godeRender(i, propsJSON, slots); browser
+// JavaScript runtime, as __godeRender(i, propsJSON, slots, url); browser
 // hydrates the elements the server rendered them in.
 func ClientBundles(comps []Component, resolveDir string) (ssr, browser []byte, err error) {
 	ssrEntry := imports(comps) + `import { renderToString } from "react-dom/server.browser";
-globalThis.__godeRender = function (i, json, slots) { return renderToString(createElement(comps[i], props(json, slots))); };
+globalThis.__godeRender = function (i, json, slots, url) {
+  globalThis.__godeURL = url || null;
+  globalThis.__godeImpure = false;
+  return renderToString(createElement(comps[i], props(json, slots)));
+};
 `
 	browserEntry := imports(comps) + `import { hydrateRoot } from "react-dom/client";
 function hydrate() {
@@ -185,7 +272,7 @@ func explainClient(e api.Message) string {
 		return "  client components need React: npm install react react-dom (" + e.Text + ")"
 	}
 	if strings.Contains(e.Text, "No matching export") && strings.Contains(e.Text, "next/") {
-		return "  " + e.Text + ": client components get Link from next/link and useRouter from next/navigation"
+		return "  " + e.Text + ": client components get Link from next/link, and useRouter, usePathname and useSearchParams from next/navigation"
 	}
 	return explain(e)
 }

@@ -764,7 +764,16 @@ client code imports go to the browser only.
   handler in the client component.
 - In client code `next/link`'s `Link` is an `<a>` and `next/navigation`'s
   `useRouter()` has `push`, `replace`, `back`, `forward` and `refresh`
-  (a reload).
+  (a reload). `usePathname()` and `useSearchParams()` read the URL the
+  browser shows (before a middleware's rewrite), on the server too: the
+  components of a file that imports them, or imports a file that does,
+  render with the request, and the server components around them wait
+  for them as for async components.
+- A client component's render on the server is kept and given again for
+  the same props and URL (up to 4096 renders), as React renders are pure;
+  a render that reads `Date`, `Math.random`, `performance.now` or
+  `crypto` is not kept. A component that changes module state while it
+  renders, which React forbids, sees the kept render instead.
 - A file's default export is imported by its name
   (`import Counter from "./Counter"` for `export default function
   Counter`), as the files of a program share their names.
@@ -791,8 +800,8 @@ content runs after the function around it returns, and takes the module
 lock it needs itself.
 
 Not supported yet: parallel and intercepting routes, a middleware
-rewriting to another host, and in client code `usePathname`,
-`useSearchParams` and server actions passed as props.
+rewriting to another host, and in client code `useParams` and server
+actions passed as props.
 
 ## Go packages
 

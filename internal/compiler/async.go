@@ -22,6 +22,10 @@ func implicitAsync(files []*syntax.File) {
 	for _, f := range files {
 		for _, fd := range f.Funcs {
 			if fd.Body == nil {
+				// A client component's declaration.
+				if fd.Async {
+					async[fd.Name] = true
+				}
 				continue
 			}
 			funcs = append(funcs, comp{name: fd.Name, fd: fd})

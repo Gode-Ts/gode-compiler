@@ -69,10 +69,40 @@ func splitClient(files []*syntax.File, srcDir string) ([]*syntax.File, []npm.Com
 	var kept []*syntax.File
 	var comps []npm.Component
 	var diags diagnostics.List
+	// Client files that read the URL, through any file they import: their
+	// components render on the server with the request's.
+	location := map[*syntax.File]bool{}
+	var reads func(f *syntax.File, seen map[*syntax.File]bool) bool
+	reads = func(f *syntax.File, seen map[*syntax.File]bool) bool {
+		if seen[f] {
+			return false
+		}
+		seen[f] = true
+		for _, imp := range f.Imports {
+			if imp.Source == "next/navigation" && !imp.TypeOnly {
+				for _, n := range imp.Names {
+					if locationHooks[n] {
+						return true
+					}
+				}
+			}
+		}
+		for _, t := range imports(f) {
+			if reads(t, seen) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, f := range files {
+		if f.Client {
+			location[f] = reads(f, map[*syntax.File]bool{})
+		}
+	}
 	for _, f := range files {
 		switch {
 		case f.Client:
-			decl, found, ds := clientDecl(f, srcDir, byPath, serverReach, len(comps))
+			decl, found, ds := clientDecl(f, srcDir, byPath, serverReach, len(comps), location[f])
 			comps = append(comps, found...)
 			diags = append(diags, ds...)
 			kept = append(kept, decl)
@@ -87,7 +117,10 @@ func splitClient(files []*syntax.File, srcDir string) ([]*syntax.File, []npm.Com
 
 // clientDecl is the declaration file standing for the client file f: its
 // types, and a declaration for each component it exports.
-func clientDecl(f *syntax.File, srcDir string, byPath map[string]*syntax.File, server map[*syntax.File]bool, first int) (*syntax.File, []npm.Component, diagnostics.List) {
+//
+// A component of a file reading the URL (usePathname, useSearchParams) is
+// async: it renders with the request, which async functions have.
+func clientDecl(f *syntax.File, srcDir string, byPath map[string]*syntax.File, server map[*syntax.File]bool, first int, location bool) (*syntax.File, []npm.Component, diagnostics.List) {
 	decl := &syntax.File{Path: f.Path, Types: f.Types, DefaultExport: f.DefaultExport}
 	for _, imp := range f.Imports {
 		// The types it imports, from the program's files.
@@ -107,6 +140,10 @@ func clientDecl(f *syntax.File, srcDir string, byPath map[string]*syntax.File, s
 		if out.Result == nil {
 			out.Result = &syntax.TypeExpr{Pos: fd.Pos, Kind: syntax.TypeName, Name: "React.ReactNode"}
 		}
+		if location {
+			out.Async = true
+			out.Result = promiseOf(out.Result)
+		}
 		if len(fd.Params) > 0 {
 			p := fd.Params[0]
 			if p.Type == nil {
@@ -125,6 +162,9 @@ func clientDecl(f *syntax.File, srcDir string, byPath map[string]*syntax.File, s
 	}
 	return decl, comps, diags
 }
+
+// locationHooks are the hooks of next/navigation that read the URL.
+var locationHooks = map[string]bool{"usePathname": true, "useSearchParams": true}
 
 // resolveImport is the program file a relative or "@/" import names, or
 // nil.

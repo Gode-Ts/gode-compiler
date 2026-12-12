@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -269,10 +271,15 @@ func TestGonextClient(t *testing.T) {
 	for _, c := range result.Client {
 		comps = append(comps, filepath.Base(c.File)+":"+c.Export)
 	}
-	if got := strings.Join(comps, " "); got != "Box.tsx:Box Counter.tsx:default" {
+	if got := strings.Join(comps, " "); got != "Box.tsx:Box Counter.tsx:default Here.tsx:Here Probe.tsx:Renders Probe.tsx:Lucky Probe.tsx:Stamp" {
 		t.Errorf("client components: %s", got)
 	}
-	for _, want := range []string{"func Counter(props *Props) (string, error) {", "return godeIsland(0, ", `"children")`, "app.Client(godeClientJS)"} {
+	for _, want := range []string{
+		"func Counter(props *Props) (string, error) {", "return godeIsland(0, ", `"children", "")`, "app.Client(godeClientJS)",
+		// It reads the URL: it renders with the request, and the layout
+		// waits for it.
+		"func Here(ctx context.Context) (string, error) {", `return godeIsland(2, "null", "", gonext.URLOf(ctx))`,
+	} {
 		if !strings.Contains(result.Go, want) {
 			t.Errorf("missing %s", want)
 		}
@@ -286,7 +293,7 @@ func TestGonextClient(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := serveGonext(t, result, map[string][]byte{gen.ClientSSR: ssr, gen.ClientJS: browser}, t.TempDir())
-	resp, err := http.Get(base + "/")
+	resp, err := http.Get(base + "/?tab=uno&x=1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,12 +301,45 @@ func TestGonextClient(t *testing.T) {
 	resp.Body.Close()
 	page := string(b)
 	for _, want := range []string{
+		`<body><gode-island data-c="2" data-p="null"><p class="here">/ tab=uno n=2</p></gode-island>`,
 		`<main><gode-island data-c="1" data-p="{&#34;initial&#34;:3,&#34;label&#34;:&#34;Clicks&#34;,&#34;tags&#34;:[&#34;go&#34;,&#34;ts&#34;]}"><div class="counter"><p>Clicks: 3 clicks</p><button>+1</button><ul><li>go</li><li>ts</li></ul></div></gode-island>`,
-		`<gode-island data-c="0" data-p="{&#34;title&#34;:&#34;Caja&#34;,&#34;children&#34;:&#34;&lt;p&gt;Server &lt;b&gt;HTML&lt;/b&gt;&lt;/p&gt;&#34;}" data-s="children"><section><h2>Caja</h2><div class="body"><gode-slot style="display:contents"><p>Server <b>HTML</b></p></gode-slot></div></section></gode-island></main>`,
+		`<gode-island data-c="0" data-p="{&#34;title&#34;:&#34;Caja&#34;,&#34;children&#34;:&#34;&lt;p&gt;Server &lt;b&gt;HTML&lt;/b&gt;&lt;/p&gt;&#34;}" data-s="children"><section><h2>Caja</h2><div class="body"><gode-slot style="display:contents"><p>Server <b>HTML</b></p></gode-slot></div></section></gode-island>`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("missing %s in:\n%s", want, page)
 		}
+	}
+	// Pure renders are kept. Each JavaScript runtime counts the renders of
+	// Renders; there are at most as many runtimes as CPUs, so without the
+	// kept render some runtime would render n=1 twice in 2×40 elements.
+	get := func() string {
+		resp, err := http.Get(base + "/?tab=uno&x=1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		return string(b)
+	}
+	first := regexp.MustCompile(`<i class="renders">n=1 renders=(\d+)</i>`).FindStringSubmatch(page)
+	if first == nil {
+		t.Fatalf("no Renders in:\n%s", page)
+	}
+	want := `<i class="renders">n=1 renders=` + first[1] + `</i>`
+	luck := map[string]bool{}
+	for k := 0; k < 40 && k*2 <= 2*runtime.NumCPU()+4; k++ {
+		again := get()
+		if strings.Count(again, want) != 2 {
+			t.Fatalf("a kept render was rendered again: want %s in\n%s", want, again)
+		}
+		m := regexp.MustCompile(`<i class="lucky">([^<]*)</i></gode-island><gode-island[^>]*><i class="stamp">([^<]*)</i>`).FindStringSubmatch(again)
+		if m == nil {
+			t.Fatalf("no Lucky and Stamp in:\n%s", again)
+		}
+		luck[m[1]+" "+m[2]] = true
+	}
+	if len(luck) < 2 {
+		t.Errorf("renders reading Math.random or the time are kept: %v", luck)
 	}
 	i := strings.Index(page, `<script src="/_gonext/js/client-`)
 	if i < 0 {

@@ -37,7 +37,13 @@ func (g *gen) clientComponent(fi *check.FuncInfo) {
 			slots = strings.Join(names, ",")
 		}
 	}
-	g.line("return godeIsland(%d, %s, %s)", fi.Client-1, props, strconv.Quote(slots))
+	url := `""`
+	if fi.Type.Async {
+		// It reads the URL: it renders with the request's.
+		g.use(GonextPkg)
+		url = "gonext.URLOf(ctx)"
+	}
+	g.line("return godeIsland(%d, %s, %s, %s)", fi.Client-1, props, strconv.Quote(slots), url)
 	g.line("}")
 }
 
@@ -51,7 +57,7 @@ func (g *gen) jsonString(x string, t *check.Type) string {
 }
 
 func init() {
-	helperDefs["godeIsland"] = helperDef{imports: []string{"embed", "errors", "fmt", "html", "os", "runtime", "strconv", "github.com/dop251/goja"}, code: godeIslandSrc}
+	helperDefs["godeIsland"] = helperDef{imports: []string{"embed", "errors", "fmt", "html", "os", "runtime", "strconv", "sync", "sync/atomic", "github.com/dop251/goja"}, code: godeIslandSrc}
 }
 
 const godeIslandSrc = "//go:embed " + ClientSSR + " " + ClientJS + `
@@ -74,7 +80,43 @@ var godeIslandsMade = make(chan struct{}, runtime.NumCPU())
 // godeIsland renders client component i with props, as JSON, inside the
 // element the browser hydrates. slots names the props that hold server
 // HTML.
-func godeIsland(i int, props, slots string) (string, error) {
+//
+// React renders are pure, so a render is kept and given again for the
+// same component, props and URL: unless it read the time or random numbers
+// (Date, Math.random, performance.now, crypto), which make each different.
+func godeIsland(i int, props, slots, url string) (string, error) {
+	var key string
+	if len(props)+len(url) <= godeIslandKeyMax {
+		key = strconv.Itoa(i) + "\x00" + slots + "\x00" + url + "\x00" + props
+		if out, ok := godeIslandCache.Load().Load(key); ok {
+			return out.(string), nil
+		}
+	}
+	out, pure, err := godeIslandRender(i, props, slots, url)
+	if err == nil && pure && key != "" {
+		c := godeIslandCache.Load()
+		if godeIslandCached.Add(1) > godeIslandCacheMax {
+			// Full: start again, rather than track the least used.
+			c = new(sync.Map)
+			godeIslandCache.Store(c)
+			godeIslandCached.Store(1)
+		}
+		c.Store(key, out)
+	}
+	return out, err
+}
+
+const (
+	godeIslandKeyMax   = 16 << 10
+	godeIslandCacheMax = 4096
+)
+
+var (
+	godeIslandCache  = func() *atomic.Pointer[sync.Map] { p := new(atomic.Pointer[sync.Map]); p.Store(new(sync.Map)); return p }()
+	godeIslandCached atomic.Int64
+)
+
+func godeIslandRender(i int, props, slots, url string) (string, bool, error) {
 	var vm *goja.Runtime
 	select {
 	case vm = <-godeIslands:
@@ -82,24 +124,25 @@ func godeIsland(i int, props, slots string) (string, error) {
 		var err error
 		if vm, err = godeIslandStart(); err != nil {
 			<-godeIslandsMade
-			return "", err
+			return "", false, err
 		}
 	}
 	defer func() { godeIslands <- vm }()
 	render, _ := goja.AssertFunction(vm.Get("__godeRender"))
-	out, err := render(goja.Undefined(), vm.ToValue(i), vm.ToValue(props), vm.ToValue(slots))
+	out, err := render(goja.Undefined(), vm.ToValue(i), vm.ToValue(props), vm.ToValue(slots), vm.ToValue(url))
 	if err != nil {
 		var ex *goja.Exception
 		if errors.As(err, &ex) {
-			return "", errors.New(ex.Value().String())
+			return "", false, errors.New(ex.Value().String())
 		}
-		return "", err
+		return "", false, err
 	}
+	pure := !vm.Get("__godeImpure").ToBoolean()
 	tag := "<gode-island data-c=\"" + strconv.Itoa(i) + "\" data-p=\"" + html.EscapeString(props) + "\""
 	if slots != "" {
 		tag += " data-s=\"" + slots + "\""
 	}
-	return tag + ">" + out.String() + "</gode-island>", nil
+	return tag + ">" + out.String() + "</gode-island>", pure, nil
 }
 
 func godeIslandStart() (*goja.Runtime, error) {

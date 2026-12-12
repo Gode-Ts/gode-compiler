@@ -101,9 +101,6 @@ func compileTyped(sources []sourceFile, cfg config.Config, srcDir string) (resul
 		result.Diagnostics = append(result.Diagnostics, diags...)
 		return result
 	}
-	if app != "" {
-		implicitAsync(files)
-	}
 	var client []npm.Component
 	if app != "" {
 		kept, comps, diags := splitClient(files, srcDir)
@@ -112,6 +109,7 @@ func compileTyped(sources []sourceFile, cfg config.Config, srcDir string) (resul
 			return result
 		}
 		files, client = kept, comps
+		implicitAsync(files)
 	}
 	if app != "" {
 		kept, synth, routes, original, diags := prepareGonext(files, app)
