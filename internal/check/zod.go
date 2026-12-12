@@ -1,0 +1,917 @@
+package check
+
+import (
+	"strconv"
+	"strings"
+
+	"github.com/Gode-Ts/gode-compiler/internal/names"
+	"github.com/Gode-Ts/gode-compiler/internal/syntax"
+)
+
+// Zod types the zod package, import { z } from "zod": a schema is a value
+// of the library whose type carries the type of what it reads, so that
+// parse gives it and z.infer<typeof Schema> names it. Go validates with
+// a runtime of its own, which reports zod's issues.
+type Zod struct{}
+
+// The library types of zod.
+const (
+	LibZod        = "zod"
+	LibZodCoerce  = "zod.coerce"
+	LibZodSchema  = "zod.schema"
+	LibZodError   = "zod.error"
+	LibZodErrorID = "zod.ZodError" // z.ZodError, on the right of instanceof
+)
+
+// ZodInfo is what a schema reads.
+type ZodInfo struct {
+	// Kind is string, number, boolean, literal, enum, array, object,
+	// union, optional, nullable, default, pipe, unknown, any, null or
+	// undefined.
+	Kind string
+	// Out is the type of the values parse gives; In that of the values
+	// it takes, which differ by defaults and transforms.
+	Out, In *Type
+	Shape   []ZodField // of an object
+	OptIn   string     // "", "optional" or "defaulted": how a missing property reads
+	OptOut  bool       // the value may be undefined
+}
+
+// ZodField is a property of an object schema.
+type ZodField struct {
+	Name   string
+	Schema *Type
+}
+
+// zodState is what the checker keeps of zod: the schema of each call,
+// made once, so that its struct is one type wherever it is read.
+type zodState struct {
+	calls   map[*syntax.CallExpr]*Type
+	results map[*Type]*Type
+	issue   *Type
+}
+
+var zodParse = &FuncInfo{Name: "parse", GoName: "parse", Type: &Func{Result: Unknown, Throws: true}}
+
+func (c *Checker) zod() *zodState {
+	if c.zodS == nil {
+		c.zodS = &zodState{calls: map[*syntax.CallExpr]*Type{}, results: map[*Type]*Type{}}
+	}
+	return c.zodS
+}
+
+func zodSchema(info *ZodInfo) *Type {
+	if info.In == nil {
+		info.In = info.Out
+	}
+	return &Type{Kind: KLib, Lib: LibZodSchema, Zod: info}
+}
+
+// IsZodSchema reports whether t is a zod schema.
+func IsZodSchema(t *Type) bool { return t != nil && t.Kind == KLib && t.Lib == LibZodSchema }
+
+func (Zod) Bind(c *Checker, imp *syntax.Import) bool {
+	if imp.Source != "zod" {
+		return false
+	}
+	declare := func(name string) {
+		c.Declare(&Symbol{Name: name, GoName: "godeZ", Kind: SymLib, Type: LibType(LibZod), Const: true})
+	}
+	if imp.Namespace != "" {
+		declare(imp.Namespace)
+	}
+	if imp.Default != "" {
+		declare(imp.Default)
+	}
+	for i, name := range imp.Names {
+		switch name {
+		case "z":
+			declare(imp.Locals[i])
+		case "ZodError", "ZodIssue":
+			// types
+		default:
+			c.errorf(imp.Pos, "GODE_BIND_003", "gode supports zod through z, as import { z } from \"zod\"; %q is not supported", name)
+		}
+	}
+	return true
+}
+
+func (Zod) TypeNamed(name string) (*Type, bool) {
+	switch name {
+	case "ZodError":
+		return LibType(LibZodError), true
+	}
+	return nil, false
+}
+
+// zodTypeRef resolves z.infer<typeof S> and the other types of z.
+func (c *Checker) zodTypeRef(te *syntax.TypeExpr, name string) *Type {
+	switch name {
+	case "infer", "output", "input":
+		if len(te.Args) != 1 {
+			c.errorf(te.Pos, "GODE_TYPE_001", "z.%s needs the type of a schema, as z.%s<typeof User>", name, name)
+			return Invalid
+		}
+		s := c.resolveType(te.Args[0])
+		if !IsZodSchema(s) {
+			if s.Kind != KInvalid {
+				c.errorf(te.Pos, "GODE_TYPE_001", "z.%s needs the type of a schema, as z.%s<typeof User>, not %s", name, name, s)
+			}
+			return Invalid
+		}
+		if name == "input" {
+			return s.Zod.In
+		}
+		return s.Zod.Out
+	case "ZodError":
+		return LibType(LibZodError)
+	case "ZodIssue":
+		return c.zodIssue()
+	}
+	c.errorf(te.Pos, "GODE_TYPE_001", "z.%s is not supported; type schemas with z.infer<typeof Schema>", name)
+	return Invalid
+}
+
+// zodIssue is the type of an issue: its code, path and message, and what
+// some codes tell.
+func (c *Checker) zodIssue() *Type {
+	z := c.zod()
+	if z.issue == nil {
+		key := primUnion([]*Type{String, Number}, false)
+		field := func(name, goName string, t *Type) *Field { return &Field{Name: name, GoName: goName, Type: t} }
+		st := &Struct{Name: "ZodIssue", GoName: "GodeZodIssue", External: true, Dynamic: true, Fields: []*Field{
+			field("code", "Code", String),
+			field("path", "Path", ArrayOf(key)),
+			field("message", "Message", String),
+			field("expected", "Expected", UndefOf(String)),
+			field("origin", "Origin", UndefOf(String)),
+			field("format", "Format", UndefOf(String)),
+			field("minimum", "Minimum", UndefOf(Number)),
+			field("maximum", "Maximum", UndefOf(Number)),
+			field("keys", "Keys_", UndefOf(ArrayOf(String))),
+		}}
+		z.issue = &Type{Kind: KStruct, Struct: st}
+	}
+	return z.issue
+}
+
+func (Zod) Member(c *Checker, e *syntax.MemberExpr, recv *Type) (*Type, bool) {
+	info := func(t *Type) (*Type, bool) {
+		c.Info.Members[e] = &MemberInfo{Lib: "zod." + e.Name}
+		return t, true
+	}
+	switch recv.Lib {
+	case LibZod:
+		switch e.Name {
+		case "coerce":
+			return info(LibType(LibZodCoerce))
+		case "ZodError":
+			return info(LibType(LibZodErrorID))
+		}
+	case LibZodError:
+		switch e.Name {
+		case "issues":
+			return info(ArrayOf(c.zodIssue()))
+		case "message", "name":
+			return info(String)
+		}
+	}
+	return nil, false
+}
+
+func (Zod) Index(c *Checker, e *syntax.IndexExpr, recv *Type) (*Type, bool) { return nil, false }
+
+func (Zod) TopLevel(c *Checker, stmt syntax.Stmt) bool { return false }
+
+func (Zod) Finish(c *Checker) {}
+
+func (Zod) Call(c *Checker, e *syntax.CallExpr, recv *Type, method string) (*Type, bool) {
+	switch recv.Lib {
+	case LibZod, LibZodCoerce, LibZodSchema, LibZodError:
+	default:
+		return nil, false
+	}
+	z := c.zod()
+	if t, ok := z.calls[e]; ok {
+		return t, true
+	}
+	prefix := map[string]string{LibZod: "zod.z.", LibZodCoerce: "zod.coerce.", LibZodSchema: "zod.s.", LibZodError: "zod.e."}[recv.Lib]
+	c.Info.Calls[e] = &CallInfo{Kind: CallLib, Builtin: prefix + method, Recv: recv}
+	var t *Type
+	switch recv.Lib {
+	case LibZod:
+		t = c.zodFactory(e, method)
+	case LibZodCoerce:
+		switch method {
+		case "string", "number", "boolean":
+			c.zodArgs(e, method, 0)
+			t = zodSchema(&ZodInfo{Kind: method, Out: map[string]*Type{"string": String, "number": Number, "boolean": Bool}[method], In: Unknown})
+		default:
+			c.errorf(e.Pos, "GODE_SUBSET_001", "z.coerce.%s is not supported; gode coerces string, number and boolean", method)
+			t = Invalid
+		}
+	case LibZodError:
+		switch method {
+		case "flatten":
+			c.zodArgs(e, method, 0)
+			t = c.zodFlat(recv)
+		default:
+			c.errorf(e.Pos, "GODE_SUBSET_001", "ZodError.%s() is not supported", method)
+			t = Invalid
+		}
+	case LibZodSchema:
+		t = c.zodMethod(e, recv, method)
+	}
+	if t == nil {
+		t = Invalid
+	}
+	z.calls[e] = t
+	return t, true
+}
+
+// zodArgs checks the arguments of a call that takes plain ones before an
+// optional message: string, number or a schema, as kinds says.
+func (c *Checker) zodArgs(e *syntax.CallExpr, method string, n int, kinds ...*Type) bool {
+	if len(e.Args) < n || len(e.Args) > n+1 {
+		if n == 0 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "%s takes a message at most, got %d argument(s)", method, len(e.Args))
+		} else {
+			c.errorf(e.Pos, "GODE_TYPE_002", "%s takes %d argument(s) and a message, got %d", method, n, len(e.Args))
+		}
+		c.args(e.Args)
+		return false
+	}
+	for i := 0; i < n; i++ {
+		want := Number
+		if i < len(kinds) {
+			want = kinds[i]
+		}
+		c.want(e.Args[i], c.expr(e.Args[i], want), want)
+	}
+	if len(e.Args) > n {
+		c.zodMessage(e.Args[n], false)
+	}
+	return true
+}
+
+// zodMessage checks a message: a string, or { message } ({ error }), and
+// for refine { path, abort }.
+func (c *Checker) zodMessage(arg syntax.Expr, refine bool) {
+	lit, ok := arg.(*syntax.ObjectLit)
+	if !ok {
+		c.want(arg, c.expr(arg, String), String)
+		return
+	}
+	for _, p := range lit.Props {
+		switch {
+		case p.Spread || p.KeyExpr != nil:
+			c.errorf(p.Pos, "GODE_SUBSET_001", "write the options of a zod check as { message: \"...\" }")
+		case p.Key == "message" || p.Key == "error":
+			c.want(p.Value, c.expr(p.Value, String), String)
+		case refine && p.Key == "path":
+			want := ArrayOf(primUnion([]*Type{String, Number}, false))
+			if _, ok := p.Value.(*syntax.ArrayLit); !ok {
+				c.errorf(p.Value.ExprPos(), "GODE_SUBSET_001", "write the path of a refinement as an array, as path: [\"confirm\"]")
+				continue
+			}
+			c.expr(p.Value, want)
+		case refine && p.Key == "abort":
+			c.want(p.Value, c.expr(p.Value, Bool), Bool)
+		default:
+			c.errorf(p.Pos, "GODE_SUBSET_001", "zod option %q is not supported; gode reads message", p.Key)
+		}
+	}
+}
+
+// zodSchemaArg checks an argument that is a schema.
+func (c *Checker) zodSchemaArg(a syntax.Expr) *Type {
+	t := c.expr(a, nil)
+	if !IsZodSchema(t) {
+		if t.Kind != KInvalid {
+			c.errorf(a.ExprPos(), "GODE_TYPE_002", "expected a zod schema, got %s", t)
+		}
+		return nil
+	}
+	return t
+}
+
+func (c *Checker) zodFactory(e *syntax.CallExpr, method string) *Type {
+	prim := map[string]*Type{"string": String, "number": Number, "boolean": Bool, "unknown": Unknown, "any": Unknown, "null": Null, "undefined": Null, "int": Number,
+		"email": String, "url": String, "uuid": String, "guid": String, "ipv4": String}
+	if out, ok := prim[method]; ok {
+		c.zodArgs(e, method, 0)
+		kind := method
+		switch method {
+		case "int":
+			kind = "number"
+		case "email", "url", "uuid", "guid", "ipv4":
+			kind = "string"
+		}
+		return zodSchema(&ZodInfo{Kind: kind, Out: out})
+	}
+	switch method {
+	case "literal":
+		if !c.zodArgs(e, method, 1, Unknown) {
+			return Invalid
+		}
+		switch a := e.Args[0].(type) {
+		case *syntax.StringLit:
+			return zodSchema(&ZodInfo{Kind: "literal", Out: KeysOf(a.Value)})
+		case *syntax.NumberLit:
+			return zodSchema(&ZodInfo{Kind: "literal", Out: Number})
+		case *syntax.BoolLit:
+			return zodSchema(&ZodInfo{Kind: "literal", Out: Bool})
+		}
+		c.errorf(e.Args[0].ExprPos(), "GODE_SUBSET_001", "z.literal needs a string, number or boolean written in place")
+		return Invalid
+	case "enum":
+		if len(e.Args) < 1 || len(e.Args) > 2 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "z.enum takes its values and a message")
+			return Invalid
+		}
+		lit, ok := e.Args[0].(*syntax.ArrayLit)
+		var keys []string
+		for _, el := range lit.Elems {
+			if s, ok := el.(*syntax.StringLit); ok {
+				keys = append(keys, s.Value)
+			} else {
+				ok = false
+			}
+		}
+		if !ok || len(keys) == 0 {
+			c.errorf(e.Args[0].ExprPos(), "GODE_SUBSET_001", "z.enum needs its strings written in place, as z.enum([\"a\", \"b\"])")
+			return Invalid
+		}
+		c.expr(e.Args[0], ArrayOf(String))
+		if len(e.Args) == 2 {
+			c.zodMessage(e.Args[1], false)
+		}
+		return zodSchema(&ZodInfo{Kind: "enum", Out: KeysOf(keys...)})
+	case "array":
+		if len(e.Args) < 1 || len(e.Args) > 2 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "z.array takes a schema and a message")
+			return Invalid
+		}
+		el := c.zodSchemaArg(e.Args[0])
+		if len(e.Args) == 2 {
+			c.zodMessage(e.Args[1], false)
+		}
+		if el == nil {
+			return Invalid
+		}
+		return zodSchema(&ZodInfo{Kind: "array", Out: ArrayOf(el.Zod.Out), In: ArrayOf(el.Zod.In)})
+	case "object", "strictObject", "looseObject":
+		if len(e.Args) < 1 || len(e.Args) > 2 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "z.%s takes the properties and a message", method)
+			return Invalid
+		}
+		shape, ok := c.zodShape(e.Args[0])
+		if len(e.Args) == 2 {
+			c.zodMessage(e.Args[1], false)
+		}
+		if !ok {
+			return Invalid
+		}
+		return zodObject(shape)
+	case "union":
+		if len(e.Args) < 1 || len(e.Args) > 2 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "z.union takes its schemas and a message")
+			return Invalid
+		}
+		lit, ok := e.Args[0].(*syntax.ArrayLit)
+		if !ok {
+			c.errorf(e.Args[0].ExprPos(), "GODE_SUBSET_001", "z.union needs its schemas written in place, as z.union([a, b])")
+			return Invalid
+		}
+		var opts []*Type
+		for _, el := range lit.Elems {
+			if s := c.zodSchemaArg(el); s != nil {
+				opts = append(opts, s)
+			}
+		}
+		if len(e.Args) == 2 {
+			c.zodMessage(e.Args[1], false)
+		}
+		if len(opts) != len(lit.Elems) || len(opts) == 0 {
+			return Invalid
+		}
+		return c.zodUnion(e.Pos, opts)
+	case "optional", "nullable", "nullish":
+		if len(e.Args) != 1 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "z.%s takes a schema", method)
+			return Invalid
+		}
+		s := c.zodSchemaArg(e.Args[0])
+		if s == nil {
+			return Invalid
+		}
+		return zodWrap(s, method)
+	case "flattenError", "prettifyError":
+		if len(e.Args) != 1 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "z.%s takes an error", method)
+			return Invalid
+		}
+		t := c.expr(e.Args[0], nil)
+		if t.Kind != KLib || t.Lib != LibZodError {
+			if t.Kind != KInvalid {
+				c.errorf(e.Args[0].ExprPos(), "GODE_TYPE_002", "z.%s needs a ZodError, got %s", method, t)
+			}
+			return Invalid
+		}
+		if method == "prettifyError" {
+			return String
+		}
+		return c.zodFlat(t)
+	}
+	c.errorf(e.Pos, "GODE_SUBSET_001", "z.%s is not supported yet", method)
+	c.args(e.Args)
+	return Invalid
+}
+
+// zodShape reads the properties of z.object({ ... }).
+func (c *Checker) zodShape(arg syntax.Expr) ([]ZodField, bool) {
+	lit, ok := arg.(*syntax.ObjectLit)
+	if !ok {
+		c.errorf(arg.ExprPos(), "GODE_SUBSET_001", "write the properties of a zod object in place, as z.object({ name: z.string() })")
+		c.expr(arg, nil)
+		return nil, false
+	}
+	var shape []ZodField
+	ok = true
+	for _, p := range lit.Props {
+		if p.Spread || p.KeyExpr != nil {
+			c.errorf(p.Pos, "GODE_SUBSET_001", "the properties of a zod object are written name: schema")
+			ok = false
+			continue
+		}
+		s := c.zodSchemaArg(p.Value)
+		if s == nil {
+			ok = false
+			continue
+		}
+		shape = append(shape, ZodField{Name: p.Key, Schema: s})
+	}
+	return shape, ok
+}
+
+// zodObject is the schema of an object of those properties: its struct
+// has the properties whose values may be left out as optional ones.
+func zodObject(shape []ZodField) *Type {
+	field := func(f ZodField, in bool) *Field {
+		t, opt := f.Schema.Zod.Out, f.Schema.Zod.OptOut
+		if in {
+			t, opt = f.Schema.Zod.In, f.Schema.Zod.OptIn != ""
+		}
+		if opt && t.Kind == KNullable && t.Undef {
+			t = t.Elem
+		}
+		return &Field{Name: f.Name, GoName: names.Exported(f.Name), Type: t, Optional: opt}
+	}
+	var out, in []*Field
+	same := true
+	for _, f := range shape {
+		out = append(out, field(f, false))
+		in = append(in, field(f, true))
+		if f.Schema.Zod.In != f.Schema.Zod.Out || (f.Schema.Zod.OptIn != "") != f.Schema.Zod.OptOut {
+			same = false
+		}
+	}
+	info := &ZodInfo{Kind: "object", Shape: shape, Out: &Type{Kind: KStruct, Struct: &Struct{Fields: out}}}
+	if !same {
+		info.In = &Type{Kind: KStruct, Struct: &Struct{Fields: in}}
+	}
+	return zodSchema(info)
+}
+
+func zodWrap(s *Type, how string) *Type {
+	z := s.Zod
+	switch how {
+	case "optional":
+		optin := "optional"
+		if z.OptIn == "defaulted" {
+			optin = "defaulted"
+		}
+		return zodSchema(&ZodInfo{Kind: "optional", Out: UndefOf(z.Out), In: UndefOf(z.In), OptIn: optin, OptOut: true})
+	case "nullable":
+		return zodSchema(&ZodInfo{Kind: "nullable", Out: NullableOf(z.Out), In: NullableOf(z.In), OptIn: z.OptIn, OptOut: z.OptOut})
+	}
+	return zodWrap(zodWrap(s, "nullable"), "optional")
+}
+
+// zodUnion is the schema of one of opts.
+func (c *Checker) zodUnion(pos syntax.Pos, opts []*Type) *Type {
+	outs := make([]*Type, len(opts))
+	optin, optout := "", false
+	for i, o := range opts {
+		outs[i] = o.Zod.Out
+		switch o.Zod.OptIn {
+		case "defaulted":
+			optin = "defaulted"
+		case "optional":
+			if optin == "" {
+				optin = "optional"
+			}
+		}
+		optout = optout || o.Zod.OptOut
+	}
+	out := c.zodUnionType(pos, outs)
+	if out == nil {
+		c.errorf(pos, "GODE_TYPE_001", "gode supports a zod union of strings, of primitives or of objects that a property tells apart, not of %s", outs)
+		return Invalid
+	}
+	return zodSchema(&ZodInfo{Kind: "union", Out: out, OptIn: optin, OptOut: optout})
+}
+
+func (c *Checker) zodUnionType(pos syntax.Pos, ts []*Type) *Type {
+	same := true
+	var keys []string
+	allKeys := true
+	structs := true
+	for _, t := range ts {
+		if !Identical(t, ts[0]) {
+			same = false
+		}
+		if t.Kind == KString && t.Keys != nil {
+			keys = append(keys, t.Keys...)
+		} else {
+			allKeys = false
+		}
+		if t.Kind != KStruct {
+			structs = false
+		}
+	}
+	switch {
+	case same:
+		return ts[0]
+	case allKeys:
+		return KeysOf(keys...)
+	case structs:
+		saved := c.unionName
+		c.unionName = "ZodUnion"
+		defer func() { c.unionName = saved }()
+		return c.newUnion(pos, ts)
+	}
+	return primUnion(ts, false)
+}
+
+// zodResult is the type safeParse gives: { success: true, data } or
+// { success: false, error }.
+func (c *Checker) zodResult(pos syntax.Pos, s *Type) *Type {
+	z := c.zod()
+	if t, ok := z.results[s]; ok {
+		return t
+	}
+	errT := &Type{Kind: KLib, Lib: LibZodError, Zod: s.Zod}
+	ok := &Type{Kind: KStruct, Struct: &Struct{Fields: []*Field{
+		{Name: "success", GoName: "Success", Type: Bool, Literal: "true"},
+		{Name: "data", GoName: "Data", Type: s.Zod.Out},
+	}}}
+	bad := &Type{Kind: KStruct, Struct: &Struct{Fields: []*Field{
+		{Name: "success", GoName: "Success", Type: Bool, Literal: "false"},
+		{Name: "error", GoName: "Error", Type: errT},
+	}}}
+	saved := c.unionName
+	c.unionName = "SafeParse"
+	t := c.newUnion(pos, []*Type{ok, bad})
+	c.unionName = saved
+	z.results[s] = t
+	return t
+}
+
+// zodFlat is the type of flatten(): the messages of the form, and of each
+// property, of an object schema's properties when the error is of one.
+func (c *Checker) zodFlat(errT *Type) *Type {
+	fields := &Type{Kind: KRecord, Elem: ArrayOf(String)}
+	if errT.Zod != nil && errT.Zod.Kind == "object" {
+		var fs []*Field
+		for _, f := range errT.Zod.Shape {
+			fs = append(fs, &Field{Name: f.Name, GoName: names.Exported(f.Name), Type: ArrayOf(String), Optional: true})
+		}
+		fields = &Type{Kind: KStruct, Struct: &Struct{Fields: fs}}
+	}
+	return &Type{Kind: KStruct, Struct: &Struct{Fields: []*Field{
+		{Name: "formErrors", GoName: "FormErrors", Type: ArrayOf(String)},
+		{Name: "fieldErrors", GoName: "FieldErrors", Type: fields},
+	}}}
+}
+
+var zodChecks = map[string]map[string]int{
+	// the methods of each kind, and the plain arguments before a message;
+	// -1 takes none and no message.
+	"string": {"min": 1, "max": 1, "length": 1, "nonempty": 0, "email": 0, "url": 0, "uuid": 0, "guid": 0, "ipv4": 0,
+		"lowercase": 0, "uppercase": 0, "regex": 1, "includes": 1, "startsWith": 1, "endsWith": 1,
+		"trim": -1, "toLowerCase": -1, "toUpperCase": -1},
+	"number": {"min": 1, "max": 1, "gte": 1, "lte": 1, "gt": 1, "lt": 1, "int": 0, "positive": 0, "negative": 0,
+		"nonnegative": 0, "nonpositive": 0, "finite": 0, "safe": 0, "multipleOf": 1, "step": 1},
+	"array":  {"min": 1, "max": 1, "length": 1, "nonempty": 0},
+	"object": {"strict": -1, "passthrough": -1, "strip": -1, "loose": -1},
+}
+
+func (c *Checker) zodMethod(e *syntax.CallExpr, s *Type, method string) *Type {
+	z := s.Zod
+	if n, ok := zodChecks[z.Kind][method]; ok {
+		if n < 0 {
+			if len(e.Args) > 0 {
+				c.errorf(e.Pos, "GODE_TYPE_002", "%s takes no arguments", method)
+			}
+			return s
+		}
+		kinds := []*Type{Number}
+		switch method {
+		case "regex":
+			kinds = []*Type{RegExpT}
+		case "includes", "startsWith", "endsWith":
+			kinds = []*Type{String}
+		}
+		c.zodArgs(e, method, n, kinds...)
+		return s
+	}
+	switch method {
+	case "parse", "safeParse":
+		if len(e.Args) != 1 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "%s takes the value to read", method)
+			c.args(e.Args)
+		} else {
+			c.expr(e.Args[0], Unknown)
+		}
+		if method == "parse" {
+			c.noteCall(e.Pos, zodParse)
+			return z.Out
+		}
+		return c.zodResult(e.Pos, s)
+	case "optional", "nullable", "nullish":
+		if len(e.Args) > 0 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "%s takes no arguments", method)
+		}
+		return zodWrap(s, method)
+	case "array":
+		return zodSchema(&ZodInfo{Kind: "array", Out: ArrayOf(z.Out), In: ArrayOf(z.In)})
+	case "or":
+		if len(e.Args) != 1 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "or takes a schema")
+			return Invalid
+		}
+		o := c.zodSchemaArg(e.Args[0])
+		if o == nil {
+			return Invalid
+		}
+		return c.zodUnion(e.Pos, []*Type{s, o})
+	case "default":
+		if len(e.Args) != 1 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "default takes the value")
+			return Invalid
+		}
+		out := z.Out
+		if out.Kind == KNullable && out.Undef {
+			out = out.Elem
+		}
+		c.want(e.Args[0], c.expr(e.Args[0], out), out)
+		return zodSchema(&ZodInfo{Kind: "default", Out: out, In: UndefOf(z.In), OptIn: "defaulted"})
+	case "refine":
+		if len(e.Args) < 1 || len(e.Args) > 2 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "refine takes a function and a message")
+			c.args(e.Args)
+			return s
+		}
+		fn := &Type{Kind: KFunc, Func: &Func{Params: []*Type{z.Out}, Names: []string{"v"}, Result: Bool}}
+		c.want(e.Args[0], c.expr(e.Args[0], fn), fn)
+		if len(e.Args) == 2 {
+			c.zodMessage(e.Args[1], true)
+		}
+		cp := *z
+		return zodSchema(&cp)
+	case "transform":
+		if len(e.Args) != 1 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "transform takes a function")
+			c.args(e.Args)
+			return Invalid
+		}
+		want := &Type{Kind: KFunc, Func: &Func{Params: []*Type{z.Out}, Names: []string{"v"}}}
+		ft := c.expr(e.Args[0], want)
+		if ft.Kind != KFunc || ft.Func.Result == nil || ft.Func.Result.Kind == KVoid {
+			if ft.Kind != KInvalid {
+				c.errorf(e.Args[0].ExprPos(), "GODE_TYPE_002", "transform needs a function that returns the new value")
+			}
+			return Invalid
+		}
+		if ft.Func.Async {
+			c.errorf(e.Args[0].ExprPos(), "GODE_SUBSET_001", "async transforms are not supported")
+		}
+		return zodSchema(&ZodInfo{Kind: "pipe", Out: ft.Func.Result, In: z.In, OptIn: z.OptIn})
+	case "pipe":
+		if len(e.Args) != 1 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "pipe takes a schema")
+			return Invalid
+		}
+		o := c.zodSchemaArg(e.Args[0])
+		if o == nil {
+			return Invalid
+		}
+		return zodSchema(&ZodInfo{Kind: "pipe", Out: o.Zod.Out, In: z.In, OptIn: z.OptIn, OptOut: o.Zod.OptOut})
+	}
+	if z.Kind == "object" {
+		switch method {
+		case "extend":
+			if len(e.Args) != 1 {
+				c.errorf(e.Pos, "GODE_TYPE_002", "extend takes the properties")
+				return Invalid
+			}
+			add, ok := c.zodShape(e.Args[0])
+			if !ok {
+				return Invalid
+			}
+			shape := append([]ZodField(nil), z.Shape...)
+			for _, f := range add {
+				replaced := false
+				for i := range shape {
+					if shape[i].Name == f.Name {
+						shape[i], replaced = f, true
+					}
+				}
+				if !replaced {
+					shape = append(shape, f)
+				}
+			}
+			return zodObject(shape)
+		case "pick", "omit", "partial":
+			var keys []string
+			if len(e.Args) > 1 || method != "partial" && len(e.Args) != 1 {
+				c.errorf(e.Pos, "GODE_TYPE_002", "%s takes the properties, as { name: true }", method)
+				return Invalid
+			}
+			if len(e.Args) == 1 {
+				lit, ok := e.Args[0].(*syntax.ObjectLit)
+				if !ok {
+					c.errorf(e.Args[0].ExprPos(), "GODE_SUBSET_001", "write the properties in place, as { name: true }")
+					return Invalid
+				}
+				for _, p := range lit.Props {
+					if b, ok := p.Value.(*syntax.BoolLit); !ok || !b.Value || p.Key == "" {
+						c.errorf(p.Pos, "GODE_SUBSET_001", "write the properties as name: true")
+						return Invalid
+					}
+					if !zodHas(z.Shape, p.Key) {
+						c.errorf(p.Pos, "GODE_TYPE_002", "the schema has no property %q", p.Key)
+					}
+					keys = append(keys, p.Key)
+				}
+			}
+			var shape []ZodField
+			for _, f := range z.Shape {
+				in := len(keys) == 0 || zodContains(keys, f.Name)
+				switch {
+				case method == "pick" && in, method == "omit" && !in:
+					shape = append(shape, f)
+				case method == "partial":
+					if in {
+						f.Schema = zodWrap(f.Schema, "optional")
+					}
+					shape = append(shape, f)
+				}
+			}
+			return zodObject(shape)
+		}
+	}
+	c.errorf(e.Pos, "GODE_SUBSET_001", "%s() is not supported on a zod %s schema", method, z.Kind)
+	c.args(e.Args)
+	return Invalid
+}
+
+func zodHas(shape []ZodField, name string) bool {
+	for _, f := range shape {
+		if f.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func zodContains(keys []string, k string) bool {
+	for _, x := range keys {
+		if x == k {
+			return true
+		}
+	}
+	return false
+}
+
+// typeQuery is typeof x in a type: the type of the variable. A module
+// variable whose type is not known yet, as a schema read by a type
+// declared before it, is typed then.
+func (c *Checker) typeQuery(te *syntax.TypeExpr) *Type {
+	if strings.Contains(te.Name, ".") {
+		c.errorf(te.Pos, "GODE_TYPE_001", "typeof is supported of a variable, not of %s", te.Name)
+		return Invalid
+	}
+	if sym := c.scope.lookup(te.Name); sym != nil && sym.Type != nil {
+		return sym.Type
+	}
+	top := c.topVars[te.Name]
+	if top == nil || top.stmt.Value == nil {
+		c.errorf(te.Pos, "GODE_BIND_002", "typeof %s: no variable %s", te.Name, te.Name)
+		return Invalid
+	}
+	if !c.isZodExpr(top.stmt.Value) {
+		c.errorf(te.Pos, "GODE_TYPE_001", "typeof is supported of a zod schema declared at the top level, or of a variable in scope; give %s a type", te.Name)
+		return Invalid
+	}
+	if !c.declareSchema(top, te.Pos) {
+		return Invalid
+	}
+	if sym := c.module.syms[te.Name]; sym != nil && sym.Type != nil {
+		return sym.Type
+	}
+	return Invalid
+}
+
+// declareSchema declares a top-level schema before the other module
+// variables, and first the schemas it reads.
+func (c *Checker) declareSchema(top *topVar, pos syntax.Pos) bool {
+	if top.done {
+		return true
+	}
+	if top.busy {
+		c.errorf(pos, "GODE_TYPE_001", "the schema %s refers to itself", top.stmt.Name)
+		return false
+	}
+	top.busy = true
+	defer func() { top.busy = false }()
+	ok := true
+	zodIdents(top.stmt.Value, func(name string) {
+		if dep := c.topVars[name]; dep != nil && dep != top && dep.stmt.Value != nil && c.isZodExpr(dep.stmt.Value) {
+			ok = c.declareSchema(dep, pos) && ok
+		}
+	})
+	savedPath, savedScope, savedFn := c.path, c.scope, c.fn
+	c.path, c.scope, c.fn = top.path, c.module, nil
+	c.moduleVar(top.stmt)
+	c.path, c.scope, c.fn = savedPath, savedScope, savedFn
+	top.done = true
+	return ok
+}
+
+// zodIdents calls f with the names a schema's expression reads.
+func zodIdents(e syntax.Expr, f func(string)) {
+	switch x := e.(type) {
+	case *syntax.Ident:
+		f(x.Name)
+	case *syntax.MemberExpr:
+		zodIdents(x.X, f)
+	case *syntax.CallExpr:
+		zodIdents(x.Fn, f)
+		for _, a := range x.Args {
+			zodIdents(a, f)
+		}
+	case *syntax.ObjectLit:
+		for _, p := range x.Props {
+			zodIdents(p.Value, f)
+		}
+	case *syntax.ArrayLit:
+		for _, el := range x.Elems {
+			zodIdents(el, f)
+		}
+	}
+}
+
+// isZodExpr reports whether e is a chain of calls on z.
+func (c *Checker) isZodExpr(e syntax.Expr) bool {
+	for {
+		switch f := e.(type) {
+		case *syntax.Ident:
+			sym := c.module.syms[f.Name]
+			return sym != nil && sym.Kind == SymLib && sym.Type.Lib == LibZod
+		case *syntax.MemberExpr:
+			e = f.X
+		case *syntax.CallExpr:
+			e = f.Fn
+		default:
+			return false
+		}
+	}
+}
+
+// zodRoot reports whether a type name is one of z, as z.infer.
+func (c *Checker) zodRoot(name string) (string, bool) {
+	i := strings.IndexByte(name, '.')
+	if i <= 0 {
+		return "", false
+	}
+	sym := c.scope.lookup(name[:i])
+	if sym == nil || sym.Kind != SymLib || sym.Type.Lib != LibZod {
+		return "", false
+	}
+	return name[i+1:], true
+}
+
+// ZodLiteral is the value of z.literal(x) as Go writes it.
+func ZodLiteral(e syntax.Expr) string {
+	switch a := e.(type) {
+	case *syntax.StringLit:
+		return strconv.Quote(a.Value)
+	case *syntax.NumberLit:
+		return "float64(" + strconv.FormatFloat(a.Value, 'g', -1, 64) + ")"
+	case *syntax.BoolLit:
+		return strconv.FormatBool(a.Value)
+	}
+	return "nil"
+}

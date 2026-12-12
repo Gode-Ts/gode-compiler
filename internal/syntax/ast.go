@@ -51,6 +51,8 @@ type Import struct {
 	Names   []string // imported names
 	Locals  []string // local names, Locals[i] for Names[i]
 	Source  string
+	// Namespace is the local name of import * as z.
+	Namespace string
 	// TypeOnly is set for import type { ... }.
 	TypeOnly bool
 }

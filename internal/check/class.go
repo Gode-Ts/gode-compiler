@@ -610,6 +610,18 @@ func (c *Checker) superCall(e *syntax.CallExpr) *Type {
 // instanceOf checks x instanceof C.
 func (c *Checker) instanceOf(e *syntax.BinaryExpr) *Type {
 	x := c.expr(e.X, nil)
+	if m, ok := e.Y.(*syntax.MemberExpr); ok {
+		if y := c.expr(m, nil); y.Kind == KLib && y.Lib == LibZodErrorID {
+			// e instanceof z.ZodError: the error parse throws.
+			if x.Kind != KError && x.Kind != KUnknown && x.Kind != KInvalid {
+				c.errorf(e.Pos, "GODE_SUBSET_001", "instanceof z.ZodError needs an error on the left, not %s", x)
+			}
+			c.Info.InstanceOf[e] = nil
+			c.Info.ErrorNames[e] = "ZodError"
+			c.Info.NarrowTypes[e] = LibType(LibZodError)
+			return Bool
+		}
+	}
 	id, ok := e.Y.(*syntax.Ident)
 	if ok && NativeErrors[id.Name] && c.classes[id.Name] == nil {
 		// e instanceof RangeError: an error of that name.

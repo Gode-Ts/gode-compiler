@@ -893,6 +893,50 @@ value (wrap it in an arrow function), and functions whose parameters or
 results have no counterpart (a channel, a func, an unnamed map) are
 reported when imported.
 
+## zod
+
+`import { z } from "zod"` (or `import * as z from "zod"`) is not run in
+JavaScript: the checker knows zod's API, and Go validates with a runtime
+of its own (`internal/gen/zodrt`), which reports zod 4's issues: the same
+codes, paths, properties in the same order and English messages, so
+`JSON.stringify(error.issues)`, `error.message`, `flatten()` and
+`z.prettifyError` print what zod prints.
+
+```ts
+const Task = z.object({
+  title: z.string().trim().min(3, "El título necesita 3 letras"),
+  done: z.boolean().default(false),
+  tags: z.array(z.enum(["work", "home"])).max(3),
+  email: z.email().optional(),
+})
+type Task = z.infer<typeof Task>
+
+const r = Task.safeParse(JSON.parse(body))
+if (!r.success) return r.error.flatten().fieldErrors.title?.[0]
+```
+
+Supported: `string`, `number`, `int`, `boolean`, `literal`, `enum`,
+`array`, `object` (`strictObject`, `looseObject`), `union`, `unknown`,
+`any`, `null`, `undefined`, the formats `email`, `url`, `uuid`, `guid` and
+`ipv4`, and `z.coerce.string/number/boolean`. Strings take `min`, `max`,
+`length`, `nonempty`, `regex`, `includes`, `startsWith`, `endsWith`,
+`lowercase`, `uppercase`, `trim`, `toLowerCase`, `toUpperCase`; numbers
+`min`/`gte`, `max`/`lte`, `gt`, `lt`, `int`, `positive`, `negative`,
+`nonnegative`, `nonpositive`, `multipleOf`; arrays `min`, `max`, `length`,
+`nonempty`; objects `strict`, `passthrough`, `strip`, `extend`, `pick`,
+`omit`, `partial`. Every schema takes `optional`, `nullable`, `nullish`,
+`default`, `array`, `or`, `refine` (with `message`, `path`, `abort`),
+`transform`, `pipe`, `parse` and `safeParse`. A message is a string or
+`{ message }`. `z.infer`, `z.output` and `z.input` of `typeof Schema` name
+the types; `e instanceof z.ZodError` tells the error apart in a `catch`.
+
+Not supported: the async methods, `z.record`, `z.tuple`, `z.date`,
+discriminated unions, `superRefine`, messages written as functions and
+schemas passed to functions. gode holds `null` and `undefined` alike: a
+property the input does not have reads as `undefined`, a `null` as `null`,
+so `parse(undefined)` reports "received null". `url()` checks a scheme,
+and a host for http(s), ws(s) and ftp, rather than the WHATWG parser.
+
 ## npm packages
 
 A program can import pure JavaScript npm packages:

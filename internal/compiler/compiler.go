@@ -144,7 +144,7 @@ func compileTyped(sources []sourceFile, cfg config.Config, srcDir string) (resul
 			return result
 		}
 	}
-	libs := []check.Library{check.Gopress{}}
+	libs := []check.Library{check.Gopress{}, check.Zod{}}
 	goRequires := map[string]string{}
 	if wanted := goImports(files); len(wanted) > 0 {
 		// import { NewString } from "go:github.com/google/uuid": the
@@ -206,7 +206,7 @@ func compileTyped(sources []sourceFile, cfg config.Config, srcDir string) (resul
 // packageTypings reads the declarations of imported npm packages that the
 // program does not declare itself.
 func packageTypings(files []*syntax.File, cfg config.Config, srcDir string) ([]*syntax.File, diagnostics.List) {
-	declared := map[string]bool{"gopress": true, "gonext": true, check.SQLiteModule: true}
+	declared := map[string]bool{"gopress": true, "gonext": true, check.SQLiteModule: true, "zod": true}
 	for _, f := range files {
 		for _, m := range f.Modules {
 			declared[m.Name] = true

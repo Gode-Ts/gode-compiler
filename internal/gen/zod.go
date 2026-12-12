@@ -1,0 +1,314 @@
+package gen
+
+import (
+	_ "embed"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/Gode-Ts/gode-compiler/internal/check"
+	"github.com/Gode-Ts/gode-compiler/internal/syntax"
+)
+
+// The runtime of zod, copied into the program without its package clause
+// and imports: its names start with godeZ.
+//
+//go:embed zodrt/zodrt.go
+var zodRuntime string
+
+func init() {
+	src := zodRuntime
+	var imports []string
+	if i := strings.Index(src, "import ("); i >= 0 {
+		j := strings.Index(src[i:], ")")
+		for _, l := range strings.Split(src[i+len("import ("):i+j], "\n") {
+			if l = strings.TrimSpace(l); l != "" {
+				imports = append(imports, strings.Trim(l, `"`))
+			}
+		}
+		src = src[i+j+1:]
+	}
+	src += `
+func init() {
+	godeZNormalize = func(v any) any {
+		x, err := godeParseAny([]byte(godeJSON(v)))
+		if err != nil {
+			return nil
+		}
+		return x
+	}
+}
+
+func godeZMsg(s string) *string { return &s }
+`
+	helperDefs["godeZod"] = helperDef{imports: imports, deps: []string{"godeJSON", "godeRecord", "godeAs"}, code: src}
+}
+
+func (g *gen) zodType(t *check.Type) string {
+	g.helper("godeZod")
+	if t.Lib == check.LibZodError {
+		return "*GodeZodError"
+	}
+	return "*godeZod"
+}
+
+func (g *gen) zodMember(x string, info *check.MemberInfo) string {
+	switch info.Lib {
+	case "zod.issues":
+		return x + ".Issues"
+	case "zod.message":
+		return x + ".Error()"
+	case "zod.name":
+		return `"ZodError"`
+	}
+	return x
+}
+
+// zodMsg is the message of a check, the argument at i: a *string.
+func (g *gen) zodMsg(e *syntax.CallExpr, i int) string {
+	if i >= len(e.Args) {
+		return "nil"
+	}
+	return g.zodOpt(e.Args[i], "message")
+}
+
+// zodOpt is an option of a check's argument: the message, path or abort.
+func (g *gen) zodOpt(arg syntax.Expr, name string) string {
+	lit, ok := arg.(*syntax.ObjectLit)
+	if !ok {
+		if name != "message" {
+			return map[string]string{"path": "nil", "abort": "false"}[name]
+		}
+		return "godeZMsg(" + g.expr(arg) + ")"
+	}
+	for _, p := range lit.Props {
+		switch {
+		case name == "message" && (p.Key == "message" || p.Key == "error"):
+			return "godeZMsg(" + g.expr(p.Value) + ")"
+		case name == "path" && p.Key == "path":
+			var parts []string
+			for _, el := range p.Value.(*syntax.ArrayLit).Elems {
+				parts = append(parts, g.expr(el))
+			}
+			return "[]any{" + strings.Join(parts, ", ") + "}"
+		case name == "abort" && p.Key == "abort":
+			return g.expr(p.Value)
+		}
+	}
+	return map[string]string{"message": "nil", "path": "nil", "abort": "false"}[name]
+}
+
+// zodShape writes the properties of z.object({ ... }) as "name", schema.
+func (g *gen) zodShape(arg syntax.Expr) string {
+	var parts []string
+	for _, p := range arg.(*syntax.ObjectLit).Props {
+		parts = append(parts, strconv.Quote(p.Key), g.expr(p.Value))
+	}
+	return strings.Join(parts, ", ")
+}
+
+func (g *gen) zodKeys(e *syntax.CallExpr) string {
+	if len(e.Args) == 0 {
+		return ""
+	}
+	var parts []string
+	for _, p := range e.Args[0].(*syntax.ObjectLit).Props {
+		parts = append(parts, strconv.Quote(p.Key))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// zodAs converts a value the runtime gives to the type t.
+func (g *gen) zodAs(v string, t *check.Type) string {
+	g.helper("godeAs")
+	return "godeAs[" + g.goType(t) + "](" + v + ")"
+}
+
+func (g *gen) zodCall(e *syntax.CallExpr, ci *check.CallInfo) string {
+	g.helper("godeZod")
+	arg := func(i int) string { return g.expr(e.Args[i]) }
+	recv := func() string { return g.expr(e.Fn.(*syntax.MemberExpr).X) }
+	kind, method, _ := strings.Cut(strings.TrimPrefix(ci.Builtin, "zod."), ".")
+	switch kind {
+	case "z":
+		switch method {
+		case "string", "number", "boolean", "unknown", "any", "null", "undefined":
+			return fmt.Sprintf("godeZNew(%q, %s)", method, g.zodMsg(e, 0))
+		case "int":
+			m := g.zodMsg(e, 0)
+			return fmt.Sprintf("godeZNew(\"number\", %s).Int(%s)", m, m)
+		case "email", "url", "uuid", "guid", "ipv4":
+			return fmt.Sprintf("godeZFormatSchema(%q, %s)", method, g.zodMsg(e, 0))
+		case "literal":
+			return fmt.Sprintf("godeZLiteral(%s, %s)", g.zodMsg(e, 1), check.ZodLiteral(e.Args[0]))
+		case "enum":
+			var vals []string
+			for _, el := range e.Args[0].(*syntax.ArrayLit).Elems {
+				vals = append(vals, strconv.Quote(el.(*syntax.StringLit).Value))
+			}
+			return fmt.Sprintf("godeZEnum(%s, %s)", g.zodMsg(e, 1), strings.Join(vals, ", "))
+		case "array":
+			return fmt.Sprintf("godeZArray(%s, %s)", arg(0), g.zodMsg(e, 1))
+		case "object", "strictObject", "looseObject":
+			out := fmt.Sprintf("godeZObject(%s", g.zodMsg(e, 1))
+			if shape := g.zodShape(e.Args[0]); shape != "" {
+				out += ", " + shape
+			}
+			out += ")"
+			switch method {
+			case "strictObject":
+				out += ".Strict()"
+			case "looseObject":
+				out += ".Passthrough()"
+			}
+			return out
+		case "union":
+			var opts []string
+			for _, el := range e.Args[0].(*syntax.ArrayLit).Elems {
+				opts = append(opts, g.expr(el))
+			}
+			return fmt.Sprintf("godeZUnion(%s, %s)", g.zodMsg(e, 1), strings.Join(opts, ", "))
+		case "optional", "nullable", "nullish":
+			return paren(arg(0)) + "." + strings.ToUpper(method[:1]) + method[1:] + "()"
+		case "flattenError":
+			return g.zodAs("godeZFlatten("+arg(0)+")", g.typeOf(e))
+		case "prettifyError":
+			return "godeZPrettify(" + arg(0) + ")"
+		}
+	case "coerce":
+		return fmt.Sprintf("godeZCoerce(%q, %s)", method, g.zodMsg(e, 0))
+	case "e":
+		return g.zodAs("godeZFlatten("+recv()+")", g.typeOf(e))
+	case "s":
+		return g.zodMethod(e, method, recv, arg)
+	}
+	panic("gen: zod call " + ci.Builtin)
+}
+
+func (g *gen) zodMethod(e *syntax.CallExpr, method string, recv func() string, arg func(int) string) string {
+	st := g.typeOf(e.Fn.(*syntax.MemberExpr).X)
+	kind := st.Zod.Kind
+	call := func(f string, args ...string) string {
+		return paren(recv()) + "." + f + "(" + strings.Join(args, ", ") + ")"
+	}
+	if kind == "string" || kind == "array" {
+		switch method {
+		case "min":
+			return call("MinLength", arg(0), g.zodMsg(e, 1))
+		case "max":
+			return call("MaxLength", arg(0), g.zodMsg(e, 1))
+		case "length":
+			return call("Length", arg(0), g.zodMsg(e, 1))
+		case "nonempty":
+			return call("MinLength", "1", g.zodMsg(e, 0))
+		}
+	}
+	switch kind {
+	case "string":
+		switch method {
+		case "email", "url", "uuid", "guid", "ipv4", "lowercase", "uppercase":
+			return call("Format", strconv.Quote(method), g.zodMsg(e, 0))
+		case "regex":
+			rx := g.temp()
+			g.line("%s := %s", rx, arg(0))
+			return call("Regex", fmt.Sprintf("func(s string) bool { %s.LastIndex = 0; return %s.Test(s) }", rx, rx),
+				fmt.Sprintf(`"/" + %s.source + "/" + %s.flags`, rx, rx), g.zodMsg(e, 1))
+		case "includes":
+			return call("StrCheck", `"includes"`, arg(0), g.zodMsg(e, 1))
+		case "startsWith":
+			return call("StrCheck", `"starts_with"`, arg(0), g.zodMsg(e, 1))
+		case "endsWith":
+			return call("StrCheck", `"ends_with"`, arg(0), g.zodMsg(e, 1))
+		case "trim", "toLowerCase", "toUpperCase":
+			return call("Overwrite", strconv.Quote(method))
+		}
+	case "number":
+		switch method {
+		case "min", "gte":
+			return call("Gt", arg(0), "true", g.zodMsg(e, 1))
+		case "max", "lte":
+			return call("Lt", arg(0), "true", g.zodMsg(e, 1))
+		case "gt":
+			return call("Gt", arg(0), "false", g.zodMsg(e, 1))
+		case "lt":
+			return call("Lt", arg(0), "false", g.zodMsg(e, 1))
+		case "int", "safe":
+			return call("Int", g.zodMsg(e, 0))
+		case "positive":
+			return call("Gt", "0", "false", g.zodMsg(e, 0))
+		case "nonnegative":
+			return call("Gt", "0", "true", g.zodMsg(e, 0))
+		case "negative":
+			return call("Lt", "0", "false", g.zodMsg(e, 0))
+		case "nonpositive":
+			return call("Lt", "0", "true", g.zodMsg(e, 0))
+		case "finite":
+			return recv()
+		case "multipleOf", "step":
+			return call("MultipleOf", arg(0), g.zodMsg(e, 1))
+		}
+	case "object":
+		switch method {
+		case "strict":
+			return call("Strict")
+		case "passthrough", "loose":
+			return call("Passthrough")
+		case "strip":
+			return call("Strip")
+		case "extend":
+			return call("Extend", g.zodShape(e.Args[0]))
+		case "pick", "omit", "partial":
+			return call(strings.ToUpper(method[:1])+method[1:], g.zodKeys(e))
+		}
+	}
+	out := st.Zod.Out
+	switch method {
+	case "parse":
+		tmp := g.temp()
+		g.line("%s, %sErr := godeZParse(%s, %s)", tmp, tmp, recv(), arg(0))
+		g.line("if %sErr != nil {", tmp)
+		g.fail(tmp + "Err")
+		g.line("}")
+		return g.zodAs(tmp, out)
+	case "safeParse":
+		u := g.typeOf(e)
+		var good, bad *check.Struct
+		for _, m := range u.Members {
+			if m.Struct.Fields[0].Literal == "true" {
+				good = m.Struct
+			} else {
+				bad = m.Struct
+			}
+		}
+		tmp := g.temp()
+		g.line("var %s any", tmp)
+		g.line("if v, err := godeZParse(%s, %s); err != nil {", recv(), arg(0))
+		g.line("%s = &%s{Success: false, Error: err}", tmp, bad.GoName)
+		g.line("} else {")
+		g.line("%s = &%s{Success: true, Data: %s}", tmp, good.GoName, g.zodAs("v", out))
+		g.line("}")
+		return tmp
+	case "optional", "nullable", "nullish":
+		return call(strings.ToUpper(method[:1]) + method[1:])
+	case "array":
+		return call("Array")
+	case "or":
+		return call("Or", arg(0))
+	case "pipe":
+		return call("Pipe", arg(0))
+	case "default":
+		return call("Default", "func() any { return "+arg(0)+" }")
+	case "refine":
+		fn := arg(0)
+		opts := func(name string) string {
+			if len(e.Args) < 2 {
+				return map[string]string{"message": "nil", "path": "nil", "abort": "false"}[name]
+			}
+			return g.zodOpt(e.Args[1], name)
+		}
+		return call("Refine", fmt.Sprintf("func(v any) bool { return %s(%s) }", paren(fn), g.zodAs("v", out)), opts("message"), opts("path"), opts("abort"))
+	case "transform":
+		return call("Transform", fmt.Sprintf("func(v any) any { return %s(%s) }", paren(arg(0)), g.zodAs("v", out)))
+	}
+	panic("gen: zod method " + method)
+}

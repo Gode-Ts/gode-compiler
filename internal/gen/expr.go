@@ -343,6 +343,10 @@ func (g *gen) ident(e *syntax.Ident) string {
 		return fmt.Sprintf("godeBuilderString(&%s, &%s)", sym.GoName, g.builderHint[sym])
 	}
 	if from := sym.NarrowedFrom; from != nil {
+		if sym.Type.Kind == check.KLib && (check.NonNull(from.Type).Kind == check.KError || from.Type.Kind == check.KUnknown) {
+			// catch (e) { if (e instanceof z.ZodError) ... }
+			return sym.GoName + ".(" + g.goType(sym.Type) + ")"
+		}
 		if to := check.ClassOf(sym.Type); to != nil && check.NonNull(from.Type).Kind == check.KError {
 			// catch (e) { if (e instanceof HttpError) ... }
 			return sym.GoName + ".(godeIs" + to.GoName + ").godeAs" + to.GoName + "()"

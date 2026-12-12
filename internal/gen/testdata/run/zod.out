@@ -1,0 +1,78 @@
+Comprar pan p2 pendiente [home] sin email true
+[{"origin":"string","code":"too_small","minimum":3,"inclusive":true,"path":["title"],"message":"El título necesita 3 letras"},{"expected":"int","format":"safeint","code":"invalid_type","path":["priority"],"message":"Invalid input: expected int, received number"},{"code":"invalid_value","values":["work","home","urgent"],"path":["tags",1],"message":"Invalid option: expected one of \"work\"|\"home\"|\"urgent\""},{"origin":"string","code":"invalid_format","format":"email","pattern":"/^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$/","path":["email"],"message":"Email inválido"},{"expected":"string","code":"invalid_type","path":["note"],"message":"Invalid input: expected string, received undefined"}]
+title: El título necesita 3 letras | priority: Invalid input: expected int, received number | tags.1: Invalid option: expected one of "work"|"home"|"urgent" | email: Email inválido | note: Invalid input: expected string, received undefined
+{"formErrors":[],"fieldErrors":{"title":["El título necesita 3 letras"],"priority":["Invalid input: expected int, received number"],"tags":["Invalid option: expected one of \"work\"|\"home\"|\"urgent\""],"email":["Email inválido"],"note":["Invalid input: expected string, received undefined"]}}
+El título necesita 3 letras 0
+✖ El título necesita 3 letras
+  → at title
+✖ Invalid input: expected int, received number
+  → at priority
+✖ Email inválido
+  → at email
+✖ Invalid input: expected string, received undefined
+  → at note
+✖ Invalid option: expected one of "work"|"home"|"urgent"
+  → at tags[1]
+[
+  {
+    "origin": "string",
+    "code": "too_small",
+    "minimum": 3,
+    "inclusive": true,
+    "path": [
+      "title"
+    ],
+    "message": "El título necesita 3 letras"
+  },
+  {
+    "expected": "int",
+    "format": "safeint",
+    "code": "invalid_type",
+    "path": [
+      "priority"
+    ],
+    "message": "Invalid input: expected int, received number"
+  },
+  {
+    "code": "invalid_value",
+    "values": [
+      "work",
+      "home",
+      "urgent"
+    ],
+    "path": [
+      "tags",
+      1
+    ],
+    "message": "Invalid option: expected one of \"work\"|\"home\"|\"urgent\""
+  },
+  {
+    "origin": "string",
+    "code": "invalid_format",
+    "format": "email",
+    "pattern": "/^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$/",
+    "path": [
+      "email"
+    ],
+    "message": "Email inválido"
+  },
+  {
+    "expected": "string",
+    "code": "invalid_type",
+    "path": [
+      "note"
+    ],
+    "message": "Invalid input: expected string, received undefined"
+  }
+]
+zod confirm No coinciden custom
+42 false false
+hola-mundo false
+6
+[{"code":"unrecognized_keys","keys":["z"],"path":[],"message":"Unrecognized key: \"z\""}]
+circle {"success":false,"error":{"name":"ZodError","message":"[\n  {\n    \"code\": \"invalid_union\",\n    \"errors\": [\n      [\n        {\n          \"code\": \"invalid_value\",\n          \"values\": [\n            \"circle\"\n          ],\n          \"path\": [],\n          \"message\": \"Invalid input: expected \\\"circle\\\"\"\n        }\n      ],\n      [\n        {\n          \"code\": \"invalid_value\",\n          \"values\": [\n            \"square\"\n          ],\n          \"path\": [],\n          \"message\": \"Invalid input: expected \\\"square\\\"\"\n        }\n      ]\n    ],\n    \"path\": [],\n    \"message\": \"Invalid input\"\n  }\n]"}}
+[{"code":"invalid_union","errors":[[{"expected":"string","code":"invalid_type","path":[],"message":"Invalid input: expected string, received boolean"}],[{"expected":"number","code":"invalid_type","path":[],"message":"Invalid input: expected number, received boolean"}]],"path":[],"message":"Invalid input"}]
+hola 3 {"title":"hola","priority":3}
+{"done":false}
+{"x":0,"y":1,"label":"p"}
+Invalid input: expected number, received string

@@ -279,6 +279,8 @@ type Info struct {
 	// ErrorNames gives the name of x instanceof RangeError and the other
 	// native errors.
 	ErrorNames map[*syntax.BinaryExpr]string
+	// NarrowTypes is the type x instanceof z.ZodError makes x.
+	NarrowTypes map[*syntax.BinaryExpr]*Type
 	// CondLogic marks a && b and a || b whose operands have different
 	// types, used only as a condition: each is tested as one.
 	CondLogic map[*syntax.BinaryExpr]bool
@@ -544,7 +546,11 @@ type Checker struct {
 	// throws when one of them may.
 	valueCallee *FuncInfo
 	// modules are the declare module blocks, by package name.
-	modules    map[string]*npmModule
+	modules map[string]*npmModule
+	zodS    *zodState
+	// topVars are the variables declared at the top level, by name, for
+	// typeof of one whose type is not known yet.
+	topVars    map[string]*topVar
 	pendingNPM []npmImport
 	// npmEffects are the npm modules imported for their effects alone,
 	// as import "dayjs/locale/es.js".
@@ -614,6 +620,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 			WriteBacks:   map[*syntax.CallExpr]*syntax.CallExpr{},
 			CondLogic:    map[*syntax.BinaryExpr]bool{},
 			ErrorNames:   map[*syntax.BinaryExpr]string{},
+			NarrowTypes:  map[*syntax.BinaryExpr]*Type{},
 			Lookups:      map[syntax.Expr]bool{},
 			Hoists:       map[*syntax.ArrowFunc]*Hoist{},
 			DateFormats:  map[syntax.Expr]*DateFormat{},
@@ -651,6 +658,14 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 	c.declareEnums(files)
 	c.nullChecked, c.truthChecked = nullCheckedNames(files)
 	c.collectModules(files)
+	c.topVars = map[string]*topVar{}
+	for _, f := range files {
+		for _, stmt := range f.Stmts {
+			if v, ok := stmt.(*syntax.VarStmt); ok && c.topVars[v.Name] == nil {
+				c.topVars[v.Name] = &topVar{stmt: v, path: f.Path}
+			}
+		}
+	}
 	for _, f := range files {
 		c.path = f.Path
 		for _, imp := range f.Imports {
@@ -701,6 +716,9 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 		c.path = f.Path
 		for _, stmt := range f.Stmts {
 			if v, ok := stmt.(*syntax.VarStmt); ok {
+				if top := c.topVars[v.Name]; top != nil && top.stmt == v && top.done {
+					continue // a schema typeof read before
+				}
 				c.moduleVar(v)
 			}
 		}
@@ -772,6 +790,10 @@ func (c *Checker) errorf(pos syntax.Pos, code, format string, args ...any) {
 }
 
 func (c *Checker) bindImport(imp *syntax.Import) {
+	if imp.Namespace != "" && imp.Source != "zod" {
+		c.errorf(imp.Pos, "GODE_SUBSET_001", "import * as %s is only supported for zod; import the names, as import { name } from %q", imp.Namespace, imp.Source)
+		return
+	}
 	if strings.HasPrefix(imp.Source, "./") || strings.HasPrefix(imp.Source, "../") || strings.HasPrefix(imp.Source, "@/") {
 		// Another file of the program, which shares its names: what it
 		// exports is there already.
@@ -825,7 +847,7 @@ func (c *Checker) bindImport(imp *syntax.Import) {
 	}
 	for _, lib := range c.libs {
 		if lib.Bind(c, imp) {
-			c.usedLib = lib
+			c.usedLib = addLib(c.usedLib, lib)
 			return
 		}
 	}
@@ -1107,6 +1129,10 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 		if c.typeModule != "" {
 			return c.mappedType(te)
 		}
+	case syntax.TypeQuery:
+		if c.typeModule == "" {
+			return c.typeQuery(te)
+		}
 	case syntax.TypeConditional:
 		if c.typeModule != "" && len(te.Args) == 1 && len(te.Members) == 2 {
 			return c.conditionalType(te)
@@ -1276,6 +1302,11 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 }
 
 func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
+	if c.typeModule == "" {
+		if name, ok := c.zodRoot(te.Name); ok {
+			return c.zodTypeRef(te, name)
+		}
+	}
 	if t, ok := c.typeArgs[te.Name]; ok && len(te.Args) == 0 {
 		return t
 	}
@@ -1823,7 +1854,8 @@ func (c *Checker) isLibCall(call *syntax.CallExpr) bool {
 		switch f := fn.(type) {
 		case *syntax.Ident:
 			sym := c.scope.lookup(f.Name)
-			return sym != nil && sym.Kind == SymLib
+			// A zod schema is a variable of the program.
+			return sym != nil && sym.Kind == SymLib && sym.Type.Lib != LibZod
 		case *syntax.MemberExpr:
 			fn = f.X
 		case *syntax.CallExpr:
@@ -2852,10 +2884,14 @@ func (c *Checker) narrowing(cond syntax.Expr, want bool) []*Symbol {
 	case *syntax.BinaryExpr:
 		if e.Op == "instanceof" && want {
 			// x instanceof C holds: x is a C.
-			if id, ok := e.X.(*syntax.Ident); ok && c.Info.InstanceOf[e] != nil {
+			if id, ok := e.X.(*syntax.Ident); ok && (c.Info.InstanceOf[e] != nil || c.Info.NarrowTypes[e] != nil) {
 				if sym := c.scope.lookup(id.Name); sym != nil {
 					view := *sym
-					view.Type = c.Info.InstanceOf[e].Type
+					if t := c.Info.NarrowTypes[e]; t != nil {
+						view.Type = t
+					} else {
+						view.Type = c.Info.InstanceOf[e].Type
+					}
 					view.NarrowedFrom = sym
 					if sym.NarrowedFrom != nil {
 						view.NarrowedFrom = sym.NarrowedFrom
@@ -4168,4 +4204,90 @@ func (c *Checker) unwritten(t *Type, top bool, depth int) bool {
 		return true
 	}
 	return false
+}
+
+type topVar struct {
+	stmt *syntax.VarStmt
+	path string
+	busy bool
+	done bool
+}
+
+// libSet is the libraries a program imports, as gopress and zod: each
+// serves what it knows.
+type libSet []Library
+
+func addLib(used Library, lib Library) Library {
+	switch u := used.(type) {
+	case nil:
+		return lib
+	case libSet:
+		for _, l := range u {
+			if l == lib {
+				return u
+			}
+		}
+		return append(u, lib)
+	}
+	if used == lib {
+		return used
+	}
+	return libSet{used, lib}
+}
+
+func (s libSet) Bind(c *Checker, imp *syntax.Import) bool { return false }
+
+func (s libSet) TypeNamed(name string) (*Type, bool) {
+	for _, l := range s {
+		if t, ok := l.TypeNamed(name); ok {
+			return t, true
+		}
+	}
+	return nil, false
+}
+
+func (s libSet) Member(c *Checker, e *syntax.MemberExpr, recv *Type) (*Type, bool) {
+	for _, l := range s {
+		if t, ok := l.Member(c, e, recv); ok {
+			return t, true
+		}
+	}
+	return nil, false
+}
+
+func (s libSet) Call(c *Checker, call *syntax.CallExpr, recv *Type, method string) (*Type, bool) {
+	for _, l := range s {
+		if t, ok := l.Call(c, call, recv, method); ok {
+			return t, true
+		}
+	}
+	return nil, false
+}
+
+func (s libSet) Index(c *Checker, e *syntax.IndexExpr, recv *Type) (*Type, bool) {
+	for _, l := range s {
+		if ix, ok := l.(interface {
+			Index(*Checker, *syntax.IndexExpr, *Type) (*Type, bool)
+		}); ok {
+			if t, ok := ix.Index(c, e, recv); ok {
+				return t, true
+			}
+		}
+	}
+	return nil, false
+}
+
+func (s libSet) TopLevel(c *Checker, stmt syntax.Stmt) bool {
+	for _, l := range s {
+		if l.TopLevel(c, stmt) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s libSet) Finish(c *Checker) {
+	for _, l := range s {
+		l.Finish(c)
+	}
 }

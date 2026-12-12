@@ -107,6 +107,15 @@ func (e *GodeZodError) Error() string { return godeZPretty(e.Issues, "") }
 
 func (e *GodeZodError) GodeErrName() string { return "ZodError" }
 
+// GodeToJSON is what JSON.stringify writes of the error: its name and
+// message, the properties zod sets on it.
+func (e *GodeZodError) GodeToJSON() any {
+	o := godeZNewObj()
+	o.set("name", "ZodError")
+	o.set("message", e.Error())
+	return o
+}
+
 // godeZIss is an issue while a value is read: what it says, and how the
 // message is chosen once it is done.
 type godeZIss struct {
@@ -350,13 +359,15 @@ var godeZFormats = map[string][2]string{
 	"uppercase": {`^[^a-z]*$`, ""},
 }
 
-var godeZCompiled = map[string]*regexp.Regexp{}
-
-func init() {
+// godeZCompiled is set before the program's schemas are made, which Go
+// orders by what each variable reads.
+var godeZCompiled = func() map[string]*regexp.Regexp {
+	out := map[string]*regexp.Regexp{}
 	for k, v := range godeZFormats {
-		godeZCompiled[k] = regexp.MustCompile(v[0])
+		out[k] = regexp.MustCompile(v[0])
 	}
-}
+	return out
+}()
 
 // Format checks a string format: email, uuid, guid, ipv4, lowercase,
 // uppercase or url.

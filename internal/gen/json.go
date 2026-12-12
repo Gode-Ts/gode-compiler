@@ -51,6 +51,9 @@ func jsonStatic(t *check.Type, seen map[*check.Struct]bool) bool {
 		}
 		return true
 	case check.KStruct:
+		if t.Struct.Dynamic {
+			return false
+		}
 		if seen[t.Struct] {
 			return true
 		}

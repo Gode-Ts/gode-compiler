@@ -544,6 +544,12 @@ func (c *converter) importStmt(n *tree_sitter.Node) *Import {
 			switch part.Kind() {
 			case "identifier":
 				imp.Default = c.text(part)
+			case "namespace_import":
+				for _, id := range namedChildren(part) {
+					if id.Kind() == "identifier" {
+						imp.Namespace = c.text(id)
+					}
+				}
 			case "named_imports":
 				for _, spec := range namedChildren(part) {
 					if spec.Kind() == "import_specifier" {
@@ -779,7 +785,7 @@ func (c *converter) typeExpr(n *tree_sitter.Node) *TypeExpr {
 		// it supports.
 		return &TypeExpr{Pos: pos, Kind: TypeName, Name: c.text(n)}
 	case "type_query":
-		if c.decl {
+		{
 			if inner := namedChildren(n); len(inner) == 1 && (inner[0].Kind() == "identifier" || inner[0].Kind() == "member_expression") {
 				return &TypeExpr{Pos: pos, Kind: TypeQuery, Name: c.text(inner[0])}
 			}

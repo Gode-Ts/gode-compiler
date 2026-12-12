@@ -80,6 +80,8 @@ type Type struct {
 	HTML bool
 	// GoT is the Go type of a KGo.
 	GoT types.Type
+	// Zod is what a zod schema reads, for a KLib of zod.
+	Zod *ZodInfo
 }
 
 // UndefOf is t | undefined.
@@ -140,6 +142,9 @@ type Struct struct {
 	// gode cannot represent: values of them come from the package, and the
 	// program can read them but not build them or send them back.
 	Incomplete bool
+	// Dynamic marks a struct of the runtime written as JSON by its own
+	// keys, as a zod issue.
+	Dynamic bool
 	// Of and Args are set on an instance of a generic npm interface, as
 	// Box<number>.
 	Of   *namedType
