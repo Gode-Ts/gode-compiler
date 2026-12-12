@@ -54,9 +54,14 @@ func (g *gen) promiseAll(pa *check.PromiseAllInfo) string {
 		}
 		g.line("%s, %s := errgroup.WithContext(%s)", group, gctx, saved)
 		parent := g.branchParent()
+		if g.locking {
+			g.helper("godeHeld")
+			g.line("godeBranches(%s, %d)", saved, len(pa.Calls))
+		}
 		for i, ec := range pa.Calls {
 			g.line("%s.Go(func() error {", group)
 			g.branch(parent)
+			g.branchHeld(gctx)
 			g.fn.ctx = gctx
 			call, args := g.callParts(ec)
 			g.fn.ctx = saved
@@ -69,9 +74,7 @@ func (g *gen) promiseAll(pa *check.PromiseAllInfo) string {
 			}
 			g.line("})")
 		}
-		g.line("if err := %s.Wait(); err != nil {", group)
-		g.fail("err")
-		g.line("}")
+		g.groupWait(saved, group)
 		return res
 	}
 	xs := g.temp()
@@ -95,8 +98,13 @@ func (g *gen) promiseAll(pa *check.PromiseAllInfo) string {
 	call := fmt.Sprintf("%s(%s, float64(%s))", fv, x, i)
 	g.line("for %s, %s := range %s {", i, x, xs)
 	if !shared {
+		if g.locking {
+			g.helper("godeHeld")
+			g.line("godeBranches(%s, 1)", saved)
+		}
 		g.line("%s.Go(func() error {", group)
 		g.branch(parent)
+		g.branchHeld(gctx)
 	}
 	switch {
 	case hasErr && void:
@@ -124,9 +132,7 @@ func (g *gen) promiseAll(pa *check.PromiseAllInfo) string {
 	}
 	g.line("}")
 	if !shared {
-		g.line("if err := %s.Wait(); err != nil {", group)
-		g.fail("err")
-		g.line("}")
+		g.groupWait(saved, group)
 	}
 	return res
 }

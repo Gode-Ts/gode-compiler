@@ -516,6 +516,12 @@ Generated Go keeps TypeScript semantics where the languages differ:
   lock with each other (a read lock), and those that write take it alone;
   a file database has one writing connection and as many reading ones as
   CPUs (queries inside `BEGIN ... COMMIT` use the writing one).
+  An async function lets go of the lock while it awaits a timer
+  (`await new Promise((r) => setTimeout(r, ms))`) or the branches of a
+  `Promise.all`, and takes it again before going on: as in Node, other
+  requests run meanwhile and see what it changed before the await. Branches
+  of a `Promise.all` that run in parallel count together: the lock is let go
+  once all of them wait.
 
 Supported library surface: `String`, `Number`, `Boolean`, `parseInt`,
 `parseFloat`, `isNaN`, `isFinite`, `NaN`, `Infinity`, `Number.isInteger`,

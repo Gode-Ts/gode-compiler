@@ -29,15 +29,15 @@ func (g *gen) nextCall(e *syntax.CallExpr, name string) string {
 		// The boundary's content renders after the function around it has
 		// returned, so without its lock: it takes the lock it needs.
 		if arrow, ok := e.Args[2].(*syntax.ArrowFunc); ok {
+			g.helper("godeHeld")
+			ctx := g.fn.ctx
+			// Not the lock of the function around it, which has returned.
+			lock := ctx + " := godeFree(" + ctx + ")\n_ = " + ctx + "\n"
 			if info := g.info.Arrows[arrow]; info != nil && (info.UsesModuleState || info.ReadsState) {
-				g.helper("godeMu")
-				lock := "godeMu.RLock()\ndefer godeMu.RUnlock()\n"
-				if info.UsesModuleState {
-					lock = "godeMu.Lock()\ndefer godeMu.Unlock()\n"
-				}
-				i := strings.Index(args[2], "{\n")
-				args[2] = args[2][:i+2] + lock + args[2][i+2:]
+				lock = fmt.Sprintf("%s, godeDone := godeTake(%s, %t)\ndefer godeDone()\n", ctx, ctx, info.UsesModuleState)
 			}
+			i := strings.Index(args[2], "{\n")
+			args[2] = args[2][:i+2] + lock + args[2][i+2:]
 		}
 		if len(g.info.NPMModules) > 0 {
 			// It renders in a goroutine of its own, which keeps to the

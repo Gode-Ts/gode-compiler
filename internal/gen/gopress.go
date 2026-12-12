@@ -383,14 +383,20 @@ func (g *gen) handlerFuncTypes(isError, fast bool, names []string, lock bool, bo
 	if reqName != "" {
 		ctx = reqName + ".Native.Context()"
 	}
-	text := g.capture(func() {
-		if lock {
+	var text string
+	if lock {
+		// A handler that awaits lets go of the lock while it waits.
+		held := g.capture(func() { body("godeCtx") })
+		if strings.Contains(held, "godeCtx") {
+			g.helper("godeHeld")
+			text = "godeCtx, godeDone := godeTake(" + ctx + ", true)\ndefer godeDone()\n" + held
+		} else {
 			g.helper("godeMu")
-			g.line("godeMu.Lock()")
-			g.line("defer godeMu.Unlock()")
+			text = "godeMu.Lock()\ndefer godeMu.Unlock()\n" + held
 		}
-		body(ctx)
-	})
+	} else {
+		text = g.capture(func() { body(ctx) })
+	}
 	if reqName == "" && strings.Contains(text, "context.Background()") {
 		g.use("context")
 	}

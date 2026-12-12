@@ -51,6 +51,9 @@ type gen struct {
 	// impl maps functions that take the module lock to the name of their
 	// unlocked body, which internal calls use.
 	impl map[*check.FuncInfo]string
+	// locking is set when some code takes the module lock: Promise.all
+	// then counts its branches, for awaits to let go of it.
+	locking bool
 	// npmCallbacks are the arrows passed as callbacks to npm functions.
 	npmCallbacks map[*syntax.ArrowFunc]bool
 	// builders are local strings grown with +=, declared as strings.Builder.
@@ -156,7 +159,12 @@ func Generate(files []*syntax.File, info *check.Info, opts Options) (string, err
 	for _, fi := range info.Funcs {
 		if (fi.UsesModuleState || fi.ReadsState) && !fi.Declare && fi.Owner == nil {
 			g.impl[fi] = "impl" + fi.GoName
+			g.locking = true
 		}
+	}
+	for _, a := range info.Arrows {
+		// Route handlers and <Suspense> boundaries take the lock too.
+		g.locking = g.locking || a.UsesModuleState || a.ReadsState
 	}
 	for _, fi := range info.Funcs {
 		if fi.Declare {
@@ -524,6 +532,26 @@ func (g *gen) classRecv(recv string, x syntax.Expr, fi *check.FuncInfo) string {
 	return paren(recv) + ".godeSelf.(" + virtName(fi) + ")"
 }
 
+// branchHeld counts a branch of Promise.all out of the lock's holders
+// when it ends.
+func (g *gen) branchHeld(gctx string) {
+	if g.locking {
+		g.line("defer godeWait(%s)", gctx)
+	}
+}
+
+// groupWait waits for the branches of a Promise.all, letting go of the lock
+// meanwhile, and fails with their error.
+func (g *gen) groupWait(ctx, group string) {
+	if g.locking {
+		g.line("if err := godeAwait(%s, %s.Wait); err != nil {", ctx, group)
+	} else {
+		g.line("if err := %s.Wait(); err != nil {", group)
+	}
+	g.fail("err")
+	g.line("}")
+}
+
 // lockedWrapper writes the exported entry point of a function that touches
 // module state: requests run concurrently in Go, so they take turns.
 func (g *gen) lockedWrapper(fi *check.FuncInfo, impl string) {
@@ -540,7 +568,12 @@ func (g *gen) lockedWrapper(fi *check.FuncInfo, impl string) {
 		args = append(args, p.GoName)
 	}
 	g.line("%s {", g.signature(fi, fi.GoName))
-	if fi.UsesModuleState {
+	if fi.Type.Async {
+		// Its awaits let go of the lock while they wait.
+		g.helper("godeHeld")
+		g.line("ctx, godeDone := godeTake(ctx, %t)", fi.UsesModuleState)
+		g.line("defer godeDone()")
+	} else if fi.UsesModuleState {
 		g.line("godeMu.Lock()")
 		g.line("defer godeMu.Unlock()")
 	} else {
@@ -799,8 +832,12 @@ func (g *gen) exprStmt(e syntax.Expr) {
 	}
 	if n, ok := e.(*syntax.NewExpr); ok && g.info.Sleeps[n] != nil {
 		// await new Promise((r) => setTimeout(r, ms))
-		g.helper("godeSleep")
-		g.line("if err := godeSleep(%s, %s); err != nil {", g.fn.ctx, g.expr(g.info.Sleeps[n]))
+		sleep := "godeSleep"
+		if g.locking {
+			sleep = "godeSleepHeld"
+		}
+		g.helper(sleep)
+		g.line("if err := %s(%s, %s); err != nil {", sleep, g.fn.ctx, g.expr(g.info.Sleeps[n]))
 		g.fail("err")
 		g.line("}")
 		return
@@ -1373,11 +1410,16 @@ func (g *gen) parallel(v *syntax.VarStmt) {
 	g.line("%s, %s := errgroup.WithContext(%s)", group, gctx, g.fn.ctx)
 	saved := g.fn.ctx
 	parent := g.branchParent()
+	if g.locking {
+		g.helper("godeHeld")
+		g.line("godeBranches(%s, %d)", saved, len(arr.Elems))
+	}
 	for i, elem := range arr.Elems {
 		sym := syms[i]
 		g.line("var %s %s", sym.GoName, g.goType(sym.Type))
 		g.line("%s.Go(func() error {", group)
 		g.branch(parent)
+		g.branchHeld(gctx)
 		g.fn.ctx = gctx
 		call, args := g.callParts(elem.(*syntax.CallExpr))
 		g.fn.ctx = saved
@@ -1390,9 +1432,7 @@ func (g *gen) parallel(v *syntax.VarStmt) {
 		}
 		g.line("})")
 	}
-	g.line("if err := %s.Wait(); err != nil {", group)
-	g.fail("err")
-	g.line("}")
+	g.groupWait(saved, group)
 	for _, sym := range syms {
 		g.markUnused(sym)
 	}

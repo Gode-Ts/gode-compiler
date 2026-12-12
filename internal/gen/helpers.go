@@ -65,6 +65,122 @@ var helperDefs = map[string]helperDef{
 // never runs concurrently; those that only read a database run together.
 var godeMu sync.RWMutex`},
 
+	"godeHeld": {deps: []string{"godeMu"}, imports: []string{"context", "sync"}, code: `
+// godeHeld is godeMu as an async function that touches module state holds
+// it. An await that waits (a timer, the branches of Promise.all) lets go of
+// it, as JavaScript runs other code while a function awaits, and takes it
+// again before going on. The branches running in parallel count: it is let
+// go once all of them wait.
+type godeHeld struct {
+	mu     sync.Mutex
+	write  bool
+	locked bool
+	done   bool
+	active int
+}
+
+type godeHeldKey struct{}
+
+// godeTake takes godeMu for an async function; ctx carries it to the
+// function's awaits. done lets go of it when the function returns.
+func godeTake(ctx context.Context, write bool) (context.Context, func()) {
+	h := &godeHeld{write: write, locked: true, active: 1}
+	if write {
+		godeMu.Lock()
+	} else {
+		godeMu.RLock()
+	}
+	return context.WithValue(ctx, godeHeldKey{}, h), func() {
+		h.mu.Lock()
+		if h.locked {
+			h.unlock()
+		}
+		h.done = true
+		h.mu.Unlock()
+	}
+}
+
+// godeFree is ctx without the lock of the code around it, for code that
+// runs on its own after it (a <Suspense> boundary's content).
+func godeFree(ctx context.Context) context.Context {
+	if ctx.Value(godeHeldKey{}) == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, godeHeldKey{}, (*godeHeld)(nil))
+}
+
+func (h *godeHeld) unlock() {
+	if h.write {
+		godeMu.Unlock()
+	} else {
+		godeMu.RUnlock()
+	}
+	h.locked = false
+}
+
+func godeHeldOf(ctx context.Context) *godeHeld {
+	h, _ := ctx.Value(godeHeldKey{}).(*godeHeld)
+	return h
+}
+
+// godeWait is called when code holding the lock starts to wait.
+func godeWait(ctx context.Context) {
+	h := godeHeldOf(ctx)
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	if !h.done {
+		h.active--
+		if h.active == 0 && h.locked {
+			h.unlock()
+		}
+	}
+	h.mu.Unlock()
+}
+
+// godeResume takes the lock again after a wait.
+func godeResume(ctx context.Context) {
+	h := godeHeldOf(ctx)
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	if !h.done {
+		if !h.locked {
+			if h.write {
+				godeMu.Lock()
+			} else {
+				godeMu.RLock()
+			}
+			h.locked = true
+		}
+		h.active++
+	}
+	h.mu.Unlock()
+}
+
+// godeBranches counts n branches about to start in parallel.
+func godeBranches(ctx context.Context, n int) {
+	h := godeHeldOf(ctx)
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	if !h.done {
+		h.active += n
+	}
+	h.mu.Unlock()
+}
+
+// godeAwait waits for f, the branches of a Promise.all, letting go of the
+// lock while it waits.
+func godeAwait(ctx context.Context, f func() error) error {
+	godeWait(ctx)
+	defer godeResume(ctx)
+	return f()
+}`},
+
 	"godeLookup": {code: `
 // godeLookup reads a request map; a missing key is undefined.
 func godeLookup(m map[string]string, key string) *string {
@@ -2534,6 +2650,14 @@ func godeElem[T any](xs []T, i int) T {
 	}
 	var zero T
 	return zero
+}`},
+
+	"godeSleepHeld": {deps: []string{"godeSleep", "godeHeld"}, imports: []string{"context"}, code: `
+// godeSleepHeld is godeSleep letting go of the module lock while it waits.
+func godeSleepHeld(ctx context.Context, ms float64) error {
+	godeWait(ctx)
+	defer godeResume(ctx)
+	return godeSleep(ctx, ms)
 }`},
 
 	"godeSleep": {imports: []string{"context", "time"}, code: `
