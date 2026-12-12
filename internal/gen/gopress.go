@@ -72,6 +72,10 @@ func (g *gen) setup(files []*syntax.File) {
 		for _, s := range f.Stmts {
 			if es, ok := s.(*syntax.ExprStmt); ok {
 				if ce, ok := es.X.(*syntax.CallExpr); ok && calls[ce] {
+					if fi := g.info.Calls[ce].Func; fi != nil && fi.NPM != nil && fi.NPM.Class == nil && fi.Recv == nil && !fi.Type.Async && allLiteral(ce.Args) {
+						g.npmSetup(ce, fi)
+						continue
+					}
 					g.stmt(s)
 				}
 			}
@@ -79,6 +83,29 @@ func (g *gen) setup(files []*syntax.File) {
 	}
 	g.line("}")
 	g.line("")
+}
+
+// npmSetup writes a top-level call to a package, configure({ ... }), as
+// one each JavaScript runtime makes: each has the settings it leaves.
+func (g *gen) npmSetup(ce *syntax.CallExpr, fi *check.FuncInfo) {
+	var call, args string
+	pre := g.capture(func() { call, args = g.callParts(ce) })
+	held := call + "Held(godeJS"
+	if args != "" {
+		held += ", " + args
+	}
+	held += ")"
+	switch res := g.results(fi.Type); {
+	case res == "":
+		held += "\nreturn nil"
+	case res == " error":
+		held = "return " + held
+	case strings.HasSuffix(res, ", error)"):
+		held = "_, err := " + held + "\nreturn err"
+	default:
+		held = "_ = " + held + "\nreturn nil"
+	}
+	g.line("godeJSSetup(func(godeJS *godeJSRT) error {\n%s%s\n})", pre, held)
 }
 
 func (g *gen) libMember(x string, e *syntax.MemberExpr, info *check.MemberInfo) string {

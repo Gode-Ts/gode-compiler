@@ -232,11 +232,23 @@ function rowCount(): number {
   }
   return ROWS[0].count
 }
+type TitleTemplate = { template: string; default: string }
+const layoutMeta: { title: string | TitleTemplate; keywords: string[] } = { title: { template: "%s · App", default: "App" }, keywords: ["a"] }
+const FEEDS = [{ name: "x", tags: ["a"] }]
+function layoutMetaJSON(): string {
+  return JSON.stringify(layoutMeta)
+}
+function feedNames(): string {
+  return FEEDS.map((f) => f.name).join(",")
+}
+function addTag(o: { tags: string[] }): void {
+  o.tags.push("b")
+}
 `)
 	if diags != "" {
 		t.Fatal(diags)
 	}
-	want := map[string]bool{"useConfig": false, "useCounter": true, "hasLevel": false, "addName": true, "meta": false, "touchMeta": true, "filterLabels": false, "rowCount": true}
+	want := map[string]bool{"useConfig": false, "useCounter": true, "hasLevel": false, "addName": true, "meta": false, "touchMeta": true, "filterLabels": false, "rowCount": true, "layoutMetaJSON": false, "feedNames": true}
 	for _, fi := range info.Funcs {
 		if w, ok := want[fi.Name]; ok && fi.UsesModuleState != w {
 			t.Errorf("%s: state=%v, want %v", fi.Name, fi.UsesModuleState, w)

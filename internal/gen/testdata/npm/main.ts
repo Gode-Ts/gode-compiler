@@ -1,6 +1,14 @@
-import greet, { shout, describe, maybe, total, failing, later, rejects, people, stats, counter } from "greet"
+import greet, { shout, describe, maybe, total, failing, later, rejects, people, stats, counter, configure, tag } from "greet"
 import type { Person } from "greet"
 import perimeter, { area as rect, Box } from "shapes"
+
+configure({ prefix: "» " })
+
+async function tagged(s: string, w: number): Promise<string> {
+  const box = new Box(w, 1)
+  await later(1)
+  return tag(s) + " " + box.label()
+}
 
 export async function main(): Promise<void> {
   console.log(greet("Ana"))
@@ -38,4 +46,9 @@ export async function main(): Promise<void> {
     maybeBox = box
   }
   console.log(box.area, box.label(), box.label(" cm"), maybeBox !== null ? maybeBox.area : 0)
+  // Branches of Promise.all: npm objects they make meet the request's.
+  const [t1, t2] = await Promise.all([tagged("a", 1), tagged("b", 2)])
+  console.log(t1, t2)
+  const labels = await Promise.all([3, 4, 5].map((w) => tagged("c", w)))
+  console.log(labels.join(" | "))
 }

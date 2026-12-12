@@ -171,12 +171,13 @@ var godeJSFiles embed.FS
 
 // godeJSRT is a JavaScript runtime that runs the npm packages the program
 // imports. It starts on first use and runs one call at a time, as Node runs
-// one JavaScript thread. GODE_JS_RUNTIMES sets how many there are (1 by
-// default): with more, calls run in parallel, each package loaded in each
-// runtime, which suits packages whose calls do not depend on settings a
-// call left in the package (dayjs.extend, marked.use). A goroutine keeps
-// to one runtime; an object a package returns stays in the runtime that
-// made it, and calls on it run there.
+// one JavaScript thread. There are as many as CPUs, up to 8, so requests
+// call packages in parallel, each package loaded in each runtime;
+// GODE_JS_RUNTIMES sets how many (1 runs them as Node does). Each runtime
+// runs the program's top-level calls to packages when it starts, so each
+// has the settings they leave. A goroutine keeps to one runtime, and the
+// branches it starts (Promise.all) to its; an object a package returns
+// stays in the runtime that made it, and calls on it run there.
 type godeJSRT struct {
 	sync.Mutex
 	id        int
@@ -197,8 +198,8 @@ type godeJSRT struct {
 }
 
 var godeJSPool = func() []*godeJSRT {
-	n := 1
-	if v, err := strconv.Atoi(os.Getenv("GODE_JS_RUNTIMES")); err == nil && v > 1 {
+	n := min(runtime.GOMAXPROCS(0), 8)
+	if v, err := strconv.Atoi(os.Getenv("GODE_JS_RUNTIMES")); err == nil && v >= 1 {
 		n = v
 	}
 	pool := make([]*godeJSRT, n)
@@ -221,16 +222,82 @@ func godeJSLock(pin *godeJSRT) (rt *godeJSRT, unlock bool) {
 		}
 	}
 	if pin == nil {
-		// Each goroutine (a request, a branch of Promise.all) keeps to one
-		// runtime, so the objects it makes can meet in its calls.
+		// Each goroutine (a request) keeps to one runtime, and the
+		// branches it starts to its, so the objects they make can meet in
+		// their calls.
 		pin = godeJSPool[0]
-		if n := int64(len(godeJSPool)); n > 1 {
-			pin = godeJSPool[godeGoroutine()%n]
+		if len(godeJSPool) > 1 {
+			pin = godeJSHome(godeGoroutine())
 		}
 	}
 	pin.Lock()
 	pin.ownerSet = false
 	return pin, true
+}
+
+// godeJSBranches maps a goroutine a branch of Promise.all runs in to the
+// runtime of the goroutine that started it.
+var godeJSBranches sync.Map
+
+// godeJSHome is the runtime of goroutine id.
+func godeJSHome(id int64) *godeJSRT {
+	if rt, ok := godeJSBranches.Load(id); ok {
+		return rt.(*godeJSRT)
+	}
+	return godeJSPool[id%int64(len(godeJSPool))]
+}
+
+// godeJSParent is the goroutine starting branches, for godeJSBranch; -1
+// with one runtime.
+func godeJSParent() int64 {
+	if len(godeJSPool) == 1 {
+		return -1
+	}
+	return godeGoroutine()
+}
+
+// godeJSBranch keeps the goroutine of a branch, until done is called, to
+// the runtime of parent, the goroutine that started it.
+func godeJSBranch(parent int64) (done func()) {
+	if parent < 0 {
+		return func() {}
+	}
+	id := godeGoroutine()
+	if id == parent {
+		// Run in place, as a boundary outside a page.
+		return func() {}
+	}
+	godeJSBranches.Store(id, godeJSHome(parent))
+	return func() { godeJSBranches.Delete(id) }
+}
+
+// godeJSSetups are the program's top-level calls to packages, as
+// configure({ ... }), which each runtime runs, in order, when it starts.
+var godeJSSetups []func(*godeJSRT) error
+
+// godeJSSetup runs a top-level call to a package now, as Node runs it, in
+// this goroutine's runtime and in those started; the others run it when
+// they start. An error is thrown at load, as Node throws it.
+func godeJSSetup(setup func(*godeJSRT) error) {
+	godeJSSetups = append(godeJSSetups, setup)
+	home := godeJSHome(godeGoroutine())
+	for _, rt := range godeJSPool {
+		rt.Lock()
+		var err error
+		switch {
+		case rt.started:
+			if err = rt.err; err == nil {
+				err = setup(rt)
+			}
+		case rt == home:
+			// Starting runs the setups, this one too.
+			err = godeJSStart(rt)
+		}
+		rt.Unlock()
+		if err != nil {
+			panic(err)
+		}
+	}
 }
 
 // godeJSOwned is the runtime the current goroutine holds while a Go
@@ -354,6 +421,11 @@ func godeJSStart(godeJS *godeJSRT) error {
 		godeJS.parse, _ = goja.AssertFunction(json.Get("parse"))
 		godeJS.stringify, _ = goja.AssertFunction(json.Get("stringify"))
 		godeJS.funcs = map[string]godeJSFunc{}
+		for _, setup := range godeJSSetups {
+			if err := setup(godeJS); err != nil {
+				return err
+			}
+		}
 		return nil
 	}()
 	return godeJS.err

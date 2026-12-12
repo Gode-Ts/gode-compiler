@@ -50,8 +50,27 @@ func TestNPMProgramMatchesNode(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	writeFile(t, filepath.Join(root, "go.mod"), "module run\n\ngo 1.22\n\nrequire "+npm.GojaModule+" "+npm.GojaVersion+"\n")
-	writeFile(t, filepath.Join(root, "main.go"), goSrc+"\nfunc main() {\nif err := Main(context.Background()); err != nil {\npanic(err)\n}\n}\n")
+	writeFile(t, filepath.Join(root, "go.mod"), "module run\n\ngo 1.22\n\nrequire (\n"+npm.GojaModule+" "+npm.GojaVersion+"\ngolang.org/x/sync v0.0.0\n)\n\nreplace golang.org/x/sync => ./xsync\n")
+	writeFile(t, filepath.Join(root, "xsync", "go.mod"), "module golang.org/x/sync\n\ngo 1.22\n")
+	writeFile(t, filepath.Join(root, "xsync", "errgroup", "errgroup.go"), errgroupStub)
+	// POOL=1: each runtime of the pool, as a request served by it would,
+	// has the settings the top-level calls left.
+	writeFile(t, filepath.Join(root, "main.go"), goSrc+`
+func main() {
+	if os.Getenv("POOL") != "" {
+		for _, rt := range godeJSPool {
+			rt.Lock()
+			s, err := npmGreetTagHeld(rt, "pool")
+			rt.Unlock()
+			fmt.Println(rt.id, s, err)
+		}
+		return
+	}
+	if err := Main(context.Background()); err != nil {
+		panic(err)
+	}
+}
+`)
 	writeFile(t, filepath.Join(root, NPMBundle), string(bundle))
 	build := exec.Command("go", "build", "-mod=mod", "-o", "prog", ".")
 	build.Dir = root
@@ -84,5 +103,16 @@ func TestNPMProgramMatchesNode(t *testing.T) {
 	pooled.Env = append(os.Environ(), "GODE_JS_RUNTIMES=3")
 	if got, err := pooled.CombinedOutput(); err != nil || !bytes.Equal(got, want) {
 		t.Errorf("with 3 runtimes: %v\n--- node\n%s--- go\n%s", err, want, got)
+	}
+	// One by default, as Node runs: the same.
+	single := exec.Command(filepath.Join(root, "prog"))
+	single.Env = append(os.Environ(), "GODE_JS_RUNTIMES=1")
+	if got, err := single.CombinedOutput(); err != nil || !bytes.Equal(got, want) {
+		t.Errorf("with 1 runtime: %v\n--- node\n%s--- go\n%s", err, want, got)
+	}
+	pool := exec.Command(filepath.Join(root, "prog"))
+	pool.Env = append(os.Environ(), "GODE_JS_RUNTIMES=3", "POOL=1")
+	if got, err := pool.CombinedOutput(); err != nil || string(got) != "0 » pool <nil>\n1 » pool <nil>\n2 » pool <nil>\n" {
+		t.Errorf("top-level settings in each runtime: %v\n%s", err, got)
 	}
 }

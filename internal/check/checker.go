@@ -1745,15 +1745,16 @@ func (c *Checker) moduleVar(v *syntax.VarStmt) {
 		// change after its constructor, which requests share safely.
 		mutable = false
 	}
-	if v.Const && typ.Kind == KStruct && typ.Struct.Class == nil && !typ.Struct.External && c.readOnlyVars[v.Name] && allBasicFields(typ.Struct) {
-		// export const metadata = { title: "..." }, only serialized.
+	if v.Const && typ.Kind == KStruct && typ.Struct.Class == nil && !typ.Struct.External && c.readOnlyVars[v.Name] && c.unwrittenFields(typ.Struct) {
+		// export const metadata = { title: { template: "%s · App" } },
+		// only serialized.
 		mutable = false
 	}
 	if v.Const && typ.Kind == KArray && goBasic0(typ.Elem) && c.readOnlyVars[v.Name] {
 		// const PRIORITIES = ["alta", ...], only read: shared safely.
 		mutable = false
 	}
-	if v.Const && typ.Kind == KArray && c.readOnlyVars[v.Name] && c.unwrittenStruct(typ.Elem) {
+	if v.Const && typ.Kind == KArray && c.readOnlyVars[v.Name] && c.unwrittenValue(typ.Elem) {
 		// const FILTERS = [{ key: "all", label: "Todas" }, ...], only
 		// read, and no object's key or label is ever assigned.
 		mutable = false
@@ -4043,21 +4044,6 @@ func goBasic0(t *Type) bool {
 	return t.Kind == KString || t.Kind == KNumber || t.Kind == KBool
 }
 
-// allBasicFields reports whether the fields of st hold strings, numbers,
-// booleans, or arrays of them, possibly missing.
-func allBasicFields(st *Struct) bool {
-	for _, f := range st.Fields {
-		t := NonNull(f.Type)
-		if t.Kind == KArray {
-			t = t.Elem
-		}
-		if !goBasic0(t) {
-			return false
-		}
-	}
-	return true
-}
-
 // clientProps is the type of the props of a client component as the
 // server holds them: a function prop holds a server action, which crosses
 // as a reference (Field.Action), as in Next.js. It reports the props the
@@ -4103,17 +4089,48 @@ func (c *Checker) clientProps(pos syntax.Pos, name string, props *Type) *Type {
 	return out
 }
 
-// unwrittenStruct reports whether t is an object literal's type, of
-// strings, numbers and booleans, none of whose fields the program assigns
-// on any object.
-func (c *Checker) unwrittenStruct(t *Type) bool {
-	if t.Kind != KStruct || t.Struct.Class != nil || t.Struct.External || !allBasicFields(t.Struct) || c.writtenFields["*"] {
+// unwrittenValue reports whether a value of type t, reached from a module
+// constant only read, never changes: strings, numbers and booleans, and
+// arrays, tuples, unions and plain objects of them whose fields (and
+// arrays) the program never assigns or changes, of any object.
+func (c *Checker) unwrittenValue(t *Type) bool { return c.unwritten(t, false, 0) }
+
+// unwrittenFields is unwrittenValue for the fields of a module constant
+// only read, which nothing reaches to assign but through it.
+func (c *Checker) unwrittenFields(st *Struct) bool {
+	return c.unwritten(&Type{Kind: KStruct, Struct: st}, true, 0)
+}
+
+func (c *Checker) unwritten(t *Type, top bool, depth int) bool {
+	t = NonNull(t)
+	if depth > 8 {
 		return false
 	}
-	for _, f := range t.Struct.Fields {
-		if c.writtenFields[f.Name] {
+	switch t.Kind {
+	case KString, KNumber, KBool:
+		return true
+	case KArray:
+		if !top && c.writtenFields["[]"] {
 			return false
 		}
+		return c.unwritten(t.Elem, false, depth+1)
+	case KTuple, KOneOf:
+		for _, m := range t.Members {
+			if !c.unwritten(m, false, depth+1) {
+				return false
+			}
+		}
+		return true
+	case KStruct:
+		if t.Struct.Class != nil || t.Struct.External || !top && c.writtenFields["*"] {
+			return false
+		}
+		for _, f := range t.Struct.Fields {
+			if !top && c.writtenFields[f.Name] || !c.unwritten(f.Type, false, depth+1) {
+				return false
+			}
+		}
+		return true
 	}
-	return true
+	return false
 }

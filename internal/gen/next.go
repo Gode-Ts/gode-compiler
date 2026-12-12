@@ -39,6 +39,14 @@ func (g *gen) nextCall(e *syntax.CallExpr, name string) string {
 				args[2] = args[2][:i+2] + lock + args[2][i+2:]
 			}
 		}
+		if len(g.info.NPMModules) > 0 {
+			// It renders in a goroutine of its own, which keeps to the
+			// JavaScript runtime of the code around it, as a branch.
+			g.helper("godeJS")
+			i := strings.Index(args[2], "{\n")
+			sig := strings.TrimSpace(args[2][:i])
+			args[2] = "func(godeJSp int64) " + sig + " {\nreturn " + args[2][:i+2] + "defer godeJSBranch(godeJSp)()\n" + args[2][i+2:] + "\n}(godeJSParent())"
+		}
 	case "__gonextProps", "__gonextArg":
 		// JSON read as the type expected of it.
 		g.helper("godeJSONParse")

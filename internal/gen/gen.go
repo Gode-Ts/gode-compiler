@@ -1355,10 +1355,12 @@ func (g *gen) parallel(v *syntax.VarStmt) {
 	g.use("golang.org/x/sync/errgroup")
 	g.line("%s, %s := errgroup.WithContext(%s)", group, gctx, g.fn.ctx)
 	saved := g.fn.ctx
+	parent := g.branchParent()
 	for i, elem := range arr.Elems {
 		sym := syms[i]
 		g.line("var %s %s", sym.GoName, g.goType(sym.Type))
 		g.line("%s.Go(func() error {", group)
+		g.branch(parent)
 		g.fn.ctx = gctx
 		call, args := g.callParts(elem.(*syntax.CallExpr))
 		g.fn.ctx = saved

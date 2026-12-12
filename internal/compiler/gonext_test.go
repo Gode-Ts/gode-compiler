@@ -219,6 +219,9 @@ func main() {
 	for mod, v := range result.GoRequires {
 		requires += "require " + mod + " " + v + "\n"
 	}
+	if _, ok := result.GoRequires[npm.GojaModule]; !ok && len(result.NPMModules) > 0 {
+		requires += "require " + npm.GojaModule + " " + npm.GojaVersion + "\n"
+	}
 	write("go.mod", []byte(fmt.Sprintf("module app\n\ngo 1.23.0\n\n%s\nreplace github.com/Gode-Ts/gonext => %s\n", requires, runtime)))
 	build := exec.Command("go", "build", "-o", "app", ".")
 	build.Dir = dir
@@ -411,7 +414,15 @@ func TestGonextStreaming(t *testing.T) {
 		i := strings.Index(result.Go, "func BuildGonextApp")
 		t.Fatalf("loading not registered:\n%s", result.Go[i:])
 	}
-	base := serveGonext(t, result, nil, t.TempDir())
+	root, _ := filepath.Abs("testdata/gonext-stream")
+	bundle, err := npm.Bundle(result.NPMModules, root, gen.NPMGlobal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Several JavaScript runtimes, so objects of different goroutines
+	// could be in different ones.
+	t.Setenv("GODE_JS_RUNTIMES", "4")
+	base := serveGonext(t, result, map[string][]byte{gen.NPMBundle: bundle}, t.TempDir())
 	get := func(path string) (string, []time.Duration) {
 		t.Helper()
 		start := time.Now()
@@ -439,7 +450,7 @@ func TestGonextStreaming(t *testing.T) {
 	for _, want := range []string{
 		`<body><nav>menú</nav><!--$?--><template id="B:0"></template><p class="loading">Cargando...</p><!--/$--><script id="_R_">`,
 		`<div hidden id="S:0"><main><h1>Lento</h1><!--$?--><template id="B:1"></template><p>cargando stats…</p><!--/$--></main></div><script>$RB=[];`,
-		`$RC("B:0","S:0")</script><div hidden id="S:1"><section><h2>Stats</h2><ul><li>tardó 200 ms</li></ul></section></div><script>$RC("B:1","S:1")</script></body></html>`,
+		`$RC("B:0","S:0")</script><div hidden id="S:1"><section><h2>Stats</h2><ul><li>tardó 200 ms</li><li>en total 300 ms</li></ul></section></div><script>$RC("B:1","S:1")</script></body></html>`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("missing %s in:\n%s", want, page)

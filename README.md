@@ -508,8 +508,11 @@ Generated Go keeps TypeScript semantics where the languages differ:
   whose fields are strings, numbers or booleans only its constructor
   assigns (`const db = new Database(path)`), a `const` array of primitives
   that is only read (`includes`, `map`, `length`, `xs[i]`, `for...of`,
-  spreads), and a `const` object only passed to `JSON.stringify` (Next's
-  `metadata`). Functions that only query a `gode:sqlite` database share the
+  spreads), a `const` array of objects of them, and a `const` object only
+  passed to `JSON.stringify` (Next's `metadata`, nested objects and
+  `title: string | { template, default }` too), when no object's field
+  of theirs is assigned, nor an array of theirs changed (`push`, `sort`...),
+  anywhere in the program. Functions that only query a `gode:sqlite` database share the
   lock with each other (a read lock), and those that write take it alone;
   a file database has one writing connection and as many reading ones as
   CPUs (queries inside `BEGIN ... COMMIT` use the writing one).
@@ -1032,13 +1035,19 @@ declaration says string raises an error instead of corrupting data. A
 JavaScript exception becomes an error that `try/catch` catches.
 
 A runtime runs one call at a time, as Node runs one JavaScript thread.
-`GODE_JS_RUNTIMES=N` at run time gives N runtimes, each with the packages
-loaded, so requests call packages in parallel: a goroutine keeps to one
-runtime, an object a package returns stays in the runtime that made it,
-and a module variable made from literals (`const md = new Marked({ gfm:
-true })`) is made again in each runtime that uses it. It suits packages
-whose calls do not depend on settings an earlier call left in the package
-(`dayjs.extend`, `marked.use` reach one runtime only); the default is one.
+There are as many runtimes as CPUs, up to 8, each with the packages
+loaded, so requests call packages in parallel; `GODE_JS_RUNTIMES=N` at
+run time gives N (1 runs them as Node does, in one). A goroutine keeps to
+one runtime, and the branches it starts (`Promise.all`, a `<Suspense>`
+boundary's content) to its: the objects they make meet in their calls. An
+object a package returns stays in the runtime that made it, and calls on
+it run there. A module variable made from literals (`const md = new
+Marked({ gfm: true })`) is made again in each runtime that uses it, and a
+top-level call to a package with literal arguments (`configure({ locale:
+"es" })`) runs in each runtime when it starts, so each has the settings it
+leaves. What a package keeps for itself between calls (a counter, a cache)
+is each runtime's own: a program that counts on one package state across
+requests runs with `GODE_JS_RUNTIMES=1`.
 
 What crosses between Go and JavaScript: functions, objects with methods
 (`export const x: { m(): T }`, namespaces), values made of primitives,

@@ -53,8 +53,10 @@ func (g *gen) promiseAll(pa *check.PromiseAllInfo) string {
 			return res
 		}
 		g.line("%s, %s := errgroup.WithContext(%s)", group, gctx, saved)
+		parent := g.branchParent()
 		for i, ec := range pa.Calls {
 			g.line("%s.Go(func() error {", group)
+			g.branch(parent)
 			g.fn.ctx = gctx
 			call, args := g.callParts(ec)
 			g.fn.ctx = saved
@@ -79,10 +81,12 @@ func (g *gen) promiseAll(pa *check.PromiseAllInfo) string {
 	}
 	ft := g.info.Arrows[pa.Arrow].Type
 	hasErr := ft.Throws || ft.Async
+	parent := ""
 	if !shared {
 		g.line("%s, %s := errgroup.WithContext(%s)", group, gctx, saved)
 		g.line("_ = %s", gctx)
 		g.fn.ctx = gctx
+		parent = g.branchParent()
 	}
 	fv := g.temp()
 	g.line("%s := %s", fv, g.arrow(pa.Arrow, &check.Func{Params: []*check.Type{pa.Elem, check.Number}, Result: pa.Result, Async: ft.Async, Throws: ft.Throws}))
@@ -92,6 +96,7 @@ func (g *gen) promiseAll(pa *check.PromiseAllInfo) string {
 	g.line("for %s, %s := range %s {", i, x, xs)
 	if !shared {
 		g.line("%s.Go(func() error {", group)
+		g.branch(parent)
 	}
 	switch {
 	case hasErr && void:
@@ -124,4 +129,24 @@ func (g *gen) promiseAll(pa *check.PromiseAllInfo) string {
 		g.line("}")
 	}
 	return res
+}
+
+// branchParent writes, in a program that uses npm packages, the goroutine
+// about to start branches, which keep to its JavaScript runtime
+// (godeJSBranch): the objects they make meet the others in their calls.
+func (g *gen) branchParent() string {
+	if len(g.info.NPMModules) == 0 {
+		return ""
+	}
+	g.helper("godeJS")
+	p := g.temp()
+	g.line("%s := godeJSParent()", p)
+	return p
+}
+
+// branch starts a branch of parent, if any.
+func (g *gen) branch(parent string) {
+	if parent != "" {
+		g.line("defer godeJSBranch(%s)()", parent)
+	}
 }

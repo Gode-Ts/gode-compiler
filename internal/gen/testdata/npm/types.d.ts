@@ -12,6 +12,8 @@ declare module "greet" {
   export function people(): Person[]
   export function stats(): Record<string, number>
   export const counter: { next(): number, reset(): void }
+  export function configure(o: { prefix: string }): void
+  export function tag(s: string): string
 }
 
 declare module "shapes" {

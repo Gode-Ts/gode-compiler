@@ -1027,6 +1027,16 @@ func (c *Checker) findWrites(files []*syntax.File) {
 				if m, ok := n.Fn.(*syntax.MemberExpr); ok && readingMethods[m.Name] {
 					readOnly(m.X)
 				}
+				if m, ok := n.Fn.(*syntax.MemberExpr); ok && mutatingMethods[m.Name] {
+					// x.tags.push(t): the field tags changes; xs[i].push(t),
+					// an array in an array.
+					switch r := m.X.(type) {
+					case *syntax.MemberExpr:
+						c.writtenFields[r.Name] = true
+					case *syntax.IndexExpr:
+						c.writtenFields["[]"] = true
+					}
+				}
 				if m, ok := n.Fn.(*syntax.MemberExpr); ok && m.Name == "assign" && len(n.Args) >= 1 {
 					if _, lit := n.Args[0].(*syntax.ObjectLit); !lit {
 						c.writtenFields["*"] = true // Object.assign(x, ...)
@@ -1074,6 +1084,12 @@ func (c *Checker) findWrites(files []*syntax.File) {
 		}
 		c.readOnlyVars[name] = all && !c.writtenVars[name]
 	}
+}
+
+// mutatingMethods are the array methods that change the array.
+var mutatingMethods = map[string]bool{
+	"push": true, "pop": true, "shift": true, "unshift": true, "splice": true, "sort": true,
+	"reverse": true, "fill": true, "copyWithin": true,
 }
 
 // readingMethods are the array methods that neither change the array nor
