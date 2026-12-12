@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/Gode-Ts/gode-compiler/internal/diagnostics"
 	"github.com/Gode-Ts/gode-compiler/internal/names"
@@ -1628,11 +1629,26 @@ func (c *Checker) funcBody(fi *FuncInfo) {
 	c.block(fi.Decl.Body, false)
 	c.checkAliases(fi.Decl.Body)
 	if fi.Type.Result == nil {
-		fi.Type.Result = c.inferResult(fi.Decl.Pos, c.fn.inferred)
+		if onlyNull(c.fn.inferred) && fi.Name != "" && unicode.IsUpper(rune(fi.Name[0])) {
+			// A component that renders nothing, as a parallel route's
+			// default.tsx: return null is a React node.
+			fi.Type.Result = HTML
+		} else {
+			fi.Type.Result = c.inferResult(fi.Decl.Pos, c.fn.inferred)
+		}
 	}
 	if fi.Type.Result.Kind != KVoid && fi.Type.Result.Kind != KInvalid && !fi.Decl.Generator && !alwaysExits(fi.Decl.Body.Stmts) {
 		c.errorf(fi.Decl.Pos, "GODE_TYPE_002", "function %q must return a %s on every path", fi.Name, fi.Type.Result)
 	}
+}
+
+func onlyNull(returns []*Type) bool {
+	for _, r := range returns {
+		if r.Kind != KNull {
+			return false
+		}
+	}
+	return len(returns) > 0
 }
 
 // inferResult unifies the types of a function's return statements.

@@ -836,8 +836,14 @@ A `Link` prefetches its page's loading state (the layouts and
 navigation shows it until the page comes, as in Next.js; `prefetch={false}`
 renders `data-gode-link="noprefetch"` and turns it off.
 
-Not supported yet: parallel and intercepting routes, and a middleware
-rewriting to another host.
+Parallel routes (`app/gallery/@side/page.tsx`, `@side/default.tsx`) are
+props of the layout above them, of the slot's name; intercepting routes
+in a slot (`@modal/(.)photo/[id]/page.tsx`, `(..)`, `(...)`) show over the
+page a client-side navigation comes from, as Next.js's modals. A component
+that returns only `null` (`default.tsx`) renders nothing.
+
+Not supported yet: a middleware rewriting to another host, and
+`layout.tsx` or `loading.tsx` inside a slot.
 
 ## Go packages
 

@@ -524,3 +524,58 @@ export default function Page() {
 		t.Errorf("a server action given as a prop is an error:\n%s", got)
 	}
 }
+
+// TestGonextParallelRoutes compiles an app with parallel routes (@side,
+// @modal) and an intercepting one (@modal/(.)photo/[id]), and serves it.
+func TestGonextParallelRoutes(t *testing.T) {
+	result := compiler.CompileDir("testdata/gonext-slots/src", config.Default().WithPackage("main").WithFramework("gonext"))
+	if result.Diagnostics.HasErrors() {
+		t.Fatalf("diagnostics:\n%s", result.Diagnostics.String())
+	}
+	for _, want := range []string{
+		`app.Slots("app/gallery/layout", []string{"modal", "side"})`,
+		`app.Slot("/gallery", "app/gallery/layout", "side", GonextSlot`,
+		`app.Slot("/gallery/photo/[id]", "app/gallery/layout", "modal", GonextSlotDefault`,
+		// Only @side has a page for /gallery/stats: its children are the
+		// folder's default.tsx.
+		`app.Page("/gallery/stats", []string{"app/layout", "app/gallery/layout"}, GonextDefault`,
+		`app.Intercept("/gallery/photo/[id]", "app/gallery/layout", "modal", GonextIntercept`,
+	} {
+		if !strings.Contains(result.Go, want) {
+			t.Errorf("generated Go lacks %s", want)
+		}
+	}
+	base := serveGonext(t, result, nil, t.TempDir())
+	get := func(path string, hdr ...string) (int, string, http.Header) {
+		req, _ := http.NewRequest("GET", base+path, nil)
+		for i := 0; i+1 < len(hdr); i += 2 {
+			req.Header.Set(hdr[i], hdr[i+1])
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(b), res.Header
+	}
+	for path, want := range map[string]string{
+		"/gallery":         `<div class="gallery"><main><h1>galería</h1></main><aside><b>recientes</b></aside></div>`,
+		"/gallery/photo/7": `<div class="gallery"><main><h1>foto 7</h1></main><aside><b>sobre la foto 7</b></aside></div>`,
+		"/gallery/stats":   `<div class="gallery"><main><p>elegí una foto</p></main><aside><b>estadísticas</b></aside></div>`,
+	} {
+		if code, body, _ := get(path); code != 200 || !strings.Contains(body, want) {
+			t.Errorf("%s: %d\n got: %s\nwant: %s", path, code, body, want)
+		}
+	}
+	// A Link from the gallery: the gallery, with the photo in @modal.
+	code, body, hdr := get("/gallery/photo/7", "X-Gonext-Refresh", "1", "X-Gonext-From", "/gallery")
+	want := `<div class="gallery"><main><h1>galería</h1></main><aside><b>recientes</b></aside><dialog open="">foto 7 en un modal</dialog></div>`
+	if code != 200 || !strings.Contains(body, want) || hdr.Get("X-Gonext-Intercepted") != "/gallery" {
+		t.Errorf("intercepted: %d %v\n got: %s\nwant: %s", code, hdr, body, want)
+	}
+	// From outside the gallery's layout: the photo's page.
+	if _, body, _ := get("/gallery/photo/7", "X-Gonext-Refresh", "1", "X-Gonext-From", "/"); strings.Contains(body, "dialog") || !strings.Contains(body, "<h1>foto 7</h1>") {
+		t.Errorf("from /: %s", body)
+	}
+}

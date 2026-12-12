@@ -164,6 +164,10 @@ func (g *gen) convert(expr string, from, to *check.Type) string {
 	if to == nil || from == nil {
 		return expr
 	}
+	if from.Kind == check.KNull && check.IsHTML(to) {
+		// null as a React node: nothing.
+		return `""`
+	}
 	if f, t := check.NonNull(from), check.NonNull(to); f.Kind == check.KFunc && t.Kind == check.KFunc && !check.Identical(f, t) && check.FewerParams(f.Func, t.Func) {
 		return g.fewerParams(expr, f.Func, t)
 	}

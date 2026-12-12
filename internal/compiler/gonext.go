@@ -59,8 +59,51 @@ var routeMethods = []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OP
 // appFile is a file of app/ that Next.js gives a meaning by its name.
 type appFile struct {
 	file *syntax.File
-	kind string // page, layout, not-found, route
+	kind string // page, layout, not-found, route, loading, default, slot, slot-default, intercept
 	dir  string // its folder under app/, slash-separated, "" for the root
+	// In a parallel route (an @slot folder): the folder of the layout it
+	// is a slot of, its name, and its folder inside the slot.
+	owner, slot, inner string
+}
+
+// interceptTarget is the route an intercepting folder in a slot of the
+// layout in owner intercepts: (.)photo/[id] in inner is owner's
+// photo/[id], (..) one segment up, (...) from the root. Route groups and
+// slots are no segments. ok is false when inner intercepts nothing.
+func interceptTarget(owner, inner string) (string, bool) {
+	var base []string
+	for _, s := range strings.Split(owner, "/") {
+		if s != "" && !(strings.HasPrefix(s, "(") && strings.HasSuffix(s, ")")) {
+			base = append(base, s)
+		}
+	}
+	segs := strings.Split(inner, "/")
+	for i, s := range segs {
+		up, marked := 0, false
+		switch {
+		case strings.HasPrefix(s, "(...)"):
+			base, s, marked = nil, s[5:], true
+		case strings.HasPrefix(s, "(.)"):
+			s, marked = s[3:], true
+		default:
+			for strings.HasPrefix(s, "(..)") {
+				s, up, marked = s[4:], up+1, true
+			}
+		}
+		if !marked {
+			if !(strings.HasPrefix(s, "(") && strings.HasSuffix(s, ")")) {
+				base = append(base, s)
+			}
+			continue
+		}
+		if up > len(base) {
+			up = len(base)
+		}
+		route := append(append([]string{}, base[:len(base)-up]...), s)
+		route = append(route, segs[i+1:]...)
+		return "/" + strings.Join(route, "/"), true
+	}
+	return "", false
 }
 
 // prepareGonext renames the names of the app's convention files, drops the
@@ -120,13 +163,38 @@ func prepareGonext(files []*syntax.File, app string) ([]*syntax.File, *syntax.Fi
 		if dir == "." {
 			dir = ""
 		}
-		private := false
-		for _, seg := range strings.Split(dir, "/") {
+		private, slotAt := false, -1
+		segs := strings.Split(dir, "/")
+		for i, seg := range segs {
 			// _folders are private: not routes. @slots are parallel
-			// routes, which gonext does not support yet.
-			if strings.HasPrefix(seg, "_") || strings.HasPrefix(seg, "@") {
+			// routes: props of the layout above them.
+			if strings.HasPrefix(seg, "_") {
 				private = true
 			}
+			if strings.HasPrefix(seg, "@") && slotAt < 0 {
+				slotAt = i
+			}
+		}
+		if !private && slotAt >= 0 {
+			af := &appFile{file: f, dir: dir, owner: strings.Join(segs[:slotAt], "/"), slot: segs[slotAt][1:], inner: strings.Join(segs[slotAt+1:], "/")}
+			kept = append(kept, f)
+			pos := diagnostics.Position{Line: 1, Column: 1}
+			switch {
+			case strings.Contains("/"+af.inner, "/@"):
+				diags = append(diags, diagnostics.Errorf(f.Path, pos, "GODE_SUBSET_001", "a parallel route inside another (%s) is not supported yet", dir))
+			case base == "page":
+				af.kind = "slot"
+				if _, ok := interceptTarget(af.owner, af.inner); ok {
+					af.kind = "intercept"
+				}
+				special = append(special, af)
+			case base == "default" && af.inner == "":
+				af.kind = "slot-default"
+				special = append(special, af)
+			case base == "layout" || base == "loading" || base == "route" || base == "not-found":
+				diags = append(diags, diagnostics.Errorf(f.Path, pos, "GODE_SUBSET_001", "a %s inside a parallel route (@%s) is not supported yet: put the slot's pages and default.tsx there", base, af.slot))
+			}
+			continue
 		}
 		switch {
 		case private:
@@ -139,7 +207,12 @@ func prepareGonext(files []*syntax.File, app string) ([]*syntax.File, *syntax.Fi
 			// layouts, streamed.
 			special = append(special, &appFile{file: f, kind: base, dir: dir})
 			kept = append(kept, f)
-		case base == "error" || base == "global-error" || base == "template" || base == "default":
+		case base == "default":
+			// What a layout shows in its children when only a parallel
+			// route matches the URL.
+			special = append(special, &appFile{file: f, kind: base, dir: dir})
+			kept = append(kept, f)
+		case base == "error" || base == "global-error" || base == "template":
 			// Client components and streaming fallbacks: a page renders
 			// whole on the server, and an error is the runtime's.
 		default:
@@ -186,6 +259,26 @@ func prepareGonext(files []*syntax.File, app string) ([]*syntax.File, *syntax.Fi
 			}
 		}
 		return out
+	}
+	// The parallel routes: by the folder of their layout, by name, the
+	// render of each of their pages, by folder inside the slot.
+	slotPages := map[string]map[string]map[string]string{}
+	slotDefaults := map[string]map[string]string{}
+	childDefaults := map[string]string{}
+	var intercepts []gen.GonextRoute
+	slotNames := map[string][]string{}
+	for _, sf := range special {
+		if sf.slot == "" {
+			continue
+		}
+		if !layouts[sf.owner] {
+			diags = append(diags, diagnostics.Errorf(sf.file.Path, diagnostics.Position{Line: 1, Column: 1}, "GODE_BIND_003", "the parallel route @%s needs a layout.tsx in %s, which it is a prop of", sf.slot, "app/"+sf.owner))
+			continue
+		}
+		if !contains(slotNames[sf.owner], sf.slot) {
+			slotNames[sf.owner] = append(slotNames[sf.owner], sf.slot)
+			sort.Strings(slotNames[sf.owner])
+		}
 	}
 	var src strings.Builder
 	src.WriteString("// The functions that render the files of src/app, written by gode.\n")
@@ -259,7 +352,32 @@ func prepareGonext(files []*syntax.File, app string) ([]*syntax.File, *syntax.Fi
 		if len(fd.Params) > 0 {
 			props = "__gonextProps(h)"
 		}
-		w := fmt.Sprintf("__gonext%s%d", map[string]string{"page": "Page", "layout": "Layout", "not-found": "NotFound", "loading": "Loading"}[sf.kind], n)
+		w := fmt.Sprintf("__gonext%s%d", map[string]string{"page": "Page", "layout": "Layout", "not-found": "NotFound", "loading": "Loading", "default": "Default", "slot": "Slot", "slot-default": "SlotDefault", "intercept": "Intercept"}[sf.kind], n)
+		switch sf.kind {
+		case "default", "slot", "slot-default", "intercept":
+			fmt.Fprintf(&src, "export async function %s(h: number): Promise<React.ReactNode> {\n  return %s%s(%s)\n}\n", w, awaitIf(fd), fd.Name, props)
+			switch sf.kind {
+			case "default":
+				childDefaults[sf.dir] = w
+			case "slot":
+				if slotPages[sf.owner] == nil {
+					slotPages[sf.owner] = map[string]map[string]string{}
+				}
+				if slotPages[sf.owner][sf.slot] == nil {
+					slotPages[sf.owner][sf.slot] = map[string]string{}
+				}
+				slotPages[sf.owner][sf.slot][sf.inner] = w
+			case "slot-default":
+				if slotDefaults[sf.owner] == nil {
+					slotDefaults[sf.owner] = map[string]string{}
+				}
+				slotDefaults[sf.owner][sf.slot] = w
+			case "intercept":
+				target, _ := interceptTarget(sf.owner, sf.inner)
+				intercepts = append(intercepts, gen.GonextRoute{Kind: "intercept", Path: target, Layout: layoutID(sf.owner), Name: sf.slot, Func: w})
+			}
+			continue
+		}
 		fmt.Fprintf(&src, "export async function %s(h: number): Promise<React.ReactNode> {\n  return %s%s(%s)\n}\n", w, awaitIf(fd), fd.Name, props)
 		meta := ""
 		if m := names["metadata"]; m != "" && varNamed(sf.file, m) {
@@ -286,6 +404,8 @@ func prepareGonext(files []*syntax.File, app string) ([]*syntax.File, *syntax.Fi
 			}
 		}
 	}
+	routes = append(routes, slotRoutes(routes, slotNames, slotPages, slotDefaults, childDefaults, layoutsOf)...)
+	routes = append(routes, intercepts...)
 	hasNotFound := false
 	for _, r := range routes {
 		hasNotFound = hasNotFound || r.Kind == "notfound"
@@ -322,6 +442,105 @@ func prepareGonext(files []*syntax.File, app string) ([]*syntax.File, *syntax.Fi
 		panic(fmt.Sprintf("gonext: the app's functions do not parse: %v\n%s", d, src.String()))
 	}
 	return kept, synth, routes, original, diags
+}
+
+// slotRoutes registers the parallel routes: the slots of each layout; for
+// each page (and each route only a slot has a page for, with the
+// default.tsx of the folders above it as its children), what fills each
+// slot of its layouts: the slot's page for the route, else its
+// default.tsx, else nothing, a 404.
+func slotRoutes(routes []gen.GonextRoute, slotNames map[string][]string, slotPages map[string]map[string]map[string]string, slotDefaults map[string]map[string]string, childDefaults map[string]string, layoutsOf func(string, bool) []string) []gen.GonextRoute {
+	if len(slotNames) == 0 {
+		return nil
+	}
+	var out []gen.GonextRoute
+	owners := make([]string, 0, len(slotNames))
+	for d := range slotNames {
+		owners = append(owners, d)
+	}
+	sort.Strings(owners)
+	for _, d := range owners {
+		out = append(out, gen.GonextRoute{Kind: "slots", Path: layoutID(d), Names: slotNames[d]})
+	}
+	pages := map[string]bool{}
+	var dirs []string
+	for _, r := range routes {
+		if r.Kind == "page" {
+			dir := strings.TrimPrefix(r.Path, "/")
+			pages[dir] = true
+			dirs = append(dirs, dir)
+		}
+	}
+	for _, d := range owners {
+		for _, byInner := range slotPages[d] {
+			for inner := range byInner {
+				dir := strings.Trim(d+"/"+inner, "/")
+				if !pages[dir] {
+					pages[dir] = true
+					dirs = append(dirs, dir)
+					// No page of its own: the default.tsx of the nearest
+					// folder above, or a 404.
+					w := ""
+					for up := dir; ; up = parentDir(up) {
+						if cd, ok := childDefaults[up]; ok {
+							w = cd
+							break
+						}
+						if up == "" {
+							break
+						}
+					}
+					out = append(out, gen.GonextRoute{Kind: "page", Path: "/" + dir, Layouts: layoutsOf(dir, true), Func: w})
+				}
+			}
+		}
+	}
+	sort.Strings(dirs)
+	for _, dir := range dirs {
+		for _, d := range owners {
+			rest, ok := within(dir, d)
+			if !ok {
+				continue
+			}
+			for _, name := range slotNames[d] {
+				w := slotPages[d][name][rest]
+				if w == "" {
+					w = slotDefaults[d][name]
+				}
+				out = append(out, gen.GonextRoute{Kind: "slot", Path: "/" + dir, Layout: layoutID(d), Name: name, Func: w})
+			}
+		}
+	}
+	return out
+}
+
+func parentDir(dir string) string {
+	if i := strings.LastIndex(dir, "/"); i >= 0 {
+		return dir[:i]
+	}
+	return ""
+}
+
+// within is dir relative to d, when d is dir or a folder above it.
+func within(dir, d string) (string, bool) {
+	switch {
+	case d == "":
+		return dir, true
+	case dir == d:
+		return "", true
+	case strings.HasPrefix(dir, d+"/"):
+		return dir[len(d)+1:], true
+	}
+	return "", false
+}
+
+func contains(xs []string, x string) bool {
+	for _, y := range xs {
+		if y == x {
+			return true
+		}
+	}
+	return false
 }
 
 // unrename writes the names diagnostics give as the program wrote them.

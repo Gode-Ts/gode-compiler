@@ -74,6 +74,11 @@ type GonextRoute struct {
 	CSS string
 	// Matchers are a middleware's config.matcher.
 	Matchers []string
+	// Layout and Name are, for a slot or an intercepting route, the
+	// layout (its id) and the parallel route it fills; Names are the
+	// parallel routes of a layout, for slots.
+	Layout, Name string
+	Names        []string
 }
 
 // gonextApp writes BuildGonextApp, which registers the app's files with
@@ -121,6 +126,12 @@ func (g *gen) gonextApp(routes []GonextRoute) {
 			g.line("app.Page(%s, %s, %s, %s)", strconv.Quote(r.Path), layouts(r.Layouts), ref(r.Func), ref(r.Meta))
 		case "notfound":
 			g.line("app.NotFound(%s, %s, %s)", layouts(r.Layouts), ref(r.Func), ref(r.Meta))
+		case "slots":
+			g.line("app.Slots(%s, %s)", strconv.Quote(r.Path), layouts(r.Names))
+		case "slot":
+			g.line("app.Slot(%s, %s, %s, %s)", strconv.Quote(r.Path), strconv.Quote(r.Layout), strconv.Quote(r.Name), ref(r.Func))
+		case "intercept":
+			g.line("app.Intercept(%s, %s, %s, %s)", strconv.Quote(r.Path), strconv.Quote(r.Layout), strconv.Quote(r.Name), ref(r.Func))
 		case "route":
 			g.line("app.Route(%s, %s, %s)", strconv.Quote(r.Method), strconv.Quote(r.Path), ref(r.Func))
 		default:

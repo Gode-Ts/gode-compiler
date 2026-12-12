@@ -282,9 +282,12 @@ if (document.readyState === "loading") document.addEventListener("DOMContentLoad
 // client components keep their state, and get the props it gives them.
 // html is the page, when the browser has it; else it is asked for.
 async function refresh(html) {
+  // A page an intercepting route showed is asked for again from the page
+  // it was shown over: the render the server gave is of the route's own.
+  if (fromOf(history.state)) html = null;
   if (html == null) {
     const seq = ++navSeq;
-    const res = await fetch(location.href, { headers: { "X-Gonext-Refresh": "1" } });
+    const res = await fetch(location.href, { headers: pageHeaders(fromOf(history.state)) });
     if (seq !== navSeq) return;
     if (res.headers.get("X-Gonext-Reload")) { location.assign(res.url); return; }
     html = await res.text();
@@ -302,8 +305,19 @@ globalThis.__godeRefresh = refresh;
 // share keep their state; those of the page are made anew (see keyOf). A
 // plain <a> loads the page, as in Next.js.
 let navSeq = 0, shown = location.pathname + location.search;
+// The headers of the request for a page: X-Gonext-From says the page shown,
+// for the intercepting routes, as Next.js's Next-Url.
+function pageHeaders(from) {
+  const h = { "X-Gonext-Refresh": "1" };
+  if (from) h["X-Gonext-From"] = from;
+  return h;
+}
+function fromOf(state) { return state && state.from || ""; }
+// The page under what is shown: an intercepting route's is the one it is
+// over, as Next.js's nextUrl.
+function under() { return fromOf(history.state) || shown; }
 async function navigate(url, opts) {
-  const u = new URL(url, location.href), seq = ++navSeq;
+  const u = new URL(url, location.href), seq = ++navSeq, from = under();
   // The page's loading state (its loading.tsx), prefetched or asked for
   // now, shows until the page comes, as in Next.js.
   let arrived = false, painted = false;
@@ -314,7 +328,7 @@ async function navigate(url, opts) {
   });
   let res, html;
   try {
-    res = await fetch(u.href, { headers: { "X-Gonext-Refresh": "1" } });
+    res = await fetch(u.href, { headers: pageHeaders(from) });
     arrived = true;
     if (seq !== navSeq) return;
     if (res.headers.get("X-Gonext-Reload") || !(res.headers.get("content-type") || "").startsWith("text/html")) {
@@ -329,9 +343,11 @@ async function navigate(url, opts) {
   }
   if (seq !== navSeq) return;
   const href = res.redirected ? res.url : u.href;
-  if (!painted) { show(href, html, opts); return; }
+  // Shown by an intercepting route, over the page it came from.
+  const over = res.headers.get("X-Gonext-Intercepted") || "";
+  if (!painted) { show(href, html, Object.assign({}, opts, { from: over })); return; }
   // In place of the loading state, at the history entry it made.
-  if (href !== u.href) history.replaceState(history.state, "", href);
+  history.replaceState(Object.assign({}, history.state, { from: over || undefined }), "", href);
   shown = location.pathname + location.search;
   render(html, true);
 }
@@ -343,10 +359,11 @@ globalThis.__godeNavigate = navigate;
 // itself, dynamic, is asked for on the click.
 const loadings = new Map();
 function loadingOf(href) {
-  const u = new URL(href, location.href), key = u.pathname + u.search;
+  // By the page shown too: an intercepting route has none.
+  const u = new URL(href, location.href), from = under(), key = from + " " + u.pathname + u.search;
   const had = loadings.get(key);
   if (had && Date.now() - had.at < 300000) return had.p;
-  const p = fetch(u.href, { headers: { "X-Gonext-Refresh": "1", "X-Gonext-Loading": "1" } }).then(function (res) {
+  const p = fetch(u.href, { headers: Object.assign(pageHeaders(from), { "X-Gonext-Loading": "1" }) }).then(function (res) {
     const page = res.status === 200 && !res.redirected && (res.headers.get("content-type") || "").startsWith("text/html");
     return page ? res.text() : null;
   }).catch(function () { return null; });
@@ -383,8 +400,9 @@ document.addEventListener("touchstart", onPointer, { capture: true, passive: tru
 function show(href, html, opts) {
   if (!opts.pop) {
     saveScroll();
-    if (opts.replace) history.replaceState({ gode: 1 }, "", href);
-    else history.pushState({ gode: 1 }, "", href);
+    const state = opts.from ? { gode: 1, from: opts.from } : { gode: 1 };
+    if (opts.replace) history.replaceState(state, "", href);
+    else history.pushState(state, "", href);
   }
   shown = location.pathname + location.search;
   render(html, true);
@@ -441,7 +459,7 @@ addEventListener("popstate", function (e) {
   const y = e.state && e.state.y;
   navSeq++;
   const seq = navSeq;
-  fetch(location.href, { headers: { "X-Gonext-Refresh": "1" } }).then(async function (res) {
+  fetch(location.href, { headers: pageHeaders(fromOf(e.state)) }).then(async function (res) {
     if (seq !== navSeq) return;
     if (res.headers.get("X-Gonext-Reload")) { location.reload(); return; }
     const html = await res.text();
@@ -478,7 +496,7 @@ document.addEventListener("submit", function (e) {
     const html = await res.text();
     if (seq !== navSeq) return;
     if (res.redirected && !samePage(res.url)) show(res.url, html, {});
-    else render(html, false);
+    else refresh(html);
   }).catch(function () { f.submit(); });
 });
 // keyOf matches the nodes of the page and of its new render: an island

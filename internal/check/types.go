@@ -476,6 +476,10 @@ func Assignable(src, dst *Type) bool {
 	if src.Kind == KInvalid || dst.Kind == KInvalid {
 		return true
 	}
+	if IsHTML(dst) && src.Kind == KNull {
+		// React renders null as nothing: return null of a component.
+		return true
+	}
 	if IsHTML(dst) && !IsHTML(src) {
 		// A node is HTML JSX made: a string becomes one in JSX, escaped.
 		return false
