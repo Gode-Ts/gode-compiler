@@ -54,6 +54,9 @@ type gen struct {
 	// locking is set when some code takes the module lock: Promise.all
 	// then counts its branches, for awaits to let go of it.
 	locking bool
+	// slotLoading emits suspension signals only in apps using a loading
+	// boundary inside a named slot. Older apps keep their runtime API.
+	slotLoading bool
 	// npmCallbacks are the arrows passed as callbacks to npm functions.
 	npmCallbacks map[*syntax.ArrowFunc]bool
 	// builders are local strings grown with +=, declared as strings.Builder.
@@ -121,6 +124,12 @@ func Generate(files []*syntax.File, info *check.Info, opts Options) (string, err
 		builderHint: map[*check.Symbol]string{},
 	}
 	g.countReads(files)
+	for _, route := range opts.Gonext {
+		if route.Kind == "loading" && strings.Contains(route.Path, "/@") {
+			g.slotLoading = true
+			break
+		}
+	}
 	body := &strings.Builder{}
 	g.out = body
 
@@ -837,7 +846,11 @@ func (g *gen) exprStmt(e syntax.Expr) {
 			sleep = "godeSleepHeld"
 		}
 		g.helper(sleep)
-		g.line("if err := %s(%s, %s); err != nil {", sleep, g.fn.ctx, g.expr(g.info.Sleeps[n]))
+		ms := g.expr(g.info.Sleeps[n])
+		if g.slotLoading {
+			g.line("gonext.SuspendSlot(%s)", g.fn.ctx)
+		}
+		g.line("if err := %s(%s, %s); err != nil {", sleep, g.fn.ctx, ms)
 		g.fail("err")
 		g.line("}")
 		return

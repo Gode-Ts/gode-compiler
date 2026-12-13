@@ -71,6 +71,17 @@ func TestGonextConventions(t *testing.T) {
 			"app/layout.tsx":   `export default function L({ children }: { children: React.ReactNode }) { return <html><body>{children}</body></html> }`,
 			"app/api/route.ts": `export async function handler() {}`,
 		}, "a route.ts exports functions named for HTTP methods"},
+		"nested slot": {map[string]string{
+			"app/@side/@nested/layout.tsx": `export default function Layout() { return <div/> }`,
+		}, "a parallel route inside another"},
+		"slot route handler": {map[string]string{
+			"app/@side/route.ts": `export function GET() {}`,
+		}, "route.ts inside a parallel route (@side) is not supported"},
+		"slot page collision across groups": {map[string]string{
+			"app/layout.tsx":              `export default function Layout() { return <div/> }`,
+			"app/@side/(a)/item/page.tsx": `export default function Page() { return <p/> }`,
+			"app/@side/(b)/item/page.tsx": `export default function Page() { return <p/> }`,
+		}, "two pages in @side match the same route /item"},
 		"action not server": {map[string]string{
 			"app/page.tsx": `async function save(f: FormData) {}
 export default function P() { return <form action={save}></form> }`,
@@ -577,5 +588,39 @@ func TestGonextParallelRoutes(t *testing.T) {
 	// From outside the gallery's layout: the photo's page.
 	if _, body, _ := get("/gallery/photo/7", "X-Gonext-Refresh", "1", "X-Gonext-From", "/"); strings.Contains(body, "dialog") || !strings.Contains(body, "<h1>foto 7</h1>") {
 		t.Errorf("from /: %s", body)
+	}
+}
+
+func TestGonextSlotSegments(t *testing.T) {
+	result := compiler.CompileDir("../gen/testdata/run/gonext-slot-segments", config.Default().WithPackage("main").WithFramework("gonext"))
+	if result.Diagnostics.HasErrors() {
+		t.Fatal(result.Diagnostics.String())
+	}
+	base := serveGonext(t, result, nil, t.TempDir())
+	for _, tc := range []struct{ path, header, value, head, want string }{
+		{"/", "", "", "<title>Side</title>", "<main><h1>home</h1></main><aside><section><p>default side</p></section></aside><footer><small>badge</small></footer>"},
+		{"/item/7", "X-Gonext-Refresh", "1", `<title>Item</title><meta name="description" content="Side 7"/>`, `<main><h1>item 7</h1></main><aside><section><article data-id="7"><!--$--><b>side 7</b><!--/$--></article></section></aside><footer><small>badge</small></footer>`},
+		{"/item/7", "", "", `<title>Item</title>`, `<article data-id="7"><!--$--><b>side 7</b><!--/$--></article>`},
+		{"/item/slow", "", "", `<div hidden id="S:0"><b>side slow</b></div>`, `<article data-id="slow"><!--$?--><template id="B:0"></template><i>loading item</i><!--/$--></article>`},
+		{"/item/inner", "", "", `<div hidden id="S:0"><b>side inner</b></div>`, `<article data-id="inner"><!--$--><!--$?--><template id="B:0"></template><i>detail</i><!--/$--><!--/$--></article>`},
+		{"/item/7", "X-Gonext-Loading", "1", `<title>Side item</title><meta name="description" content="Side 7"/>`, `<main><h1>item 7</h1></main><aside><section><article data-id="7"><!--$?--><i>loading item</i><!--/$--></article></section></aside><footer><small>badge</small></footer>`},
+		{"/item/8", "X-Gonext-From", "/", "<title>Side</title>", `<main><h1>home</h1></main><aside><section><dialog open="">modal 8</dialog></section></aside><footer><small>badge</small></footer>`},
+	} {
+		req, err := http.NewRequest(http.MethodGet, base+tc.path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tc.header != "" {
+			req.Header.Set(tc.header, tc.value)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		if err != nil || res.StatusCode != 200 || !strings.Contains(string(body), tc.want) || !strings.Contains(string(body), tc.head) {
+			t.Errorf("GET %s %s=%s: %d %s (%v), want %s and %s", tc.path, tc.header, tc.value, res.StatusCode, body, err, tc.head, tc.want)
+		}
 	}
 }

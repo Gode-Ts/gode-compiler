@@ -842,8 +842,19 @@ in a slot (`@modal/(.)photo/[id]/page.tsx`, `(..)`, `(...)`) show over the
 page a client-side navigation comes from, as Next.js's modals. A component
 that returns only `null` (`default.tsx`) renders nothing.
 
-Not supported yet: a middleware rewriting to another host, and
-`layout.tsx` or `loading.tsx` inside a slot.
+A slot can have its own `layout.tsx` and `loading.tsx` at each segment.
+For example, `@side/layout.tsx` wraps the side panel, and
+`@side/item/[id]/loading.tsx` supplies its fallback while the item renders.
+The layout at that same segment stays visible around the fallback. The
+parent's `children` and other slots render independently. When a slot
+falls back to its root `default.tsx`, only its root conventions apply.
+Active slot layouts also contribute `metadata` and `generateMetadata`
+to the document head. A title on the children page takes precedence.
+Apps using these conventions need a GoNext runtime with `SlotBranch`
+and, for an intercepted slot with its own segments, `InterceptBranch`.
+
+Nested `@slot` folders, `route.ts` or `not-found.tsx` inside a slot,
+and middleware rewrites to another host remain unsupported.
 
 ## Go packages
 

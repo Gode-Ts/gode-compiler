@@ -66,6 +66,28 @@ type appFile struct {
 	owner, slot, inner string
 }
 
+// A slot page, default or intercept carries the segments of its actual
+// file, even when another branch supplies the URL.
+type slotPage struct {
+	render  string
+	layouts []string
+}
+
+// Route groups contribute layouts but no URL segments when matching
+// pages across parallel branches.
+func slotRoutePath(dir string) string {
+	if !strings.Contains(dir, "(") {
+		return dir
+	}
+	var parts []string
+	for _, part := range strings.Split(dir, "/") {
+		if !strings.HasPrefix(part, "(") || !strings.HasSuffix(part, ")") {
+			parts = append(parts, part)
+		}
+	}
+	return strings.Join(parts, "/")
+}
+
 // interceptTarget is the route an intercepting folder in a slot of the
 // layout in owner intercepts: (.)photo/[id] in inner is owner's
 // photo/[id], (..) one segment up, (...) from the root. Route groups and
@@ -191,8 +213,11 @@ func prepareGonext(files []*syntax.File, app string) ([]*syntax.File, *syntax.Fi
 			case base == "default" && af.inner == "":
 				af.kind = "slot-default"
 				special = append(special, af)
+			case (base == "layout" || base == "loading") && filepath.Ext(rel) == ".tsx":
+				af.kind = base
+				special = append(special, af)
 			case base == "layout" || base == "loading" || base == "route" || base == "not-found":
-				diags = append(diags, diagnostics.Errorf(f.Path, pos, "GODE_SUBSET_001", "a %s inside a parallel route (@%s) is not supported yet: put the slot's pages and default.tsx there", base, af.slot))
+				diags = append(diags, diagnostics.Errorf(f.Path, pos, "GODE_SUBSET_001", "a %s inside a parallel route (@%s) is not supported yet", filepath.Base(rel), af.slot))
 			}
 			continue
 		}
@@ -239,31 +264,31 @@ func prepareGonext(files []*syntax.File, app string) ([]*syntax.File, *syntax.Fi
 			loadings[sf.dir] = true
 		}
 	}
-	// layoutsOf lists the layouts around a page in dir, outermost first,
-	// each folder's loading boundary inside its layout.
-	layoutsOf := func(dir string, loading bool) []string {
+	// A branch starts at app/ or @slot/. Each segment's loading
+	// boundary wraps its descendants, inside its own layout.
+	layoutsOf := func(root, inner string, loading bool) []string {
 		var out []string
-		segs := []string{""}
-		if dir != "" {
-			parts := strings.Split(dir, "/")
-			for i := range parts {
-				segs = append(segs, strings.Join(parts[:i+1], "/"))
-			}
-		}
-		for _, d := range segs {
+		d := root
+		for {
 			if layouts[d] {
 				out = append(out, layoutID(d))
 			}
 			if loading && loadings[d] {
 				out = append(out, loadingID(d))
 			}
+			if inner == "" {
+				break
+			}
+			var segment string
+			segment, inner, _ = strings.Cut(inner, "/")
+			d = filepath.ToSlash(filepath.Join(d, segment))
 		}
 		return out
 	}
 	// The parallel routes: by the folder of their layout, by name, the
 	// render of each of their pages, by folder inside the slot.
-	slotPages := map[string]map[string]map[string]string{}
-	slotDefaults := map[string]map[string]string{}
+	slotPages := map[string]map[string]map[string]slotPage{}
+	slotDefaults := map[string]map[string]slotPage{}
 	childDefaults := map[string]string{}
 	var intercepts []gen.GonextRoute
 	slotNames := map[string][]string{}
@@ -356,25 +381,34 @@ func prepareGonext(files []*syntax.File, app string) ([]*syntax.File, *syntax.Fi
 		switch sf.kind {
 		case "default", "slot", "slot-default", "intercept":
 			fmt.Fprintf(&src, "export async function %s(h: number): Promise<React.ReactNode> {\n  return %s%s(%s)\n}\n", w, awaitIf(fd), fd.Name, props)
-			switch sf.kind {
-			case "default":
+			if sf.kind == "default" {
 				childDefaults[sf.dir] = w
+				continue
+			}
+			root := filepath.ToSlash(filepath.Join(sf.owner, "@"+sf.slot))
+			leaf := slotPage{render: w, layouts: layoutsOf(root, sf.inner, true)}
+			switch sf.kind {
 			case "slot":
 				if slotPages[sf.owner] == nil {
-					slotPages[sf.owner] = map[string]map[string]string{}
+					slotPages[sf.owner] = map[string]map[string]slotPage{}
 				}
 				if slotPages[sf.owner][sf.slot] == nil {
-					slotPages[sf.owner][sf.slot] = map[string]string{}
+					slotPages[sf.owner][sf.slot] = map[string]slotPage{}
 				}
-				slotPages[sf.owner][sf.slot][sf.inner] = w
+				matches := slotPages[sf.owner][sf.slot]
+				path := slotRoutePath(sf.inner)
+				if _, exists := matches[path]; exists {
+					diags = append(diags, diagnostics.Errorf(sf.file.Path, pos(), "GODE_BIND_003", "two pages in @%s match the same route /%s", sf.slot, path))
+				}
+				matches[path] = leaf
 			case "slot-default":
 				if slotDefaults[sf.owner] == nil {
-					slotDefaults[sf.owner] = map[string]string{}
+					slotDefaults[sf.owner] = map[string]slotPage{}
 				}
-				slotDefaults[sf.owner][sf.slot] = w
+				slotDefaults[sf.owner][sf.slot] = leaf
 			case "intercept":
 				target, _ := interceptTarget(sf.owner, sf.inner)
-				intercepts = append(intercepts, gen.GonextRoute{Kind: "intercept", Path: target, Layout: layoutID(sf.owner), Name: sf.slot, Func: w})
+				intercepts = append(intercepts, gen.GonextRoute{Kind: "intercept", Path: target, Layout: layoutID(sf.owner), Name: sf.slot, Func: w, Layouts: leaf.layouts})
 			}
 			continue
 		}
@@ -393,14 +427,14 @@ func prepareGonext(files []*syntax.File, app string) ([]*syntax.File, *syntax.Fi
 		}
 		switch sf.kind {
 		case "page":
-			routes = append(routes, gen.GonextRoute{Kind: "page", Path: route, Layouts: layoutsOf(sf.dir, true), Func: w, Meta: meta})
+			routes = append(routes, gen.GonextRoute{Kind: "page", Path: route, Layouts: layoutsOf("", sf.dir, true), Func: w, Meta: meta})
 		case "layout":
 			routes = append(routes, gen.GonextRoute{Kind: "layout", Path: layoutID(sf.dir), Func: w, Meta: meta})
 		case "loading":
 			routes = append(routes, gen.GonextRoute{Kind: "loading", Path: loadingID(sf.dir), Func: w})
 		case "not-found":
 			if sf.dir == "" {
-				routes = append(routes, gen.GonextRoute{Kind: "notfound", Layouts: layoutsOf("", false), Func: w, Meta: meta})
+				routes = append(routes, gen.GonextRoute{Kind: "notfound", Layouts: layoutsOf("", "", false), Func: w, Meta: meta})
 			}
 		}
 	}
@@ -411,7 +445,7 @@ func prepareGonext(files []*syntax.File, app string) ([]*syntax.File, *syntax.Fi
 		hasNotFound = hasNotFound || r.Kind == "notfound"
 	}
 	if !hasNotFound {
-		routes = append(routes, gen.GonextRoute{Kind: "notfound", Layouts: layoutsOf("", false)})
+		routes = append(routes, gen.GonextRoute{Kind: "notfound", Layouts: layoutsOf("", "", false)})
 	}
 	// The server actions, called with the form's data and the arguments
 	// bound to them.
@@ -449,7 +483,7 @@ func prepareGonext(files []*syntax.File, app string) ([]*syntax.File, *syntax.Fi
 // default.tsx of the folders above it as its children), what fills each
 // slot of its layouts: the slot's page for the route, else its
 // default.tsx, else nothing, a 404.
-func slotRoutes(routes []gen.GonextRoute, slotNames map[string][]string, slotPages map[string]map[string]map[string]string, slotDefaults map[string]map[string]string, childDefaults map[string]string, layoutsOf func(string, bool) []string) []gen.GonextRoute {
+func slotRoutes(routes []gen.GonextRoute, slotNames map[string][]string, slotPages map[string]map[string]map[string]slotPage, slotDefaults map[string]map[string]slotPage, childDefaults map[string]string, layoutsOf func(string, string, bool) []string) []gen.GonextRoute {
 	if len(slotNames) == 0 {
 		return nil
 	}
@@ -467,7 +501,7 @@ func slotRoutes(routes []gen.GonextRoute, slotNames map[string][]string, slotPag
 	for _, r := range routes {
 		if r.Kind == "page" {
 			dir := strings.TrimPrefix(r.Path, "/")
-			pages[dir] = true
+			pages[slotRoutePath(dir)] = true
 			dirs = append(dirs, dir)
 		}
 	}
@@ -475,8 +509,9 @@ func slotRoutes(routes []gen.GonextRoute, slotNames map[string][]string, slotPag
 		for _, byInner := range slotPages[d] {
 			for inner := range byInner {
 				dir := strings.Trim(d+"/"+inner, "/")
-				if !pages[dir] {
-					pages[dir] = true
+				url := slotRoutePath(dir)
+				if !pages[url] {
+					pages[url] = true
 					dirs = append(dirs, dir)
 					// No page of its own: the default.tsx of the nearest
 					// folder above, or a 404.
@@ -490,7 +525,7 @@ func slotRoutes(routes []gen.GonextRoute, slotNames map[string][]string, slotPag
 							break
 						}
 					}
-					out = append(out, gen.GonextRoute{Kind: "page", Path: "/" + dir, Layouts: layoutsOf(dir, true), Func: w})
+					out = append(out, gen.GonextRoute{Kind: "page", Path: "/" + dir, Layouts: layoutsOf("", dir, true), Func: w})
 				}
 			}
 		}
@@ -503,11 +538,11 @@ func slotRoutes(routes []gen.GonextRoute, slotNames map[string][]string, slotPag
 				continue
 			}
 			for _, name := range slotNames[d] {
-				w := slotPages[d][name][rest]
-				if w == "" {
-					w = slotDefaults[d][name]
+				leaf, ok := slotPages[d][name][slotRoutePath(rest)]
+				if !ok {
+					leaf = slotDefaults[d][name]
 				}
-				out = append(out, gen.GonextRoute{Kind: "slot", Path: "/" + dir, Layout: layoutID(d), Name: name, Func: w})
+				out = append(out, gen.GonextRoute{Kind: "slot", Path: "/" + dir, Layout: layoutID(d), Name: name, Func: leaf.render, Layouts: leaf.layouts})
 			}
 		}
 	}
