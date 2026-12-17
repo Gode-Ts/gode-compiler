@@ -487,6 +487,14 @@ func (g *gen) jsxChild(w *jsxWriter, e syntax.Expr) {
 			g.line("}")
 			return
 		case "??":
+			if check.IsRecordLookup(g.info, e.X) || check.IsArrayLookup(g.info, e.X) {
+				// LABELS[k] ?? k: a lookup, which the expression's own
+				// code tells apart from a missing key.
+				w.flush()
+				v := g.expr(e)
+				g.jsxValue(w, v, g.typeOf(e))
+				return
+			}
 			x := g.expr(e.X)
 			xt := g.typeOf(e.X)
 			tmp := g.temp()

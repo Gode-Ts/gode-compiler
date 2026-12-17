@@ -153,6 +153,10 @@ func (c *Checker) jsxChild(e syntax.Expr) {
 			c.pop()
 			return
 		case "??":
+			if _, lookup := e.X.(*syntax.IndexExpr); lookup {
+				// LABELS[k] ?? k: a value, checked as the expression.
+				break
+			}
 			c.jsxChild(e.X)
 			c.jsxChild(e.Y)
 			return

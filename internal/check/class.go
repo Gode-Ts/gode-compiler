@@ -2,6 +2,7 @@ package check
 
 import (
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/Gode-Ts/gode-compiler/internal/names"
@@ -630,14 +631,22 @@ func (c *Checker) instanceOf(e *syntax.BinaryExpr) *Type {
 		}
 		c.Info.InstanceOf[e] = nil
 		c.Info.ErrorNames[e] = id.Name
+		if x.Kind == KUnknown {
+			c.Info.NarrowTypes[e] = ErrorT
+		}
 		return Bool
 	}
 	if ok && id.Name == "Error" && c.classes["Error"] == nil {
 		// Any error is an Error: InstanceOf maps e to nil.
-		if from := classOf(NonNull(x)); x.Kind != KError && x.Kind != KInvalid && (from == nil || !from.IsError()) {
+		if from := classOf(NonNull(x)); x.Kind != KError && x.Kind != KInvalid && x.Kind != KUnknown && (from == nil || !from.IsError()) {
 			c.errorf(e.Pos, "GODE_SUBSET_001", "instanceof Error needs an error on the left, not %s", x)
 		}
 		c.Info.InstanceOf[e] = nil
+		if x.Kind == KUnknown {
+			// error: unknown, as a catch's in strict TypeScript: an Error
+			// where it is one.
+			c.Info.NarrowTypes[e] = ErrorT
+		}
 		return Bool
 	}
 	var ci *ClassInfo
@@ -656,6 +665,9 @@ func (c *Checker) instanceOf(e *syntax.BinaryExpr) *Type {
 	case x.Kind == KInvalid:
 	case x.Kind == KError && ci.IsError():
 		// catch (e) { if (e instanceof HttpError) ... }
+		c.Info.InstanceOf[e] = ci
+	case x.Kind == KUnknown && len(x.Members) == 0:
+		// failure(error: unknown) { if (error instanceof DomainError) ... }
 		c.Info.InstanceOf[e] = ci
 	case from == nil:
 		c.errorf(e.Pos, "GODE_SUBSET_001", "instanceof needs an instance of a class of the program on the left, not %s", x)
@@ -1118,15 +1130,69 @@ var readingMethods = map[string]bool{
 // numbers or booleans that only the constructor assigns, in a class that
 // extends none.
 func (c *Checker) immutableInstance(ci *ClassInfo, name string) bool {
-	if ci.Decl == nil || ci.Parent != nil || ci.Decl.Extends != "" || c.writtenVars[name] || c.writingClasses[ci.Decl.Name] {
+	return !c.writtenVars[name] && c.immutableClass(ci, map[*ClassInfo]bool{})
+}
+
+// immutableClass reports whether instances of ci never change after their
+// constructor: no method assigns a field, and each field is a string,
+// number or boolean, an instance of such a class, or a port (an interface
+// of methods) that only such classes implement, as a service holding its
+// repository.
+func (c *Checker) immutableClass(ci *ClassInfo, seen map[*ClassInfo]bool) bool {
+	if seen[ci] {
+		return true
+	}
+	seen[ci] = true
+	if ci.Decl == nil || ci.Parent != nil || ci.Decl.Extends != "" || c.writingClasses[ci.Decl.Name] {
 		return false
 	}
 	for _, f := range ci.Struct.Fields {
-		switch f.Type.Kind {
-		case KString, KNumber, KBool:
+		switch t := f.Type; {
+		case t.Kind == KString || t.Kind == KNumber || t.Kind == KBool:
+		case t.Kind == KStruct && t.Struct.Class != nil:
+			if !c.immutableClass(t.Struct.Class, seen) {
+				return false
+			}
+		case t.Kind == KStruct && c.immutablePort(t.Struct, seen):
 		default:
 			return false
 		}
 	}
 	return true
+}
+
+// immutablePort reports whether st is an interface of methods only, which
+// classes of the program implement, each of them immutable.
+func (c *Checker) immutablePort(st *Struct, seen map[*ClassInfo]bool) bool {
+	if st.Class != nil || st.External || len(st.Fields) == 0 {
+		return false
+	}
+	for _, f := range st.Fields {
+		if f.Type.Kind != KFunc {
+			return false
+		}
+	}
+	impls := c.implementations(st)
+	if len(impls) == 0 {
+		return false
+	}
+	for _, ci := range impls {
+		if !c.immutableClass(ci, seen) {
+			return false
+		}
+	}
+	return true
+}
+
+// implementations are the classes that implement the interface st, in
+// name order.
+func (c *Checker) implementations(st *Struct) []*ClassInfo {
+	var out []*ClassInfo
+	for _, ci := range c.classes {
+		if ci.Implements(st) {
+			out = append(out, ci)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
 }

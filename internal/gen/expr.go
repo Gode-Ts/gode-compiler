@@ -365,6 +365,11 @@ func (g *gen) ident(e *syntax.Ident) string {
 			// isRecord(value), Array.isArray(value): the any as one.
 			return g.asFromUnknown(sym.GoName, sym.Type)
 		}
+		if ci := check.ClassOf(sym.Type); ci != nil && ci.Hierarchy() {
+			// error instanceof DomainError: the DomainError a class under
+			// it embeds.
+			return sym.GoName + ".(godeIs" + ci.GoName + ").godeAs" + ci.GoName + "()"
+		}
 		// typeof x === "string": the Go variable is an any.
 		return sym.GoName + ".(" + g.goType(sym.Type) + ")"
 	}
@@ -661,6 +666,17 @@ func (g *gen) binary(e *syntax.BinaryExpr) string {
 				return fmt.Sprintf("%s != nil && godeErrName(%s) == %q", x, g.convert(x, xt, check.ErrorT), name)
 			}
 			return fmt.Sprintf("godeErrName(%s) == %q", g.convert(x, xt, check.ErrorT), name)
+		}
+		if xt.Kind == check.KUnknown {
+			// An unknown is one where Go holds one.
+			if ci == nil {
+				return fmt.Sprintf("func() bool { _, ok := %s.(error); return ok }()", x)
+			}
+			g.helper("godeInstOf")
+			if !ci.Hierarchy() {
+				return "godeInstOf[*" + ci.GoName + "](" + x + ")"
+			}
+			return "godeInstOf[godeIs" + ci.GoName + "](" + x + ")"
 		}
 		if ci == nil || check.ClassOf(xt) != nil && check.ClassOf(xt).IsA(ci) {
 			// Always one, unless null.

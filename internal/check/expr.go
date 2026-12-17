@@ -1034,6 +1034,17 @@ func (c *Checker) methodCall(e *syntax.CallExpr, fn *syntax.MemberExpr, recv *Ty
 func (c *Checker) valueCall(e *syntax.CallExpr, ft *Type, awaited bool) *Type {
 	c.Info.Calls[e] = &CallInfo{Kind: CallValue}
 	c.noteCall(e.Pos, c.valueCallee)
+	if m, ok := e.Fn.(*syntax.MemberExpr); ok {
+		// this.tasks.list(): a method of the port, which the classes that
+		// implement it run: the caller reads or writes what they do.
+		if recv := c.Info.Types[m.X]; recv != nil && recv.Kind == KStruct && recv.Struct.Class == nil {
+			for _, ci := range c.implementations(recv.Struct) {
+				if fi := ci.Method(m.Name); fi != nil {
+					c.noteCall(e.Pos, fi)
+				}
+			}
+		}
+	}
 	if ft.Func.Async && !ft.Func.NPMCallback {
 		// An async arrow: awaited, it returns its result or its error.
 		if !awaited {

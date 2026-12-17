@@ -289,7 +289,9 @@ func TestGonextClient(t *testing.T) {
 		t.Errorf("client components: %s", got)
 	}
 	for _, want := range []string{
-		"func Counter(props *Props) (string, error) {", "return godeIsland(0, ", `"children", "", "")`, "app.Client(godeClientJS)",
+		"func Counter(props *Props) (string, error) {", "return godeIsland(0, ",
+		// React's runtimes, as many as CPUs up to 8, or GODE_ISLAND_RUNTIMES.
+		`os.Getenv("GODE_ISLAND_RUNTIMES")`, "return min(runtime.GOMAXPROCS(0), 8)", `"children", "", "")`, "app.Client(godeClientJS)",
 		// It reads the URL: it renders with the request, and the layout
 		// waits for it.
 		"func Here(ctx context.Context) (string, error) {", `return godeIsland(3, "null", "", gonext.URLOf(ctx), gonext.ParamsOf(ctx))`,

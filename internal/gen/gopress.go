@@ -312,7 +312,7 @@ func (g *gen) handlerArg(e syntax.Expr) string {
 		for i, p := range info.Params {
 			names[i] = p.GoName
 		}
-		return g.handlerFunc(h.Error, names, info.UsesModuleState || info.ReadsState, func(ctx string) {
+		return g.handlerFunc(h.Error, names, lockOf(info.UsesModuleState, info.ReadsState), func(ctx string) {
 			saved := g.fn
 			g.fn = &fnState{result: check.Void, hasErr: true, ctx: ctx}
 			body := h.Arrow.Body
@@ -330,13 +330,13 @@ func (g *gen) handlerArg(e syntax.Expr) string {
 	// A function declared elsewhere: wrap it to the handler signature.
 	var fn *check.Func
 	var callee string
-	locked := false
+	locked := noLock
 	if h.Func != nil {
 		fn = h.Func.Type
 		callee = h.Func.GoName
 		if impl, ok := g.impl[h.Func]; ok {
 			callee = impl
-			locked = true
+			locked = lockOf(h.Func.UsesModuleState, h.Func.ReadsState)
 		}
 	} else {
 		fn = h.Value.Type.Func
@@ -363,12 +363,32 @@ func (g *gen) handlerArg(e syntax.Expr) string {
 
 // handlerFunc writes a func literal with the gopress handler signature.
 // names are the Go parameter names in order; missing ones are blank.
-func (g *gen) handlerFunc(isError bool, names []string, lock bool, body func(ctx string)) string {
+// lockMode is the module lock a handler takes: none, shared with other
+// readers, or alone.
+type lockMode int
+
+const (
+	noLock lockMode = iota
+	readLock
+	writeLock
+)
+
+func lockOf(writes, reads bool) lockMode {
+	switch {
+	case writes:
+		return writeLock
+	case reads:
+		return readLock
+	}
+	return noLock
+}
+
+func (g *gen) handlerFunc(isError bool, names []string, lock lockMode, body func(ctx string)) string {
 	return g.handlerFuncTypes(isError, false, names, lock, body)
 }
 
 // handlerFuncTypes writes a handler literal; fast handlers take no next.
-func (g *gen) handlerFuncTypes(isError, fast bool, names []string, lock bool, body func(ctx string)) string {
+func (g *gen) handlerFuncTypes(isError, fast bool, names []string, lock lockMode, body func(ctx string)) string {
 	types := []string{"*gopress.Request", "*gopress.Response", "gopress.NextFunc"}
 	if fast {
 		types = types[:2]
@@ -393,15 +413,20 @@ func (g *gen) handlerFuncTypes(isError, fast bool, names []string, lock bool, bo
 		ctx = reqName + ".Native.Context()"
 	}
 	var text string
-	if lock {
-		// A handler that awaits lets go of the lock while it waits.
+	if lock != noLock {
+		// A handler that awaits lets go of the lock while it waits. One
+		// that only reads runs beside other readers.
 		held := g.capture(func() { body("godeCtx") })
-		if strings.Contains(held, "godeCtx") {
+		switch {
+		case strings.Contains(held, "godeCtx"):
 			g.helper("godeHeld")
-			text = "godeCtx, godeDone := godeTake(" + ctx + ", true)\ndefer godeDone()\n" + held
-		} else {
+			text = fmt.Sprintf("godeCtx, godeDone := godeTake(%s, %t)\ndefer godeDone()\n", ctx, lock == writeLock) + held
+		case lock == writeLock:
 			g.helper("godeMu")
 			text = "godeMu.Lock()\ndefer godeMu.Unlock()\n" + held
+		default:
+			g.helper("godeMu")
+			text = "godeMu.RLock()\ndefer godeMu.RUnlock()\n" + held
 		}
 	} else {
 		text = g.capture(func() { body(ctx) })
@@ -437,7 +462,7 @@ func (g *gen) fastRoute(e *syntax.CallExpr, recv, method string) string {
 		names[i] = p.GoName
 	}
 	path := g.expr(e.Args[0])
-	fn := g.handlerFuncTypes(false, true, names, info.UsesModuleState || info.ReadsState, func(ctx string) {
+	fn := g.handlerFuncTypes(false, true, names, lockOf(info.UsesModuleState, info.ReadsState), func(ctx string) {
 		saved := g.fn
 		g.fn = &fnState{result: check.Void, hasErr: true, ctx: ctx}
 		if h.Arrow.Expr != nil {

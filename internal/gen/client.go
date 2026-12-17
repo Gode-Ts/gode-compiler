@@ -78,10 +78,19 @@ var godeClientJS = func() string {
 
 // godeIslands are the JavaScript runtimes that render client components
 // with React, one render at a time each; rendering keeps no state, so
-// renders run in parallel, as many as there are CPUs.
-var godeIslands = make(chan *goja.Runtime, runtime.NumCPU())
+// renders run in parallel: as many as CPUs, up to 8, each made when
+// renders at once first need it. Each holds React and the components, some
+// megabytes; GODE_ISLAND_RUNTIMES sets how many.
+var godeIslands = make(chan *goja.Runtime, godeIslandRuntimes)
 
-var godeIslandsMade = make(chan struct{}, runtime.NumCPU())
+var godeIslandsMade = make(chan struct{}, godeIslandRuntimes)
+
+var godeIslandRuntimes = func() int {
+	if v, err := strconv.Atoi(os.Getenv("GODE_ISLAND_RUNTIMES")); err == nil && v >= 1 {
+		return v
+	}
+	return min(runtime.GOMAXPROCS(0), 8)
+}()
 
 // godeIsland renders client component i with props, as JSON, inside the
 // element the browser hydrates. slots names the props that hold server

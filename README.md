@@ -158,7 +158,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
   the instance. Since they are copies, the properties `Shape` has must not
   be set once the instance is made (the compiler says where one is), and
   must not come from getters. Interfaces with async methods are left to
-  TypeScript, and a class passes only as interfaces it names.
+  TypeScript, and a class passes only as interfaces it names. Its methods
+  may throw, as a repository over a database does: a service holding the
+  interface as its port catches what they throw.
 - `f?.(x)` and `obj.onDone?.(x)` call a function that may be undefined,
   giving `undefined` when it is; `console.log` writes a function kept in
   a property as `[Function: name]`.
@@ -245,7 +247,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
   global a `TypeError`.
 - Error classes: `class HttpError extends Error` can be thrown, caught
   and told apart with `catch (e) { if (e instanceof HttpError) ... }`,
-  which narrows `e` to read its own properties and methods. Errors have
+  which narrows `e` to read its own properties and methods; so does
+  `error instanceof HttpError` (or `Error`, or `RangeError`) of an
+  `unknown`, as strict TypeScript has a catch's error passed on. Errors have
   `.message` and `.name` (`"Error"` until the class sets it), and
   `String(e)` and templates write `Name: message`. An instance is a Go
   `error`. `JSON.stringify` and `console.log` leave `message` and `name`
@@ -506,14 +510,19 @@ Generated Go keeps TypeScript semantics where the languages differ:
   synchronous function runs whole, as in Node. Module values that never
   change after they are made take no lock: a `const` instance of a class
   whose fields are strings, numbers or booleans only its constructor
-  assigns (`const db = new Database(path)`), a `const` array of primitives
+  assigns (`const db = new Database(path)`), or instances of such classes,
+  or an interface of methods only such classes implement (a service
+  holding its repository as a port), a `const` array of primitives
   that is only read (`includes`, `map`, `length`, `xs[i]`, `for...of`,
   spreads), a `const` array of objects of them, and a `const` object only
   passed to `JSON.stringify` (Next's `metadata`, nested objects and
   `title: string | { template, default }` too), when no object's field
   of theirs is assigned, nor an array of theirs changed (`push`, `sort`...),
   anywhere in the program. Functions that only query a `gode:sqlite` database share the
-  lock with each other (a read lock), and those that write take it alone;
+  lock with each other (a read lock), and those that write take it alone,
+  route handlers too; a call through an interface does what the classes
+  implementing it do (`this.tasks.list()` reads, `this.tasks.insert(t)`
+  writes);
   a file database has one writing connection and as many reading ones as
   CPUs (queries inside `BEGIN ... COMMIT` use the writing one).
   An async function lets go of the lock while it awaits a timer
@@ -781,7 +790,8 @@ npm package, run by React itself. The server never compiles them to Go;
 in their place the program gets the components the file exports (named
 with a capital letter), typed by their props. Where a server component
 uses one, React renders it on the server, in a pool of goja runtimes, one
-per CPU, so renders run in parallel, and the HTML goes inside a
+per CPU up to 8 (`GODE_ISLAND_RUNTIMES=N` sets how many; each holds React
+and the components), so renders run in parallel, and the HTML goes inside a
 `<gode-island>` with its props as JSON; the page then loads one script
 that hydrates every island with React's `hydrateRoot`. The files only
 client code imports go to the browser only.

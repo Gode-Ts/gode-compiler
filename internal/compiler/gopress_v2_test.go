@@ -150,3 +150,69 @@ export default app
 		t.Errorf("the request itself is given as unknown:\n%s", result.Go)
 	}
 }
+
+// A service held in a module const, whose repository is a port that a
+// class over SQLite implements: handlers that only query share the lock,
+// those that write take it alone.
+func TestGopressV2LocksThroughPorts(t *testing.T) {
+	result := compileGopressV2(`
+import gopress, { Request, Response } from "gopress"
+import { Database } from "gode:sqlite"
+
+interface NoteStore {
+  all(): string[]
+  add(text: string): void
+}
+
+class SqliteNotes implements NoteStore {
+  private readonly db: Database
+  constructor(path: string) {
+    this.db = new Database(path)
+  }
+  all(): string[] {
+    return this.db.all<{ text: string }>("SELECT text FROM notes").map((r) => r.text)
+  }
+  add(text: string): void {
+    this.db.run("INSERT INTO notes (text) VALUES (?)", text)
+  }
+}
+
+class Notes {
+  constructor(private readonly store: NoteStore) {}
+  list(): string[] {
+    return this.store.all()
+  }
+  save(text: string): void {
+    this.store.add(text)
+  }
+}
+
+const notes = new Notes(new SqliteNotes(":memory:"))
+const app = gopress()
+
+app.get("/notes", (req: Request, res: Response) => {
+  res.json(notes.list())
+})
+
+app.post("/notes", (req: Request, res: Response) => {
+  notes.save("x")
+  res.sendStatus(201)
+})
+
+export default app
+`)
+	if result.Diagnostics.HasErrors() {
+		t.Fatalf("unexpected diagnostics:\n%s", result.Diagnostics.String())
+	}
+	get := strings.Index(result.Go, `"/notes", gopress.FastRequestOptions{}`)
+	post := strings.LastIndex(result.Go, `"/notes"`)
+	if get < 0 || post <= get {
+		t.Fatalf("routes not found:\n%s", result.Go)
+	}
+	if !strings.Contains(result.Go[get:post], "godeMu.RLock()") || strings.Contains(result.Go[get:post], "godeMu.Lock()") {
+		t.Errorf("the GET handler only queries: it should take the read lock:\n%s", result.Go[get:post])
+	}
+	if !strings.Contains(result.Go[post:], "godeMu.Lock()") {
+		t.Errorf("the POST handler writes: it should take the lock alone:\n%s", result.Go[post:])
+	}
+}

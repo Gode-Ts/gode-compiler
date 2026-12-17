@@ -1802,6 +1802,15 @@ func (c *Checker) propagate() {
 			}
 			valuesThrow = valuesThrow || arrow.Value && arrow.Panics
 		}
+		// A method that throws, of a class used as an interface it
+		// implements (a repository as its port), is a function value.
+		for _, ci := range c.classes {
+			for _, st := range ci.Interfaces {
+				for _, m := range ci.ImplMembers(st) {
+					valuesThrow = valuesThrow || m.Method != nil && m.Method.Type.Throws && !m.Method.Type.Async
+				}
+			}
+		}
 		// A function value that throws makes every call of one throw,
 		// which may make more of them throw.
 		if valuesThrow == c.valueCallee.Type.Throws {

@@ -386,6 +386,23 @@ func (g *gen) adaptCallback(expr string, nullable bool, src, want *check.Func, g
 	return w
 }
 
+// panicking is the method f, which returns its error, as a function that
+// throws it as a panic, as function values do.
+func (g *gen) panicking(f string, fn *check.Func) string {
+	g.helper("godeCatch")
+	params := make([]string, len(fn.Params))
+	args := make([]string, len(fn.Params))
+	for i, t := range paramTypes(g, fn) {
+		args[i] = fmt.Sprintf("p%d", i)
+		params[i] = args[i] + " " + t
+	}
+	call := f + "(" + strings.Join(args, ", ") + ")"
+	if fn.Result.Kind == check.KVoid {
+		return fmt.Sprintf("func(%s) {\nif err := %s; err != nil {\npanic(godeThrown{err})\n}\n}", strings.Join(params, ", "), call)
+	}
+	return fmt.Sprintf("func(%s) %s {\nr, err := %s\nif err != nil {\npanic(godeThrown{err})\n}\nreturn r\n}", strings.Join(params, ", "), g.goType(fn.Result), call)
+}
+
 func paramTypes(g *gen, fn *check.Func) []string {
 	out := make([]string, len(fn.Params))
 	for i, p := range fn.Params {
@@ -426,6 +443,11 @@ func (g *gen) adapter(ci *check.ClassInfo, st *check.Struct) string {
 				recv = "c.godeSelf.(" + virtName(m.Method) + ")"
 			}
 			set[f.GoName] = recv + "." + m.Method.GoName
+			if ft := m.Method.Type; ft.Throws && !ft.Async {
+				// The interface's functions throw as a panic, which their
+				// calls recover.
+				set[f.GoName] = g.panicking(recv+"."+m.Method.GoName, ft)
+			}
 		case m.Field != nil:
 			ft := m.Field.Type
 			if m.Field.Optional {
