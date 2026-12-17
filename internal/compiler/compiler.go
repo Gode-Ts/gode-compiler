@@ -3,8 +3,10 @@ package compiler
 import (
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -88,7 +90,67 @@ type sourceFile struct {
 
 // compileTyped runs the typed pipeline: parse every file, check them as one
 // package, and generate Go.
-func compileTyped(sources []sourceFile, cfg config.Config, srcDir string) (result Result) {
+//
+// A package linked from another checkout is compiled with the program, but
+// it was written for Node, not for gode, and may use what gode does not
+// compile yet: then the program is compiled again with that package run in
+// goja, as an npm package, and a warning says why. Before, it ran so, and a
+// program that used it compiled; it still does.
+func compileTyped(sources []sourceFile, cfg config.Config, srcDir string) Result {
+	npmDirs := map[string]bool{}
+	warnings := map[string]diagnostics.Diagnostic{}
+	for {
+		result, linked, asked := compileOnce(sources, cfg, srcDir, npmDirs)
+		dirs := make([]string, 0, len(linked))
+		for dir := range linked {
+			dirs = append(dirs, dir)
+		}
+		sort.Strings(dirs)
+		failed := false
+		for _, dir := range dirs {
+			first := linkedError(result.Diagnostics, dir)
+			if first == nil {
+				continue
+			}
+			failed = true
+			npmDirs[dir] = true
+			warnings[dir] = diagnostics.Diagnostic{
+				Code:     "GODE_BIND_006",
+				Severity: diagnostics.Warning,
+				File:     filepath.Join(dir, "package.json"),
+				Start:    diagnostics.Position{Line: 1, Column: 1},
+				Message: fmt.Sprintf("%s, linked from another checkout, does not compile as Go, so it runs in goja as an npm package: %s:%d:%d: %s",
+					linked[dir], first.File, first.Start.Line, first.Start.Column, first.Message),
+			}
+		}
+		if !failed {
+			// Only the packages the program still imports: those that
+			// only a package run in goja imported are not compiled.
+			var shown diagnostics.List
+			for _, dir := range slices.Sorted(maps.Keys(asked)) {
+				shown = append(shown, warnings[dir])
+			}
+			result.Diagnostics = append(shown, result.Diagnostics...)
+			return result
+		}
+	}
+}
+
+// linkedError is the first error in a file of the package in dir.
+func linkedError(diags diagnostics.List, dir string) *diagnostics.Diagnostic {
+	prefix := dir + string(filepath.Separator)
+	for i, d := range diags {
+		if d.Severity == diagnostics.Error && strings.HasPrefix(d.File, prefix) {
+			return &diags[i]
+		}
+	}
+	return nil
+}
+
+// compileOnce is compileTyped with the linked packages in npmDirs run as
+// npm packages. It returns the linked packages it compiled, by directory,
+// and those of npmDirs the program imports.
+func compileOnce(sources []sourceFile, cfg config.Config, srcDir string, npmDirs map[string]bool) (result Result, linked map[string]string, asked map[string]bool) {
 	var files []*syntax.File
 	for _, f := range sources {
 		file, diags := syntax.Parse(f.path, f.src)
@@ -96,7 +158,7 @@ func compileTyped(sources []sourceFile, cfg config.Config, srcDir string) (resul
 		files = append(files, file)
 	}
 	if result.Diagnostics.HasErrors() {
-		return result
+		return result, linked, asked
 	}
 	var gonextRoutes []gen.GonextRoute
 	app := ""
@@ -105,29 +167,31 @@ func compileTyped(sources []sourceFile, cfg config.Config, srcDir string) (resul
 	}
 	if diags := defaultImports(files, srcDir); len(diags) > 0 {
 		result.Diagnostics = append(result.Diagnostics, diags...)
-		return result
+		return result, linked, asked
 	}
 	var client []npm.Component
 	if app != "" {
 		kept, comps, diags := splitClient(files, srcDir)
 		result.Diagnostics = append(result.Diagnostics, diags...)
 		if diags.HasErrors() {
-			return result
+			return result, linked, asked
 		}
 		files, client = kept, comps
 		implicitAsync(files)
 	}
 	if diags := programReExports(files, false); len(diags) > 0 {
 		result.Diagnostics = append(result.Diagnostics, diags...)
-		return result
+		return result, linked, asked
 	}
 	// The monorepo's own packages are compiled with the program.
 	nProgram := len(files)
-	files, npmPaths, wsNames, wsDiags := nativeWorkspace(files, cfg, srcDir)
+	native := nativeWorkspace(files, cfg, srcDir, npmDirs)
+	files, npmPaths, wsNames, wsDiags := native.files, native.dirs, native.original, native.diags
+	linked, asked = native.linked, native.npm
 	result.Diagnostics = append(result.Diagnostics, wsDiags...)
 	defer func() { unrename(result.Diagnostics, wsNames) }()
 	if wsDiags.HasErrors() {
-		return result
+		return result, linked, asked
 	}
 	result.NPMPaths = npmPaths
 	for _, f := range files[nProgram:] {
@@ -137,7 +201,7 @@ func compileTyped(sources []sourceFile, cfg config.Config, srcDir string) (resul
 		kept, synth, routes, original, diags := prepareGonext(files, app)
 		result.Diagnostics = append(result.Diagnostics, diags...)
 		if diags.HasErrors() {
-			return result
+			return result, linked, asked
 		}
 		files = append(kept, synth)
 		gonextRoutes = routes
@@ -163,7 +227,7 @@ func compileTyped(sources []sourceFile, cfg config.Config, srcDir string) (resul
 		files = append(files, typings...)
 		result.Diagnostics = append(result.Diagnostics, diags...)
 		if diags.HasErrors() {
-			return result
+			return result, linked, asked
 		}
 	}
 	libs := []check.Library{check.Gopress{}, check.Zod{}}
@@ -175,7 +239,7 @@ func compileTyped(sources []sourceFile, cfg config.Config, srcDir string) (resul
 		if err != nil {
 			pos := diagnostics.Position{Line: 1, Column: 1}
 			result.Diagnostics = append(result.Diagnostics, diagnostics.Errorf(sources[0].path, pos, "GODE_BIND_004", "loading the Go packages: %v", err))
-			return result
+			return result, linked, asked
 		}
 		libs = append(libs, check.GoPackages(pkgs.ByPath))
 		goRequires = pkgs.Requires
@@ -183,7 +247,7 @@ func compileTyped(sources []sourceFile, cfg config.Config, srcDir string) (resul
 	info, diags := check.Check(files, libs...)
 	result.Diagnostics = append(result.Diagnostics, diags...)
 	if diags.HasErrors() && !cfg.EmitOnError {
-		return result
+		return result, linked, asked
 	}
 	defer func() {
 		// After type errors the generator may meet invalid types; with
@@ -204,7 +268,7 @@ func compileTyped(sources []sourceFile, cfg config.Config, srcDir string) (resul
 	if err != nil {
 		pos := diagnostics.Position{Line: 1, Column: 1}
 		result.Diagnostics = append(result.Diagnostics, diagnostics.Errorf(sources[0].path, pos, "GODE_CODEGEN_001", "internal compiler error: %v", err))
-		return result
+		return result, linked, asked
 	}
 	result.Go = goSrc
 	result.Gonext = gonextRoutes != nil
@@ -222,7 +286,7 @@ func compileTyped(sources []sourceFile, cfg config.Config, srcDir string) (resul
 	if _, ok := info.Lib.(*check.GopressLib); ok {
 		result.Metadata = typedRouteMetadata(files, info)
 	}
-	return result
+	return result, linked, asked
 }
 
 // packageTypings reads the declarations of imported npm packages that the

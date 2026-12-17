@@ -1,6 +1,8 @@
 import { wire, describe } from "@demo/contracts"
 import type { Item as WireItem } from "@demo/contracts"
-import { slugify } from "tinyslug"
+import { SlugError, slugify } from "tinyslug"
+
+export { strictSlug } from "./strict.ts"
 
 // The domain's own Item, which the contracts' shares a name with.
 export type Item = { id: string; title: string; done: boolean; slug: string }
@@ -23,4 +25,9 @@ export function toWire(item: Item): WireItem {
 
 export function label(item: Item): string {
   return describe(toWire(item)) + (item.done ? " ✓" : "")
+}
+
+export function slugProblem(s: string): string {
+  const e = new SlugError(s)
+  return e.name + ": " + e.message + " (" + e.input + ")"
 }

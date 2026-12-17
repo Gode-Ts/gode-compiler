@@ -23,7 +23,9 @@ import (
 // node_modules has for it leads to a directory outside any node_modules;
 // packages from the registry, installed inside node_modules, stay npm
 // packages. A package opts out with "gode": { "native": false } in its
-// package.json.
+// package.json. A linked package of another checkout that does not compile
+// as Go runs in goja instead, with a warning (see compileTyped); the
+// workspace's own packages are the program's, and their errors are errors.
 //
 // The files of a program share their names, so each package's top-level
 // names get a suffix of the package's (InboxItem_contracts), and the files
@@ -35,6 +37,9 @@ type workspacePkg struct {
 	name   string // as imported: @scope/pkg
 	dir    string // its directory, symbolic links resolved
 	suffix string
+	// linked is set for a package of another checkout, outside the
+	// workspace.
+	linked bool
 	files  []*syntax.File
 	byPath map[string]*syntax.File
 	// names are the package's top-level names, suffixed, by the names
@@ -60,6 +65,24 @@ type workspace struct {
 	used     map[string]bool
 	original map[string]string // names suffixed → as written
 	diags    diagnostics.List
+	// npm are the directories of linked packages to run as npm packages;
+	// asked, those imported.
+	npm, asked map[string]bool
+}
+
+// nativePackages is what nativeWorkspace found: the files with the
+// packages', the packages' directories (where their npm dependencies are
+// found), the names suffixed by the names written, and the linked
+// packages of other checkouts, by directory.
+type nativePackages struct {
+	files    []*syntax.File
+	dirs     []string
+	original map[string]string
+	linked   map[string]string
+	// npm are the directories of the linked packages imported that run as
+	// npm packages.
+	npm   map[string]bool
+	diags diagnostics.List
 }
 
 // workspaceRoot is the directory above dir (dir too) with a
@@ -90,11 +113,10 @@ func workspaceRoot(dir string) string {
 	}
 }
 
-// nativeWorkspace adds to files the monorepo packages they import, with
+// nativeWorkspace adds to files the source packages they import, with
 // their names suffixed, and writes the imports of them as the names they
-// stand for. It returns the files, the packages' directories (where their
-// npm dependencies are found) and the names suffixed, by the names written.
-func nativeWorkspace(files []*syntax.File, cfg config.Config, srcDir string) ([]*syntax.File, []string, map[string]string, diagnostics.List) {
+// stand for. Linked packages in the directories npm stay npm packages.
+func nativeWorkspace(files []*syntax.File, cfg config.Config, srcDir string, npm map[string]bool) nativePackages {
 	root := ""
 	for _, d := range []string{srcDir, cfg.NPMRoot} {
 		if d != "" {
@@ -103,7 +125,7 @@ func nativeWorkspace(files []*syntax.File, cfg config.Config, srcDir string) ([]
 			}
 		}
 	}
-	w := &workspace{root: root, cfg: cfg, srcDir: srcDir, byDir: map[string]*workspacePkg{}, used: map[string]bool{}, original: map[string]string{}}
+	w := &workspace{root: root, cfg: cfg, srcDir: srcDir, byDir: map[string]*workspacePkg{}, used: map[string]bool{}, original: map[string]string{}, npm: npm, asked: map[string]bool{}}
 	queue := append([]*syntax.File(nil), files...)
 	for len(queue) > 0 {
 		f := queue[0]
@@ -111,15 +133,22 @@ func nativeWorkspace(files []*syntax.File, cfg config.Config, srcDir string) ([]
 		added := w.rewrite(f)
 		queue = append(queue, added...)
 	}
+	out := nativePackages{files: files, diags: w.diags, npm: w.asked}
 	if len(w.pkgs) == 0 {
-		return files, nil, nil, w.diags
+		return out
 	}
-	var dirs []string
+	out.original = w.original
 	for _, p := range w.pkgs {
-		files = append(files, p.files...)
-		dirs = append(dirs, p.dir)
+		out.files = append(out.files, p.files...)
+		out.dirs = append(out.dirs, p.dir)
+		if p.linked {
+			if out.linked == nil {
+				out.linked = map[string]string{}
+			}
+			out.linked[p.dir] = p.name
+		}
 	}
-	return files, dirs, w.original, w.diags
+	return out
 }
 
 // rewrite writes f's imports of workspace packages as the names they stand
@@ -205,10 +234,19 @@ func (w *workspace) packageFor(from string, imp *syntax.Import) (pkg *workspaceP
 	}
 	pkg = w.byDir[dir]
 	if pkg == nil {
+		if w.npm[dir] {
+			w.asked[dir] = true
+			return nil, "", false, false
+		}
 		if !w.native(dir) {
 			return nil, "", false, false
 		}
 		pkg = &workspacePkg{name: name, dir: dir, byPath: map[string]*syntax.File{}, exports: map[string]map[string]exportRef{}}
+		if w.root == "" {
+			pkg.linked = true
+		} else if rel, err := filepath.Rel(w.root, dir); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			pkg.linked = true
+		}
 		pkg.suffix = "_" + w.ident(name)
 		w.byDir[dir] = pkg
 		isNew = true

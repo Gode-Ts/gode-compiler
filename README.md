@@ -1033,6 +1033,14 @@ goja. Only packages installed into `node_modules`, as the registry's are,
 stay npm packages; an app outside any workspace that links one compiles it
 too.
 
+A linked package was written for Node, not for gode, and may use what gode
+does not compile yet (`new.target`, some conditional types). Then it runs
+in goja, as it did before, and a warning (`GODE_BIND_006`) names the
+package and its first error; the program is compiled again without it,
+and the packages only it imported are not compiled either. Zentra's
+`@zentra-os/domain-primitives` goes so, and `@zentra-os/core` compiles. A
+package of the workspace is the program's own: its errors are errors.
+
 ## npm packages
 
 A program can import pure JavaScript npm packages:
@@ -1048,7 +1056,11 @@ godec reads each package's own declarations (`types`, `typings` or
 package published as TypeScript sources without declaration files (as
 Zentra's are, `"exports": "./src/index.ts"`), its sources, `.ts` and `.tsx`,
 whose bodies it skips; a declaration file beside a source wins. A function
-of the sources without a return type returns an opaque value. godec follows
+of the sources without a return type returns an opaque value. Several files
+of a program, or of a package compiled with it, may import the same export
+of a package. A class of a package that extends `Error` has `name`,
+`message` and `stack`; the program does not throw its instances yet (it
+throws `new Error(e.message)`). godec follows
 re-exports, `export =`, namespaces and `typeof` across files, and keeps what
 gode can call: type parameters become their defaults or constraints, every
 overload gode can represent is kept (a call picks the first that takes its

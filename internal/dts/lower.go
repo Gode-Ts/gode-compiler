@@ -1796,6 +1796,16 @@ func (l *loader) members(td *syntax.TypeDecl, s *fileScope, sub substs, depth in
 	}
 	for _, ext := range td.Extends {
 		base, err := l.rawFields(ext, s, sub)
+		if err != nil && ext.Kind == syntax.TypeName && ext.Name == "Error" && len(ext.Args) == 0 {
+			// class DomainError extends Error: an Error's properties,
+			// which the package does not declare.
+			str := &syntax.TypeExpr{Pos: ext.Pos, Kind: syntax.TypeName, Name: "string"}
+			base, err = []rawField{
+				{&syntax.Field{Pos: ext.Pos, Name: "name", Type: str}, s, sub},
+				{&syntax.Field{Pos: ext.Pos, Name: "message", Type: str}, s, sub},
+				{&syntax.Field{Pos: ext.Pos, Name: "stack", Optional: true, Type: str}, s, sub},
+			}, nil
+		}
 		if err != nil {
 			continue // members of a base gode cannot read are left out
 		}

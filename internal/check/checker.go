@@ -555,6 +555,9 @@ type Checker struct {
 	valueCallee *FuncInfo
 	// unionAlias is the named union type being resolved.
 	unionAlias *namedType
+	// npmBound are the npm exports bound as module names, by name: module
+	// and export.
+	npmBound map[string]string
 	// funcValues are the functions the program uses as values, which a
 	// call of a function value may run.
 	funcValues map[*FuncInfo]bool

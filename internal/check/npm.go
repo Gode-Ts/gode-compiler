@@ -166,8 +166,9 @@ func (c *Checker) bindNPMImport(imp *syntax.Import, m *npmModule) {
 			continue
 		}
 		if typeName, ok := m.decl.Classes[name]; ok {
-			// A class is a type and a value: its constructor.
-			if _, dup := c.named[local]; dup {
+			// A class is a type and a value: its constructor. Files of
+			// the program that import it all name the one type.
+			if have, dup := c.named[local]; dup && have != c.named[npmTypeKey(m.decl.Name, typeName)] {
 				c.errorf(imp.Pos, "GODE_BIND_001", "duplicate type %q", local)
 				continue
 			}
@@ -178,7 +179,7 @@ func (c *Checker) bindNPMImport(imp *syntax.Import, m *npmModule) {
 			continue
 		}
 		if _, ok := m.types[name]; ok {
-			if _, dup := c.named[local]; dup {
+			if have, dup := c.named[local]; dup && have != c.named[npmTypeKey(m.decl.Name, name)] {
 				c.errorf(imp.Pos, "GODE_BIND_001", "duplicate type %q", local)
 				continue
 			}
@@ -297,10 +298,19 @@ func (c *Checker) bindNPMValues() {
 			c.errorf(p.imp.Pos, "GODE_BIND_002", "module %q has no export %q", m.decl.Name, p.name)
 			continue
 		}
+		key := m.decl.Name + "\x00" + p.name
 		if prev := c.module.syms[p.local]; prev != nil {
-			c.errorf(p.imp.Pos, "GODE_BIND_001", "duplicate symbol %q", p.local)
+			// Files of the program that import the same export under the
+			// same name share it.
+			if c.npmBound[p.local] != key {
+				c.errorf(p.imp.Pos, "GODE_BIND_001", "duplicate symbol %q", p.local)
+			}
 			continue
 		}
+		if c.npmBound == nil {
+			c.npmBound = map[string]string{}
+		}
+		c.npmBound[p.local] = key
 		c.module.syms[p.local] = sym
 		used[m.decl.Name] = true
 	}

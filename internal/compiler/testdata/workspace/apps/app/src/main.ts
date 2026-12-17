@@ -1,5 +1,5 @@
 // A program of a pnpm workspace: its packages compiled with it.
-import { createItem, complete, label, toWire } from "@demo/domain"
+import { createItem, complete, label, slugProblem, strictSlug, toWire } from "@demo/domain"
 import type { Item } from "@demo/domain"
 import { describe, version } from "@demo/contracts"
 import type { Item as WireItem } from "@demo/contracts"
@@ -34,6 +34,12 @@ export function main(): void {
   console.log(f.ok, f.ok ? "" : f.error.code + ": " + f.error.message, f.warnings)
   const raw: JsonValue = JSON.parse("{\"n\": [1, \"dos\", null]}")
   console.log(JSON.stringify(raw))
+  console.log(slugProblem("¿?"), strictSlug("Hola Mundo"))
+  try {
+    strictSlug("!!!")
+  } catch (e) {
+    console.log("slug:", (e as Error).message)
+  }
   try {
     toProductId("   ")
   } catch (e) {

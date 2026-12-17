@@ -46,6 +46,17 @@ func TestWorkspaceMatchesNode(t *testing.T) {
 		t.Fatalf("npm modules = %q, want only tinyslug, which the domain package imports", result.NPMModules)
 	}
 	// tinyslug is in the domain package's node_modules, not the app's.
+	got, want := runBesideNode(t, node, app, result)
+	t.Logf("go output:\n%s", got)
+	if !bytes.Equal(got, want) {
+		t.Errorf("output differs\n--- node\n%s--- go\n%s", want, got)
+	}
+}
+
+// runBesideNode builds and runs the program result compiled from app's
+// src/main.ts, with its npm packages bundled, and runs main.ts in Node.
+func runBesideNode(t *testing.T, node, app string, result compiler.Result) (got, want []byte) {
+	t.Helper()
 	bundle, err := npm.Bundle(result.NPMModules, app, gen.NPMGlobal, result.NPMPaths...)
 	if err != nil {
 		t.Fatal(err)
@@ -67,7 +78,7 @@ func TestWorkspaceMatchesNode(t *testing.T) {
 		}
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
-	got, err := exec.Command(filepath.Join(root, "prog")).CombinedOutput()
+	got, err = exec.Command(filepath.Join(root, "prog")).CombinedOutput()
 	if err != nil {
 		t.Fatalf("go program: %v\n%s", err, got)
 	}
@@ -75,14 +86,11 @@ func TestWorkspaceMatchesNode(t *testing.T) {
 	script := filepath.Join(app, "src", "main_node_test.ts")
 	os.WriteFile(script, append(main, []byte("\nmain()\n")...), 0o644)
 	defer os.Remove(script)
-	want, err := exec.Command(node, "--no-warnings", script).CombinedOutput()
+	want, err = exec.Command(node, "--no-warnings", script).CombinedOutput()
 	if err != nil {
 		t.Fatalf("node: %v\n%s", err, want)
 	}
-	t.Logf("go output:\n%s", got)
-	if !bytes.Equal(got, want) {
-		t.Errorf("output differs\n--- node\n%s--- go\n%s", want, got)
-	}
+	return got, want
 }
 
 // TestWorkspaceDiagnostics: errors in a workspace package are reported in
@@ -125,5 +133,127 @@ func TestWorkspaceDiagnostics(t *testing.T) {
 	result = compiler.CompileDir(filepath.Join(ws, "apps/app/src"), cfg)
 	if len(result.Workspace) != 0 || len(result.NPMModules) != 1 || result.NPMModules[0] != "@w/off" {
 		t.Errorf("an opted-out package should be an npm package: workspace %q, npm %q\n%s", result.Workspace, result.NPMModules, result.Diagnostics.String())
+	}
+}
+
+// TestLinkedPackageFallsBackToGoja: a package linked from another
+// checkout that does not compile as Go runs in goja, as it did before
+// linked packages were compiled, with a warning that says why; one that
+// only it imported is not mentioned. A package of the workspace that does
+// not compile is an error.
+func TestLinkedPackageFallsBackToGoja(t *testing.T) {
+	ws, other := t.TempDir(), t.TempDir()
+	write := func(root, name, content string) {
+		p := filepath.Join(root, name)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unsupported := "export class Base {\n  kind: string\n  constructor() { this.kind = new.target.name }\n}\n"
+	write(other, "errs/package.json", `{"name": "@x/errs", "exports": "./src/index.ts"}`)
+	write(other, "errs/src/index.ts", unsupported+"export function kindOf(): string { return new Base().kind }\n")
+	write(other, "vo/package.json", `{"name": "@x/vo", "exports": "./src/index.ts", "dependencies": {"@x/errs": "workspace:*"}}`)
+	// @x/vo does not compile either: once it runs in goja, @x/errs is
+	// not compiled, and only @x/vo is mentioned.
+	write(other, "vo/src/index.ts", "import { kindOf } from \"@x/errs\"\nexport function describe(n: number): string { return kindOf() + \" \" + n }\nexport function target(): string { return new.target.name }\n")
+	os.MkdirAll(filepath.Join(other, "vo/node_modules/@x"), 0o755)
+	os.Symlink(filepath.Join(other, "errs"), filepath.Join(other, "vo/node_modules/@x/errs"))
+	write(other, "ok/package.json", `{"name": "@x/ok", "exports": "./src/index.ts"}`)
+	write(other, "ok/src/index.ts", "export function twice(n: number): number { return n * 2 }\n")
+	write(ws, "pnpm-workspace.yaml", "packages:\n  - \"apps/*\"\n  - \"packages/*\"\n")
+	write(ws, "apps/app/src/main.ts", "import { describe } from \"@x/vo\"\nimport { twice } from \"@x/ok\"\nexport function main(): void { console.log(describe(twice(2))) }\n")
+	os.MkdirAll(filepath.Join(ws, "apps/app/node_modules/@x"), 0o755)
+	for _, name := range []string{"vo", "ok"} {
+		os.Symlink(filepath.Join(other, name), filepath.Join(ws, "apps/app/node_modules/@x", name))
+	}
+	cfg := config.Default().WithPackage("main")
+	cfg.NPMRoot = filepath.Join(ws, "apps/app")
+	result := compiler.CompileDir(filepath.Join(ws, "apps/app/src"), cfg)
+	got := result.Diagnostics.String()
+	if result.Diagnostics.HasErrors() || result.Go == "" {
+		t.Fatalf("want the program compiled, with @x/vo in goja:\n%s", got)
+	}
+	if !strings.Contains(got, "GODE_BIND_006") || !strings.Contains(got, "@x/vo, linked from another checkout, does not compile as Go") || strings.Contains(got, "@x/errs,") {
+		t.Errorf("want one warning, for @x/vo, which the program imports:\n%s", got)
+	}
+	if len(result.NPMModules) != 1 || result.NPMModules[0] != "@x/vo" {
+		t.Errorf("npm modules = %q, want @x/vo", result.NPMModules)
+	}
+	if len(result.Workspace) != 1 || !strings.HasSuffix(filepath.ToSlash(result.Workspace[0]), "ok/src/index.ts") {
+		t.Errorf("@x/ok compiles, so it is compiled with the program: %q", result.Workspace)
+	}
+	// The same package in the workspace is the program's: its error is one.
+	write(ws, "packages/errs/package.json", `{"name": "@w/errs", "exports": "./src/index.ts"}`)
+	write(ws, "packages/errs/src/index.ts", unsupported+"export function kindOf(): string { return new Base().kind }\n")
+	write(ws, "apps/app/src/main.ts", "import { kindOf } from \"@w/errs\"\nexport function main(): void { console.log(kindOf()) }\n")
+	os.MkdirAll(filepath.Join(ws, "apps/app/node_modules/@w"), 0o755)
+	os.Symlink("../../../../packages/errs", filepath.Join(ws, "apps/app/node_modules/@w/errs"))
+	result = compiler.CompileDir(filepath.Join(ws, "apps/app/src"), cfg)
+	if got := result.Diagnostics.String(); !result.Diagnostics.HasErrors() || !strings.Contains(got, "new.target") || strings.Contains(got, "GODE_BIND_006") {
+		t.Errorf("want the workspace package's error:\n%s", got)
+	}
+}
+
+// TestLinkedFallbackMatchesNode: a linked package that compiles calls one
+// that runs in goja, and the program's output is Node's.
+func TestLinkedFallbackMatchesNode(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a Go program")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	ws, other := t.TempDir(), t.TempDir()
+	write := func(root, name, content string) {
+		p := filepath.Join(root, name)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(other, "errs/package.json", `{"name": "@x/errs", "type": "module", "exports": "./src/index.ts"}`)
+	write(other, "errs/src/index.ts", `export class Base {
+  kind: string
+  constructor() { this.kind = new.target.name }
+}
+export class Special extends Base {}
+export function kindOf(special: boolean): string { return (special ? new Special() : new Base()).kind }
+`)
+	write(other, "vo/package.json", `{"name": "@x/vo", "type": "module", "exports": "./src/index.ts"}`)
+	write(other, "vo/src/index.ts", `import { kindOf } from "@x/errs"
+export type Described = { text: string; n: number }
+export function describe(n: number): Described {
+  return { text: kindOf(n > 2) + " " + n, n }
+}
+`)
+	os.MkdirAll(filepath.Join(other, "vo/node_modules/@x"), 0o755)
+	os.Symlink(filepath.Join(other, "errs"), filepath.Join(other, "vo/node_modules/@x/errs"))
+	write(ws, "pnpm-workspace.yaml", "packages:\n  - \"apps/*\"\n")
+	write(ws, "apps/app/package.json", `{"name": "app", "type": "module"}`)
+	write(ws, "apps/app/src/main.ts", `import { describe } from "@x/vo"
+export function main(): void {
+  for (const n of [1, 3]) {
+    const d = describe(n)
+    console.log(d.text, d.n)
+  }
+}
+`)
+	os.MkdirAll(filepath.Join(ws, "apps/app/node_modules/@x"), 0o755)
+	os.Symlink(filepath.Join(other, "vo"), filepath.Join(ws, "apps/app/node_modules/@x/vo"))
+	app := filepath.Join(ws, "apps/app")
+	cfg := config.Default().WithPackage("main")
+	cfg.NPMRoot = app
+	result := compiler.CompileDir(filepath.Join(app, "src"), cfg)
+	if result.Diagnostics.HasErrors() {
+		t.Fatal(result.Diagnostics.String())
+	}
+	if len(result.Workspace) != 1 || len(result.NPMModules) != 1 || result.NPMModules[0] != "@x/errs" {
+		t.Fatalf("want @x/vo compiled and @x/errs in goja: workspace %q, npm %q", result.Workspace, result.NPMModules)
+	}
+	got, want := runBesideNode(t, node, app, result)
+	if !bytes.Equal(got, want) {
+		t.Errorf("output differs\n--- node\n%s--- go\n%s", want, got)
 	}
 }
