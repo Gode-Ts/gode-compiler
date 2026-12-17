@@ -78,21 +78,18 @@ func (Zod) Bind(c *Checker, imp *syntax.Import) bool {
 		return false
 	}
 	// zod 3 (zod/v3) validates as zod 4 does, with zod 3's issues and
-	// messages; a program uses one of them.
+	// messages: its z is godeZ3, whose schemas are marked so. A program
+	// may use both, as a package of zod 3 does in a program of zod 4.
 	v3 := imp.Source == "zod/v3"
-	if c.zodVersion != 0 && c.zodVersion == 4 == v3 {
-		c.errorf(imp.Pos, "GODE_BIND_003", "a program uses zod or zod/v3, not both")
-	}
-	c.zodVersion = 4
+	goName := "godeZ"
 	if v3 {
-		c.zodVersion = 3
-		c.Info.ZodV3 = true
+		goName = "godeZ3"
 	}
 	if c.zodTypes == nil {
 		c.zodTypes = map[string]string{}
 	}
 	declare := func(name string) {
-		c.Declare(&Symbol{Name: name, GoName: "godeZ", Kind: SymLib, Type: LibType(LibZod), Const: true})
+		c.Declare(&Symbol{Name: name, GoName: goName, Kind: SymLib, Type: LibType(LibZod), Const: true})
 	}
 	if imp.Namespace != "" {
 		declare(imp.Namespace)

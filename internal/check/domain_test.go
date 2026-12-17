@@ -43,11 +43,9 @@ export const b: Unwrap<Promise<string>> = "s"
 	}
 }
 
-// TestCheckDomainLibraries: zod or zod/v3, not both; node:crypto's
-// randomUUID only; instanceof Date of what may be a Date.
+// TestCheckDomainLibraries: node:crypto's randomUUID only; instanceof Date of what may be a Date.
 func TestCheckDomainLibraries(t *testing.T) {
 	cases := []struct{ src, want string }{
-		{"import { z } from \"zod\"\nimport { z as z3 } from \"zod/v3\"\nexport const a = z.string()\nexport const b = z3.string()\n", "uses zod or zod/v3, not both"},
 		{"import { createHash } from \"node:crypto\"\n", "gode supports randomUUID"},
 		{"import { randomUUID } from \"node:crypto\"\nexport const id: number = randomUUID()\n", "type string is not assignable to number"},
 		{"export function f(n: number): boolean { return n instanceof Date }\n", "instanceof Date needs a Date"},

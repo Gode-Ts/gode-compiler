@@ -44,10 +44,6 @@ func godeZIn(v any) any {
 	return v
 }
 
-// godeZV3 is set in a program that imports zod/v3: issues have zod 3's
-// codes and messages.
-var godeZV3 = false
-
 // godeZDateMS reads a Date of the program: its time, and whether v is one.
 // The program sets it when it has dates.
 var godeZDateMS = func(v any) (float64, bool) { return 0, false }
@@ -245,6 +241,7 @@ type godeZCheck struct {
 	path      []any
 	msg       *string
 	abort     bool
+	v3        bool
 }
 
 // godeZField is a property of an object schema.
@@ -268,6 +265,15 @@ type godeZod struct {
 	def     func() any
 	tx      func(any) any
 	txc     func(any, *godeZCtx) any
+	// v3 marks a schema of zod/v3: its issues have zod 3's codes and
+	// messages. The schemas made from it are too.
+	v3 bool
+}
+
+// godeZ3 marks a schema z of zod/v3 made.
+func godeZ3(s *godeZod) *godeZod {
+	s.v3 = true
+	return s
 }
 
 // GodeZNew makes a schema of a kind: string, number, boolean, unknown,
@@ -321,11 +327,12 @@ func (s *godeZod) clone() *godeZod {
 
 func (s *godeZod) with(ch *godeZCheck) *godeZod {
 	c := s.clone()
+	ch.v3 = s.v3
 	c.checks = append(c.checks, ch)
 	return c
 }
 
-func (s *godeZod) wrap(kind string) *godeZod { return &godeZod{kind: kind, inner: s} }
+func (s *godeZod) wrap(kind string) *godeZod { return &godeZod{kind: kind, inner: s, v3: s.v3} }
 
 // Optional, Nullable, Nullish, Default wrap the schema.
 func (s *godeZod) Optional() *godeZod { return s.wrap("optional") }
@@ -340,26 +347,36 @@ func (s *godeZod) Default(v func() any) *godeZod {
 	return w
 }
 
-func (s *godeZod) Array() *godeZod { return godeZArray(s, nil) }
+func (s *godeZod) Array() *godeZod {
+	a := godeZArray(s, nil)
+	a.v3 = s.v3
+	return a
+}
 
-func (s *godeZod) Or(o *godeZod) *godeZod { return godeZUnion(nil, s, o) }
+func (s *godeZod) Or(o *godeZod) *godeZod {
+	u := godeZUnion(nil, s, o)
+	u.v3 = s.v3
+	return u
+}
 
 // Transform pipes the schema into a function of its value.
 func (s *godeZod) Transform(tx func(any) any) *godeZod {
-	return &godeZod{kind: "pipe", inner: s, out: &godeZod{kind: "transform", tx: tx}}
+	return &godeZod{kind: "pipe", inner: s, out: &godeZod{kind: "transform", tx: tx, v3: s.v3}, v3: s.v3}
 }
 
-func (s *godeZod) Pipe(o *godeZod) *godeZod { return &godeZod{kind: "pipe", inner: s, out: o} }
+func (s *godeZod) Pipe(o *godeZod) *godeZod {
+	return &godeZod{kind: "pipe", inner: s, out: o, v3: s.v3}
+}
 
 // TransformCtx is transform((v, ctx) => ...): the issues ctx adds fail
 // the value.
 func (s *godeZod) TransformCtx(tx func(any, *godeZCtx) any) *godeZod {
-	return &godeZod{kind: "pipe", inner: s, out: &godeZod{kind: "transform", txc: tx}}
+	return &godeZod{kind: "pipe", inner: s, out: &godeZod{kind: "transform", txc: tx, v3: s.v3}, v3: s.v3}
 }
 
 // godeZPreprocess is z.preprocess(f, s): f's value of the input, read by s.
 func godeZPreprocess(f func(any) any, s *godeZod) *godeZod {
-	return &godeZod{kind: "pipe", inner: &godeZod{kind: "transform", tx: f}, out: s}
+	return &godeZod{kind: "pipe", inner: &godeZod{kind: "transform", tx: f, v3: s.v3}, out: s, v3: s.v3}
 }
 
 // godeZDate is z.date(): a Date, a valid one.
@@ -667,7 +684,7 @@ func (s *godeZod) typeIssue(iss *[]*godeZIss, expected string, input any) {
 		props = append(props, godeZKV{"received", godeZTypeName("number", f)})
 	}
 	def := "Invalid input: expected " + godeZTypeName(expected, nil) + ", received " + godeZTypeName(godeZParsedType(input), input)
-	if godeZV3 {
+	if s.v3 {
 		def = "Expected " + expected + ", received " + godeZParsedType(input)
 		if input == godeZUndef {
 			def = "Required"
@@ -713,7 +730,7 @@ func (s *godeZod) parse(v any, iss *[]*godeZIss) any {
 		switch {
 		case !ok:
 			s.typeIssue(iss, "date", v)
-		case math.IsNaN(ms) && godeZV3:
+		case math.IsNaN(ms) && s.v3:
 			*iss = append(*iss, &godeZIss{code: "invalid_date", props: godeZProps("code", "invalid_date"), own: s.msg, def: "Invalid date"})
 		case math.IsNaN(ms):
 			*iss = append(*iss, &godeZIss{code: "invalid_type", props: godeZProps("expected", "date", "code", "invalid_type", "received", "Invalid Date"), own: s.msg, def: "Invalid input: expected date, received Date"})
@@ -732,9 +749,9 @@ func (s *godeZod) parse(v any, iss *[]*godeZIss) any {
 				def = "Invalid option: expected one of " + strings.Join(parts, "|")
 			}
 			code := "invalid_value"
-			if godeZV3 && s.kind == "literal" {
+			if s.v3 && s.kind == "literal" {
 				code, def = "invalid_literal", "Invalid literal value, expected "+godeZPrimitive(values[0])
-			} else if godeZV3 {
+			} else if s.v3 {
 				parts := make([]string, len(values))
 				for i, x := range values {
 					parts[i] = "'" + godeZString(x).(string) + "'"
@@ -782,7 +799,7 @@ func (s *godeZod) parse(v any, iss *[]*godeZIss) any {
 				live = append(live, i)
 			}
 		}
-		if len(live) == 1 || godeZV3 && len(live) > 1 {
+		if len(live) == 1 || s.v3 && len(live) > 1 {
 			// zod 3 reports the first option that read the type.
 			*iss = append(*iss, results[live[0]]...)
 			return values[live[0]]
@@ -918,7 +935,7 @@ func (s *godeZod) object(v any, iss *[]*godeZIss) any {
 		if len(unknown) > 1 {
 			def = "Unrecognized keys: " + strings.Join(parts, ", ")
 		}
-		if godeZV3 {
+		if s.v3 {
 			quoted := make([]string, len(unknown))
 			for i, k := range unknown {
 				quoted[i] = "'" + k + "'"
@@ -947,8 +964,8 @@ func (ch *godeZCheck) issue(code string, props []godeZKV, def string) *godeZIss 
 
 var godeZSizing = map[string]string{"string": "characters", "array": "items"}
 
-func godeZBound(code, origin string, n float64, inclusive, exact bool) string {
-	if godeZV3 {
+func (ch *godeZCheck) bound(code, origin string, n float64, inclusive, exact bool) string {
+	if ch.v3 {
 		return godeZBound3(code, origin, n, inclusive, exact)
 	}
 	adj := ">"
@@ -1018,14 +1035,14 @@ func (ch *godeZCheck) run(v any, iss *[]*godeZIss) any {
 		}
 		switch {
 		case ch.kind == "min_length" && n < ch.n:
-			*iss = append(*iss, ch.issue("too_small", godeZProps("origin", origin, "code", "too_small", "minimum", ch.n, "inclusive", true), godeZBound("too_small", origin, ch.n, true, false)))
+			*iss = append(*iss, ch.issue("too_small", godeZProps("origin", origin, "code", "too_small", "minimum", ch.n, "inclusive", true), ch.bound("too_small", origin, ch.n, true, false)))
 		case ch.kind == "max_length" && n > ch.n:
-			*iss = append(*iss, ch.issue("too_big", godeZProps("origin", origin, "code", "too_big", "maximum", ch.n, "inclusive", true), godeZBound("too_big", origin, ch.n, true, false)))
+			*iss = append(*iss, ch.issue("too_big", godeZProps("origin", origin, "code", "too_big", "maximum", ch.n, "inclusive", true), ch.bound("too_big", origin, ch.n, true, false)))
 		case ch.kind == "length" && n != ch.n:
 			if n > ch.n {
-				*iss = append(*iss, ch.issue("too_big", godeZProps("origin", origin, "code", "too_big", "maximum", ch.n, "inclusive", true, "exact", true), godeZBound("too_big", origin, ch.n, true, true)))
+				*iss = append(*iss, ch.issue("too_big", godeZProps("origin", origin, "code", "too_big", "maximum", ch.n, "inclusive", true, "exact", true), ch.bound("too_big", origin, ch.n, true, true)))
 			} else {
-				*iss = append(*iss, ch.issue("too_small", godeZProps("origin", origin, "code", "too_small", "minimum", ch.n, "inclusive", true, "exact", true), godeZBound("too_small", origin, ch.n, true, true)))
+				*iss = append(*iss, ch.issue("too_small", godeZProps("origin", origin, "code", "too_small", "minimum", ch.n, "inclusive", true, "exact", true), ch.bound("too_small", origin, ch.n, true, true)))
 			}
 		}
 	case "gt":
@@ -1033,18 +1050,18 @@ func (ch *godeZCheck) run(v any, iss *[]*godeZIss) any {
 		if ch.inclusive && f >= ch.n || !ch.inclusive && f > ch.n {
 			break
 		}
-		*iss = append(*iss, ch.issue("too_small", godeZProps("origin", "number", "code", "too_small", "minimum", ch.n, "inclusive", ch.inclusive), godeZBound("too_small", "number", ch.n, ch.inclusive, false)))
+		*iss = append(*iss, ch.issue("too_small", godeZProps("origin", "number", "code", "too_small", "minimum", ch.n, "inclusive", ch.inclusive), ch.bound("too_small", "number", ch.n, ch.inclusive, false)))
 	case "lt":
 		f := v.(float64)
 		if ch.inclusive && f <= ch.n || !ch.inclusive && f < ch.n {
 			break
 		}
-		*iss = append(*iss, ch.issue("too_big", godeZProps("origin", "number", "code", "too_big", "maximum", ch.n, "inclusive", ch.inclusive), godeZBound("too_big", "number", ch.n, ch.inclusive, false)))
+		*iss = append(*iss, ch.issue("too_big", godeZProps("origin", "number", "code", "too_big", "maximum", ch.n, "inclusive", ch.inclusive), ch.bound("too_big", "number", ch.n, ch.inclusive, false)))
 	case "int":
 		f := v.(float64)
 		if f != math.Trunc(f) {
 			def := "Invalid input: expected int, received number"
-			if godeZV3 {
+			if ch.v3 {
 				def = "Expected integer, received float"
 			}
 			i := ch.issue("invalid_type", godeZProps("expected", "int", "format", "safeint", "code", "invalid_type"), def)
@@ -1054,9 +1071,9 @@ func (ch *godeZCheck) run(v any, iss *[]*godeZIss) any {
 		}
 		const safe = 9007199254740991
 		if f > safe {
-			*iss = append(*iss, ch.issue("too_big", godeZProps("code", "too_big", "maximum", float64(safe), "note", "Integers must be within the safe integer range.", "origin", "int", "inclusive", true), godeZBound("too_big", "int", safe, true, false)))
+			*iss = append(*iss, ch.issue("too_big", godeZProps("code", "too_big", "maximum", float64(safe), "note", "Integers must be within the safe integer range.", "origin", "int", "inclusive", true), ch.bound("too_big", "int", safe, true, false)))
 		} else if f < -safe {
-			*iss = append(*iss, ch.issue("too_small", godeZProps("code", "too_small", "minimum", float64(-safe), "note", "Integers must be within the safe integer range.", "origin", "int", "inclusive", true), godeZBound("too_small", "int", -safe, true, false)))
+			*iss = append(*iss, ch.issue("too_small", godeZProps("code", "too_small", "minimum", float64(-safe), "note", "Integers must be within the safe integer range.", "origin", "int", "inclusive", true), ch.bound("too_small", "int", -safe, true, false)))
 		}
 	case "multiple_of":
 		f := v.(float64)
@@ -1064,7 +1081,7 @@ func (ch *godeZCheck) run(v any, iss *[]*godeZIss) any {
 			break
 		}
 		def := "Invalid number: must be a multiple of " + godeZNum(ch.n)
-		if godeZV3 {
+		if ch.v3 {
 			def = "Number must be a multiple of " + godeZNum(ch.n)
 		}
 		*iss = append(*iss, ch.issue("not_multiple_of", godeZProps("origin", "number", "code", "not_multiple_of", "divisor", ch.n), def))
@@ -1073,7 +1090,7 @@ func (ch *godeZCheck) run(v any, iss *[]*godeZIss) any {
 		if ch.format == "url" {
 			trimmed := strings.TrimFunc(s, godeZSpace)
 			if !godeZURL(trimmed) {
-				*iss = append(*iss, ch.issue(godeZFormatCode(), godeZProps("code", godeZFormatCode(), "format", "url"), godeZFormatMsg("url")))
+				*iss = append(*iss, ch.issue(ch.formatCode(), godeZProps("code", ch.formatCode(), "format", "url"), ch.formatMsg("url")))
 				break
 			}
 			return strings.NewReplacer("\t", "", "\n", "", "\r", "").Replace(trimmed)
@@ -1081,31 +1098,31 @@ func (ch *godeZCheck) run(v any, iss *[]*godeZIss) any {
 		if ch.test(s) {
 			break
 		}
-		*iss = append(*iss, ch.issue(godeZFormatCode(), godeZProps("origin", "string", "code", godeZFormatCode(), "format", ch.format, "pattern", ch.pattern), godeZFormatMsg(ch.format)))
+		*iss = append(*iss, ch.issue(ch.formatCode(), godeZProps("origin", "string", "code", ch.formatCode(), "format", ch.format, "pattern", ch.pattern), ch.formatMsg(ch.format)))
 	case "regex":
 		if ch.test(v.(string)) {
 			break
 		}
 		def := "Invalid string: must match pattern " + ch.pattern
-		if godeZV3 {
+		if ch.v3 {
 			def = "Invalid"
 		}
-		*iss = append(*iss, ch.issue(godeZFormatCode(), godeZProps("origin", "string", "code", godeZFormatCode(), "format", "regex", "pattern", ch.pattern), def))
+		*iss = append(*iss, ch.issue(ch.formatCode(), godeZProps("origin", "string", "code", ch.formatCode(), "format", "regex", "pattern", ch.pattern), def))
 	case "includes":
 		if strings.Contains(v.(string), ch.s) {
 			break
 		}
-		*iss = append(*iss, ch.issue(godeZFormatCode(), godeZProps("origin", "string", "code", godeZFormatCode(), "format", "includes", "includes", ch.s), godeZStrMsg("include", ch.s)))
+		*iss = append(*iss, ch.issue(ch.formatCode(), godeZProps("origin", "string", "code", ch.formatCode(), "format", "includes", "includes", ch.s), ch.strMsg("include", ch.s)))
 	case "starts_with":
 		if strings.HasPrefix(v.(string), ch.s) {
 			break
 		}
-		*iss = append(*iss, ch.issue(godeZFormatCode(), godeZProps("origin", "string", "code", godeZFormatCode(), "format", "starts_with", "prefix", ch.s), godeZStrMsg("start with", ch.s)))
+		*iss = append(*iss, ch.issue(ch.formatCode(), godeZProps("origin", "string", "code", ch.formatCode(), "format", "starts_with", "prefix", ch.s), ch.strMsg("start with", ch.s)))
 	case "ends_with":
 		if strings.HasSuffix(v.(string), ch.s) {
 			break
 		}
-		*iss = append(*iss, ch.issue(godeZFormatCode(), godeZProps("origin", "string", "code", godeZFormatCode(), "format", "ends_with", "suffix", ch.s), godeZStrMsg("end with", ch.s)))
+		*iss = append(*iss, ch.issue(ch.formatCode(), godeZProps("origin", "string", "code", ch.formatCode(), "format", "ends_with", "suffix", ch.s), ch.strMsg("end with", ch.s)))
 	case "overwrite":
 		return ch.tx(v)
 	case "refine":
@@ -1122,23 +1139,23 @@ func (ch *godeZCheck) run(v any, iss *[]*godeZIss) any {
 var godeZFormatNames = map[string]string{"email": "email address", "url": "URL", "uuid": "UUID", "guid": "GUID", "ipv4": "IPv4 address"}
 
 // godeZFormatCode is the code of an issue of a string's format.
-func godeZFormatCode() string {
-	if godeZV3 {
+func (ch *godeZCheck) formatCode() string {
+	if ch.v3 {
 		return "invalid_string"
 	}
 	return "invalid_format"
 }
 
 // godeZStrMsg is the message of includes, startsWith and endsWith.
-func godeZStrMsg(verb, s string) string {
-	if godeZV3 {
+func (ch *godeZCheck) strMsg(verb, s string) string {
+	if ch.v3 {
 		return `Invalid input: must ` + verb + ` "` + s + `"`
 	}
 	return `Invalid string: must ` + verb + ` "` + s + `"`
 }
 
-func godeZFormatMsg(format string) string {
-	if godeZV3 {
+func (ch *godeZCheck) formatMsg(format string) string {
+	if ch.v3 {
 		return "Invalid " + strings.TrimSuffix(format, "_offset")
 	}
 	if n, ok := godeZFormatNames[format]; ok {

@@ -45,9 +45,6 @@ func godeZMsg(s string) *string { return &s }
 	helperDefs["godeZNullHook"] = helperDef{deps: []string{"godeZod", "godeNull"}, code: `
 var godeZNullSet = func() bool { godeZNull = godeNull; return true }()
 `}
-	helperDefs["godeZV3On"] = helperDef{deps: []string{"godeZod"}, code: `
-var godeZV3Set = func() bool { godeZV3 = true; return true }()
-`}
 	helperDefs["godeZDateHook"] = helperDef{deps: []string{"godeZod", "godeDate"}, code: `
 var godeZDateSet = func() bool {
 	godeZDateMS = func(v any) (float64, bool) {
@@ -83,14 +80,26 @@ func (g *gen) zodFn(e *syntax.CallExpr, i int) string {
 	return f
 }
 
-// zodHelpers adds the runtime, set for zod 3 where the program imports
-// zod/v3.
+// zodHelpers adds the runtime.
 func (g *gen) zodHelpers() {
 	g.helper("godeZod")
 	g.helper("godeZNullHook")
-	if g.info.ZodV3 {
-		g.helper("godeZV3On")
+}
+
+// zodV3 reports whether a zod call is on the z of zod/v3, whose schemas
+// have zod 3's issues: a program may use both, as a package of zod 3 in a
+// program of zod 4.
+func (g *gen) zodV3(e *syntax.CallExpr) bool {
+	x := e.Fn.(*syntax.MemberExpr).X
+	for {
+		m, ok := x.(*syntax.MemberExpr)
+		if !ok {
+			break
+		}
+		x = m.X
 	}
+	id, ok := x.(*syntax.Ident)
+	return ok && g.info.Uses[id] != nil && g.info.Uses[id].GoName == "godeZ3"
 }
 
 func (g *gen) zodMember(x string, info *check.MemberInfo) string {
@@ -172,6 +181,20 @@ func (g *gen) zodAs(v string, t *check.Type) string {
 
 func (g *gen) zodCall(e *syntax.CallExpr, ci *check.CallInfo) string {
 	g.zodHelpers()
+	out := g.zodCallOf(e, ci)
+	if g.zodV3(e) && check.IsZodSchema(g.typeOf(e)) {
+		switch ci.Builtin {
+		case "zod.z.optional", "zod.z.nullable", "zod.z.nullish":
+		default:
+			if strings.HasPrefix(ci.Builtin, "zod.z.") || strings.HasPrefix(ci.Builtin, "zod.coerce.") {
+				return "godeZ3(" + out + ")"
+			}
+		}
+	}
+	return out
+}
+
+func (g *gen) zodCallOf(e *syntax.CallExpr, ci *check.CallInfo) string {
 	arg := func(i int) string { return g.expr(e.Args[i]) }
 	recv := func() string { return g.expr(e.Fn.(*syntax.MemberExpr).X) }
 	kind, method, _ := strings.Cut(strings.TrimPrefix(ci.Builtin, "zod."), ".")

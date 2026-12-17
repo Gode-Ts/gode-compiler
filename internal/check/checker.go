@@ -232,9 +232,6 @@ type Info struct {
 	// "nonnull" (x! or x as T, with x a T | null), or "dynamic" (an
 	// unknown read as T).
 	Asserts map[*syntax.AssertExpr]string
-	// ZodV3 is set when the program validates with zod 3 (zod/v3): the
-	// runtime gives zod 3's issues.
-	ZodV3 bool
 	// LitSpreads holds the spreads of object literals into a typed one,
 	// ...{ a: 1 } or ...(ok ? { a: 1 } : {}): their properties set the
 	// fields as properties do, where the condition says.
@@ -554,10 +551,9 @@ type Checker struct {
 	fn             *funcCtx
 	libs           []Library
 	usedLib        Library
-	// zodVersion is the zod the program imports, 3 (zod/v3) or 4, and
-	// zodTypes the types it imports from it by their local names.
-	zodVersion int
-	zodTypes   map[string]string
+	// zodTypes are the types a program imports from zod by their local
+	// names.
+	zodTypes map[string]string
 	// inTemplate counts the template signatures of generic functions
 	// being read, whose types only guide inference.
 	inTemplate int

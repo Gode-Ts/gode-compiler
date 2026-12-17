@@ -1055,7 +1055,10 @@ schemas, with zod 3's issues (`invalid_string`, `invalid_enum_value`,
 `invalid_literal`, `invalid_date`) and messages ("Required", "Expected
 string, received number", "String must contain at least 3
 character(s)"), and a union that reports its first option that read the
-input's type. A program imports `zod` or `zod/v3`, not both.
+input's type. A program may import both, as a package of zod 3 in a
+program of zod 4: each schema has the issues of the zod whose `z` made
+it, and the schemas made from it (`.optional()`, `.min()`, `.array()`)
+too.
 
 Not supported: the async methods, `z.record`, `z.tuple`, discriminated
 unions, `superRefine`, messages written as functions, and the issue
