@@ -81,6 +81,8 @@ func TestPackageTypingsDiagnostics(t *testing.T) {
 	cases := map[string]struct{ src, want string }{
 		"unsupported result": {`import { bad } from "textcase"
 export function f(): void { bad(1) }`, `GODE_BIND_005 warning: "bad" from "textcase" is used with opaque JavaScript values (unknown) where gode cannot represent its types: its result: type RegExp is not supported (read from `},
+		"source without return type": {`import { summary, note } from "srckit"
+export function f(): string { return JSON.stringify(summary(note("x"))) }`, `GODE_BIND_005 warning: "summary" from "srckit" is used with opaque JavaScript values (unknown) where gode cannot represent its types: it has no return type (read from `},
 		"opaque result is unknown": {`import { bad } from "textcase"
 export function f(): number { return bad(1).length }`, `property "length" does not exist on unknown`},
 		"no typings": {`import x from "nothing-here"

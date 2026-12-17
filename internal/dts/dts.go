@@ -241,12 +241,35 @@ func declFile(path string) string {
 		}
 	}
 	tries = append(tries, base+".d.ts", base+".d.mts", base+".d.cts", filepath.Join(base, "index.d.ts"))
+	// A package published as TypeScript sources, as Zentra's are
+	// ("exports": "./src/index.ts"), has no declaration files: its
+	// sources declare its types.
+	if isSource(path) {
+		tries = append(tries, path)
+	}
+	tries = append(tries, base+".ts", base+".tsx", base+".mts", filepath.Join(base, "index.ts"), filepath.Join(base, "index.tsx"))
 	for _, t := range tries {
 		if info, err := os.Stat(t); err == nil && !info.IsDir() {
 			return t
 		}
 	}
 	return ""
+}
+
+// isSource reports whether path is a TypeScript source, not a declaration
+// file.
+func isSource(path string) bool {
+	for _, ext := range []string{".d.ts", ".d.mts", ".d.cts"} {
+		if strings.HasSuffix(path, ext) {
+			return false
+		}
+	}
+	for _, ext := range []string{".ts", ".tsx", ".mts", ".cts"} {
+		if strings.HasSuffix(path, ext) {
+			return true
+		}
+	}
+	return false
 }
 
 // ---- scopes ----

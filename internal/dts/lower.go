@@ -515,7 +515,14 @@ func (l *loader) signature(fd *syntax.FuncDecl, s *fileScope, sub substs) (*synt
 		out.Params = append(out.Params, &syntax.Param{Pos: p.Pos, Name: p.Name, Type: t, Optional: p.Optional})
 	}
 	if fd.Result == nil {
-		return nil, errors.New("it has no return type")
+		if !l.opaque {
+			return nil, errors.New("it has no return type")
+		}
+		// A function of a package's TypeScript sources whose result
+		// TypeScript infers from its body: an opaque value.
+		l.opaqueWhy = append(l.opaqueWhy, "it has no return type")
+		out.Result = named("unknown")
+		return out, nil
 	}
 	if fd.Result.Kind == syntax.TypeName && fd.Result.Name == "never" {
 		// It always throws.

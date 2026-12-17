@@ -25,6 +25,8 @@ import type { Card } from "cardkit"
 import { createCard, completeCard, cardStatus, openCards } from "cardflow"
 import { succeed, fail, isOk, emptyResult } from "resultkit"
 import type { Envelope } from "resultkit"
+import { note, tagged, describeNote, summary } from "srckit"
+import type { Note } from "srckit"
 import ago from "plugkit/plugin/ago.js"
 import "plugkit/plugin/hello.js"
 
@@ -385,4 +387,7 @@ export async function main(): Promise<void> {
   console.log(isOk(env), isOk(failed), JSON.stringify(failed), JSON.stringify(emptyResult))
   const raw: unknown = succeed("x", ["w"])
   console.log(typeof raw === "string", JSON.stringify(raw))
+  // A package of TypeScript sources, typed from them.
+  const n: Note = tagged(tagged(note("  revisar contrato "), "api"), "zentra")
+  console.log(describeNote(n), n.tags.length, n.tags[1].name, JSON.stringify(summary(n)))
 }

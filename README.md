@@ -959,7 +959,11 @@ import validator from "validator" // types from @types/validator
 ```
 
 godec reads each package's own declarations (`types`, `typings` or
-`exports` in its package.json, `index.d.ts`, or `@types/name`), following
+`exports` in its package.json, `index.d.ts`, or `@types/name`), or, for a
+package published as TypeScript sources without declaration files (as
+Zentra's are, `"exports": "./src/index.ts"`), its sources, `.ts` and `.tsx`,
+whose bodies it skips; a declaration file beside a source wins. A function
+of the sources without a return type returns an opaque value. godec follows
 re-exports, `export =`, namespaces and `typeof` across files, and keeps what
 gode can call: type parameters become their defaults or constraints, every
 overload gode can represent is kept (a call picks the first that takes its
