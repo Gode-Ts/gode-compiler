@@ -1,0 +1,41 @@
+invalid_type@: Expected string, received number
+invalid_type@a: Required
+too_small@: String must contain at least 3 character(s)
+too_big@: String must contain at most 2 character(s)
+too_big@: String must contain exactly 2 character(s)
+invalid_string@: Invalid email
+invalid_string@: Invalid uuid
+invalid_string@: Invalid url
+invalid_type@: Expected integer, received float
+too_small@: Number must be greater than 0
+too_small@: Number must be greater than or equal to 0
+too_big@: Number must be less than or equal to 5
+invalid_type@: Expected number, received nan
+custom@: Invalid input
+invalid_type@: Expected date, received string
+invalid_date@: Invalid date
+invalid_literal@: Invalid literal value, expected 5
+invalid_enum_value@: Invalid enum value. Expected 'a' | 'b', received 'c'
+too_small@: Array must contain at least 1 element(s)
+invalid_string@: Invalid
+invalid_string@: Invalid input: must start with "a"
+unrecognized_keys@: Unrecognized key(s) in object: 'b'
+invalid_type@a: Expected number, received string | invalid_type@b: Required
+ok "2024-01-15T10:30:00Z"
+invalid_string@: Invalid datetime
+ok "2024-01-15T10:30:00+03:00"
+invalid_string@: Invalid datetime
+day ok "2024-02-29"
+day ok "2024-05-06"
+day ok "2024-05-06"
+day invalid_union@: Invalid input
+day invalid_union@: Invalid input
+cents ok 5
+cents ok 12
+cents invalid_type@: Expected number, received nan
+cents invalid_type@: Expected number, received nan
+cents too_small@: Number must be greater than or equal to 0
+cents invalid_type@: Expected integer, received float
+cents invalid_type@: Expected number, received nan
+ok "name" invalid_enum_value@: Invalid enum value. Expected 'name' | 'date', received 'x'
+ok {}

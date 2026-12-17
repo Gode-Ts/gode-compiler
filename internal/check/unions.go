@@ -355,8 +355,8 @@ func (c *Checker) mixedUnion(pos syntax.Pos, members []*Type) *Type {
 				return nil
 			}
 			objs = append(objs, m)
-		case KRecord:
-			// string | Record<string, unknown>: the Record is the one
+		case KRecord, KDate:
+			// string | Record<string, unknown>, string | Date: the one
 			// object type of the union.
 			objs = append(objs, m)
 		default:
@@ -366,7 +366,7 @@ func (c *Checker) mixedUnion(pos syntax.Pos, members []*Type) *Type {
 	if len(prims) == 0 || len(objs) == 0 {
 		return nil
 	}
-	if len(objs) > 1 && slices.ContainsFunc(objs, func(o *Type) bool { return o.Kind == KRecord }) {
+	if len(objs) > 1 && slices.ContainsFunc(objs, func(o *Type) bool { return o.Kind == KRecord || o.Kind == KDate }) {
 		return nil
 	}
 	if len(objs) > 1 {
@@ -389,7 +389,7 @@ func IsMixedUnion(t *Type) bool {
 		switch m.Kind {
 		case KString, KNumber, KBool:
 			prim = true
-		case KRecord:
+		case KRecord, KDate:
 			obj = true
 		case KStruct:
 			if m.Struct.External {
@@ -441,7 +441,7 @@ func typeofNarrowed(t *Type, name string, eq bool) *Type {
 	var in []*Type
 	for _, m := range u.Members {
 		got := typeofName(m)
-		if m.Kind == KStruct || m.Kind == KRecord {
+		if m.Kind == KStruct || m.Kind == KRecord || m.Kind == KDate {
 			got = "object"
 		}
 		if (got == name) == eq {

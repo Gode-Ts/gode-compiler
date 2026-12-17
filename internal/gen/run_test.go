@@ -97,7 +97,7 @@ func compileProgram(path string, src []byte) (string, error) {
 	if diags.HasErrors() {
 		return "", diagError(diags.String())
 	}
-	libs := []check.Library{check.Zod{}}
+	libs := []check.Library{check.Zod{}, check.Neverthrow{}, check.NodeCrypto{}}
 	wanted := map[string]string{}
 	for _, imp := range file.Imports {
 		if check.IsGoImport(imp.Source) {

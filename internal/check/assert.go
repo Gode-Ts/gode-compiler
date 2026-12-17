@@ -40,6 +40,20 @@ func (c *Checker) assertExpr(e *syntax.AssertExpr, expected *Type) *Type {
 		return x
 	}
 	t := c.resolveType(e.Type)
+	if inner, ok := e.X.(*syntax.AssertExpr); ok && IsZodSchema(t) && inner.Op == "as" {
+		// schema as unknown as ZodType<string>: the schema, read as
+		// giving what the type says.
+		if s := c.expr(inner.X, nil); IsZodSchema(s) {
+			if it := c.resolveType(inner.Type); it.Kind == KUnknown {
+				c.Info.Types[inner] = s
+				c.Info.Asserts[inner] = "same"
+				c.Info.Asserts[e] = "same"
+				info := *s.Zod
+				info.Out = t.Zod.Out
+				return zodSchema(&info)
+			}
+		}
+	}
 	// JSON.parse(text) as T decodes T; an object or array literal takes
 	// T's shape.
 	x := c.expr(e.X, t)

@@ -664,6 +664,16 @@ func (c *Checker) instanceOf(e *syntax.BinaryExpr) *Type {
 		}
 		return Bool
 	}
+	if ok && id.Name == "Date" && c.classes["Date"] == nil {
+		// value instanceof Date, of string | Date or unknown: a Date.
+		u := NonNull(x)
+		if x.Kind != KInvalid && x.Kind != KUnknown && x.Kind != KDate && !(IsMixedUnion(u) && slices.ContainsFunc(u.Members, func(m *Type) bool { return m.Kind == KDate })) {
+			c.errorf(e.Pos, "GODE_SUBSET_001", "instanceof Date needs a Date, an unknown or a union with Date on the left, not %s", x)
+		}
+		c.Info.InstanceOf[e] = nil
+		c.Info.NarrowTypes[e] = DateT
+		return Bool
+	}
 	var ci *ClassInfo
 	if ok {
 		ci = c.classes[id.Name]
@@ -707,6 +717,9 @@ func (c *Checker) staticFields(f *syntax.File) {
 				continue
 			}
 			name := cd.Name + "." + fd.Name
+			if fd.Value != nil {
+				c.declareLiteralConsts(fd.Value)
+			}
 			c.moduleVar(&syntax.VarStmt{Pos: fd.Pos, Name: name, Type: fd.Type, Value: fd.Value, Const: fd.Readonly})
 			if sym := c.module.syms[name]; sym != nil {
 				sym.GoName = "mod" + ci.GoName + "_" + names.Exported(goLocal(fd.Name))
@@ -1244,4 +1257,35 @@ func (ci *ClassInfo) JSName() string {
 		return ci.Written
 	}
 	return ci.Name
+}
+
+// declareLiteralConsts declares, before the static fields, the top-level
+// constants of literal values an initializer reads, as
+// static readonly message = MESSAGE.
+func (c *Checker) declareLiteralConsts(e syntax.Expr) {
+	syntax.Walk(e, func(n any) bool {
+		id, ok := n.(*syntax.Ident)
+		if !ok {
+			return true
+		}
+		top := c.topVars[id.Name]
+		if top == nil || top.done || !top.stmt.Const || top.stmt.Value == nil || top.stmt.Type != nil {
+			return true
+		}
+		switch v := top.stmt.Value.(type) {
+		case *syntax.StringLit, *syntax.NumberLit, *syntax.BoolLit:
+		case *syntax.TemplateLit:
+			if len(v.Exprs) > 0 {
+				return true
+			}
+		default:
+			return true
+		}
+		savedPath, savedScope, savedFn := c.path, c.scope, c.fn
+		c.path, c.scope, c.fn = top.path, c.module, nil
+		c.moduleVar(top.stmt)
+		c.path, c.scope, c.fn = savedPath, savedScope, savedFn
+		top.done = true
+		return true
+	})
 }

@@ -1,0 +1,364 @@
+package check
+
+import (
+	"github.com/Gode-Ts/gode-compiler/internal/syntax"
+)
+
+// Neverthrow types the neverthrow package, import { ok, err, Result } from
+// "neverthrow": a Result<T, E> is a value of the library, ok or not, that
+// holds a T or an E. Go keeps every Result as one struct whose value and
+// error are any, so a Result<T, never> is a Result<T, E> as it is, and
+// each read gives the type the program reads it as.
+type Neverthrow struct{}
+
+// The library types of neverthrow.
+const (
+	LibResult    = "neverthrow.Result"
+	LibNever     = "never"
+	libResultFn  = "neverthrow.fn"  // ok and err, called bare
+	libResultMod = "neverthrow.mod" // import * as nt
+)
+
+// Never is the type of a value there never is: the error of ok(v), the
+// value of err(e). It is assignable to every type.
+var Never = &Type{Kind: KLib, Lib: LibNever}
+
+// ResultOf is Result<t, e>.
+func ResultOf(t, e *Type) *Type {
+	return &Type{Kind: KLib, Lib: LibResult, Members: []*Type{t, e}}
+}
+
+// IsResult reports whether t is a Result of neverthrow.
+func IsResult(t *Type) bool { return t != nil && t.Kind == KLib && t.Lib == LibResult }
+
+// ResultValue and ResultError are the T and the E of a Result<T, E>.
+func ResultValue(t *Type) *Type { return t.Members[0] }
+func ResultError(t *Type) *Type { return t.Members[1] }
+
+func isNeverT(t *Type) bool { return t != nil && t.Kind == KLib && t.Lib == LibNever }
+
+func (Neverthrow) Bind(c *Checker, imp *syntax.Import) bool {
+	if imp.Source != "neverthrow" {
+		return false
+	}
+	if c.resultTypes == nil {
+		c.resultTypes = map[string]string{}
+	}
+	fn := func(local, name string) {
+		c.Declare(&Symbol{Name: local, GoName: "godeResult_" + name, Kind: SymLib, Type: &Type{Kind: KLib, Lib: libResultFn + "." + name}, Const: true})
+	}
+	if imp.Namespace != "" {
+		c.errorf(imp.Pos, "GODE_BIND_003", "gode supports neverthrow through its names, as import { ok, err, Result } from \"neverthrow\"")
+	}
+	for i, name := range imp.Names {
+		local := name
+		if i < len(imp.Locals) {
+			local = imp.Locals[i]
+		}
+		switch name {
+		case "ok", "err":
+			fn(local, name)
+		case "Result", "Ok", "Err":
+			c.resultTypes[local] = "Result"
+		case "ResultAsync", "okAsync", "errAsync", "fromThrowable", "fromPromise", "fromSafePromise", "fromAsyncThrowable", "safeTry", "combine", "combineWithAllErrors":
+			// Bound so that a file that imports them compiles; using
+			// them is an error.
+			if name == "ResultAsync" {
+				c.resultTypes[local] = "ResultAsync"
+			}
+			c.Declare(&Symbol{Name: local, GoName: "godeResult_" + name, Kind: SymLib, Type: &Type{Kind: KLib, Lib: libResultFn + ".unsupported." + name}, Const: true})
+		default:
+			c.errorf(imp.Pos, "GODE_BIND_003", "neverthrow's %q is not supported; gode supports Result, ok and err", name)
+		}
+	}
+	return true
+}
+
+func (Neverthrow) TypeNamed(name string) (*Type, bool) { return nil, false }
+
+// resultTypeRef resolves Result<T, E> written with the name local, or
+// false if local is not one of neverthrow's types.
+func (c *Checker) resultTypeRef(te *syntax.TypeExpr) (*Type, bool) {
+	kind, ok := c.resultTypes[te.Name]
+	if !ok {
+		return nil, false
+	}
+	if kind == "ResultAsync" {
+		c.errorf(te.Pos, "GODE_SUBSET_001", "ResultAsync is not supported yet")
+		return Invalid, true
+	}
+	if len(te.Args) != 2 {
+		c.errorf(te.Pos, "GODE_TYPE_001", "Result needs the type of its value and of its error, as Result<User, Error>")
+		return Invalid, true
+	}
+	return ResultOf(c.resolveType(te.Args[0]), c.resolveType(te.Args[1])), true
+}
+
+func (Neverthrow) Member(c *Checker, e *syntax.MemberExpr, recv *Type) (*Type, bool) {
+	if !IsResult(recv) {
+		return nil, false
+	}
+	switch e.Name {
+	case "value":
+		// r.value, read where r.isOk() holds: the value, and T's zero
+		// value where it does not.
+		c.Info.Members[e] = &MemberInfo{Lib: "neverthrow.value"}
+		return ResultValue(recv), true
+	case "error":
+		c.Info.Members[e] = &MemberInfo{Lib: "neverthrow.error"}
+		return ResultError(recv), true
+	}
+	return nil, false
+}
+
+func (Neverthrow) Index(c *Checker, e *syntax.IndexExpr, recv *Type) (*Type, bool) {
+	return nil, false
+}
+
+func (Neverthrow) TopLevel(c *Checker, stmt syntax.Stmt) bool { return false }
+
+func (Neverthrow) Finish(c *Checker) {}
+
+func (Neverthrow) Call(c *Checker, e *syntax.CallExpr, recv *Type, method string) (*Type, bool) {
+	if method == "" && recv.Kind == KLib && len(recv.Lib) > len(libResultFn) && recv.Lib[:len(libResultFn)] == libResultFn {
+		return c.resultFn(e, recv.Lib[len(libResultFn)+1:]), true
+	}
+	if !IsResult(recv) {
+		return nil, false
+	}
+	return c.resultMethod(e, recv, method), true
+}
+
+// resultFn checks ok(v) and err(e). Where a Result<T, E> is expected, it
+// is one: v is checked as a T.
+func (c *Checker) resultFn(e *syntax.CallExpr, name string) *Type {
+	expected := c.callExpected
+	if name != "ok" && name != "err" {
+		c.errorf(e.Pos, "GODE_SUBSET_001", "neverthrow's %s is not supported yet; gode supports Result, ok and err", name[len("unsupported."):])
+		c.args(e.Args)
+		return Invalid
+	}
+	if len(e.Args) != 1 {
+		c.errorf(e.Pos, "GODE_TYPE_002", "%s takes one value", name)
+		c.args(e.Args)
+		return Invalid
+	}
+	c.Info.Calls[e] = &CallInfo{Kind: CallLib, Builtin: "neverthrow." + name}
+	if expected != nil && IsResult(expected) {
+		want := ResultValue(expected)
+		if name == "err" {
+			want = ResultError(expected)
+		}
+		if want.Kind == KVoid {
+			// ok(undefined) of a Result<void, E>.
+			if t := c.expr(e.Args[0], nil); t.Kind != KNull && t.Kind != KVoid && t.Kind != KInvalid {
+				c.errorf(e.Args[0].ExprPos(), "GODE_TYPE_002", "expected undefined, got %s", t)
+			}
+			return expected
+		}
+		if !isNeverT(want) {
+			c.want(e.Args[0], c.expr(e.Args[0], want), want)
+			return expected
+		}
+	}
+	t := c.expr(e.Args[0], nil)
+	if t.Kind == KNull || t.Kind == KVoid {
+		c.errorf(e.Args[0].ExprPos(), "GODE_TYPE_001", "cannot infer the type of %s(...); give the Result a type", name)
+		return Invalid
+	}
+	if name == "ok" {
+		return ResultOf(t, Never)
+	}
+	return ResultOf(Never, t)
+}
+
+// resultMethod checks the methods of a Result<T, E>.
+func (c *Checker) resultMethod(e *syntax.CallExpr, recv *Type, method string) *Type {
+	t, er := ResultValue(recv), ResultError(recv)
+	info := func(res *Type) *Type {
+		c.Info.Calls[e] = &CallInfo{Kind: CallLib, Builtin: "neverthrow.result." + method, Recv: recv}
+		return res
+	}
+	argc := func(n int) bool {
+		if len(e.Args) != n {
+			c.errorf(e.Pos, "GODE_TYPE_002", "%s takes %d argument(s)", method, n)
+			c.args(e.Args)
+			return false
+		}
+		return true
+	}
+	// callback checks a function of one parameter of type p, and returns
+	// what it returns.
+	callback := func(arg syntax.Expr, p *Type) *Type {
+		want := &Type{Kind: KFunc, Func: &Func{Params: []*Type{p}, Names: []string{"v"}}}
+		ft := c.expr(arg, want)
+		if ft.Kind != KFunc || ft.Func.Result == nil || ft.Func.Result.Kind == KVoid {
+			if ft.Kind != KInvalid {
+				c.errorf(arg.ExprPos(), "GODE_TYPE_002", "%s needs a function that returns a value", method)
+			}
+			return Invalid
+		}
+		if ft.Func.Async {
+			c.errorf(arg.ExprPos(), "GODE_SUBSET_001", "async callbacks of %s are not supported", method)
+			return Invalid
+		}
+		if len(ft.Func.Params) > 0 && !Assignable(p, ft.Func.Params[0]) {
+			c.errorf(arg.ExprPos(), "GODE_TYPE_002", "%s needs a function of %s, got %s", method, p, ft)
+			return Invalid
+		}
+		return ft.Func.Result
+	}
+	switch method {
+	case "isOk", "isErr":
+		if !argc(0) {
+			return Invalid
+		}
+		return info(Bool)
+	case "_unsafeUnwrap":
+		if !argc(0) {
+			return Invalid
+		}
+		return info(t)
+	case "_unsafeUnwrapErr":
+		if !argc(0) {
+			return Invalid
+		}
+		return info(er)
+	case "unwrapOr":
+		if !argc(1) {
+			return Invalid
+		}
+		if isNeverT(t) {
+			return info(c.expr(e.Args[0], nil))
+		}
+		c.want(e.Args[0], c.expr(e.Args[0], t), t)
+		return info(t)
+	case "map":
+		if !argc(1) {
+			return Invalid
+		}
+		u := callback(e.Args[0], t)
+		if u.Kind == KInvalid {
+			return Invalid
+		}
+		return info(ResultOf(u, er))
+	case "mapErr":
+		if !argc(1) {
+			return Invalid
+		}
+		f := callback(e.Args[0], er)
+		if f.Kind == KInvalid {
+			return Invalid
+		}
+		return info(ResultOf(t, f))
+	case "andThen", "orElse":
+		if !argc(1) {
+			return Invalid
+		}
+		p := t
+		if method == "orElse" {
+			p = er
+		}
+		r := callback(e.Args[0], p)
+		if r.Kind == KInvalid {
+			return Invalid
+		}
+		if !IsResult(r) {
+			c.errorf(e.Args[0].ExprPos(), "GODE_TYPE_002", "%s needs a function that returns a Result, got %s", method, r)
+			return Invalid
+		}
+		if method == "orElse" {
+			v, ok := joinResultTypes(t, ResultValue(r))
+			if !ok {
+				c.errorf(e.Pos, "GODE_TYPE_002", "orElse: the values %s and %s have no type in common", t, ResultValue(r))
+				return Invalid
+			}
+			return info(ResultOf(v, ResultError(r)))
+		}
+		joined, ok := joinResultTypes(er, ResultError(r))
+		if !ok {
+			c.errorf(e.Pos, "GODE_TYPE_002", "andThen: the errors %s and %s have no type in common", er, ResultError(r))
+			return Invalid
+		}
+		return info(ResultOf(ResultValue(r), joined))
+	case "match":
+		if !argc(2) {
+			return Invalid
+		}
+		a := callback(e.Args[0], t)
+		b := callback(e.Args[1], er)
+		if a.Kind == KInvalid || b.Kind == KInvalid {
+			return Invalid
+		}
+		joined, ok := joinResultTypes(a, b)
+		if !ok {
+			c.errorf(e.Pos, "GODE_TYPE_002", "match: the functions return %s and %s, which have no type in common", a, b)
+			return Invalid
+		}
+		return info(joined)
+	}
+	c.errorf(e.Pos, "GODE_SUBSET_001", "Result.%s is not supported; gode supports isOk, isErr, map, mapErr, andThen, orElse, match, unwrapOr, value and error", method)
+	c.args(e.Args)
+	return Invalid
+}
+
+// joinResultTypes is the type of a value that is an a or a b: never
+// gives way, one assignable to the other gives the other, and two errors
+// are an Error.
+func joinResultTypes(a, b *Type) (*Type, bool) {
+	switch {
+	case isNeverT(a):
+		return b, true
+	case isNeverT(b):
+		return a, true
+	case Identical(a, b):
+		return a, true
+	case IsResult(a) && IsResult(b):
+		v, ok := joinResultTypes(ResultValue(a), ResultValue(b))
+		if !ok {
+			return nil, false
+		}
+		e, ok := joinResultTypes(ResultError(a), ResultError(b))
+		if !ok {
+			return nil, false
+		}
+		return ResultOf(v, e), true
+	case Assignable(a, b):
+		return b, true
+	case Assignable(b, a):
+		return a, true
+	case isErrorish(a) && isErrorish(b):
+		return ErrorT, true
+	}
+	return nil, false
+}
+
+func isErrorish(t *Type) bool {
+	if t.Kind == KError {
+		return true
+	}
+	ci := classOf(t)
+	return ci != nil && t.Kind == KStruct && ci.Root().ErrorBase
+}
+
+// resultAssignable reports whether a Result<T, E> passes as a Result<U,
+// F>: Go holds both alike, and reads the value as a U.
+func resultAssignable(src, dst *Type) bool {
+	for i := range 2 {
+		s, d := src.Members[i], dst.Members[i]
+		if isNeverT(s) || Identical(s, d) || d.Kind == KUnknown {
+			continue
+		}
+		if isErrorish(s) && d.Kind == KError {
+			continue
+		}
+		if sc, dc := classOf(s), classOf(d); sc != nil && dc != nil && s.Kind == KStruct && d.Kind == KStruct && sc.IsA(dc) && dc.Hierarchy() {
+			continue
+		}
+		if d.Kind == KNullable && Identical(s, d.Elem) {
+			continue
+		}
+		return false
+	}
+	return true
+}

@@ -42,18 +42,60 @@ func init() {
 func godeZMsg(s string) *string { return &s }
 `
 	helperDefs["godeZod"] = helperDef{imports: imports, deps: []string{"godeJSON", "godeRecord", "godeAs"}, code: src}
+	helperDefs["godeZV3On"] = helperDef{deps: []string{"godeZod"}, code: `
+var godeZV3Set = func() bool { godeZV3 = true; return true }()
+`}
+	helperDefs["godeZDateHook"] = helperDef{deps: []string{"godeZod", "godeDate"}, code: `
+var godeZDateSet = func() bool {
+	godeZDateMS = func(v any) (float64, bool) {
+		if d, ok := v.(*godeDate); ok && d != nil {
+			return d.ms, true
+		}
+		return 0, false
+	}
+	return true
+}()
+`}
 }
 
 func (g *gen) zodType(t *check.Type) string {
-	g.helper("godeZod")
-	if t.Lib == check.LibZodError {
+	g.zodHelpers()
+	switch t.Lib {
+	case check.LibZodError:
 		return "*GodeZodError"
+	case check.LibZodCtx:
+		return "*godeZCtx"
 	}
 	return "*godeZod"
 }
 
+// zodFn is the function argument i of a zod call, which the runtime
+// calls: a function that throws, as refine(isValid) of one that may, panics
+// with its error, as function values do.
+func (g *gen) zodFn(e *syntax.CallExpr, i int) string {
+	f := g.expr(e.Args[i])
+	if ft := g.typeOf(e.Args[i]); ft.Kind == check.KFunc && ft.Func.Throws && !ft.Func.Async {
+		return g.panicking(f, ft.Func)
+	}
+	return f
+}
+
+// zodHelpers adds the runtime, set for zod 3 where the program imports
+// zod/v3.
+func (g *gen) zodHelpers() {
+	g.helper("godeZod")
+	if g.info.ZodV3 {
+		g.helper("godeZV3On")
+	}
+}
+
 func (g *gen) zodMember(x string, info *check.MemberInfo) string {
+	if code, ok := strings.CutPrefix(info.Lib, "zod.code."); ok {
+		return strconv.Quote(code)
+	}
 	switch info.Lib {
+	case "zod.NEVER":
+		return "nil"
 	case "zod.issues":
 		return x + ".Issues"
 	case "zod.message":
@@ -125,7 +167,7 @@ func (g *gen) zodAs(v string, t *check.Type) string {
 }
 
 func (g *gen) zodCall(e *syntax.CallExpr, ci *check.CallInfo) string {
-	g.helper("godeZod")
+	g.zodHelpers()
 	arg := func(i int) string { return g.expr(e.Args[i]) }
 	recv := func() string { return g.expr(e.Fn.(*syntax.MemberExpr).X) }
 	kind, method, _ := strings.Cut(strings.TrimPrefix(ci.Builtin, "zod."), ".")
@@ -134,6 +176,13 @@ func (g *gen) zodCall(e *syntax.CallExpr, ci *check.CallInfo) string {
 		switch method {
 		case "string", "number", "boolean", "unknown", "any", "null", "undefined":
 			return fmt.Sprintf("godeZNew(%q, %s)", method, g.zodMsg(e, 0))
+		case "date":
+			g.helper("godeZDateHook")
+			return fmt.Sprintf("godeZDate(%s)", g.zodMsg(e, 0))
+		case "preprocess":
+			ft := g.typeOf(e.Args[0]).Func
+			f := g.zodFn(e, 0)
+			return fmt.Sprintf("godeZPreprocess(func(v any) any { return %s }, %s)", g.convert(paren(f)+"(v)", ft.Result, check.Unknown), arg(1))
 		case "int":
 			m := g.zodMsg(e, 0)
 			return fmt.Sprintf("godeZNew(\"number\", %s).Int(%s)", m, m)
@@ -142,6 +191,9 @@ func (g *gen) zodCall(e *syntax.CallExpr, ci *check.CallInfo) string {
 		case "literal":
 			return fmt.Sprintf("godeZLiteral(%s, %s)", g.zodMsg(e, 1), check.ZodLiteral(e.Args[0]))
 		case "enum":
+			if _, ok := e.Args[0].(*syntax.ArrayLit); !ok {
+				return fmt.Sprintf("godeZEnum(%s, %s...)", g.zodMsg(e, 1), arg(0))
+			}
 			var vals []string
 			for _, el := range e.Args[0].(*syntax.ArrayLit).Elems {
 				vals = append(vals, strconv.Quote(el.(*syntax.StringLit).Value))
@@ -177,6 +229,20 @@ func (g *gen) zodCall(e *syntax.CallExpr, ci *check.CallInfo) string {
 		}
 	case "coerce":
 		return fmt.Sprintf("godeZCoerce(%q, %s)", method, g.zodMsg(e, 0))
+	case "ctx":
+		lit := e.Args[0].(*syntax.ObjectLit)
+		code, msg, path := `"custom"`, `""`, "nil"
+		for _, p := range lit.Props {
+			switch p.Key {
+			case "code":
+				code = g.expr(p.Value)
+			case "message":
+				msg = g.expr(p.Value)
+			case "path":
+				path = g.convert(g.expr(p.Value), g.typeOf(p.Value), check.ArrayOf(check.Unknown))
+			}
+		}
+		return fmt.Sprintf("%s.AddIssue(%s, %s, %s)", recv(), code, msg, path)
 	case "e":
 		return g.zodAs("godeZFlatten("+recv()+")", g.typeOf(e))
 	case "s":
@@ -299,7 +365,7 @@ func (g *gen) zodMethod(e *syntax.CallExpr, method string, recv func() string, a
 	case "default":
 		return call("Default", "func() any { return "+arg(0)+" }")
 	case "refine":
-		fn := arg(0)
+		fn := g.zodFn(e, 0)
 		opts := func(name string) string {
 			if len(e.Args) < 2 {
 				return map[string]string{"message": "nil", "path": "nil", "abort": "false"}[name]
@@ -308,7 +374,23 @@ func (g *gen) zodMethod(e *syntax.CallExpr, method string, recv func() string, a
 		}
 		return call("Refine", fmt.Sprintf("func(v any) bool { return %s(%s) }", paren(fn), g.zodAs("v", out)), opts("message"), opts("path"), opts("abort"))
 	case "transform":
-		return call("Transform", fmt.Sprintf("func(v any) any { return %s(%s) }", paren(arg(0)), g.zodAs("v", out)))
+		if ft := g.typeOf(e.Args[0]).Func; len(ft.Params) == 2 {
+			return call("TransformCtx", fmt.Sprintf("func(v any, ctx *godeZCtx) any { return %s(%s, ctx) }", paren(g.zodFn(e, 0)), g.zodAs("v", out)))
+		}
+		return call("Transform", fmt.Sprintf("func(v any) any { return %s(%s) }", paren(g.zodFn(e, 0)), g.zodAs("v", out)))
+	case "datetime":
+		format, msg := `"datetime"`, "nil"
+		if len(e.Args) == 1 {
+			if lit, ok := e.Args[0].(*syntax.ObjectLit); ok {
+				for _, p := range lit.Props {
+					if p.Key == "offset" && p.Value.(*syntax.BoolLit).Value {
+						format = `"datetime_offset"`
+					}
+				}
+			}
+			msg = g.zodMsg(e, 0)
+		}
+		return call("Format", format, msg)
 	}
 	panic("gen: zod method " + method)
 }

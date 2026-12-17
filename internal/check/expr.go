@@ -61,8 +61,15 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 			return Invalid
 		case SymFunc:
 			if sym.Func.progGeneric != nil {
-				c.errorf(e.Pos, "GODE_SUBSET_001", "generic function %s can only be called; wrap it in an arrow function to pass it", e.Name)
-				return Invalid
+				inst := c.genericValue(e.Pos, sym.Func)
+				if inst == nil {
+					c.errorf(e.Pos, "GODE_SUBSET_001", "generic function %s can only be called; wrap it in an arrow function to pass it", e.Name)
+					return Invalid
+				}
+				view := *sym
+				view.Func, view.GoName, view.Type = inst, inst.GoName, &Type{Kind: KFunc, Func: inst.Type}
+				sym = &view
+				c.useSymbol(e, sym)
 			}
 			c.funcResult(sym.Func)
 			if sym.Func.Declare {
@@ -442,6 +449,15 @@ func (c *Checker) unify(pos syntax.Pos, a, b, expected *Type) *Type {
 		}
 		c.errorf(pos, "GODE_TYPE_002", "expected %s, got %s", expected, bad)
 		return Invalid
+	case isNeverT(a):
+		return b
+	case isNeverT(b):
+		return a
+	case IsResult(a) && IsResult(b):
+		// ok ? ok(v) : err(e): a Result of both.
+		if t, ok := joinResultTypes(a, b); ok {
+			return t
+		}
 	case expected == nil || NonNull(expected).Kind == KUnknown:
 		// ok ? n : "none": number | string.
 		var ms []*Type
@@ -1673,8 +1689,12 @@ func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type
 		restAt = len(want.Params) - 1
 	}
 	for i, p := range e.Params {
-		if p.Default != nil && want != nil {
-			c.errorf(p.Pos, "GODE_SUBSET_001", "default values of callback parameters are not supported")
+		// (input = fallback) where the caller may leave it out: the
+		// expected parameter is optional, or unknown.
+		wantDefault := p.Default != nil && want != nil && i < len(want.Params) && !p.Rest &&
+			(want.Params[i].Kind == KNullable && want.Params[i].Undef || want.Params[i].Kind == KUnknown)
+		if p.Default != nil && want != nil && !wantDefault {
+			c.errorf(p.Pos, "GODE_SUBSET_001", "default values of callback parameters are supported where the parameter is optional")
 		}
 		var t *Type
 		switch {
@@ -1708,6 +1728,13 @@ func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type
 				c.errorf(p.Type.Pos, "GODE_SUBSET_001", "a rest parameter must be an array, T[], got %s", t)
 				t = Invalid
 			}
+		case wantDefault:
+			t = want.Params[i]
+			if p.Type != nil {
+				if pt := UndefOf(c.resolveType(p.Type)); !Identical(pt, t) && !(t.Kind == KUnknown && pt.Kind == KUnknown) {
+					c.errorf(p.Pos, "GODE_TYPE_002", "parameter %q should be %s", p.Name, t)
+				}
+			}
 		case p.Default != nil && want == nil:
 			// (x = 1) or (x: T = v): optional, the value or the default.
 			if p.Type != nil {
@@ -1739,7 +1766,7 @@ func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type
 		sym := &Symbol{Name: p.Name, GoName: goLocal(p.Name), Kind: SymParam, Type: t, Rest: p.Rest}
 		c.scope.syms[p.Name] = sym
 		info.Params = append(info.Params, sym)
-		if p.Default != nil && want == nil {
+		if p.Default != nil && (want == nil || wantDefault) {
 			sym.GoName += "_"
 			local := &Symbol{Name: p.Name, GoName: goLocal(p.Name), Kind: SymParam, Type: NonNull(t)}
 			info.Defaults = append(info.Defaults, &ParamDefault{Param: sym, Local: local, Value: p.Default})
@@ -1810,12 +1837,13 @@ func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type
 		if result == nil {
 			result = Void
 			for _, r := range c.fn.inferred {
-				if r.Kind != KVoid {
+				if r.Kind != KVoid && (!isNeverT(r) || result.Kind == KVoid) {
+					// return z.NEVER gives way to the other returns.
 					result = r
 				}
 			}
 			for _, r := range c.fn.inferred {
-				if !Identical(r, result) && r.Kind != KInvalid {
+				if !Identical(r, result) && r.Kind != KInvalid && !isNeverT(r) {
 					c.errorf(e.Pos, "GODE_TYPE_002", "all returns of a callback must have one type")
 					break
 				}

@@ -1,0 +1,51 @@
+package check
+
+import "github.com/Gode-Ts/gode-compiler/internal/syntax"
+
+// NodeCrypto types node:crypto's randomUUID, which Go's crypto/rand backs.
+type NodeCrypto struct{}
+
+const libNodeCrypto = "node:crypto.fn"
+
+func (NodeCrypto) Bind(c *Checker, imp *syntax.Import) bool {
+	if imp.Source != "node:crypto" && imp.Source != "crypto" {
+		return false
+	}
+	if imp.Namespace != "" || imp.Default != "" {
+		c.errorf(imp.Pos, "GODE_BIND_003", "gode supports node:crypto through its names, as import { randomUUID } from \"node:crypto\"")
+	}
+	for i, name := range imp.Names {
+		local := name
+		if i < len(imp.Locals) {
+			local = imp.Locals[i]
+		}
+		if name != "randomUUID" {
+			c.errorf(imp.Pos, "GODE_BIND_003", "node:crypto's %q is not supported; gode supports randomUUID", name)
+			continue
+		}
+		c.Declare(&Symbol{Name: local, GoName: "godeRandomUUID", Kind: SymLib, Type: &Type{Kind: KLib, Lib: libNodeCrypto + "." + name}, Const: true})
+	}
+	return true
+}
+
+func (NodeCrypto) TypeNamed(name string) (*Type, bool) { return nil, false }
+
+func (NodeCrypto) Member(c *Checker, e *syntax.MemberExpr, recv *Type) (*Type, bool) {
+	return nil, false
+}
+
+func (NodeCrypto) TopLevel(c *Checker, stmt syntax.Stmt) bool { return false }
+
+func (NodeCrypto) Finish(c *Checker) {}
+
+func (NodeCrypto) Call(c *Checker, e *syntax.CallExpr, recv *Type, method string) (*Type, bool) {
+	if method != "" || recv.Kind != KLib || recv.Lib != libNodeCrypto+".randomUUID" {
+		return nil, false
+	}
+	if len(e.Args) != 0 {
+		c.errorf(e.Pos, "GODE_TYPE_002", "randomUUID takes no arguments")
+		c.args(e.Args)
+	}
+	c.Info.Calls[e] = &CallInfo{Kind: CallLib, Builtin: "node:crypto.randomUUID"}
+	return String, true
+}

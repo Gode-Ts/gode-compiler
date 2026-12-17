@@ -863,7 +863,7 @@ func (c *converter) typeExpr(n *tree_sitter.Node) *TypeExpr {
 			return t
 		}
 	case "conditional_type":
-		if c.decl {
+		{
 			return &TypeExpr{Pos: pos, Kind: TypeConditional,
 				Elem:    c.typeExpr(n.ChildByFieldName("left")),
 				Args:    []*TypeExpr{c.typeExpr(n.ChildByFieldName("right"))},
@@ -871,7 +871,7 @@ func (c *converter) typeExpr(n *tree_sitter.Node) *TypeExpr {
 			}
 		}
 	case "infer_type":
-		if c.decl {
+		{
 			// infer X, read inside a conditional type: Args holds X.
 			t := &TypeExpr{Pos: pos, Kind: TypeName, Name: "infer"}
 			if inner := namedChildren(n); len(inner) > 0 {
@@ -914,6 +914,17 @@ func (c *converter) typeExpr(n *tree_sitter.Node) *TypeExpr {
 		{
 			if inner := namedChildren(n); len(inner) == 1 && (inner[0].Kind() == "identifier" || inner[0].Kind() == "member_expression") {
 				return &TypeExpr{Pos: pos, Kind: TypeQuery, Name: c.text(inner[0])}
+			}
+			if inner := namedChildren(n); len(inner) == 1 && inner[0].Kind() == "instantiation_expression" {
+				// typeof f<T>: the instance of a generic function.
+				fn, args := inner[0].ChildByFieldName("function"), inner[0].ChildByFieldName("type_arguments")
+				if fn != nil && fn.Kind() == "identifier" && args != nil {
+					t := &TypeExpr{Pos: pos, Kind: TypeQuery, Name: c.text(fn)}
+					for _, a := range namedChildren(args) {
+						t.Args = append(t.Args, c.typeExpr(a))
+					}
+					return t
+				}
 			}
 		}
 	case "generic_type":
@@ -963,10 +974,19 @@ func (c *converter) typeExpr(n *tree_sitter.Node) *TypeExpr {
 	return &TypeExpr{Pos: pos, Kind: TypeName, Name: "any"}
 }
 
+func hasMappedClause(sig *tree_sitter.Node) bool {
+	for _, part := range namedChildren(sig) {
+		if part.Kind() == "mapped_type_clause" {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *converter) objectType(n *tree_sitter.Node) *TypeExpr {
 	// { [key: string]: T } is Record<string, T>.
 	members := namedChildren(n)
-	if len(members) == 1 && members[0].Kind() == "index_signature" && c.decl {
+	if len(members) == 1 && members[0].Kind() == "index_signature" && hasMappedClause(members[0]) {
 		// { [K in keyof X]?: T } is a mapped type.
 		sig := members[0]
 		for _, part := range namedChildren(sig) {
@@ -1630,6 +1650,19 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 				obj.Props = append(obj.Props, &Prop{Pos: c.pos(prop), Key: c.text(prop), Value: &Ident{Pos: c.pos(prop), Name: c.text(prop)}})
 			case "spread_element":
 				obj.Props = append(obj.Props, &Prop{Pos: c.pos(prop), Spread: true, Value: c.expr(namedChildren(prop)[0])})
+			case "method_definition":
+				// read(input) { ... }: the property holds the function, an
+				// arrow, as it does not read this.
+				name, body := prop.ChildByFieldName("name"), prop.ChildByFieldName("body")
+				if name == nil || body == nil || name.Kind() != "property_identifier" || hasToken(prop, "get") || hasToken(prop, "set") || hasToken(prop, "*") || usesThis(body) {
+					c.unsupported(prop, "object member")
+					continue
+				}
+				fn := &ArrowFunc{Pos: c.pos(prop), Async: hasToken(prop, "async"), Params: c.params(prop.ChildByFieldName("parameters")), Body: c.block(body)}
+				if ret := prop.ChildByFieldName("return_type"); ret != nil {
+					fn.Result = c.typeAnnotation(ret)
+				}
+				obj.Props = append(obj.Props, &Prop{Pos: c.pos(prop), Key: c.text(name), Value: fn})
 			case "comment":
 			default:
 				c.unsupported(prop, "object member")
@@ -1995,4 +2028,22 @@ func (c *converter) assignStmt(pos Pos, e Expr) Stmt {
 	}
 	out.Stmts = append(out.Stmts, sets...)
 	return out
+}
+
+// usesThis reports whether n reads this outside a function of its own
+// that binds another.
+func usesThis(n *tree_sitter.Node) bool {
+	if n.Kind() == "this" {
+		return true
+	}
+	switch n.Kind() {
+	case "function_declaration", "function_expression", "class_declaration", "class":
+		return false
+	}
+	for i := uint(0); i < n.NamedChildCount(); i++ {
+		if usesThis(n.NamedChild(i)) {
+			return true
+		}
+	}
+	return false
 }

@@ -232,6 +232,9 @@ type Info struct {
 	// "nonnull" (x! or x as T, with x a T | null), or "dynamic" (an
 	// unknown read as T).
 	Asserts map[*syntax.AssertExpr]string
+	// ZodV3 is set when the program validates with zod 3 (zod/v3): the
+	// runtime gives zod 3's issues.
+	ZodV3 bool
 	// LitSpreads holds the spreads of object literals into a typed one,
 	// ...{ a: 1 } or ...(ok ? { a: 1 } : {}): their properties set the
 	// fields as properties do, where the condition says.
@@ -551,7 +554,17 @@ type Checker struct {
 	fn             *funcCtx
 	libs           []Library
 	usedLib        Library
-	funcs          map[string]*FuncInfo
+	// zodVersion is the zod the program imports, 3 (zod/v3) or 4, and
+	// zodTypes the types it imports from it by their local names.
+	zodVersion int
+	zodTypes   map[string]string
+	// inTemplate counts the template signatures of generic functions
+	// being read, whose types only guide inference.
+	inTemplate int
+	// resultTypes are the names neverthrow's types are imported as:
+	// "Result" or "ResultAsync" by the local name.
+	resultTypes map[string]string
+	funcs       map[string]*FuncInfo
 	// inDistribute counts the distributed conditional types being
 	// resolved, in which a never drops a member.
 	inDistribute int
@@ -848,7 +861,7 @@ func (c *Checker) warnf(pos syntax.Pos, code, format string, args ...any) {
 }
 
 func (c *Checker) bindImport(imp *syntax.Import) {
-	if imp.Namespace != "" && imp.Source != "zod" {
+	if imp.Namespace != "" && imp.Source != "zod" && imp.Source != "zod/v3" {
 		c.errorf(imp.Pos, "GODE_SUBSET_001", "import * as %s is only supported for zod; import the names, as import { name } from %q", imp.Namespace, imp.Source)
 		return
 	}
@@ -1257,6 +1270,10 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 		if c.typeModule != "" {
 			return c.mappedType(te)
 		}
+		// The program's: an error where it is used, as a generic type
+		// that is never instantiated is never read.
+		c.errorf(te.Pos, "GODE_SUBSET_001", "mapped types are not supported yet")
+		return Invalid
 	case syntax.TypeQuery:
 		if c.typeModule == "" {
 			return c.typeQuery(te)
@@ -1264,6 +1281,10 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 	case syntax.TypeConditional:
 		if c.typeModule != "" && len(te.Args) == 1 && len(te.Members) == 2 {
 			return c.conditionalType(te)
+		}
+		if c.typeModule == "" {
+			c.errorf(te.Pos, "GODE_SUBSET_001", "conditional types are not supported yet")
+			return Invalid
 		}
 	case syntax.TypeIndex:
 		if len(te.Args) == 1 {
@@ -1436,7 +1457,13 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 	case syntax.TypeFunc:
 		fn := &Func{}
 		for _, p := range te.Params {
-			fn.Params = append(fn.Params, c.resolveType(p.Type))
+			pt := c.resolveType(p.Type)
+			if p.Optional && !p.Rest {
+				// (text: string, times?: number) => string: times may be
+				// left out.
+				pt = UndefOf(pt)
+			}
+			fn.Params = append(fn.Params, pt)
 			fn.Names = append(fn.Names, p.Name)
 			fn.Rest = p.Rest
 		}
@@ -1613,6 +1640,12 @@ func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 			c.errorf(te.Pos, "GODE_TYPE_001", "generic types are not supported")
 		}
 		return c.namedRef(te.Name, te)
+	}
+	if t, ok := c.resultTypeRef(te); ok {
+		return t
+	}
+	if t, ok := c.zodImported(te); ok {
+		return t
 	}
 	if c.usedLib != nil {
 		if t, ok := c.usedLib.TypeNamed(te.Name); ok {
@@ -2036,8 +2069,10 @@ func (c *Checker) isLibCall(call *syntax.CallExpr) bool {
 		switch f := fn.(type) {
 		case *syntax.Ident:
 			sym := c.scope.lookup(f.Name)
-			// A zod schema is a variable of the program.
-			return sym != nil && sym.Kind == SymLib && sym.Type.Lib != LibZod
+			// A zod schema, a Result and a UUID are variables of the
+			// program.
+			return sym != nil && sym.Kind == SymLib && sym.Type.Lib != LibZod &&
+				!strings.HasPrefix(sym.Type.Lib, libResultFn+".") && !strings.HasPrefix(sym.Type.Lib, libNodeCrypto+".")
 		case *syntax.MemberExpr:
 			fn = f.X
 		case *syntax.CallExpr:
@@ -3075,6 +3110,19 @@ func (c *Checker) narrowing(cond syntax.Expr, want bool) []*Symbol {
 			if key, t := PathKey(e.Y), c.Info.Types[e.Y]; key != "" && t != nil && t.Kind == KStruct && classOf(t) != nil && fieldNamed(t.Struct, lit.Value) == nil {
 				return []*Symbol{{Name: key + "." + lit.Value, Kind: SymLocal, Type: Unknown, InKey: true}}
 			}
+		}
+		if e.Op == "instanceof" && !want {
+			// value instanceof Date fails: of string | Date, a string.
+			if id, ok := e.X.(*syntax.Ident); ok {
+				if nt := c.Info.NarrowTypes[e]; nt != nil && nt.Kind == KDate {
+					if sym := c.scope.lookup(id.Name); sym != nil && IsMixedUnion(NonNull(sym.Type)) && narrowable(sym) {
+						if v := typeofView(sym, "object", false); v != nil {
+							return []*Symbol{v}
+						}
+					}
+				}
+			}
+			return nil
 		}
 		if e.Op == "instanceof" && want {
 			// x instanceof C holds: x is a C.

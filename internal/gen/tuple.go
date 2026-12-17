@@ -128,6 +128,13 @@ func (g *gen) destructure(syms []*check.Symbol, x string, from *check.Type) {
 		}
 		if from != nil && check.NonNull(from).Kind == check.KArray {
 			// An element of an array: undefined past the end.
+			if check.NonNull(from).Match && check.NonNull(from).Elem.Kind == check.KString {
+				// const [, year] = match: undefined where the group did
+				// not take part.
+				g.helper("godeRegExp")
+				g.line("%s := godeRxElem(%s, %d)", sym.GoName, x, i)
+				continue
+			}
 			if check.NonNull(from).Elem.IsReference() {
 				g.helper("godeElem")
 				g.line("%s := godeElem(%s, %d)", sym.GoName, x, i)

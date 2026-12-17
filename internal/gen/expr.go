@@ -665,6 +665,13 @@ func (g *gen) binary(e *syntax.BinaryExpr) string {
 		x := g.expr(e.X)
 		xt := g.typeOf(e.X)
 		nullable := xt.Kind == check.KNullable
+		if nt := g.info.NarrowTypes[e]; nt != nil && nt.Kind == check.KDate && ci == nil {
+			// value instanceof Date: Go holds a *godeDate.
+			if xt.Kind == check.KDate {
+				return paren(x) + " != nil"
+			}
+			return fmt.Sprintf("func() bool { _, ok := any(%s).(*godeDate); return ok }()", x)
+		}
 		if name := g.info.ErrorNames[e]; name != "" {
 			g.helper("godeErrName")
 			if xt.Kind == check.KUnknown {

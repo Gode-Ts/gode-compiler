@@ -516,6 +516,19 @@ func godeRxMeta(m []string) ([]string, bool) {
 	return meta, true
 }
 
+// godeRxElem is match[i] as string | undefined: undefined past the end
+// and where the group did not take part.
+func godeRxElem(m []string, i int) *string {
+	if i >= len(m) {
+		return nil
+	}
+	if meta, ok := godeRxMeta(m); ok && meta[3][i] == '1' {
+		return nil
+	}
+	v := m[i]
+	return &v
+}
+
 // godeRxIndex is match.index.
 func godeRxIndex(m []string) float64 {
 	if meta, ok := godeRxMeta(m); ok {

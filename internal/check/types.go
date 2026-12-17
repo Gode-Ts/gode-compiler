@@ -399,6 +399,9 @@ func (t *Type) str(seen map[*Struct]bool) string {
 	case KRegExp:
 		return "RegExp"
 	case KLib:
+		if IsResult(t) {
+			return "Result<" + t.Members[0].str(seen) + ", " + t.Members[1].str(seen) + ">"
+		}
 		return t.Lib
 	case KHandle:
 		return t.Class.Name
@@ -457,6 +460,12 @@ func Identical(a, b *Type) bool {
 		}
 		return true
 	case KLib:
+		if IsResult(a) && IsResult(b) {
+			return Identical(a.Members[0], b.Members[0]) && Identical(a.Members[1], b.Members[1])
+		}
+		if a.Zod != nil && b.Zod != nil && a.Lib == b.Lib {
+			return Identical(a.Zod.Out, b.Zod.Out)
+		}
 		return a.Lib == b.Lib
 	case KHandle:
 		return a.Class == b.Class
@@ -478,8 +487,15 @@ func Identical(a, b *Type) bool {
 // Assignable reports whether a value of type src can be stored where dst is
 // expected.
 func Assignable(src, dst *Type) bool {
-	if src.Kind == KInvalid || dst.Kind == KInvalid {
+	if src.Kind == KInvalid || dst.Kind == KInvalid || isNeverT(src) {
 		return true
+	}
+	if IsResult(src) && IsResult(dst) {
+		return resultAssignable(src, dst)
+	}
+	if src.Kind == KLib && dst.Kind == KLib && src.Zod != nil && dst.Zod != nil && src.Lib == dst.Lib {
+		// A schema passes as a ZodType of what it reads, or ZodTypeAny.
+		return dst.Zod.Out.Kind == KUnknown || Assignable(src.Zod.Out, dst.Zod.Out)
 	}
 	if IsHTML(dst) && src.Kind == KNull {
 		// React renders null as nothing: return null of a component.

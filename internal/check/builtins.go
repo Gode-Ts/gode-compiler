@@ -519,6 +519,10 @@ func (c *Checker) globalCall(e *syntax.CallExpr, name string) *Type {
 		return String
 	case "Number":
 		t := one()
+		if u := NonNull(t); t.Kind == KNullable && (u.Kind == KString || u.Kind == KNumber || u.Kind == KBool) {
+			// Number(match[1]): NaN where it is undefined, 0 where null.
+			return Number
+		}
 		if t.Kind != KString && t.Kind != KNumber && t.Kind != KBool && t.Kind != KInvalid {
 			c.errorf(e.Pos, "GODE_TYPE_002", "Number() needs a string, number or boolean, got %s", t)
 		}

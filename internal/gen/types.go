@@ -164,6 +164,10 @@ func (g *gen) convert(expr string, from, to *check.Type) string {
 	if to == nil || from == nil {
 		return expr
 	}
+	if from.Kind == check.KLib && from.Lib == check.LibNever && !(to.Kind == check.KLib && to.Lib == check.LibNever) {
+		// z.NEVER, a value that is never read: the zero value.
+		return "*new(" + g.goType(to) + ")"
+	}
 	if from.Kind == check.KNull && check.IsHTML(to) {
 		// null as a React node: nothing.
 		return `""`

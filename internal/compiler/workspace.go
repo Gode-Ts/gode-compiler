@@ -216,7 +216,7 @@ func bareImport(source string) bool {
 	switch {
 	case source == "", strings.HasPrefix(source, "."), strings.HasPrefix(source, "/"), strings.HasPrefix(source, "@/"),
 		strings.HasSuffix(source, ".css"), check.IsGoImport(source), check.IsNextModule(source), check.IsReactModule(source),
-		strings.HasPrefix(source, "gode:"), source == "gopress", source == "gonext", source == "zod":
+		strings.HasPrefix(source, "gode:"), source == "gopress", source == "gonext", source == "zod", source == "zod/v3", source == "neverthrow", source == "node:crypto":
 		return false
 	}
 	return true

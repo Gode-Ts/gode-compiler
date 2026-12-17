@@ -622,6 +622,14 @@ func typeID(t *Type) string {
 		return "func(" + strings.Join(p, ",") + ")" + r
 	case KHandle:
 		return fmt.Sprintf("handle%p", t.Class)
+	case KLib:
+		if t.Zod != nil {
+			// A schema, by what it reads.
+			return "zod(" + typeID(t.Zod.Out) + "," + typeID(orUnknown(t.Zod.In)) + ")"
+		}
+		if IsResult(t) {
+			return "result(" + typeID(t.Members[0]) + "," + typeID(t.Members[1]) + ")"
+		}
 	case KTuple:
 		var m []string
 		for _, x := range t.Members {
@@ -709,4 +717,11 @@ func iterName(name string) bool {
 		return true
 	}
 	return false
+}
+
+func orUnknown(t *Type) *Type {
+	if t == nil {
+		return Unknown
+	}
+	return t
 }

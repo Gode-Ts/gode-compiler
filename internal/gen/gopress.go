@@ -14,6 +14,9 @@ const gopressPkg = "github.com/Gode-Ts/gopress"
 // libType spells the Go type of a gopress value. Request views such as
 // req.query are the request itself.
 func (g *gen) libType(t *check.Type) string {
+	if s, ok := g.resultType(t); ok {
+		return s
+	}
 	if strings.HasPrefix(t.Lib, "zod") {
 		return g.zodType(t)
 	}
@@ -140,6 +143,9 @@ func (g *gen) libMember(x string, e *syntax.MemberExpr, info *check.MemberInfo) 
 	if strings.HasPrefix(info.Lib, "zod.") {
 		return g.zodMember(x, info)
 	}
+	if strings.HasPrefix(info.Lib, "neverthrow.") {
+		return g.resultMember(x, e, info)
+	}
 	switch info.Lib {
 	case "request.params", "request.query", "request.headers", "request.cookies", "request.body":
 		return x
@@ -192,8 +198,15 @@ var goMethod = map[string]string{
 }
 
 func (g *gen) libCall(e *syntax.CallExpr, ci *check.CallInfo) string {
+	if strings.HasPrefix(ci.Builtin, "neverthrow.") {
+		return g.resultCall(e, ci)
+	}
 	if strings.HasPrefix(ci.Builtin, "zod.") {
 		return g.zodCall(e, ci)
+	}
+	if ci.Builtin == "node:crypto.randomUUID" {
+		g.helper("godeRandomUUID")
+		return "godeRandomUUID()"
 	}
 	g.use(gopressPkg)
 	recv := func() string { return g.expr(e.Fn.(*syntax.MemberExpr).X) }

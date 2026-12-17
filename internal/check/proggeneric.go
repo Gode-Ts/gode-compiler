@@ -42,7 +42,15 @@ func (c *Checker) declareGenericAs(fd *syntax.FuncDecl, goName string) {
 		unknown[tp.Name] = Unknown
 	}
 	c.withTypeArgs(unknown, func() {
+		// The template's signature only guides inference: each instance
+		// reads it again with its types, and reports what is wrong then,
+		// so that a generic function that is never called is never
+		// checked, as its body is not.
+		mark := len(c.diags)
+		c.inTemplate++
 		fi.Type = c.signature(fd.Pos, fd.Name, fd.Params, fd.Result, fd.Async, false)
+		c.inTemplate--
+		c.diags = c.diags[:mark]
 	})
 	if fi.Type.Result == nil {
 		fi.Type.Result = Unknown
@@ -366,4 +374,36 @@ func (fi *FuncInfo) Instances() []*FuncInfo {
 		return []*FuncInfo{fi}
 	}
 	return fi.progGeneric.order
+}
+
+// genericValue is the instance of a generic function taken as a value,
+// as sortField in { sortField }: each type parameter its constraint, or
+// nil if one has none.
+func (c *Checker) genericValue(pos syntax.Pos, tmpl *FuncInfo) *FuncInfo {
+	g := tmpl.progGeneric
+	if g.outer != nil {
+		return nil
+	}
+	bind := map[string]*Type{}
+	for _, tp := range g.decl.TypeParams {
+		switch {
+		case tp.Default != nil:
+			bind[tp.Name] = c.resolveType(tp.Default)
+		case tp.Constraint != nil:
+			mark := len(c.diags)
+			t := c.resolveType(tp.Constraint)
+			if len(c.diags) > mark || t.Kind == KInvalid {
+				c.diags = c.diags[:mark]
+				return nil
+			}
+			bind[tp.Name] = t
+		default:
+			return nil
+		}
+	}
+	inst := c.progInstance(pos, tmpl, bind)
+	if inst != nil {
+		c.funcResult(inst)
+	}
+	return inst
 }

@@ -1,0 +1,13 @@
+true false ana@example.com
+inválido: nada true
+40 -1
+false impar 5
+err impar 3
+age:no es número
+edad 42
+1 x@y.z,err
+3
+3
+true true
+null a
+b none

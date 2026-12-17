@@ -392,6 +392,24 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 		return g.str(e.Args[0])
 	case "Number":
 		x := arg(0)
+		if at := g.typeOf(e.Args[0]); at.Kind == check.KNullable {
+			// Missing: NaN when undefined, 0 when null.
+			missing := "0"
+			if at.Undef {
+				g.use("math")
+				missing = "math.NaN()"
+			}
+			conv := "*v"
+			switch at.Elem.Kind {
+			case check.KString:
+				g.helper("godeToNumber")
+				conv = "godeToNumber(*v)"
+			case check.KBool:
+				g.helper("godeBoolNum")
+				conv = "godeBoolNum(*v)"
+			}
+			return fmt.Sprintf("func(v *%s) float64 { if v == nil { return %s }; return %s }(%s)", g.goType(at.Elem), missing, conv, x)
+		}
 		switch g.typeOf(e.Args[0]).Kind {
 		case check.KString:
 			g.helper("godeToNumber")

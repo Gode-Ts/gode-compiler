@@ -189,8 +189,12 @@ Generated Go keeps TypeScript semantics where the languages differ:
   arrows kept as values: callers may leave the parameter out or pass
   `undefined`; the default, which may read earlier parameters, is
   evaluated on each call. The type comes from the annotation or a
-  literal default. Callbacks given to methods, and parameters that may
-  be null, cannot have defaults yet.
+  literal default. Object literals' methods (`pad(text: string, width =
+  6) { ... }`) are functions with defaults too, and so are callbacks whose
+  parameter the expected type makes optional (`(text, times = 1) => ...`
+  for `(text: string, times?: number) => string`). Callbacks given to
+  methods otherwise, and parameters that may be null, cannot have
+  defaults yet.
 - Enums: `enum Level { Debug, Info, Warn = 5 }` (values counting up, or
   constant arithmetic on numbers and earlier members, as `1 << 2` or
   `Read | Write`) and `enum Color { Red = "red" }`. A member is its value,
@@ -406,8 +410,17 @@ Generated Go keeps TypeScript semantics where the languages differ:
   the path is assigned. `typeof` of a value that may be missing is
   `"undefined"` then (`"object"` for `null`).
 - `Parameters<typeof f>` and `ReturnType<typeof f>` of a function of the
-  program (not an async one); `[string, ...string[]]`, a nonempty array,
-  is an array.
+  program (not an async one), and `typeof f<T>` of a generic one, the
+  type of that instance; `[string, ...string[]]`, a nonempty array, is an
+  array. A generic function passed or stored as a value (`{ sortField }`)
+  is its instance whose type parameters are their defaults or
+  constraints.
+- `Number(x)` of a value that may be missing is `NaN` where it is
+  undefined (`const [, year] = match` of a group that did not take part)
+  and `0` where it is null. `match[i]` read directly as a `string` is `""`
+  for such a group, not `undefined`.
+- A static field may read a module constant of a literal value
+  (`static readonly message = MESSAGE`).
 - Records spread into an object written without a type make a Record
   (`{ ...context, extra: 1 }`), and `cond ? { a: s } : record` is one.
 - A plain object whose properties are all required and of type `T` can
@@ -751,11 +764,13 @@ of members.
 
 Primitives and object types mix, as `type Tree = number | string |
 Leaf | Pair`, `string | { formula: string } | null` (several object
-types need a discriminant) or `string | Record<string, unknown>` (the
-Record alone). Go holds the union as an `any`; `typeof t
-=== "number"` narrows to the primitives and `typeof t === "object"` (or
-the narrowing away of every primitive) to the objects, which `t.kind`
-then tells apart as in any discriminated union.
+types need a discriminant), `string | Record<string, unknown>` (the
+Record alone) or `string | Date` (the Date alone). Go holds the union as
+an `any`; `typeof t === "number"` narrows to the primitives and `typeof t
+=== "object"` (or the narrowing away of every primitive) to the objects,
+which `t.kind` then tells apart as in any discriminated union. `value
+instanceof Date` narrows to the Date where it holds and to the rest where
+it does not, and tells a Date apart in an `unknown` too.
 
 Not supported yet: generic arrows, `any`, unions of other
 types besides `T | null`, primitive unions, literal unions,
@@ -999,27 +1014,62 @@ const r = Task.safeParse(JSON.parse(body))
 if (!r.success) return r.error.flatten().fieldErrors.title?.[0]
 ```
 
-Supported: `string`, `number`, `int`, `boolean`, `literal`, `enum`,
-`array`, `object` (`strictObject`, `looseObject`), `union`, `unknown`,
-`any`, `null`, `undefined`, the formats `email`, `url`, `uuid`, `guid` and
+Supported: `string`, `number`, `int`, `boolean`, `date`, `literal`,
+`enum` (of strings written in place, or of a `string[]`), `array`,
+`object` (`strictObject`, `looseObject`), `union` (also of `z.string()`
+and `z.date()`, a `string | Date`), `unknown`, `any`, `null`,
+`undefined`, `preprocess`, the formats `email`, `url`, `uuid`, `guid` and
 `ipv4`, and `z.coerce.string/number/boolean`. Strings take `min`, `max`,
 `length`, `nonempty`, `regex`, `includes`, `startsWith`, `endsWith`,
-`lowercase`, `uppercase`, `trim`, `toLowerCase`, `toUpperCase`; numbers
+`lowercase`, `uppercase`, `trim`, `toLowerCase`, `toUpperCase`, and
+`datetime` (with `offset`); numbers
 `min`/`gte`, `max`/`lte`, `gt`, `lt`, `int`, `positive`, `negative`,
 `nonnegative`, `nonpositive`, `multipleOf`; arrays `min`, `max`, `length`,
 `nonempty`; objects `strict`, `passthrough`, `strip`, `extend`, `pick`,
 `omit`, `partial`. Every schema takes `optional`, `nullable`, `nullish`,
 `default`, `array`, `or`, `refine` (with `message`, `path`, `abort`),
-`transform`, `pipe`, `parse` and `safeParse`. A message is a string or
-`{ message }`. `z.infer`, `z.output` and `z.input` of `typeof Schema` name
-the types; `e instanceof z.ZodError` tells the error apart in a `catch`.
+`transform` (also `(value, ctx) => ...`, whose `ctx.addIssue({ code,
+message, path })` fails the value, and which returns `z.NEVER` then),
+`pipe`, `parse` and `safeParse`. A message is a string or `{ message }`.
+`z.infer`, `z.output` and `z.input` of `typeof Schema` name the types;
+`e instanceof z.ZodError` tells the error apart in a `catch`.
 
-Not supported: the async methods, `z.record`, `z.tuple`, `z.date`,
-discriminated unions, `superRefine`, messages written as functions and
-schemas passed to functions. gode holds `null` and `undefined` alike: a
+Schemas pass to functions through zod's types, imported by name:
+`ZodType<T>` (or `ZodSchema<T>`) is any schema that reads a `T`,
+`ZodTypeAny` any schema, and `output<S>`, `input<S>` and `infer<S>` what a
+schema `S` reads, so a generic `parse<S extends ZodTypeAny>(schema: S):
+output<S>` gives each call the type of its schema. `schema as unknown as
+ZodType<string>` reads a schema as one of that type.
+
+`import { z } from "zod/v3"` is zod 3's API, as zod 4 ships it: the same
+schemas, with zod 3's issues (`invalid_string`, `invalid_enum_value`,
+`invalid_literal`, `invalid_date`) and messages ("Required", "Expected
+string, received number", "String must contain at least 3
+character(s)"), and a union that reports its first option that read the
+input's type. A program imports `zod` or `zod/v3`, not both.
+
+Not supported: the async methods, `z.record`, `z.tuple`, discriminated
+unions, `superRefine`, messages written as functions, and the issue
+properties of `ctx.addIssue` other than `code`, `message` and `path`.
+gode holds `null` and `undefined` alike: a
 property the input does not have reads as `undefined`, a `null` as `null`,
 so `parse(undefined)` reports "received null". `url()` checks a scheme,
 and a host for http(s), ws(s) and ftp, rather than the WHATWG parser.
+
+## neverthrow
+
+`import { ok, err, type Result } from "neverthrow"` is compiled natively,
+as zod is: a `Result<T, E>` is a Go value that holds the value or the
+error, and `ok(v)`, `err(e)`, `isOk`, `isErr`, `value` and `error` (after
+`isOk`/`isErr`), `map`, `mapErr`, `andThen`, `orElse`, `match`, `unwrapOr`,
+`_unsafeUnwrap` and `_unsafeUnwrapErr` do what neverthrow does. Where a
+`Result` is expected, `ok(v)` and `err(e)` are checked against it, and the
+branches of `c ? ok(a) : err(b)` make one `Result`; `ok(undefined)` is a
+`Result<void, E>`. `ResultAsync`, `okAsync`, `fromThrowable`, `safeTry` and
+`combine` are not supported yet.
+
+`import { randomUUID } from "node:crypto"` is Go's `crypto/rand`: a
+random UUID of version 4.
 
 ## Workspaces (monorepos)
 
@@ -1056,13 +1106,17 @@ stay npm packages; an app outside any workspace that links one compiles it
 too.
 
 A linked package was written for Node, not for gode, and may use what gode
-does not compile yet (some conditional types, zod 3). Then it runs
+does not compile yet (mapped and conditional types the program uses, as
+its own types). Then it runs
 in goja, as it did before, and a warning (`GODE_BIND_006`) names the
 package and its first error; the program is compiled again without it,
 and the packages only it imported are not compiled either. Zentra's
-`@zentra-os/domain-primitives` goes so (its `@zentra-os/result` and
-`@zentra-os/zod-primitives` do not compile yet), and `@zentra-os/core` and
-`@zentra-os/runtime-errors` compile. `GODE_LINKED_ERRORS=1`
+`@zentra-os/core`, `@zentra-os/runtime-errors` and
+`@zentra-os/domain-primitives` compile, with the `@zentra-os/result`
+(neverthrow, zod 3) and `@zentra-os/zod-primitives` it imports; only the
+npm package `uuid` runs in goja. A generic function that is never called
+is never checked, signature included, so a package's unused generic
+helpers do not keep it from compiling. `GODE_LINKED_ERRORS=1`
 shows the errors of linked packages instead. A
 package of the workspace is the program's own: its errors are errors.
 

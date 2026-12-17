@@ -235,7 +235,11 @@ func (c *Checker) genericMethod(ci *ClassInfo, m *syntax.ClassMethod, display st
 		unknown[tp.Name] = Unknown
 	}
 	c.withTypeArgs(unknown, func() {
+		mark := len(c.diags) // as for generic functions: each instance reports
+		c.inTemplate++
 		fi.Type = c.signature(m.Pos, display, m.Params, m.Result, m.Async, false)
+		c.inTemplate--
+		c.diags = c.diags[:mark]
 	})
 	if fi.Type.Result == nil {
 		fi.Type.Result = Unknown
