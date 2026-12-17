@@ -510,6 +510,13 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 			}
 		}
 		v := arg(0)
+		if t := g.typeOf(e.Args[0]); t.Kind == check.KUnknown || t.Kind == check.KNull && t.Undef {
+			// JSON.stringify of an unknown that is undefined is undefined.
+			g.helper("godeJSON")
+			tmp := g.temp()
+			g.line("%s := %s", tmp, g.convert(v, t, check.Unknown))
+			return fmt.Sprintf("func() string {\nif %s == nil {\nreturn \"undefined\"\n}\nreturn godeJSON(%s)\n}()", tmp, tmp)
+		}
 		if t := g.typeOf(e.Args[0]); t.Kind == check.KNullable && t.Undef {
 			// JSON.stringify(undefined) is undefined.
 			tmp := g.temp()

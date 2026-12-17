@@ -6,7 +6,7 @@ package gen
 // token.
 
 func init() {
-	helperDefs["godeJSONParse"] = helperDef{imports: []string{"encoding/json", "strconv", "strings", "unicode/utf16"}, deps: []string{"godeRecord", "godeNamedError"}, code: `
+	helperDefs["godeJSONParse"] = helperDef{imports: []string{"encoding/json", "strconv", "strings", "unicode/utf16"}, deps: []string{"godeRecord", "godeNamedError", "godeNull"}, code: `
 // godeJSONParse is JSON.parse(s) read as a T: unknown keeps the values as
 // JavaScript has them, other types decode them.
 func godeJSONParse[T any](s string) (T, error) {
@@ -217,7 +217,7 @@ func (p *godeJSONScanner) value() any {
 		return false
 	case c == 'n':
 		p.literal("null")
-		return nil
+		return godeNull
 	}
 	p.unexpected()
 	return nil

@@ -9,7 +9,7 @@ package gen
 // program holds, read by reflection.
 
 func init() {
-	helperDefs["godeInspect"] = helperDef{imports: []string{"math", "reflect", "strings"}, deps: []string{"godeLogNum", "godeJSON"}, code: `
+	helperDefs["godeInspect"] = helperDef{imports: []string{"math", "reflect", "strings"}, deps: []string{"godeLogNum", "godeJSON", "godeNull"}, code: `
 // godeInspect writes v as console.log does with a value that is not a
 // string: as Node's util.inspect with its defaults.
 func godeInspect(v any) string {
@@ -51,11 +51,17 @@ type godeISOer interface {
 func (c *godeInspector) value(v reflect.Value, depth int) string {
 	for v.IsValid() && v.Kind() == reflect.Interface {
 		if v.IsNil() {
+			if v.NumMethod() == 0 {
+				return "undefined" // an unknown that is undefined
+			}
 			return "null"
 		}
 		v = v.Elem()
 	}
 	if !v.IsValid() {
+		return "undefined"
+	}
+	if v.Type() == reflect.TypeOf(godeNull) {
 		return "null"
 	}
 	switch v.Kind() {

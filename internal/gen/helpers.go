@@ -995,10 +995,22 @@ func godeNullStr(ok bool, missing string, f func() string) string {
 	"godeTruthy": {imports: []string{"math"}, code: `
 func godeTruthy(v float64) bool { return v != 0 && !math.IsNaN(v) }`},
 
-	"godeTruthyAny": {deps: []string{"godeTruthy"}, code: `
+	"godeNull": {code: `
+// godeNullT is null where Go holds an unknown, an any: nil there is
+// undefined, as a property that is not set, a key that is not there.
+type godeNullT struct{}
+
+func (godeNullT) MarshalJSON() ([]byte, error) { return []byte("null"), nil }
+
+var godeNull any = godeNullT{}
+
+// godeNullish is v == null of an unknown: null or undefined.
+func godeNullish(v any) bool { return v == nil || v == godeNull }`},
+
+	"godeTruthyAny": {deps: []string{"godeTruthy", "godeNull"}, code: `
 func godeTruthyAny(v any) bool {
 	switch v := v.(type) {
-	case nil:
+	case nil, godeNullT:
 		return false
 	case bool:
 		return v
@@ -1243,7 +1255,7 @@ func godePerfNow() float64 { return float64(time.Since(godeStart).Nanoseconds())
 	"godeNow": {imports: []string{"time"}, code: `
 func godeNow() float64 { return float64(time.Now().UnixMilli()) }`},
 
-	"godeJSON": {imports: []string{"encoding/json", "reflect", "strings"}, deps: []string{"godeAppendNum", "godeAppendStr"}, code: `
+	"godeJSON": {imports: []string{"encoding/json", "reflect", "strings"}, deps: []string{"godeAppendNum", "godeAppendStr", "godeNull"}, code: `
 // godeJSON encodes v as JSON.stringify does: no HTML escaping, NaN and
 // Infinity as null, -0 as 0, object keys in order, optional properties
 // that are not there and functions left out.
@@ -1300,6 +1312,9 @@ func godeJSONValue(b []byte, v reflect.Value) []byte {
 			for _, k := range x.Keys() {
 				if undef != nil && undef.GodeUndef(k) {
 					continue
+				}
+				if x.GetAny(k) == nil {
+					continue // undefined in an unknown
 				}
 				if !first {
 					b = append(b, ',')
@@ -1402,6 +1417,9 @@ func godeJSONFields(b []byte, s reflect.Value, first *bool) []byte {
 		if fv.Kind() == reflect.Func || strings.Contains(opts, "omitempty") && (fv.Kind() == reflect.Pointer || fv.Kind() == reflect.Interface || fv.Kind() == reflect.Slice) && fv.IsNil() {
 			continue
 		}
+		if fv.Kind() == reflect.Interface && fv.NumMethod() == 0 && fv.IsNil() {
+			continue // an unknown that is undefined
+		}
 		if !*first {
 			b = append(b, ',')
 		}
@@ -1430,6 +1448,9 @@ func godeAs[T any](v any) T {
 		return t
 	}
 	var out T
+	if v == nil {
+		return out // undefined: nothing
+	}
 	data := []byte(godeJSON(v))
 	if json.Unmarshal(data, &out) == nil {
 		godeOrderAny(&out, data)
@@ -1525,7 +1546,7 @@ func godeIndexRef[T any](xs []T, i float64) T {
 	return zero
 }`},
 
-	"godeRecord": {imports: []string{"bytes", "encoding/json", "reflect", "sort", "strconv", "strings", "sync"}, code: `
+	"godeRecord": {imports: []string{"bytes", "encoding/json", "reflect", "sort", "strconv", "strings", "sync"}, deps: []string{"godeNull"}, code: `
 // godeRecord is a JavaScript object used as a map, Record<string, T>: its
 // keys keep JavaScript's order, array indexes ascending and then the
 // others as they were added.
@@ -1814,6 +1835,9 @@ func godeReadAny(dec *json.Decoder) (any, error) {
 	}
 	d, ok := tok.(json.Delim)
 	if !ok {
+		if tok == nil {
+			return godeNull, nil
+		}
 		return tok, nil
 	}
 	if d == '[' {
@@ -2711,7 +2735,7 @@ func godeArrayEntries[V, T any](xs []V, mk func(float64, V) T) func() (T, bool) 
 	}
 }`},
 
-	"godeStrPrim": {imports: []string{"reflect", "strconv", "strings"}, deps: []string{"godeNumStr", "godeErrString"}, code: `
+	"godeStrPrim": {imports: []string{"reflect", "strconv", "strings"}, deps: []string{"godeNumStr", "godeErrString", "godeNull"}, code: `
 // godeStrPrim is String(v) of an unknown: a string, number or boolean as
 // itself, null, an error as "Name: message", an array as its elements
 // joined by commas, another object as "[object Object]".
@@ -2724,6 +2748,8 @@ func godeStrPrim(v any) string {
 	case bool:
 		return strconv.FormatBool(v)
 	case nil:
+		return "undefined"
+	case godeNullT:
 		return "null"
 	case error:
 		return godeErrString(v)

@@ -5,7 +5,7 @@ package gen
 // the type the query asks for, a struct of the program, or through JSON
 // for other types, as JSON.parse would read them.
 func init() {
-	helperDefs["godeSqlite"] = helperDef{imports: []string{"bytes", "database/sql", "encoding/json", "errors", "fmt", "math", "reflect", "runtime", "strings", "sync", "sync/atomic", "time", "_ modernc.org/sqlite"}, deps: []string{"godeJSONParse"}, code: `
+	helperDefs["godeSqlite"] = helperDef{imports: []string{"bytes", "database/sql", "encoding/json", "errors", "fmt", "math", "reflect", "runtime", "strings", "sync", "sync/atomic", "time", "_ modernc.org/sqlite"}, deps: []string{"godeJSONParse", "godeNull"}, code: `
 var (
 	godeSqliteMu  sync.Mutex
 	godeSqliteDBs []*godeSqliteConn
@@ -151,6 +151,9 @@ func (c *godeSqliteConn) stmt(db *sql.DB, query string) (*sql.Stmt, error) {
 func godeSqliteArgs(params []any) []any {
 	args := make([]any, len(params))
 	for i, a := range params {
+		if a == godeNull {
+			a = nil
+		}
 		if f, ok := a.(float64); ok && f == math.Trunc(f) && math.Abs(f) < 1<<53 {
 			a = int64(f)
 		}
@@ -358,6 +361,10 @@ func godeSqliteValue(v any) any {
 func godeSqliteSet(f reflect.Value, col string, v any) error {
 	v = godeSqliteValue(v)
 	t := f.Type()
+	if v == nil && t.Kind() == reflect.Interface && t.NumMethod() == 0 {
+		f.Set(reflect.ValueOf(godeNull)) // NULL in an unknown is null
+		return nil
+	}
 	if v == nil {
 		f.Set(reflect.Zero(t))
 		return nil

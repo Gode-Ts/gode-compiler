@@ -96,6 +96,9 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 	case *syntax.BoolLit:
 		return Bool
 	case *syntax.NullLit:
+		if e.Undefined {
+			return Undefined
+		}
 		return Null
 	case *syntax.RegexLit:
 		return c.regexType(e.Pos, e.Pattern, e.Flags)

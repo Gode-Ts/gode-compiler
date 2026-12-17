@@ -563,6 +563,10 @@ func (g *gen) truthy(x string, t *check.Type) string {
 	case check.KString:
 		return paren(x) + ` != ""`
 	case check.KNullable:
+		if g.goType(t) == "any" {
+			g.helper("godeTruthyAny")
+			return "godeTruthyAny(" + x + ")"
+		}
 		if t.Elem.IsReference() || t.Elem.Kind == check.KStruct {
 			return paren(x) + " != nil"
 		}
@@ -787,8 +791,9 @@ func (g *gen) equality(e *syntax.BinaryExpr) string {
 		op = "!="
 	}
 	x, y := g.typeOf(e.X), g.typeOf(e.Y)
+	strict := e.Op == "===" || e.Op == "!=="
 	if y.Kind == check.KNull {
-		return paren(g.expr(e.X)) + " " + op + " nil"
+		return g.nullCompare(g.expr(e.X), x, y, strict, negate)
 	}
 	if check.NonNull(x).Kind == check.KFunc && check.NonNull(y).Kind == check.KFunc {
 		v := g.seq(2, func(i int) string { return g.expr([]syntax.Expr{e.X, e.Y}[i]) })
@@ -799,7 +804,7 @@ func (g *gen) equality(e *syntax.BinaryExpr) string {
 		return "godeSameFunc(" + v[0] + ", " + v[1] + ")"
 	}
 	if x.Kind == check.KNull {
-		return paren(g.expr(e.Y)) + " " + op + " nil"
+		return g.nullCompare(g.expr(e.Y), y, x, strict, negate)
 	}
 	xNullPrim := x.Kind == check.KNullable && !x.Elem.IsReference()
 	yNullPrim := y.Kind == check.KNullable && !y.Elem.IsReference()
@@ -831,6 +836,28 @@ func (g *gen) equality(e *syntax.BinaryExpr) string {
 		return "any(" + g.typedConst(v[0], x) + ") " + op + " " + v[1]
 	}
 	return v[0] + " " + op + " " + v[1]
+}
+
+// nullCompare is x == null, x === undefined and their negations. An
+// unknown holds null and undefined apart: godeNull and nil.
+func (g *gen) nullCompare(x string, xt, lit *check.Type, strict, negate bool) string {
+	op := "=="
+	if negate {
+		op = "!="
+	}
+	if g.goType(xt) != "any" || xt.Kind == check.KNull {
+		return paren(x) + " " + op + " nil"
+	}
+	g.helper("godeNull")
+	switch {
+	case !strict && negate:
+		return "!godeNullish(" + x + ")"
+	case !strict:
+		return "godeNullish(" + x + ")"
+	case lit.Undef:
+		return paren(x) + " " + op + " nil"
+	}
+	return paren(x) + " " + op + " godeNull"
 }
 
 // logical writes && and ||, which evaluate their right side only when
@@ -902,6 +929,10 @@ func (g *gen) coalesce(e *syntax.BinaryExpr, t *check.Type) string {
 		present := "ok"
 		if elem.Kind == check.KNullable || elem.Kind == check.KUnknown && len(elem.Members) == 0 {
 			present = "ok && v != nil" // a key set to null takes the default too
+			if g.goType(elem) == "any" {
+				g.helper("godeNull")
+				present = "ok && !godeNullish(v)"
+			}
 		}
 		g.line("if v, ok := %s.Lookup(%s); %s {", m, key, present)
 		g.line("%s = %s", tmp, g.convert("v", elem, t))
@@ -935,15 +966,16 @@ func (g *gen) coalesce(e *syntax.BinaryExpr, t *check.Type) string {
 	}
 	xt := g.typeOf(e.X)
 	if xt.Kind == check.KUnknown && len(xt.Members) == 0 {
-		// An unknown value, Go's any: nil is null or undefined.
+		// An unknown value, Go's any: nil is undefined, godeNull null.
 		x := g.expr(e.X)
 		if !isSimple(x) {
 			tx := g.temp()
 			g.line("%s := %s", tx, x)
 			x = tx
 		}
+		g.helper("godeNull")
 		g.line("var %s %s", tmp, g.goType(t))
-		g.line("if %s != nil {", x)
+		g.line("if !godeNullish(%s) {", x)
 		g.line("%s = %s", tmp, g.convert(x, xt, t))
 		g.line("} else {")
 		g.line("%s = %s", tmp, g.valueAs(e.Y, t))
@@ -960,7 +992,12 @@ func (g *gen) coalesce(e *syntax.BinaryExpr, t *check.Type) string {
 		x = tx
 	}
 	g.line("var %s %s", tmp, g.goType(t))
-	g.line("if %s != nil {", x)
+	if g.goType(xt) == "any" {
+		g.helper("godeNull")
+		g.line("if !godeNullish(%s) {", x)
+	} else {
+		g.line("if %s != nil {", x)
+	}
 	g.line("%s = %s", tmp, g.narrowTo(x, xt, t))
 	g.line("} else {")
 	g.line("%s = %s", tmp, g.valueAs(e.Y, t))

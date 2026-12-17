@@ -44,6 +44,13 @@ const tools = { day, cents, pick } as const
 export function main(): void {
   console.log(issues(z.string(), 5))
   console.log(issues(z.object({ a: z.string() }), {}))
+  console.log(issues(z.string(), undefined), issues(z.string(), null))
+  console.log(issues(z.string().optional(), undefined), issues(z.string().optional(), null))
+  console.log(issues(z.string().nullable(), null), issues(z.string().nullable(), undefined))
+  const withNull: unknown = JSON.parse('{"a":null}')
+  const withUndefined: { a?: number } = { a: undefined }
+  console.log(issues(z.object({ a: z.string().nullish() }), withNull), issues(z.object({ a: z.number().optional() }), withUndefined))
+  console.log(issues(z.object({ a: z.string() }), withNull), issues(z.object({ a: z.number() }), withUndefined))
   console.log(issues(z.string().min(3), "ab"))
   console.log(issues(z.string().max(2), "abc"))
   console.log(issues(z.string().length(2), "abc"))

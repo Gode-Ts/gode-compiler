@@ -26,6 +26,24 @@ type godeZUndefined struct{}
 
 var godeZUndef any = godeZUndefined{}
 
+// godeZNull is null as the program holds it in an unknown, where nil is
+// undefined; the program sets it. Left nil, nil is null.
+var godeZNull any
+
+// godeZIn is v of the program as the runtime holds it: null nil and
+// undefined godeZUndef.
+func godeZIn(v any) any {
+	switch {
+	case godeZNull == nil:
+		return v
+	case v == nil:
+		return godeZUndef
+	case v == godeZNull:
+		return nil
+	}
+	return v
+}
+
 // godeZV3 is set in a program that imports zod/v3: issues have zod 3's
 // codes and messages.
 var godeZV3 = false
@@ -567,16 +585,21 @@ func godeZParse(s *godeZod, v any) (any, *GodeZodError) {
 	return godeZOut(out), nil
 }
 
-// godeZOut turns undefined into nil, as gode holds it.
+// godeZOut is v as the program holds it: undefined nil, and null
+// godeZNull.
 func godeZOut(v any) any {
-	if v == godeZUndef {
+	switch v {
+	case godeZUndef:
 		return nil
+	case nil:
+		return godeZNull
 	}
 	return v
 }
 
 // godeZPlain is v as the runtime reads it.
 func godeZPlain(v any) any {
+	v = godeZIn(v)
 	if _, ok := godeZDateMS(v); ok {
 		return v
 	}
@@ -733,7 +756,7 @@ func (s *godeZod) parse(v any, iss *[]*godeZIss) any {
 		out := make([]any, len(arr))
 		for i, x := range arr {
 			var sub []*godeZIss
-			out[i] = s.inner.run(godeZPlain(x), &sub)
+			out[i] = godeZOut(s.inner.run(godeZPlain(x), &sub))
 			*iss = append(*iss, godeZPrefix(float64(i), sub)...)
 		}
 		return out
@@ -789,11 +812,11 @@ func (s *godeZod) parse(v any, iss *[]*godeZIss) any {
 		return s.inner.run(v, iss)
 	case "default":
 		if v == godeZUndef {
-			return s.def()
+			return godeZIn(s.def())
 		}
 		out := s.inner.run(v, iss)
 		if out == godeZUndef {
-			return s.def()
+			return godeZIn(s.def())
 		}
 		return out
 	case "pipe":
@@ -810,9 +833,9 @@ func (s *godeZod) parse(v any, iss *[]*godeZIss) any {
 			ctx := &godeZCtx{}
 			out := s.txc(godeZOut(v), ctx)
 			*iss = append(*iss, ctx.iss...)
-			return out
+			return godeZIn(out)
 		}
-		return s.tx(godeZOut(v))
+		return godeZIn(s.tx(godeZOut(v)))
 	}
 	return v
 }
@@ -869,7 +892,7 @@ func (s *godeZod) object(v any, iss *[]*godeZIss) any {
 				out.set(f.key, nil)
 			}
 		} else {
-			out.set(f.key, r)
+			out.set(f.key, godeZOut(r))
 		}
 	}
 	if s.catch == "" {

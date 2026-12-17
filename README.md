@@ -701,6 +701,15 @@ A `Record<string, T>` keeps JavaScript's key order: `Object.keys`,
 then the other keys as they were added; assigning an existing key keeps
 its place. In Go it is a `*godeRecord[T]`, a map with its keys in order.
 
+An `unknown` (Go's `any`) holds `null` and `undefined` apart, as
+JavaScript does: `undefined` is `nil`, as a property that is not set or a
+key that is not there, and `null` is `godeNull`, as `JSON.parse` and a
+SQLite `NULL` give it. `typeof`, `=== null`, `=== undefined`, `String`,
+`console.log`, `JSON.stringify` (which leaves out a property that is
+undefined) and zod tell them apart; `== null`, `??` and truthiness take
+both. A value that may be missing becomes an unknown as what it is when
+missing: `null` for `T | null`, `undefined` for `x?: T`.
+
 Type guards narrow where they return true: `function isText(v: unknown):
 v is string` makes `v` a string inside `if (isText(v))`, and a guard of a
 `T | null` makes it a `T` (`if (!isItem(x)) return` too). An `unknown` is
@@ -1051,9 +1060,9 @@ input's type. A program imports `zod` or `zod/v3`, not both.
 Not supported: the async methods, `z.record`, `z.tuple`, discriminated
 unions, `superRefine`, messages written as functions, and the issue
 properties of `ctx.addIssue` other than `code`, `message` and `path`.
-gode holds `null` and `undefined` alike: a
-property the input does not have reads as `undefined`, a `null` as `null`,
-so `parse(undefined)` reports "received null". `url()` checks a scheme,
+`null` and `undefined` are told apart (`parse(undefined)` reports
+"received undefined", `optional()` takes `undefined` and not `null`).
+`url()` checks a scheme,
 and a host for http(s), ws(s) and ftp, rather than the WHATWG parser.
 
 ## neverthrow

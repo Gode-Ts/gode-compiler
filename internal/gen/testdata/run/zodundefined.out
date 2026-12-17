@@ -1,0 +1,6 @@
+invalid_type@: Invalid input: expected string, received undefined | invalid_type@: Invalid input: expected string, received null
+ok undefined | invalid_type@: Invalid input: expected string, received null
+ok null | invalid_type@: Invalid input: expected string, received undefined
+ok {"name":"a","note":null}
+invalid_type@note: Invalid input: expected string, received undefined
+invalid_type@note: Invalid input: expected string, received undefined

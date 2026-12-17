@@ -168,6 +168,9 @@ func (g *gen) convert(expr string, from, to *check.Type) string {
 		// z.NEVER, a value that is never read: the zero value.
 		return "*new(" + g.goType(to) + ")"
 	}
+	if out, ok := g.toUnknown(expr, from, to); ok {
+		return out
+	}
 	if from.Kind == check.KNull && check.IsHTML(to) {
 		// null as a React node: nothing.
 		return `""`
@@ -521,4 +524,34 @@ func (g *gen) funcValueResult(f *check.Func) string {
 		return " " + g.goType(f.Result)
 	}
 	return ""
+}
+
+// toUnknown converts x of a type Go does not hold as an any to one that it
+// does, as an unknown: null is godeNull there and undefined nil, and a
+// value that may be missing is its value, or the one or the other.
+func (g *gen) toUnknown(x string, from, to *check.Type) (string, bool) {
+	if from.Kind != check.KNull && from.Kind != check.KNullable || g.goType(to) != "any" || from.Kind == check.KNullable && g.goType(from) == "any" {
+		return "", false
+	}
+	missing := "nil"
+	if !from.Undef {
+		g.helper("godeNull")
+		missing = "godeNull"
+	}
+	if from.Kind == check.KNull {
+		if x != "nil" {
+			g.line("_ = %s", x)
+		}
+		return missing, true
+	}
+	tmp := x
+	if !isSimple(x) {
+		tmp = g.temp()
+		g.line("%s := %s", tmp, x)
+	}
+	v := tmp
+	if !from.Elem.IsReference() {
+		v = "*" + tmp
+	}
+	return fmt.Sprintf("func() any {\nif %s == nil {\nreturn %s\n}\nreturn %s\n}()", tmp, missing, g.convert(v, from.Elem, to)), true
 }

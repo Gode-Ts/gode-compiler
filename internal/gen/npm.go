@@ -210,8 +210,10 @@ func (g *gen) toJSBody(x string, t *check.Type) {
 		return
 	case check.KOneOf:
 		// x holds one of the members' Go types.
+		g.helper("godeNull")
 		g.line("switch v := %s.(type) {", x)
 		g.line("case nil:\nreturn goja.Undefined(), nil")
+		g.line("case godeNullT:\nreturn goja.Null(), nil")
 		// any matches every value, so it goes last.
 		members := slices.Clone(t.Members)
 		slices.SortStableFunc(members, func(a, b *check.Type) int {

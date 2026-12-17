@@ -225,9 +225,12 @@ var (
 	Bool    = &Type{Kind: KBool}
 	Void    = &Type{Kind: KVoid}
 	Null    = &Type{Kind: KNull}
-	Unknown = &Type{Kind: KUnknown}
-	ErrorT  = &Type{Kind: KError}
-	DateT   = &Type{Kind: KDate}
+	// Undefined is the type of undefined: null, which an unknown holds
+	// apart from it.
+	Undefined = &Type{Kind: KNull, Undef: true}
+	Unknown   = &Type{Kind: KUnknown}
+	ErrorT    = &Type{Kind: KError}
+	DateT     = &Type{Kind: KDate}
 )
 
 func ArrayOf(elem *Type) *Type    { return &Type{Kind: KArray, Elem: elem} }

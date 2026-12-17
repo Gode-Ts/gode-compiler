@@ -42,6 +42,9 @@ func init() {
 func godeZMsg(s string) *string { return &s }
 `
 	helperDefs["godeZod"] = helperDef{imports: imports, deps: []string{"godeJSON", "godeRecord", "godeAs"}, code: src}
+	helperDefs["godeZNullHook"] = helperDef{deps: []string{"godeZod", "godeNull"}, code: `
+var godeZNullSet = func() bool { godeZNull = godeNull; return true }()
+`}
 	helperDefs["godeZV3On"] = helperDef{deps: []string{"godeZod"}, code: `
 var godeZV3Set = func() bool { godeZV3 = true; return true }()
 `}
@@ -84,6 +87,7 @@ func (g *gen) zodFn(e *syntax.CallExpr, i int) string {
 // zod/v3.
 func (g *gen) zodHelpers() {
 	g.helper("godeZod")
+	g.helper("godeZNullHook")
 	if g.info.ZodV3 {
 		g.helper("godeZV3On")
 	}
@@ -331,7 +335,7 @@ func (g *gen) zodMethod(e *syntax.CallExpr, method string, recv func() string, a
 	switch method {
 	case "parse":
 		tmp := g.temp()
-		g.line("%s, %sErr := godeZParse(%s, %s)", tmp, tmp, recv(), arg(0))
+		g.line("%s, %sErr := godeZParse(%s, %s)", tmp, tmp, recv(), g.valueAs(e.Args[0], check.Unknown))
 		g.line("if %sErr != nil {", tmp)
 		g.fail(tmp + "Err")
 		g.line("}")
@@ -348,7 +352,7 @@ func (g *gen) zodMethod(e *syntax.CallExpr, method string, recv func() string, a
 		}
 		tmp := g.temp()
 		g.line("var %s any", tmp)
-		g.line("if v, err := godeZParse(%s, %s); err != nil {", recv(), arg(0))
+		g.line("if v, err := godeZParse(%s, %s); err != nil {", recv(), g.valueAs(e.Args[0], check.Unknown))
 		g.line("%s = &%s{Success: false, Error: err}", tmp, bad.GoName)
 		g.line("} else {")
 		g.line("%s = &%s{Success: true, Data: %s}", tmp, good.GoName, g.zodAs("v", out))

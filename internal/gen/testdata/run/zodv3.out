@@ -1,5 +1,10 @@
 invalid_type@: Expected string, received number
 invalid_type@a: Required
+invalid_type@: Required invalid_type@: Expected string, received null
+ok undefined invalid_type@: Expected string, received null
+ok null invalid_type@: Required
+ok {"a":null} ok {}
+invalid_type@a: Expected string, received null invalid_type@a: Required
 too_small@: String must contain at least 3 character(s)
 too_big@: String must contain at most 2 character(s)
 too_big@: String must contain exactly 2 character(s)
