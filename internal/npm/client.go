@@ -560,6 +560,7 @@ function morphChildren(old, nu) {
 `
 	build := func(entry string, browser bool) ([]byte, error) {
 		opts := api.BuildOptions{
+			AbsWorkingDir: resolveDir,
 			Stdin: &api.StdinOptions{
 				Contents:   entry,
 				ResolveDir: resolveDir,
@@ -580,7 +581,8 @@ function morphChildren(old, nu) {
 			opts.MinifySyntax, opts.MinifyWhitespace, opts.MinifyIdentifiers = true, true, true
 		} else {
 			opts.Target = api.ES2017
-			opts.MinifySyntax = true
+			// Drop esbuild source labels containing the temporary worker directory.
+			opts.MinifySyntax, opts.MinifyWhitespace = true, true
 			opts.Banner = map[string]string{"js": ssrShims}
 		}
 		res := api.Build(opts)

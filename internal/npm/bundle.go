@@ -32,6 +32,7 @@ func Bundle(modules []string, resolveDir, global string) ([]byte, error) {
 		fmt.Fprintf(&entry, "export * as m%d from %q;\n", i, m)
 	}
 	res := api.Build(api.BuildOptions{
+		AbsWorkingDir: resolveDir,
 		Stdin: &api.StdinOptions{
 			Contents:   entry.String(),
 			ResolveDir: resolveDir,
