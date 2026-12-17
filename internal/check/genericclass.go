@@ -23,8 +23,8 @@ func (c *Checker) declareGenericClass(path string, cd *syntax.ClassDecl) {
 	gc := &genericClass{decl: cd, path: path, goName: c.typeGoName(cd.Name), insts: map[string]*ClassInfo{}}
 	c.genericClasses[cd.Name] = gc
 	c.module.syms[cd.Name] = &Symbol{Name: cd.Name, GoName: gc.goName, Kind: SymClass, Type: Invalid, Const: true}
-	if cd.Extends != "" {
-		c.errorf(cd.ExtendsPos, "GODE_SUBSET_001", "a generic class cannot extend another class yet")
+	if c.genericClasses[cd.Extends] != nil {
+		c.errorf(cd.ExtendsPos, "GODE_SUBSET_001", "a generic class cannot extend another generic class yet")
 		cd.Extends = ""
 	}
 	for _, f := range cd.Fields {
@@ -90,6 +90,21 @@ func (c *Checker) classInstance(pos syntax.Pos, gc *genericClass, args []*Type) 
 	c.Info.Classes = append(c.Info.Classes, ci)
 	saved, savedLoc := c.path, c.typeModule
 	c.path, c.typeModule = gc.path, ""
+	if decl.Extends != "" {
+		// class JobError<T> extends AppError: each instance extends it.
+		switch p := c.classes[decl.Extends]; {
+		case p != nil:
+			if len(decl.ExtendsArgs) > 0 {
+				c.errorf(decl.ExtendsPos, "GODE_TYPE_002", "%s takes no type arguments", decl.Extends)
+			}
+			ci.Parent = p
+			p.Children = append(p.Children, ci)
+		case decl.Extends == "Error":
+			ci.ErrorBase = true
+		default:
+			c.errorf(decl.ExtendsPos, "GODE_SUBSET_001", "class %s can only extend a class of the program", decl.Name)
+		}
+	}
 	c.withTypeArgs(bind, func() { c.programClassMembers(ci, decl) })
 	c.path, c.typeModule = saved, savedLoc
 	if ci.Ctor != nil {

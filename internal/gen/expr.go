@@ -179,8 +179,11 @@ func (g *gen) expr(e syntax.Expr) string {
 			}
 			return g.convert(x, xt.Elem, t)
 		case "dynamic":
-			g.helper("godeAs")
-			return "godeAs[" + g.goType(t) + "](" + g.expr(e.X) + ")"
+			return g.asFromUnknown(g.expr(e.X), t)
+		case "view":
+			// err as Partial<AppError>: the properties it has.
+			g.helper("godeView")
+			return "godeView[" + g.goType(t) + "](" + g.expr(e.X) + ")"
 		}
 		return g.expr(e.X)
 	case *syntax.RegexLit:
@@ -352,6 +355,12 @@ func (g *gen) ident(e *syntax.Ident) string {
 			return sym.GoName + ".(godeIs" + to.GoName + ").godeAs" + to.GoName + "()"
 		}
 		if f := check.NonNull(from.Type); (check.IsObjectUnion(f) || check.IsMixedUnion(f)) && sym.Type.Kind != check.KOneOf && sym.Type.Kind != check.KUnknown {
+			if sym.Type.Kind == check.KNullable {
+				// Not a string, of string | Record | undefined: the
+				// Record, or nothing.
+				g.helper("godeAsOr")
+				return "godeAsOr[" + g.goType(sym.Type) + "](" + sym.GoName + ")"
+			}
 			// s.kind === "circle": the member's struct.
 			return sym.GoName + ".(" + g.goType(sym.Type) + ")"
 		}
@@ -384,6 +393,10 @@ func (g *gen) ident(e *syntax.Ident) string {
 // the value itself when Go holds it as t, a copy otherwise (a struct of the
 // program as a Record, a parsed object as a struct).
 func (g *gen) asFromUnknown(x string, t *check.Type) string {
+	if ci := check.ClassOf(check.NonNull(t)); ci != nil && ci.Hierarchy() {
+		// An instance of the class or of one under it.
+		return fmt.Sprintf("func() *%s {\nif c, ok := (%s).(godeIs%s); ok {\nreturn c.godeAs%s()\n}\nreturn nil\n}()", ci.GoName, x, ci.GoName, ci.GoName)
+	}
 	g.helper("godeAs")
 	return fmt.Sprintf("godeAs[%s](%s)", g.goType(t), x)
 }
@@ -985,6 +998,20 @@ func (g *gen) unary(e *syntax.UnaryExpr) string {
 	case "typeof":
 		x := g.expr(e.X)
 		t := g.typeOf(e.X)
+		if t.Kind == check.KNullable {
+			missing := "object" // typeof null
+			if t.Undef {
+				missing = "undefined"
+			}
+			v := g.temp()
+			g.line("%s := %s", v, x)
+			elem := strconv.Quote(typeofName(t.Elem))
+			if t.Elem.Kind == check.KUnknown || check.IsMixedUnion(t.Elem) {
+				g.helper("godeTypeof")
+				elem = "godeTypeof(" + v + ")"
+			}
+			return fmt.Sprintf("func() string {\nif %s == nil {\nreturn %q\n}\nreturn %s\n}()", v, missing, elem)
+		}
 		if t.Kind == check.KUnknown || check.IsMixedUnion(t) {
 			g.helper("godeTypeof")
 			return "godeTypeof(" + x + ")"
@@ -1027,13 +1054,65 @@ func (g *gen) member(e *syntax.MemberExpr) string {
 		if check.AsFromUnknown(info.NarrowedTo) {
 			return g.asFromUnknown(g.memberRaw(e), info.NarrowedTo)
 		}
+		if info.NarrowedTo.Kind == check.KNullable {
+			// a.b of string | Record<...> | undefined, not a string: the
+			// Record, or nothing.
+			g.helper("godeAsOr")
+			return "godeAsOr[" + g.goType(info.NarrowedTo) + "](" + g.memberRaw(e) + ")"
+		}
 		// a.b of a union of primitives, which typeof narrowed.
 		return paren(g.memberRaw(e)) + ".(" + g.goType(info.NarrowedTo) + ")"
 	}
 	return g.memberRaw(e)
 }
 
+// subclassFields is the classes under ci, ci not among them, that have a
+// field named name, with the field.
+func subclassFields(ci *check.ClassInfo, name string) (classes []*check.ClassInfo, fields []*check.Field) {
+	var walk func(c *check.ClassInfo)
+	walk = func(c *check.ClassInfo) {
+		for _, sub := range c.Children {
+			for _, f := range sub.Struct.Fields {
+				if f.Name == name {
+					classes = append(classes, sub)
+					fields = append(fields, f)
+					break
+				}
+			}
+			walk(sub)
+		}
+	}
+	walk(ci)
+	return
+}
+
+// subfield reads x.name of an instance x of ci where "name" in x held:
+// the field of the subclass x is, as an any.
+func (g *gen) subfield(x string, ci *check.ClassInfo, name string) string {
+	classes, fields := subclassFields(ci, name)
+	if len(classes) == 0 || !ci.Hierarchy() {
+		if !isSimple(x) {
+			g.line("_ = %s", x)
+		}
+		return "any(nil)"
+	}
+	var b strings.Builder
+	b.WriteString("func() any {\nswitch s := " + paren(x) + ".GodeSelf().(type) {\n")
+	for i, sub := range classes {
+		ft := fields[i].Type
+		if fields[i].Optional {
+			ft = check.UndefOf(ft)
+		}
+		fmt.Fprintf(&b, "case *%s:\nreturn %s\n", sub.GoName, g.convert("s."+fields[i].GoName, ft, check.Unknown))
+	}
+	b.WriteString("}\nreturn nil\n}()")
+	return b.String()
+}
+
 func (g *gen) memberRaw(e *syntax.MemberExpr) string {
+	if info := g.info.Members[e]; info != nil && info.Builtin == "class.subfield" {
+		return g.subfield(g.expr(e.X), info.Class, e.Name)
+	}
 	if info := g.info.Members[e]; info != nil && info.Builtin == "class.name" {
 		x := e.X.(*syntax.MemberExpr).X
 		ci := check.ClassOf(g.typeOf(x))
@@ -1042,7 +1121,7 @@ func (g *gen) memberRaw(e *syntax.MemberExpr) string {
 			if !isSimple(v) {
 				g.line("_ = %s", v)
 			}
-			return strconv.Quote(ci.Name)
+			return strconv.Quote(ci.JSName())
 		}
 		return paren(v) + ".GodeSelf().(interface{ GodeClass() string }).GodeClass()"
 	}
@@ -1083,8 +1162,10 @@ func (g *gen) memberType(e *syntax.MemberExpr) *check.Type {
 		return info.Field.Type
 	case info.Builtin == "string.length", info.Builtin == "array.length":
 		return check.Number
-	case info.Builtin == "error.message", info.Builtin == "error.name":
+	case info.Builtin == "error.message", info.Builtin == "error.name", info.Builtin == "error.stack":
 		return check.String
+	case info.Builtin == "error.cause":
+		return check.Unknown
 	case info.Builtin == "match.groups":
 		return check.UndefOf(check.MatchGroups)
 	}
@@ -1124,6 +1205,12 @@ func (g *gen) memberOn(x string, e *syntax.MemberExpr) string {
 	case "error.name":
 		g.helper("godeErrName")
 		return "godeErrName(" + x + ")"
+	case "error.cause":
+		g.helper("godeErrCause")
+		return "godeErrCause(" + x + ")"
+	case "error.stack":
+		g.helper("godeErrStack")
+		return "godeErrStack(" + x + ")"
 	case "record.key":
 		return fmt.Sprintf("%s.Get(%q)", x, e.Name)
 	case "collection.size":
@@ -1248,15 +1335,47 @@ func (g *gen) object(e *syntax.ObjectLit) string {
 	tmp := g.temp()
 	g.line("%s := %s{}", tmp, typeName)
 	for i, p := range e.Props {
+		if p.Spread && g.info.LitSpreads[p.Value] {
+			// ...(ok ? { a: 1 } : {}): the fields set where it says.
+			set := func(lit syntax.Expr) {
+				for _, q := range lit.(*syntax.ObjectLit).Props {
+					f := field(q.Key)
+					g.line("%s.%s = %s", tmp, f.GoName, g.valueAs(q.Value, slot(f)))
+				}
+			}
+			if c, ok := p.Value.(*syntax.CondExpr); ok {
+				g.line("if %s {", g.cond(c.Cond))
+				set(c.Then)
+				if len(c.Else.(*syntax.ObjectLit).Props) > 0 {
+					g.line("} else {")
+					set(c.Else)
+				}
+				g.line("}")
+			} else {
+				set(p.Value)
+			}
+			continue
+		}
 		if p.Spread {
 			src := g.expr(p.Value)
+			nullable := g.typeOf(p.Value).Kind == check.KNullable
 			srcType := check.NonNull(g.typeOf(p.Value))
-			if srcType.Struct == st {
+			if srcType.Struct == st && i == 0 && !nullable {
+				// {...base, ...}: a copy of base.
 				if !st.External {
 					src = "*" + paren(src)
 				}
 				g.line("%s = %s", tmp, src)
 				continue
+			}
+			if nullable {
+				// ...options, which may be undefined: nothing then.
+				if !isSimple(src) {
+					s := g.temp()
+					g.line("%s := %s", s, src)
+					src = s
+				}
+				g.line("if %s != nil {", src)
 			}
 			// A different type: copy the fields no later property replaces.
 			later := map[string]bool{}
@@ -1271,7 +1390,9 @@ func (g *gen) object(e *syntax.ObjectLit) string {
 				src = s
 			}
 			for _, f := range srcType.Struct.Fields {
-				if later[f.Name] {
+				if later[f.Name] || !hasField(st, f.Name) {
+					// Replaced later, or a property of a wider object the
+					// type does not keep.
 					continue
 				}
 				to := fieldNamed(st, f.Name)
@@ -1281,7 +1402,15 @@ func (g *gen) object(e *syntax.ObjectLit) string {
 					g.line("if %s.%s != nil {\n%s.%s = %s\n}", src, f.GoName, tmp, to.GoName, g.narrowTo(src+"."+f.GoName, from, to.Type))
 					continue
 				}
+				if f.Optional && !srcType.Struct.External {
+					// Optional in both: copied when it is there.
+					g.line("if %s.%s != nil {\n%s.%s = %s.%s\n}", src, f.GoName, tmp, to.GoName, src, f.GoName)
+					continue
+				}
 				g.line("%s.%s = %s.%s", tmp, to.GoName, src, f.GoName)
+			}
+			if nullable {
+				g.line("}")
 			}
 			continue
 		}
@@ -1348,6 +1477,15 @@ func (g *gen) arrow(e *syntax.ArrowFunc, want *check.Func) string {
 	})
 	g.fn = saved
 	return sig + " {\n" + body + "}"
+}
+
+func hasField(st *check.Struct, name string) bool {
+	for _, f := range st.Fields {
+		if f.Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 func fieldNamed(st *check.Struct, name string) *check.Field {
@@ -1503,13 +1641,26 @@ func (g *gen) inOp(e *syntax.BinaryExpr) string {
 		}
 		break
 	}
-	if !isSimple(v[1]) {
-		g.line("_ = %s", v[1])
-	}
 	for _, f := range ot.Struct.Fields {
 		if f.Name == name && !f.Private {
+			if !isSimple(v[1]) {
+				g.line("_ = %s", v[1])
+			}
 			return "true"
 		}
+	}
+	if ci := check.ClassOf(ot); ci != nil && ci.Hierarchy() {
+		// "summary" in error: whether error is of a subclass that has it.
+		if classes, _ := subclassFields(ci, name); len(classes) > 0 {
+			var names []string
+			for _, sub := range classes {
+				names = append(names, "*"+sub.GoName)
+			}
+			return fmt.Sprintf("func() bool {\nswitch %s.GodeSelf().(type) {\ncase %s:\nreturn true\n}\nreturn false\n}()", paren(v[1]), strings.Join(names, ", "))
+		}
+	}
+	if !isSimple(v[1]) {
+		g.line("_ = %s", v[1])
 	}
 	return "false"
 }

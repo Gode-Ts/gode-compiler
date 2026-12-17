@@ -806,6 +806,12 @@ func (c *Checker) typeQuery(te *syntax.TypeExpr) *Type {
 	if sym := c.scope.lookup(te.Name); sym != nil && sym.Type != nil {
 		return sym.Type
 	}
+	if c.declareEarly(te.Name) {
+		// typeof f, of a function declared further on.
+		if sym := c.module.syms[te.Name]; sym != nil && sym.Type != nil {
+			return sym.Type
+		}
+	}
 	top := c.topVars[te.Name]
 	if top == nil || top.stmt.Value == nil {
 		c.errorf(te.Pos, "GODE_BIND_002", "typeof %s: no variable %s", te.Name, te.Name)

@@ -146,9 +146,9 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 			}
 			return Number
 		case "typeof":
-			if x.Kind == KNullable {
-				c.errorf(e.Pos, "GODE_SUBSET_001", "typeof on a value that can be null is not supported")
-			}
+			// Of a value that may be missing: "undefined" when it is
+			// T | undefined (an optional property), "object" when it is
+			// T | null, as typeof null is.
 			return String
 		}
 		return Invalid
@@ -165,6 +165,18 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 		}
 		then := branch(e.Then, true)
 		otherwise := branch(e.Else, false)
+		if expected == nil {
+			// cond ? { context: s } : record: the object literal is a
+			// Record of the other branch's, as TypeScript reads their
+			// union when spread.
+			if r := NonNull(otherwise); r.Kind == KRecord && then.Kind == KStruct && isObjectLit(e.Then) {
+				expected = r
+				then = branch(e.Then, true)
+			} else if r := NonNull(then); r.Kind == KRecord && otherwise.Kind == KStruct && isObjectLit(e.Else) {
+				expected = r
+				otherwise = branch(e.Else, false)
+			}
+		}
 		return c.unify(e.Pos, then, otherwise, expected)
 	case *syntax.MemberExpr:
 		t := c.member(e)
@@ -259,10 +271,15 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 			c.errorf(e.Pos, "GODE_SUBSET_001", "new %s is not supported; only new Error(message) and new Date(...)", e.Name)
 			return Invalid
 		}
-		if len(e.Args) != 1 {
-			c.errorf(e.Pos, "GODE_TYPE_002", "new Error needs one message argument")
+		if len(e.Args) != 1 && len(e.Args) != 2 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "new Error needs a message argument, and may take options, as { cause }")
 		}
-		for _, a := range e.Args {
+		for i, a := range e.Args {
+			if i == 1 {
+				// new Error(message, { cause }): ErrorOptions.
+				c.want(a, c.expr(a, c.errorOptionsType()), c.errorOptionsType())
+				continue
+			}
 			c.want(a, c.expr(a, String), String)
 		}
 		return ErrorT
@@ -665,6 +682,18 @@ func (c *Checker) memberOf(e *syntax.MemberExpr, x *Type) *Type {
 			if t, ok := c.classMember(e, ci); ok {
 				return t
 			}
+			if e.Name == "stack" && ci.Root().ErrorBase {
+				// The stack of an instance of an Error class: its first
+				// line, of its name and message as they are now.
+				c.Info.Members[e] = &MemberInfo{Builtin: "error.stack"}
+				return String
+			}
+			if key := PathKey(e); key != "" {
+				if sym := c.scope.lookup(key); sym != nil && sym.InKey {
+					c.Info.Members[e] = &MemberInfo{Builtin: "class.subfield", Class: ci}
+					return Unknown
+				}
+			}
 		}
 		c.errorf(e.Pos, "GODE_TYPE_002", "property %q does not exist on %s", e.Name, x)
 	case KString:
@@ -712,7 +741,16 @@ func (c *Checker) memberOf(e *syntax.MemberExpr, x *Type) *Type {
 			c.Info.Members[e] = &MemberInfo{Builtin: "error.name"}
 			return String
 		}
-		c.errorf(e.Pos, "GODE_SUBSET_001", "only .message and .name are supported on errors")
+		if e.Name == "cause" {
+			// new Error(message, { cause }): unknown, undefined if none.
+			c.Info.Members[e] = &MemberInfo{Builtin: "error.cause"}
+			return Unknown
+		}
+		if e.Name == "stack" {
+			c.Info.Members[e] = &MemberInfo{Builtin: "error.stack"}
+			return String
+		}
+		c.errorf(e.Pos, "GODE_SUBSET_001", "only .message, .name, .cause and .stack are supported on errors")
 	case KLib:
 		if c.usedLib != nil {
 			if t, ok := c.usedLib.Member(c, e, x); ok {
@@ -1397,6 +1435,10 @@ func (c *Checker) structLiteral(e *syntax.ObjectLit, target *Type) *Type {
 	set := map[string]bool{}
 	spread := false
 	for _, p := range e.Props {
+		if p.Spread && c.litSpread(p.Value, target) {
+			spread = true
+			continue
+		}
 		if p.Spread {
 			if t := c.expr(p.Value, target); !Assignable(t, target) && !spreadFits(t, target) {
 				c.want(p.Value, t, target)
@@ -1824,6 +1866,78 @@ func IsRecordLookup(info *Info, e syntax.Expr) bool {
 	return false
 }
 
+// isObjectLit reports an object literal.
+func isObjectLit(e syntax.Expr) bool {
+	_, ok := e.(*syntax.ObjectLit)
+	return ok
+}
+
+// litSpread checks ...{ a: 1 } and ...(ok ? { a: 1 } : {}) into an
+// object of type target: each property one of target's, of its type.
+// false if x is no such literal.
+func (c *Checker) litSpread(x syntax.Expr, target *Type) bool {
+	plain := func(x syntax.Expr) bool {
+		lit, ok := x.(*syntax.ObjectLit)
+		if !ok {
+			return false
+		}
+		for _, p := range lit.Props {
+			if p.Spread || p.KeyExpr != nil {
+				return false
+			}
+		}
+		return true
+	}
+	props := func(x syntax.Expr) {
+		for _, p := range x.(*syntax.ObjectLit).Props {
+			f := fieldNamed(target.Struct, p.Key)
+			if f == nil {
+				c.errorf(p.Pos, "GODE_TYPE_002", "property %q does not exist on %s", p.Key, target)
+				c.expr(p.Value, nil)
+				continue
+			}
+			ft := f.Type
+			if f.Optional && !target.Struct.External {
+				ft = NullableOf(ft)
+			}
+			if NonNull(ft).Kind == KOneOf {
+				c.oneOf(p.Value, ft)
+				continue
+			}
+			c.want(p.Value, c.expr(p.Value, ft), ft)
+		}
+		c.Info.Types[x] = target
+	}
+	if target.Struct.External {
+		return false
+	}
+	switch e := x.(type) {
+	case *syntax.ObjectLit:
+		if !plain(e) {
+			return false
+		}
+		props(e)
+	case *syntax.CondExpr:
+		if !plain(e.Then) || !plain(e.Else) {
+			return false
+		}
+		c.truthy(e.Cond)
+		for i, branch := range []syntax.Expr{e.Then, e.Else} {
+			c.push()
+			for _, sym := range c.narrowing(e.Cond, i == 0) {
+				c.scope.syms[sym.Name] = sym
+			}
+			props(branch)
+			c.pop()
+		}
+		c.Info.Types[e] = target
+	default:
+		return false
+	}
+	c.Info.LitSpreads[x] = true
+	return true
+}
+
 // spreadObject types an object literal with spreads and no contextual
 // type. {...base, key: value} keeps the type of base when base has every
 // key; otherwise the literal gets a new type with the fields of every
@@ -1859,6 +1973,23 @@ func (c *Checker) spreadObject(e *syntax.ObjectLit) (*Type, bool) {
 			c.errorf(spreads[0].Pos, "GODE_TYPE_002", "cannot spread a %s into an object", base)
 			return Invalid, true
 		}
+	}
+	// {...context, ...logContext} with a Record among the spreads: a
+	// Record of what they hold.
+	mark := len(c.diags)
+	var record *Type
+	for _, p := range spreads {
+		if base := NonNull(c.expr(p.Value, nil)); base.Kind == KRecord {
+			if record == nil || Identical(record.Elem, base.Elem) {
+				record = base
+			} else {
+				record = RecordOf(Unknown)
+			}
+		}
+	}
+	c.diags = c.diags[:mark]
+	if record != nil {
+		return c.object(e, record), true
 	}
 	st := &Struct{}
 	set := func(f *Field) {
@@ -2009,6 +2140,17 @@ func (c *Checker) numberFormatType() *Type {
 	return c.numberFormat
 }
 
+// errorOptionsType is ErrorOptions, the options of new Error and of
+// super(message, options): { cause?: unknown }.
+func (c *Checker) errorOptionsType() *Type {
+	if c.errorOptions == nil {
+		st := &Struct{Name: "ErrorOptions", GoName: "GodeErrorOptions", Fields: []*Field{{Name: "cause", GoName: "Cause", Type: Unknown, Optional: true}}}
+		c.errorOptions = &Type{Kind: KStruct, Struct: st}
+		c.Info.Structs = append(c.Info.Structs, st)
+	}
+	return c.errorOptions
+}
+
 // NativeErrors are JavaScript's errors other than Error, made with new
 // and told apart with instanceof by their name.
 var NativeErrors = map[string]bool{
@@ -2030,7 +2172,11 @@ func spreadFits(src, dst *Type) bool {
 				to = g
 			}
 		}
-		if to == nil || !Assignable(f.Type, to.Type) {
+		if to == nil {
+			// A property the type does not keep: the copy leaves it out.
+			continue
+		}
+		if !Assignable(f.Type, to.Type) {
 			return false
 		}
 	}

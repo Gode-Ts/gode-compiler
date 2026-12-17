@@ -1311,7 +1311,11 @@ func godeJSONValue(b []byte, v reflect.Value) []byte {
 			}
 			return append(b, '}')
 		case error:
-			return append(b, "{}"...)
+			// An Error writes none of its own properties; an instance
+			// of a class that extends it writes those of the class.
+			if _, class := x.(interface{ GodeSelf() any }); !class {
+				return append(b, "{}"...)
+			}
 		}
 	}
 	switch v.Kind() {
@@ -1431,6 +1435,54 @@ func godeAs[T any](v any) T {
 		godeOrderAny(&out, data)
 	}
 	return out
+}`},
+
+	"godeView": {imports: []string{"reflect"}, deps: []string{"godeAs", "godeErrName", "godeErrCause"}, code: `
+// godeView is x as T of an error or class instance x, T an object type of
+// optional properties (Partial<AppError>, { type?: unknown }): those of
+// x's properties T names, and an error's message, name and cause.
+func godeView[T any](x any) T {
+	out := godeAs[T](x)
+	err, ok := x.(error)
+	if !ok {
+		return out
+	}
+	v := reflect.ValueOf(&out).Elem()
+	if v.Kind() == reflect.Pointer {
+		if v.IsNil() {
+			v.Set(reflect.New(v.Type().Elem()))
+		}
+		v = v.Elem()
+	}
+	if v.Kind() != reflect.Struct {
+		return out
+	}
+	set := func(name string, val any) {
+		f := v.FieldByName(name)
+		if !f.IsValid() || !f.CanSet() {
+			return
+		}
+		rv := reflect.ValueOf(val)
+		if f.Kind() == reflect.Pointer && rv.IsValid() && rv.Type().AssignableTo(f.Type().Elem()) {
+			p := reflect.New(f.Type().Elem())
+			p.Elem().Set(rv)
+			f.Set(p)
+		} else if rv.IsValid() && rv.Type().AssignableTo(f.Type()) {
+			f.Set(rv)
+		}
+	}
+	set("Message", err.Error())
+	set("Name", godeErrName(err))
+	set("Cause", godeErrCause(err))
+	return out
+}`},
+
+	"godeAsOr": {code: `
+// godeAsOr is v as a T that may be missing: v when it is one, else T's
+// zero value, nil.
+func godeAsOr[T any](v any) T {
+	t, _ := v.(T)
+	return t
 }`},
 
 	"godeIndexOpt": {code: `
@@ -2532,6 +2584,56 @@ func godeRel(op string, x, y any) bool {
 	return a >= b
 }`},
 
+	"godeCausedError": {code: `
+// godeCausedError is new Error(message, { cause }), or another native
+// error made so.
+type godeCausedError struct {
+	name, msg string
+	cause     any
+}
+
+func godeNewCausedError(name, msg string, has bool, cause func() any) error {
+	e := &godeCausedError{name: name, msg: msg}
+	if has {
+		e.cause = cause()
+	}
+	return e
+}
+
+func (e *godeCausedError) Error() string       { return e.msg }
+func (e *godeCausedError) GodeErrName() string { return e.name }
+func (e *godeCausedError) GodeErrCause() any   { return e.cause }`},
+
+	"godeErrCause": {code: `
+// godeErrCause is err.cause: what new Error(message, { cause }) was
+// given, or undefined.
+func godeErrCause(err error) any {
+	if c, ok := err.(interface{ GodeErrCause() any }); ok {
+		return c.GodeErrCause()
+	}
+	return nil
+}`},
+
+	"godeErrHeader": {code: `
+// godeErrHeader is the first line of an error's stack: "Name: message",
+// or the name alone.
+func godeErrHeader(name, msg string) string {
+	if msg == "" {
+		return name
+	}
+	return name + ": " + msg
+}`},
+
+	"godeErrStack": {deps: []string{"godeErrName", "godeErrHeader"}, code: `
+// godeErrStack is err.stack: its first line, as V8 writes it; gode has no
+// JavaScript frames to add.
+func godeErrStack(err error) string {
+	if s, ok := err.(interface{ GodeErrStack() string }); ok {
+		return s.GodeErrStack()
+	}
+	return godeErrHeader(godeErrName(err), err.Error())
+}`},
+
 	"godeNamedError": {code: `
 // godeNamedError is new RangeError(message), and the other native errors
 // but Error: its name is told by godeErrName.
@@ -2588,8 +2690,10 @@ func godeArrayEntries[V, T any](xs []V, mk func(float64, V) T) func() (T, bool) 
 	}
 }`},
 
-	"godeStrPrim": {imports: []string{"strconv"}, deps: []string{"godeNumStr"}, code: `
-// godeStrPrim is String(v) of a string, number, boolean or null.
+	"godeStrPrim": {imports: []string{"reflect", "strconv", "strings"}, deps: []string{"godeNumStr", "godeErrString"}, code: `
+// godeStrPrim is String(v) of an unknown: a string, number or boolean as
+// itself, null, an error as "Name: message", an array as its elements
+// joined by commas, another object as "[object Object]".
 func godeStrPrim(v any) string {
 	switch v := v.(type) {
 	case string:
@@ -2600,8 +2704,19 @@ func godeStrPrim(v any) string {
 		return strconv.FormatBool(v)
 	case nil:
 		return "null"
+	case error:
+		return godeErrString(v)
 	}
-	return "undefined"
+	if r := reflect.ValueOf(v); r.Kind() == reflect.Slice {
+		parts := make([]string, r.Len())
+		for i := range parts {
+			if e := r.Index(i); !(e.Kind() == reflect.Interface || e.Kind() == reflect.Pointer) || !e.IsNil() {
+				parts[i] = godeStrPrim(e.Interface())
+			}
+		}
+		return strings.Join(parts, ",")
+	}
+	return "[object Object]"
 }`},
 
 	"godeJSONIndent": {imports: []string{"bytes", "encoding/json"}, code: `

@@ -16,6 +16,11 @@ import (
 type ClassInfo struct {
 	Name   string
 	GoName string
+	// Written is the name as the source wrote it, where the compiler
+	// gave the class another in the program (ZentraError, named
+	// ZentraError_runtimeErrors as a class of a workspace package); ""
+	// when it is Name.
+	Written string
 	// generic is the generic class this is an instance of, and TypeArgs
 	// the arguments of its type parameters.
 	generic  *genericClass
@@ -304,7 +309,8 @@ func (c *Checker) programClassMembers(ci *ClassInfo, cd *syntax.ClassDecl) {
 		// Error's: written by neither console.log nor JSON.stringify here.
 		ci.Struct.Fields = append(ci.Struct.Fields,
 			&Field{Name: "message", GoName: "Message", Type: String, Private: true},
-			&Field{Name: "name", GoName: "Name", Type: String, Private: true})
+			&Field{Name: "name", GoName: "Name", Type: String, Private: true},
+			&Field{Name: "cause", GoName: "Cause", Type: Unknown, Optional: true, Private: true})
 	}
 	seen := map[string]bool{}
 	inherited := map[string]*Field{}
@@ -588,10 +594,19 @@ func (c *Checker) superCall(e *syntax.CallExpr) *Type {
 	if fi != nil && fi.Ctor && fi.Recv.ErrorBase {
 		// super(message): Error's constructor.
 		c.Info.ErrorSupers[e] = true
-		if len(e.Args) > 1 {
-			c.errorf(e.Pos, "GODE_SUBSET_001", "super(...) of Error takes only the message")
+		if len(e.Args) > 2 {
+			c.errorf(e.Pos, "GODE_SUBSET_001", "super(...) of Error takes the message and the options")
 		}
-		for _, a := range e.Args {
+		for i, a := range e.Args {
+			if i == 1 {
+				// super(message, options): options of ErrorOptions, or
+				// of an interface that extends it, whose cause is kept.
+				t := c.expr(a, c.errorOptionsType())
+				if st := NonNull(t); st.Kind != KStruct {
+					c.errorf(a.ExprPos(), "GODE_TYPE_002", "the options of Error are an object, as { cause }, not %s", t)
+				}
+				continue
+			}
 			c.want(a, c.expr(a, String), UndefOf(String))
 		}
 		return Void
@@ -755,6 +770,17 @@ func (c *Checker) literalType(e syntax.Expr) *Type {
 		if len(e.Elems) > 0 {
 			if t := c.literalType(e.Elems[0]); t != nil {
 				return ArrayOf(t)
+			}
+		}
+	case *syntax.Ident:
+		// fallback = DEFAULT_MESSAGE: the type of a top-level constant
+		// given a literal, or one written.
+		if top := c.topVars[e.Name]; top != nil && top.stmt.Const && c.scope.lookup(e.Name) == c.module.syms[e.Name] {
+			if top.stmt.Type != nil {
+				return c.resolveType(top.stmt.Type)
+			}
+			if top.stmt.Value != nil && top.stmt.Value != syntax.Expr(e) {
+				return c.literalType(top.stmt.Value)
 			}
 		}
 	}
@@ -1209,4 +1235,13 @@ func (c *Checker) implementations(st *Struct) []*ClassInfo {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
+}
+
+// JSName is the name of the class as JavaScript knows it: C.name, and
+// what console.log shows of its instances.
+func (ci *ClassInfo) JSName() string {
+	if ci.Written != "" {
+		return ci.Written
+	}
+	return ci.Name
 }

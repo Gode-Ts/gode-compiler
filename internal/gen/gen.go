@@ -491,7 +491,7 @@ func (g *gen) constructor(fi *check.FuncInfo) {
 		g.line("")
 	}
 	// console.log writes the class name before the properties.
-	g.line("func (*%s) GodeClass() string { return %q }", ci.GoName, ci.Name)
+	g.line("func (*%s) GodeClass() string { return %q }", ci.GoName, ci.JSName())
 	if m := check.JSONer(ci.Type); m != nil {
 		// JSON.stringify writes what toJSON() returns.
 		recv := "this"
@@ -520,6 +520,8 @@ func (g *gen) constructor(fi *check.FuncInfo) {
 		g.line("func (this *%s) Error() string { return this.Message }", ci.GoName)
 		g.line("")
 		g.line("func (this *%s) GodeErrName() string { return this.Name }", ci.GoName)
+		g.line("")
+		g.line("func (this *%s) GodeErrCause() any { return this.Cause }", ci.GoName)
 	}
 	for a := ci.Parent; a != nil; a = a.Parent {
 		// An instance used as one of a class it extends.
@@ -1249,6 +1251,13 @@ func (g *gen) errorValue(e syntax.Expr) string {
 	if ci := check.ClassOf(g.typeOf(e)); ci != nil {
 		// throw new HttpError(...)
 		return g.convert(g.expr(e), g.typeOf(e), check.ErrorT)
+	}
+	if ne, ok := e.(*syntax.NewExpr); ok && len(ne.Args) == 2 {
+		// new Error(message, { cause }): an error with its cause.
+		g.helper("godeCausedError")
+		opts := g.temp()
+		g.line("%s := %s", opts, g.expr(ne.Args[1]))
+		return fmt.Sprintf("godeNewCausedError(%q, %s, %s != nil, func() any { return %s.Cause })", ne.Name, g.expr(ne.Args[0]), opts, opts)
 	}
 	if ne, ok := e.(*syntax.NewExpr); ok && ne.Name != "Error" {
 		// new RangeError(message): an error with that name.

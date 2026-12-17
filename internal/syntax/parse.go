@@ -820,6 +820,23 @@ func (c *converter) typeExpr(n *tree_sitter.Node) *TypeExpr {
 	case "tuple_type":
 		{
 			t := &TypeExpr{Pos: pos, Kind: TypeTuple}
+			// [string, ...string[]], a nonempty array: an array, when
+			// the elements before the rest are of its element type.
+			// [unknown, ...unknown[]] stays a tuple: libraries write it
+			// for the overload that takes tuples, which an array is not.
+			if els := namedChildren(n); len(els) > 1 && els[len(els)-1].Kind() == "rest_type" {
+				rest := namedChildren(els[len(els)-1])
+				if len(rest) == 1 && rest[0].Kind() == "array_type" {
+					elem := namedChildren(rest[0])
+					same := len(elem) == 1 && c.text(elem[0]) != "unknown" && c.text(elem[0]) != "any"
+					for _, el := range els[:len(els)-1] {
+						same = same && el.Kind() != "optional_type" && el.Kind() != "required_parameter" && el.Kind() != "optional_parameter" && c.text(el) == c.text(elem[0])
+					}
+					if same {
+						return &TypeExpr{Pos: pos, Kind: TypeArray, Elem: c.typeExpr(elem[0])}
+					}
+				}
+			}
 			for _, el := range namedChildren(n) {
 				switch el.Kind() {
 				case "required_parameter", "optional_parameter":
@@ -1677,6 +1694,14 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 		return &Ident{Pos: pos, Name: "this"}
 	case "super":
 		return &Ident{Pos: pos, Name: "super"}
+	case "meta_property":
+		if c.text(n) == "new.target" {
+			// In a constructor, the class new made: this.constructor,
+			// whose name (new.target.name) is what programs read.
+			return &MemberExpr{Pos: pos, X: &Ident{Pos: pos, Name: "this"}, Name: "constructor"}
+		}
+		c.unsupported(n, c.text(n))
+		return &NullLit{Pos: pos}
 	case "function_expression":
 		c.unsupported(n, "function expression (use an arrow function)")
 		return &NullLit{Pos: pos}

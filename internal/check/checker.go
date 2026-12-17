@@ -71,6 +71,10 @@ type Symbol struct {
 	Key string
 	// Rest is set on a rest parameter, an array no caller holds.
 	Rest bool
+	// InKey is the view of a.k where "k" in a held, a an instance of a
+	// class whose subclasses have k: a.k reads it of the instance, as
+	// unknown.
+	InKey bool
 	// GoObj is what a SymGo names in its Go package.
 	GoObj types.Object
 }
@@ -207,7 +211,10 @@ type MemberInfo struct {
 	// Union is set when Field is read on a value of a union of object
 	// types, which has it on every member.
 	Union   *Type
-	Builtin string     // "string.length", "array.length", "Math.PI", "error.message", "record.key"
+	Builtin string // "string.length", "array.length", "Math.PI", "error.message", "record.key", "class.subfield"
+	// Class is the class of a.k read as "class.subfield", a property of
+	// the subclasses that have k.
+	Class   *ClassInfo
 	Lib     string     // library property
 	Getter  *FuncInfo  // property of a JavaScript object
 	GoField *types.Var // a field of a Go struct
@@ -225,6 +232,10 @@ type Info struct {
 	// "nonnull" (x! or x as T, with x a T | null), or "dynamic" (an
 	// unknown read as T).
 	Asserts map[*syntax.AssertExpr]string
+	// LitSpreads holds the spreads of object literals into a typed one,
+	// ...{ a: 1 } or ...(ok ? { a: 1 } : {}): their properties set the
+	// fields as properties do, where the condition says.
+	LitSpreads map[syntax.Expr]bool
 	// Parallel marks `const [a, b] = await Promise.all([...])` statements.
 	Parallel map[*syntax.VarStmt]bool
 	// PromiseAll describes await Promise.all(...) read as an array, and
@@ -555,6 +566,8 @@ type Checker struct {
 	valueCallee *FuncInfo
 	// unionAlias is the named union type being resolved.
 	unionAlias *namedType
+	// errorOptions is ErrorOptions, made when first used.
+	errorOptions *Type
 	// npmBound are the npm exports bound as module names, by name: module
 	// and export.
 	npmBound map[string]string
@@ -566,7 +579,11 @@ type Checker struct {
 	zodS    *zodState
 	// topVars are the variables declared at the top level, by name, for
 	// typeof of one whose type is not known yet.
-	topVars    map[string]*topVar
+	topVars map[string]*topVar
+	// topFuncs are the functions declared at the top level, by name;
+	// earlyFuncs those declared before the others, for typeof.
+	topFuncs   map[string]topFunc
+	earlyFuncs map[*syntax.FuncDecl]bool
 	pendingNPM []npmImport
 	// pendingNPMTypes are the npm types the program imports by name.
 	pendingNPMTypes []npmTypeImport
@@ -635,6 +652,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 			Calls:        map[*syntax.CallExpr]*CallInfo{},
 			Members:      map[*syntax.MemberExpr]*MemberInfo{},
 			Asserts:      map[*syntax.AssertExpr]string{},
+			LitSpreads:   map[syntax.Expr]bool{},
 			Arrows:       map[*syntax.ArrowFunc]*ArrowInfo{},
 			Parallel:     map[*syntax.VarStmt]bool{},
 			PromiseAll:   map[*syntax.CallExpr]*PromiseAllInfo{},
@@ -684,10 +702,16 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 	c.nullChecked, c.truthChecked = nullCheckedNames(files)
 	c.collectModules(files)
 	c.topVars = map[string]*topVar{}
+	c.topFuncs = map[string]topFunc{}
 	for _, f := range files {
 		for _, stmt := range f.Stmts {
 			if v, ok := stmt.(*syntax.VarStmt); ok && c.topVars[v.Name] == nil {
 				c.topVars[v.Name] = &topVar{stmt: v, path: f.Path}
+			}
+		}
+		for _, fd := range f.Funcs {
+			if _, dup := c.topFuncs[fd.Name]; !dup {
+				c.topFuncs[fd.Name] = topFunc{fd, f.Path}
 			}
 		}
 	}
@@ -725,6 +749,9 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 	for _, f := range files {
 		c.path = f.Path
 		for _, fd := range f.Funcs {
+			if c.earlyFuncs[fd] {
+				continue // declared for typeof f in a type
+			}
 			c.declareFunc(fd)
 		}
 	}
@@ -1181,6 +1208,29 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 			// keyof Events: the names of its properties.
 			return c.keyType(te)
 		}
+		if (te.Name == "Parameters" || te.Name == "ReturnType") && len(te.Args) == 1 && c.named[te.Name] == nil {
+			// Parameters<typeof f>, ReturnType<typeof f>: of a function
+			// of the program.
+			fn := NonNull(c.resolveType(te.Args[0]))
+			if fn.Kind != KFunc {
+				if fn.Kind != KInvalid {
+					c.errorf(te.Pos, "GODE_TYPE_001", "%s needs a function type, as %s<typeof f>, not %s", te.Name, te.Name, fn)
+				}
+				return Invalid
+			}
+			if te.Name == "ReturnType" {
+				if fn.Func.Async {
+					c.errorf(te.Pos, "GODE_TYPE_001", "ReturnType of an async function, a Promise, is not supported; write the type it resolves to")
+					return Invalid
+				}
+				return fn.Func.Result
+			}
+			if len(fn.Func.Params) == 0 || len(fn.Func.Params) > MaxTuple {
+				c.errorf(te.Pos, "GODE_TYPE_001", "Parameters of a function of %d parameters is not supported", len(fn.Func.Params))
+				return Invalid
+			}
+			return TupleOf(fn.Func.Params...)
+		}
 		if (te.Name == "Pick" || te.Name == "Omit") && len(te.Args) == 2 && c.named[te.Name] == nil {
 			// Pick<User, "id" | "name">: the object type with those
 			// properties, or without them.
@@ -1457,6 +1507,8 @@ func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 		return Unknown
 	case "Error":
 		return ErrorT
+	case "ErrorOptions":
+		return c.errorOptionsType()
 	case "Date":
 		return DateT
 	case "RegExp":
@@ -3017,6 +3069,13 @@ func (c *Checker) narrowing(cond syntax.Expr, want bool) []*Symbol {
 		}
 		return c.narrowGuard(e, want)
 	case *syntax.BinaryExpr:
+		if lit, ok := e.X.(*syntax.StringLit); ok && e.Op == "in" && want {
+			// "summary" in error, of an AppError whose JobError has a
+			// summary: error.summary is there, an unknown.
+			if key, t := PathKey(e.Y), c.Info.Types[e.Y]; key != "" && t != nil && t.Kind == KStruct && classOf(t) != nil && fieldNamed(t.Struct, lit.Value) == nil {
+				return []*Symbol{{Name: key + "." + lit.Value, Kind: SymLocal, Type: Unknown, InKey: true}}
+			}
+		}
 		if e.Op == "instanceof" && want {
 			// x instanceof C holds: x is a C.
 			if id, ok := e.X.(*syntax.Ident); ok && (c.Info.InstanceOf[e] != nil || c.Info.NarrowTypes[e] != nil) {
@@ -3145,6 +3204,14 @@ func (c *Checker) narrowTypeofElse(op, name syntax.Expr) *Symbol {
 	if m, ok := u.X.(*syntax.MemberExpr); ok {
 		// typeof r.qty !== "number": the one other primitive.
 		key, t := PathKey(m), c.Info.Types[m]
+		if key != "" && t != nil {
+			if to := typeofNarrowed(t, lit.Value, false); to != nil {
+				// typeof input.context !== "string", of string |
+				// Record<string, unknown>: the Record, or missing.
+				orig := &Symbol{Name: key, Kind: SymLocal, Type: t}
+				return &Symbol{Name: key, Kind: SymLocal, Type: to, NarrowedFrom: orig}
+			}
+		}
 		if key == "" || t == nil || t.Kind != KUnknown || len(t.Members) == 0 {
 			return nil
 		}
@@ -3165,7 +3232,7 @@ func (c *Checker) narrowTypeofElse(op, name syntax.Expr) *Symbol {
 		return nil
 	}
 	sym := c.scope.lookup(id.Name)
-	if sym != nil && IsMixedUnion(sym.Type) && narrowable(sym) {
+	if sym != nil && IsMixedUnion(NonNull(sym.Type)) && narrowable(sym) {
 		return typeofView(sym, lit.Value, false)
 	}
 	if sym == nil || sym.Type.Kind != KUnknown || len(sym.Type.Members) == 0 || !narrowable(sym) {
@@ -3223,6 +3290,14 @@ func (c *Checker) narrowTypeof(op, name syntax.Expr) *Symbol {
 	if m, ok := u.X.(*syntax.MemberExpr); ok {
 		// typeof r.qty === "number", of a union of primitives.
 		key, t := PathKey(m), c.Info.Types[m]
+		if key != "" && t != nil {
+			if to := typeofNarrowed(t, lit.Value, true); to != nil {
+				// typeof input.context === "string", of string |
+				// Record<string, unknown>, which may be missing.
+				orig := &Symbol{Name: key, Kind: SymLocal, Type: t}
+				return &Symbol{Name: key, Kind: SymLocal, Type: to, NarrowedFrom: orig}
+			}
+		}
 		if key == "" || t == nil || t.Kind != KUnknown {
 			return nil
 		}
@@ -3255,7 +3330,7 @@ func (c *Checker) narrowTypeof(op, name syntax.Expr) *Symbol {
 		return nil
 	}
 	sym := c.scope.lookup(id.Name)
-	if sym != nil && IsMixedUnion(sym.Type) && narrowable(sym) {
+	if sym != nil && IsMixedUnion(NonNull(sym.Type)) && narrowable(sym) {
 		return typeofView(sym, lit.Value, true)
 	}
 	if sym == nil || sym.Type.Kind != KUnknown || !narrowable(sym) {
@@ -3323,10 +3398,18 @@ func (c *Checker) narrowGuard(e *syntax.CallExpr, want bool) []*Symbol {
 		if gt.Kind == KString || gt.Kind == KNumber || gt.Kind == KBool || AsFromUnknown(gt) {
 			return view(gt)
 		}
+		if gt.Kind == KError || classOf(gt) != nil && gt.Kind == KStruct {
+			// isZentraError(cause): cause is ZentraError, an instance
+			// of the class (or of one under it), as instanceof tells.
+			return view(gt)
+		}
 		if gt.Kind != KUnknown && gt.Kind != KInvalid && gt.Kind != KNull && !c.guardErrs[e] {
 			c.guardErrs[e] = true
 			c.errorf(e.Pos, "GODE_SUBSET_001", "a type guard narrows unknown only to string, number, boolean, a Record, an array or a plain object type, not %s", gt)
 		}
+	case t.Kind == KError && want && narrowable(sym) && classOf(gt) != nil && gt.Kind == KStruct && classOf(gt).Root().ErrorBase:
+		// catch (err) { if (isAppError(err)) ... }: err is the class's.
+		return view(gt)
 	case t.Kind == KNullable && want && gt.Kind != KNull && gt.Kind != KNullable && Assignable(gt, t.Elem):
 		return c.narrowIdent(id)
 	case t.Kind == KNullable && !want && gt.Kind == KNull:
@@ -3464,6 +3547,12 @@ func (c *Checker) narrowedMember(e *syntax.MemberExpr, t *Type) *Type {
 		}
 		return t
 	}
+	if u := NonNull(t); IsMixedUnion(u) && !Identical(NonNull(sym.Type), u) {
+		// typeof a.b narrowed string | Record | undefined: Go reads the
+		// any as the member.
+		info.NarrowedTo = sym.Type
+		return sym.Type
+	}
 	info.Narrowed = true
 	return sym.Type
 }
@@ -3591,6 +3680,14 @@ func (c *Checker) indexType(te *syntax.TypeExpr) *Type {
 	switch x.Kind {
 	case KArray, KRecord:
 		return x.Elem
+	case KTuple:
+		// Parameters<typeof f>[1]: the element at a literal index.
+		if lit := te.Args[0]; lit.Kind == syntax.TypeLiteral {
+			if i, err := strconv.Atoi(lit.Name); err == nil && i >= 0 && i < len(x.Members) {
+				return x.Members[i]
+			}
+		}
+		return Unknown
 	case KStruct:
 		if k.Kind == KString && k.Keys == nil {
 			return Invalid // not a property name, which the call reports
@@ -4407,6 +4504,31 @@ func (c *Checker) unwritten(t *Type, top bool, depth int) bool {
 		return true
 	}
 	return false
+}
+
+// topFunc is a function declared at the top level, and its file.
+type topFunc struct {
+	decl *syntax.FuncDecl
+	path string
+}
+
+// declareEarly declares the top-level function name before the others,
+// as typeof name in a type that is resolved first asks; false if there
+// is none.
+func (c *Checker) declareEarly(name string) bool {
+	tf, ok := c.topFuncs[name]
+	if !ok || c.module.syms[name] != nil || tf.decl.Declare {
+		return false
+	}
+	if c.earlyFuncs == nil {
+		c.earlyFuncs = map[*syntax.FuncDecl]bool{}
+	}
+	c.earlyFuncs[tf.decl] = true
+	saved := c.path
+	c.path = tf.path
+	c.declareFunc(tf.decl)
+	c.path = saved
+	return true
 }
 
 type topVar struct {

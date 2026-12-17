@@ -54,6 +54,15 @@ func (c *Checker) assertExpr(e *syntax.AssertExpr, expected *Type) *Type {
 	case x.Kind == KNullable && Assignable(x.Elem, t):
 		c.Info.Asserts[e] = "nonnull"
 		return x.Elem
+	case x.Kind == KUnknown && (NonNull(t).Kind == KError || classOf(NonNull(t)) != nil),
+		x.Kind == KError && classOf(NonNull(t)) != nil && classOf(NonNull(t)).Root().ErrorBase:
+		// e.cause as Error, x as HttpError: the value itself, nothing
+		// if it is not one.
+		c.Info.Asserts[e] = "dynamic"
+	case (x.Kind == KError || classOf(x) != nil && x.Kind == KStruct) && t.Kind == KStruct && t.Struct.Class == nil && !t.Struct.External && allOptional(t.Struct):
+		// cause as { type?: unknown }, as Partial<ZentraError>: a view
+		// of the error's properties, each there or not.
+		c.Info.Asserts[e] = "view"
 	case x.Kind == KUnknown || x.Kind == KOneOf:
 		if !jsonReadable(NonNull(t), map[*Struct]bool{}) {
 			c.errorf(e.Pos, "GODE_SUBSET_001", "an unknown value can be read as %s only when JSON can hold it", t)
@@ -65,4 +74,15 @@ func (c *Checker) assertExpr(e *syntax.AssertExpr, expected *Type) *Type {
 		return t
 	}
 	return t
+}
+
+// allOptional reports an object type whose properties may all be missing,
+// as Partial<T> is.
+func allOptional(st *Struct) bool {
+	for _, f := range st.Fields {
+		if !f.Optional {
+			return false
+		}
+	}
+	return true
 }

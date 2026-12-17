@@ -15,7 +15,7 @@ func (g *gen) call(e *syntax.CallExpr) string {
 	if g.info.ErrorSupers[e] {
 		// super(message) of a class that extends Error.
 		msg := `""`
-		if len(e.Args) == 1 {
+		if len(e.Args) >= 1 {
 			if t := g.typeOf(e.Args[0]); t.Kind == check.KNullable {
 				g.helper("godeDeref")
 				msg = "godeDeref(" + g.expr(e.Args[0]) + ")"
@@ -25,6 +25,22 @@ func (g *gen) call(e *syntax.CallExpr) string {
 		}
 		g.line("this.Message = %s", msg)
 		g.line(`this.Name = "Error"`)
+		if len(e.Args) == 2 {
+			// super(message, options): options.cause, if it has one.
+			opts := g.temp()
+			g.line("%s := %s", opts, g.expr(e.Args[1]))
+			if st := check.NonNull(g.typeOf(e.Args[1])); st.Kind == check.KStruct {
+				for _, f := range st.Struct.Fields {
+					if f.Name == "cause" {
+						ft := f.Type
+						if f.Optional {
+							ft = check.NullableOf(ft)
+						}
+						g.line("if %s != nil {\nthis.Cause = %s\n}", opts, g.convert(opts+"."+f.GoName, ft, check.Unknown))
+					}
+				}
+			}
+		}
 		return ""
 	}
 	if p := g.info.Supers[e]; p != nil {

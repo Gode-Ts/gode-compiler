@@ -101,6 +101,11 @@ func compileTyped(sources []sourceFile, cfg config.Config, srcDir string) Result
 	warnings := map[string]diagnostics.Diagnostic{}
 	for {
 		result, linked, asked := compileOnce(sources, cfg, srcDir, npmDirs)
+		if os.Getenv("GODE_LINKED_ERRORS") != "" {
+			// GODE_LINKED_ERRORS=1 shows a linked package's errors
+			// rather than running it in goja.
+			return result
+		}
 		dirs := make([]string, 0, len(linked))
 		for dir := range linked {
 			dirs = append(dirs, dir)
@@ -185,6 +190,7 @@ func compileOnce(sources []sourceFile, cfg config.Config, srcDir string, npmDirs
 	}
 	// The monorepo's own packages are compiled with the program.
 	nProgram := len(files)
+	var gonextOriginal map[string]string
 	native := nativeWorkspace(files, cfg, srcDir, npmDirs)
 	files, npmPaths, wsNames, wsDiags := native.files, native.dirs, native.original, native.diags
 	linked, asked = native.linked, native.npm
@@ -199,6 +205,7 @@ func compileOnce(sources []sourceFile, cfg config.Config, srcDir string, npmDirs
 	}
 	if app != "" {
 		kept, synth, routes, original, diags := prepareGonext(files, app)
+		gonextOriginal = original
 		result.Diagnostics = append(result.Diagnostics, diags...)
 		if diags.HasErrors() {
 			return result, linked, asked
@@ -246,6 +253,15 @@ func compileOnce(sources []sourceFile, cfg config.Config, srcDir string, npmDirs
 	}
 	info, diags := check.Check(files, libs...)
 	result.Diagnostics = append(result.Diagnostics, diags...)
+	for _, ci := range info.Classes {
+		// The classes of workspace packages and routes, renamed in the
+		// program, keep their names for JavaScript.
+		for _, names := range []map[string]string{wsNames, gonextOriginal} {
+			if written, ok := names[ci.Name]; ok {
+				ci.Written = written
+			}
+		}
+	}
 	if diags.HasErrors() && !cfg.EmitOnError {
 		return result, linked, asked
 	}

@@ -49,7 +49,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
   property through either is seen through the other;
   and `A & { extra: T }` of object types is one object type with the
   properties of each. A `Partial<T>` spreads into a `T` (`{ ...defaults, ...overrides }`)
-  setting only the properties it has, and `Object.assign({}, a, b)` is the
+  setting only the properties it has (nothing when it is `undefined`), an
+  object of a wider type sets the properties `T` has, and
+  `...(ok ? { a: 1 } : {})` sets `a` where `ok` holds, and `Object.assign({}, a, b)` is the
   new object `{ ...a, ...b }` (assigning into an existing object is not
   supported). `x ?? y` of a number and a string is a `number | string`.
 - `a && b` and `a || b` of operands of different types are supported where
@@ -141,7 +143,8 @@ Generated Go keeps TypeScript semantics where the languages differ:
   then its body, and may throw. `console.log` writes `Point { x: 1 }`,
   with declared optional properties as `undefined`, and `JSON.stringify`
   leaves `#private` fields out. `x.constructor.name` is the name of the
-  class `x` was made of. An instance whose class has a `toString()` is
+  class `x` was made of, as is `new.target.name` in a constructor (a class
+  of a workspace package keeps the name it is written with). An instance whose class has a `toString()` is
   written with it in template strings, concatenation, `String(x)` and
   `join`, the instance's own class's.
 - Inheritance: `class B extends A`, `super(...)` (a statement of its own
@@ -240,8 +243,10 @@ Generated Go keeps TypeScript semantics where the languages differ:
   them) is a Go class of its own, `Stack_1`, as for generic functions;
   console.log shows it as `Stack`. They may refer to themselves
   (`next: ListNode<T> | null`). A class of the program may extend an
-  instance of one (`class Products extends Store<Product>`); a generic
-  class cannot extend another class or have static members yet. Methods may be generic (`map<U>(f: (v: T) =>
+  instance of one (`class Products extends Store<Product>`), and a generic
+  class may extend a class of the program or `Error` (`class JobError<T>
+  extends AppError`); a generic class cannot extend another generic class
+  or have static members yet. Methods may be generic (`map<U>(f: (v: T) =>
   U): Box<U>`): each call makes an instance, as for generic functions,
   inferring `U` also from instances of generic classes. Methods may
   return `this`, the instance of their class, for chained calls.
@@ -256,11 +261,21 @@ Generated Go keeps TypeScript semantics where the languages differ:
   and told apart with `catch (e) { if (e instanceof HttpError) ... }`,
   which narrows `e` to read its own properties and methods; so does
   `error instanceof HttpError` (or `Error`, or `RangeError`) of an
-  `unknown`, as strict TypeScript has a catch's error passed on. Errors have
-  `.message` and `.name` (`"Error"` until the class sets it), and
-  `String(e)` and templates write `Name: message`. An instance is a Go
+  `unknown`, as strict TypeScript has a catch's error passed on, and so
+  does a type guard (`isAppError(err): err is AppError`). Errors have
+  `.message` and `.name` (`"Error"` until the class sets it), `.cause`
+  (`new Error(msg, { cause })`, `super(msg, options)` with an
+  `ErrorOptions`, `unknown`) and `.stack`, whose first line is Node's
+  (`Name: message`, as they are when it is read; there are no frames),
+  and `String(e)` and templates write `Name: message`. An instance is a Go
   `error`. `JSON.stringify` and `console.log` leave `message` and `name`
-  out; Node would write a stack trace for `console.log`.
+  out; Node would write a stack trace for `console.log`. `err as AppError`
+  reads a caught error or an `unknown` as the class (nothing if it is not
+  one), and `err as { code?: string }` or `as Partial<AppError>`, a type
+  of optional properties, as the properties of the instance it names, and
+  an error's `message`, `name` and `cause`. Where `"summary" in error`
+  holds, `error.summary` is the property of the subclasses that have it,
+  an `unknown`.
 - Arrows kept as values (in variables, properties, Maps, parameters) may
   throw, directly or through what they call: the error leaves them as a
   Go panic, and each call of a function value recovers it as an error
@@ -388,7 +403,13 @@ Generated Go keeps TypeScript semantics where the languages differ:
   a class that `implements Visitor<number>`.
 - `typeof o.v === "number"` narrows a property or a Record key of a union
   of primitives, and its negation narrows to the one other member, until
-  the path is assigned.
+  the path is assigned. `typeof` of a value that may be missing is
+  `"undefined"` then (`"object"` for `null`).
+- `Parameters<typeof f>` and `ReturnType<typeof f>` of a function of the
+  program (not an async one); `[string, ...string[]]`, a nonempty array,
+  is an array.
+- Records spread into an object written without a type make a Record
+  (`{ ...context, extra: 1 }`), and `cond ? { a: s } : record` is one.
 - A plain object whose properties are all required and of type `T` can
   be passed or assigned where a `Record<string, T>` is expected. It is
   copied: changing the Record afterwards does not change the object.
@@ -729,8 +750,9 @@ value is assignable to the union when its type is a member, or a union
 of members.
 
 Primitives and object types mix, as `type Tree = number | string |
-Leaf | Pair` or `string | { formula: string } | null` (several object
-types need a discriminant). Go holds the union as an `any`; `typeof t
+Leaf | Pair`, `string | { formula: string } | null` (several object
+types need a discriminant) or `string | Record<string, unknown>` (the
+Record alone). Go holds the union as an `any`; `typeof t
 === "number"` narrows to the primitives and `typeof t === "object"` (or
 the narrowing away of every primitive) to the objects, which `t.kind`
 then tells apart as in any discriminated union.
@@ -1034,11 +1056,14 @@ stay npm packages; an app outside any workspace that links one compiles it
 too.
 
 A linked package was written for Node, not for gode, and may use what gode
-does not compile yet (`new.target`, some conditional types). Then it runs
+does not compile yet (some conditional types, zod 3). Then it runs
 in goja, as it did before, and a warning (`GODE_BIND_006`) names the
 package and its first error; the program is compiled again without it,
 and the packages only it imported are not compiled either. Zentra's
-`@zentra-os/domain-primitives` goes so, and `@zentra-os/core` compiles. A
+`@zentra-os/domain-primitives` goes so (its `@zentra-os/result` and
+`@zentra-os/zod-primitives` do not compile yet), and `@zentra-os/core` and
+`@zentra-os/runtime-errors` compile. `GODE_LINKED_ERRORS=1`
+shows the errors of linked packages instead. A
 package of the workspace is the program's own: its errors are errors.
 
 ## npm packages

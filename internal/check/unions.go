@@ -355,11 +355,18 @@ func (c *Checker) mixedUnion(pos syntax.Pos, members []*Type) *Type {
 				return nil
 			}
 			objs = append(objs, m)
+		case KRecord:
+			// string | Record<string, unknown>: the Record is the one
+			// object type of the union.
+			objs = append(objs, m)
 		default:
 			return nil
 		}
 	}
 	if len(prims) == 0 || len(objs) == 0 {
+		return nil
+	}
+	if len(objs) > 1 && slices.ContainsFunc(objs, func(o *Type) bool { return o.Kind == KRecord }) {
 		return nil
 	}
 	if len(objs) > 1 {
@@ -382,6 +389,8 @@ func IsMixedUnion(t *Type) bool {
 		switch m.Kind {
 		case KString, KNumber, KBool:
 			prim = true
+		case KRecord:
+			obj = true
 		case KStruct:
 			if m.Struct.External {
 				return false
@@ -414,32 +423,55 @@ func unionOf(ts []*Type) *Type {
 	if len(ts) == 1 {
 		return ts[0]
 	}
-	allPrim := !slices.ContainsFunc(ts, func(t *Type) bool { return t.Kind == KStruct })
+	allPrim := !slices.ContainsFunc(ts, func(t *Type) bool { return t.Kind == KStruct || t.Kind == KRecord })
 	if allPrim {
 		return &Type{Kind: KUnknown, Members: ts}
 	}
 	return &Type{Kind: KOneOf, Members: ts}
 }
 
-// typeofView narrows the name of a mixed union for typeof x === name:
-// where it holds (eq), to the members typeof gives name for, and where
-// it does not, to the others.
-func typeofView(sym *Symbol, name string, eq bool) *Symbol {
+// typeofNarrowed is the mixed union t, or t | undefined, where typeof
+// of it is name (eq) or is not: the members typeof gives name for, or the
+// others; nil if that is all of them or none.
+func typeofNarrowed(t *Type, name string, eq bool) *Type {
+	u := NonNull(t)
+	if !IsMixedUnion(u) {
+		return nil
+	}
 	var in []*Type
-	for _, m := range sym.Type.Members {
+	for _, m := range u.Members {
 		got := typeofName(m)
-		if m.Kind == KStruct {
+		if m.Kind == KStruct || m.Kind == KRecord {
 			got = "object"
 		}
 		if (got == name) == eq {
 			in = append(in, m)
 		}
 	}
-	if len(in) == 0 || len(in) == len(sym.Type.Members) {
+	if len(in) == 0 || len(in) == len(u.Members) && u == t {
+		return nil
+	}
+	n := unionOf(in)
+	if t.Kind == KNullable && !eq {
+		// Not a string: one of the others, or missing.
+		if t.Undef {
+			return UndefOf(n)
+		}
+		return NullableOf(n)
+	}
+	return n
+}
+
+// typeofView narrows the name of a mixed union for typeof x === name:
+// where it holds (eq), to the members typeof gives name for, and where
+// it does not, to the others.
+func typeofView(sym *Symbol, name string, eq bool) *Symbol {
+	t := typeofNarrowed(sym.Type, name, eq)
+	if t == nil {
 		return nil
 	}
 	view := *sym
-	view.Type = unionOf(in)
+	view.Type = t
 	view.NarrowedFrom = sym
 	if sym.NarrowedFrom != nil {
 		view.NarrowedFrom = sym.NarrowedFrom

@@ -52,3 +52,22 @@ func TestParseSyntaxErrorHasPosition(t *testing.T) {
 		t.Fatalf("unexpected diagnostics: %v", diags)
 	}
 }
+
+// TestParseNonEmptyTuples: [string, ...string[]] is an array of strings;
+// [unknown, ...unknown[]] stays a tuple, which libraries write for the
+// overload that takes tuples (lodash's map), so an array does not pick it.
+func TestParseNonEmptyTuples(t *testing.T) {
+	file, diags := Parse("in.ts", []byte("type Words = [string, ...string[]]\ntype Some = [unknown, ...unknown[]]\ntype Pair = [string, number]\n"))
+	if file == nil {
+		t.Fatal(diags)
+	}
+	want := map[string]TypeKind{"Words": TypeArray, "Some": TypeTuple, "Pair": TypeTuple}
+	for _, td := range file.Types {
+		if got := td.Type.Kind; got != want[td.Name] {
+			t.Errorf("%s: kind %v, want %v", td.Name, got, want[td.Name])
+		}
+	}
+	if len(file.Types) != 3 {
+		t.Fatalf("got %d types", len(file.Types))
+	}
+}

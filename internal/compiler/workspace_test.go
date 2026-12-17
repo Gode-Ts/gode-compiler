@@ -68,7 +68,11 @@ func runBesideNode(t *testing.T, node, app string, result compiler.Result) (got,
 		}
 	}
 	write("go.mod", "module run\n\ngo 1.22\n\nrequire "+npm.GojaModule+" "+npm.GojaVersion+"\n")
-	write("main.go", result.Go+"\nfunc main() {\nif err := Main(); err != nil {\npanic(err)\n}\n}\n")
+	if strings.Contains(result.Go, "func Main() error") {
+		write("main.go", result.Go+"\nfunc main() {\nif err := Main(); err != nil {\npanic(err)\n}\n}\n")
+	} else {
+		write("main.go", result.Go+"\nfunc main() { Main() }\n")
+	}
 	write(gen.NPMBundle, string(bundle))
 	build := exec.Command("go", "build", "-mod=mod", "-o", "prog", ".")
 	build.Dir = root
@@ -150,13 +154,13 @@ func TestLinkedPackageFallsBackToGoja(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	unsupported := "export class Base {\n  kind: string\n  constructor() { this.kind = new.target.name }\n}\n"
+	unsupported := "export class Box<T> {\n  kind: string\n  constructor() { this.kind = \"base\" }\n}\nexport class Base<T> extends Box<T> {}\n"
 	write(other, "errs/package.json", `{"name": "@x/errs", "exports": "./src/index.ts"}`)
-	write(other, "errs/src/index.ts", unsupported+"export function kindOf(): string { return new Base().kind }\n")
+	write(other, "errs/src/index.ts", unsupported+"export function kindOf(): string { return new Base<number>().kind }\n")
 	write(other, "vo/package.json", `{"name": "@x/vo", "exports": "./src/index.ts", "dependencies": {"@x/errs": "workspace:*"}}`)
 	// @x/vo does not compile either: once it runs in goja, @x/errs is
 	// not compiled, and only @x/vo is mentioned.
-	write(other, "vo/src/index.ts", "import { kindOf } from \"@x/errs\"\nexport function describe(n: number): string { return kindOf() + \" \" + n }\nexport function target(): string { return new.target.name }\n")
+	write(other, "vo/src/index.ts", "import { kindOf } from \"@x/errs\"\nexport function describe(n: number): string { return kindOf() + \" \" + n }\nexport class Pair<T> { constructor(readonly a: T) {} }\nexport class Twin<T> extends Pair<T> {}\n")
 	os.MkdirAll(filepath.Join(other, "vo/node_modules/@x"), 0o755)
 	os.Symlink(filepath.Join(other, "errs"), filepath.Join(other, "vo/node_modules/@x/errs"))
 	write(other, "ok/package.json", `{"name": "@x/ok", "exports": "./src/index.ts"}`)
@@ -185,12 +189,12 @@ func TestLinkedPackageFallsBackToGoja(t *testing.T) {
 	}
 	// The same package in the workspace is the program's: its error is one.
 	write(ws, "packages/errs/package.json", `{"name": "@w/errs", "exports": "./src/index.ts"}`)
-	write(ws, "packages/errs/src/index.ts", unsupported+"export function kindOf(): string { return new Base().kind }\n")
+	write(ws, "packages/errs/src/index.ts", unsupported+"export function kindOf(): string { return new Base<number>().kind }\n")
 	write(ws, "apps/app/src/main.ts", "import { kindOf } from \"@w/errs\"\nexport function main(): void { console.log(kindOf()) }\n")
 	os.MkdirAll(filepath.Join(ws, "apps/app/node_modules/@w"), 0o755)
 	os.Symlink("../../../../packages/errs", filepath.Join(ws, "apps/app/node_modules/@w/errs"))
 	result = compiler.CompileDir(filepath.Join(ws, "apps/app/src"), cfg)
-	if got := result.Diagnostics.String(); !result.Diagnostics.HasErrors() || !strings.Contains(got, "new.target") || strings.Contains(got, "GODE_BIND_006") {
+	if got := result.Diagnostics.String(); !result.Diagnostics.HasErrors() || !strings.Contains(got, "generic class") || strings.Contains(got, "GODE_BIND_006") {
 		t.Errorf("want the workspace package's error:\n%s", got)
 	}
 }
@@ -214,12 +218,14 @@ func TestLinkedFallbackMatchesNode(t *testing.T) {
 		}
 	}
 	write(other, "errs/package.json", `{"name": "@x/errs", "type": "module", "exports": "./src/index.ts"}`)
-	write(other, "errs/src/index.ts", `export class Base {
+	write(other, "errs/src/index.ts", `export class Box<T> {
   kind: string
-  constructor() { this.kind = new.target.name }
+  constructor(kind: string) { this.kind = kind }
 }
-export class Special extends Base {}
-export function kindOf(special: boolean): string { return (special ? new Special() : new Base()).kind }
+export class Base<T> extends Box<T> {
+  constructor() { super("Base") }
+}
+export function kindOf(special: boolean): string { return special ? new Box<number>("Special").kind : new Base<number>().kind }
 `)
 	write(other, "vo/package.json", `{"name": "@x/vo", "type": "module", "exports": "./src/index.ts"}`)
 	write(other, "vo/src/index.ts", `import { kindOf } from "@x/errs"
@@ -251,6 +257,64 @@ export function main(): void {
 	}
 	if len(result.Workspace) != 1 || len(result.NPMModules) != 1 || result.NPMModules[0] != "@x/errs" {
 		t.Fatalf("want @x/vo compiled and @x/errs in goja: workspace %q, npm %q", result.Workspace, result.NPMModules)
+	}
+	got, want := runBesideNode(t, node, app, result)
+	if !bytes.Equal(got, want) {
+		t.Errorf("output differs\n--- node\n%s--- go\n%s", want, got)
+	}
+}
+
+// TestWorkspaceClassNames: a class of a workspace package, renamed in the
+// program, keeps its name for JavaScript: new.target.name and the name
+// console.log shows, as in Node.
+func TestWorkspaceClassNames(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a Go program")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	ws := t.TempDir()
+	write := func(name, content string) {
+		p := filepath.Join(ws, name)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("pnpm-workspace.yaml", "packages:\n  - \"apps/*\"\n  - \"packages/*\"\n")
+	write("packages/errs/package.json", `{"name": "@w/errs", "type": "module", "exports": "./src/index.ts"}`)
+	write("packages/errs/src/index.ts", `export class AppError extends Error {
+  readonly kind: string
+  constructor(message: string) {
+    super(message)
+    this.name = new.target.name
+    this.kind = new.target.name
+  }
+}
+export class DbError extends AppError {}
+`)
+	write("apps/app/package.json", `{"name": "app", "type": "module", "dependencies": {"@w/errs": "workspace:*"}}`)
+	write("apps/app/src/main.ts", `import { AppError, DbError } from "@w/errs"
+export function main(): void {
+  const errors: AppError[] = [new AppError("a"), new DbError("b")]
+  for (const e of errors) {
+    console.log(e.name, e.kind, e.constructor.name, String(e))
+  }
+}
+`)
+	os.MkdirAll(filepath.Join(ws, "apps/app/node_modules/@w"), 0o755)
+	os.Symlink("../../../../packages/errs", filepath.Join(ws, "apps/app/node_modules/@w/errs"))
+	app := filepath.Join(ws, "apps/app")
+	cfg := config.Default().WithPackage("main")
+	cfg.NPMRoot = app
+	result := compiler.CompileDir(filepath.Join(app, "src"), cfg)
+	if result.Diagnostics.HasErrors() {
+		t.Fatal(result.Diagnostics.String())
+	}
+	if len(result.Workspace) != 1 || len(result.NPMModules) != 0 {
+		t.Fatalf("want @w/errs compiled with the program: workspace %q, npm %q", result.Workspace, result.NPMModules)
 	}
 	got, want := runBesideNode(t, node, app, result)
 	if !bytes.Equal(got, want) {
