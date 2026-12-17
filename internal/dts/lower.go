@@ -95,6 +95,7 @@ func (l *loader) export(name string, e *entity) error {
 			if name == "default" {
 				l.out.Default = "default"
 			}
+			l.statics(name, d.TypeDecl, e.scope)
 		}
 		return nil
 	}
@@ -251,6 +252,33 @@ func (l *loader) funcTyped(e *entity) bool {
 		}
 	}
 	return false
+}
+
+// statics records the static methods of the exported class td, which
+// the program calls on the class (RequiredText.create(input)), as the
+// functions of an object named as the export. One gode cannot call is
+// left out.
+func (l *loader) statics(name string, td *syntax.TypeDecl, s *fileScope) {
+	var fields []*syntax.Field
+	for _, f := range td.Statics {
+		if f.Type == nil || f.Type.Kind != syntax.TypeFunc {
+			continue
+		}
+		fds, err := l.overloads([]*syntax.FuncDecl{funcOf(f.Name, f.Type)}, s, nil)
+		if err != nil {
+			continue
+		}
+		for _, fd := range fds {
+			fields = append(fields, &syntax.Field{Pos: fd.Pos, Name: f.Name, Type: funcType(fd)})
+		}
+	}
+	if len(fields) == 0 {
+		return
+	}
+	if l.out.Namespaces == nil {
+		l.out.Namespaces = map[string]*syntax.VarStmt{}
+	}
+	l.out.Namespaces[name] = &syntax.VarStmt{Name: name, Const: true, Type: &syntax.TypeExpr{Pos: td.Pos, Kind: syntax.TypeObject, Fields: fields}}
 }
 
 func funcOf(name string, t *syntax.TypeExpr) *syntax.FuncDecl {

@@ -120,6 +120,9 @@ type TypeDecl struct {
 	// per overload), and Ctors its constructor signatures.
 	Class bool
 	Ctors []*TypeExpr
+	// Statics are a declared class's public static methods, as
+	// function-typed fields: RequiredText.create(input).
+	Statics []*Field
 	// TypeParams and Extends are only read in declaration files.
 	TypeParams []*TypeParam
 	Extends    []*TypeExpr

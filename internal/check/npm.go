@@ -226,6 +226,10 @@ func (c *Checker) bindNPMValues() {
 				t.Class.Export = p.name
 			}
 			sym = &Symbol{Name: p.local, Kind: SymNPMClass, Type: t, Const: true}
+			if ns := m.decl.Namespaces[p.name]; ns != nil {
+				// RequiredText.create(input): its static methods.
+				sym.NPMObject = &npmObject{module: m, path: []string{p.name}, fields: ns.Type.Fields, methods: map[string][]*FuncInfo{}}
+			}
 		} else if fds, ok := m.funcs[export]; ok {
 			// An overload gode cannot call, as lodash's identity(): undefined
 			// beside identity<T>(value: T): T, is left out while another

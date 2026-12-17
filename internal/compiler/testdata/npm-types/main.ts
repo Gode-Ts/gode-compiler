@@ -25,7 +25,7 @@ import type { Card } from "cardkit"
 import { createCard, completeCard, cardStatus, openCards } from "cardflow"
 import { succeed, fail, isOk, emptyResult } from "resultkit"
 import type { Envelope, Result, Json } from "resultkit"
-import { note, tagged, describeNote, summary } from "srckit"
+import { note, tagged, describeNote, summary, Title } from "srckit"
 import type { Note } from "srckit"
 import ago from "plugkit/plugin/ago.js"
 import "plugkit/plugin/hello.js"
@@ -130,6 +130,12 @@ export async function main(): Promise<void> {
   reg.open("x").add(5)
   const found = reg.find("x")
   console.log(reg.size, found ? found.total : -1, reg.find("y") === undefined)
+  // Static methods, called on the class.
+  const of = Tally.of("pears", 5).add(1)
+  console.log(of.total, Tally.of("kiwis").total, Tally.describe(of.summary()), Tally.describe(of.summary(), "peras"))
+  const made = Registry.create()
+  made.open("y")
+  console.log(made.size)
 
   const items: Item[] = [{ name: "a", price: 2 }, { name: "b", price: 5 }, { name: "c", price: 1 }]
   console.log(sumBy(items, (it, i) => it.price * (i + 1)), times(3, label).join(","), times(2, (i) => "x" + i).join(""))
@@ -405,4 +411,6 @@ export async function main(): Promise<void> {
   // A package of TypeScript sources, typed from them.
   const n: Note = tagged(tagged(note("  revisar contrato "), "api"), "zentra")
   console.log(describeNote(n), n.tags.length, n.tags[1].name, JSON.stringify(summary(n)))
+  const title = Title.create("  mi tarea ")
+  console.log(title.value, Title.create("x", "Etiqueta").upper())
 }

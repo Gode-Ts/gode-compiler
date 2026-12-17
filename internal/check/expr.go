@@ -821,7 +821,7 @@ func (c *Checker) call0(e *syntax.CallExpr, awaited bool) *Type {
 				c.args(e.Args) // already reported
 				return Invalid
 			}
-			if sym := c.scope.lookup(id.Name); sym != nil && (sym.Kind == SymNPMObject || sym.Kind == SymFunc && sym.NPMObject != nil) {
+			if sym := c.scope.lookup(id.Name); sym != nil && (sym.Kind == SymNPMObject || (sym.Kind == SymFunc || sym.Kind == SymNPMClass) && sym.NPMObject != nil) {
 				c.Info.Uses[id] = sym
 				return c.npmMethod(e, sym.NPMObject, fn.Name, awaited)
 			}

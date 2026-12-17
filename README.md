@@ -1263,9 +1263,12 @@ console.log(next.format("YYYY-MM-DD"), next.year(), next.year(2020).year())
 const html = await new Marked({ breaks: true }).parse("# hi")
 ```
 
-Methods returning `this` return the class; private and static members,
-generic methods and members of unsupported types are left out (using one
-reports why). A `declare module` block can declare classes too. Objects
+Methods returning `this` return the class. Public static methods are called
+on the class, as a value object's factory (`Title.create("x")`, whose
+`label = "Título"` default makes `label` an optional string), and the public
+properties a constructor's parameters declare (`private constructor(public
+readonly value: string)`) are properties. Private members, generic methods
+and members of unsupported types are left out (using one reports why). A `declare module` block can declare classes too. Objects
 cross as themselves only directly, as a parameter, result or property, not
 inside arrays or plain objects, and `===` compares Go wrappers, not
 JavaScript identity.

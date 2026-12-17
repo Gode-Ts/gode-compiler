@@ -345,6 +345,33 @@ func (c *converter) classDecl(n *tree_sitter.Node, exported bool) *TypeDecl {
 		return false
 	}
 	for _, m := range namedChildren(body) {
+		if hasToken(m, "static") {
+			// A public static method, as RequiredText.create: the program
+			// calls it on the class.
+			public := true
+			for _, x := range namedChildren(m) {
+				public = public && !(x.Kind() == "accessibility_modifier" && c.text(x) != "public")
+			}
+			if name := m.ChildByFieldName("name"); public && name != nil && name.Kind() != "private_property_identifier" {
+				switch m.Kind() {
+				case "method_signature", "abstract_method_signature", "method_definition":
+					if hasToken(m, "get") || hasToken(m, "set") {
+						break
+					}
+					statics := &TypeDecl{Type: &TypeExpr{Kind: TypeObject}}
+					if c.lenient(func() { c.classMember(statics, m) }) {
+						td.Statics = append(td.Statics, statics.Type.Fields...)
+					}
+				}
+			}
+			continue
+		}
+		if name := m.ChildByFieldName("name"); name != nil && c.text(name) == "constructor" {
+			// constructor(public readonly value: string): the public
+			// properties its parameters declare, also of a private
+			// constructor (a value object made by a static factory).
+			c.lenient(func() { c.paramProperties(td, m.ChildByFieldName("parameters")) })
+		}
 		if hidden(m) {
 			continue
 		}
@@ -354,6 +381,31 @@ func (c *converter) classDecl(n *tree_sitter.Node, exported bool) *TypeDecl {
 		}
 	}
 	return td
+}
+
+// paramProperties adds to td the public properties a constructor's
+// parameters declare: public x: T, readonly x: T.
+func (c *converter) paramProperties(td *TypeDecl, params *tree_sitter.Node) {
+	for _, p := range namedChildren(params) {
+		if p.Kind() != "required_parameter" && p.Kind() != "optional_parameter" {
+			continue
+		}
+		property, public := false, true
+		for _, x := range namedChildren(p) {
+			switch x.Kind() {
+			case "accessibility_modifier":
+				property, public = true, c.text(x) == "public"
+			case "readonly":
+				property = true
+			}
+		}
+		property = property || hasToken(p, "readonly")
+		pattern, t := p.ChildByFieldName("pattern"), p.ChildByFieldName("type")
+		if !property || !public || pattern == nil || pattern.Kind() != "identifier" || t == nil {
+			continue
+		}
+		td.Type.Fields = append(td.Type.Fields, &Field{Pos: c.pos(p), Name: c.text(pattern), Optional: p.Kind() == "optional_parameter", Type: c.typeAnnotation(t)})
+	}
 }
 
 func (c *converter) classMember(td *TypeDecl, m *tree_sitter.Node) {
@@ -694,6 +746,18 @@ func (c *converter) params(n *tree_sitter.Node) []*Param {
 				// In the declarations read from a package's TypeScript
 				// sources, warnings: string[] = [] may be left out.
 				param.Optional = param.Optional || c.decl
+				if c.decl && param.Type == nil {
+					// label = "Valor": the literal's type, as TypeScript
+					// infers it.
+					switch param.Default.(type) {
+					case *StringLit:
+						param.Type = &TypeExpr{Pos: param.Pos, Kind: TypeName, Name: "string"}
+					case *NumberLit:
+						param.Type = &TypeExpr{Pos: param.Pos, Kind: TypeName, Name: "number"}
+					case *BoolLit:
+						param.Type = &TypeExpr{Pos: param.Pos, Kind: TypeName, Name: "boolean"}
+					}
+				}
 			}
 			out = append(out, param)
 		case "comment":
