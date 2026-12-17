@@ -150,6 +150,10 @@ type ArrowInfo struct {
 	ReadsState      bool
 	calls           []*FuncInfo
 	throwCalls      []*FuncInfo
+	// inFunc and inArrow are the function an inline callback runs in:
+	// it reads and writes what the callback does.
+	inFunc  *FuncInfo
+	inArrow *ArrowInfo
 }
 
 // CallKind classifies a resolved call.
@@ -549,6 +553,9 @@ type Checker struct {
 	// valueCallee stands for every function value in the call graph: it
 	// throws when one of them may.
 	valueCallee *FuncInfo
+	// funcValues are the functions the program uses as values, which a
+	// call of a function value may run.
+	funcValues map[*FuncInfo]bool
 	// modules are the declare module blocks, by package name.
 	modules map[string]*npmModule
 	zodS    *zodState
@@ -649,6 +656,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 		genericClasses: map[string]*genericClass{},
 		funcs:          map[string]*FuncInfo{},
 		guardErrs:      map[*syntax.CallExpr]bool{},
+		funcValues:     map[*FuncInfo]bool{},
 		valueCallee:    &FuncInfo{Name: "a function value", Type: &Func{Result: Invalid}, checked: true},
 		libs:           libs,
 		modules:        map[string]*npmModule{},
@@ -1751,6 +1759,15 @@ func (c *Checker) inferResult(pos syntax.Pos, returns []*Type) *Type {
 	return result
 }
 
+// joinState adds what a callee reads and writes to what *writes and *reads
+// say, and reports whether they changed.
+func joinState(writes, reads *bool, calleeWrites, calleeReads bool) bool {
+	changed := calleeWrites && !*writes || calleeReads && !*reads
+	*writes = *writes || calleeWrites
+	*reads = *reads || calleeReads
+	return changed
+}
+
 // propagate computes which functions throw and touch module state, through
 // the call graph.
 func (c *Checker) propagate() {
@@ -1769,27 +1786,32 @@ func (c *Checker) propagate() {
 					}
 				}
 				for _, callee := range fi.calls {
-					if callee.UsesModuleState && !fi.UsesModuleState {
-						fi.UsesModuleState = true
-						changed = true
-					}
-					if callee.ReadsState && !fi.ReadsState {
-						fi.ReadsState = true
-						changed = true
-					}
+					changed = joinState(&fi.UsesModuleState, &fi.ReadsState, callee.UsesModuleState, callee.ReadsState) || changed
 				}
+			}
+			values := c.valueCallee
+			for _, arrow := range c.Info.Arrows {
+				for _, callee := range arrow.calls {
+					changed = joinState(&arrow.UsesModuleState, &arrow.ReadsState, callee.UsesModuleState, callee.ReadsState) || changed
+				}
+				// An inline callback runs within the function around it; an
+				// arrow kept as a value, when a function value is called.
+				switch {
+				case arrow.inArrow != nil:
+					changed = joinState(&arrow.inArrow.UsesModuleState, &arrow.inArrow.ReadsState, arrow.UsesModuleState, arrow.ReadsState) || changed
+				case arrow.inFunc != nil:
+					changed = joinState(&arrow.inFunc.UsesModuleState, &arrow.inFunc.ReadsState, arrow.UsesModuleState, arrow.ReadsState) || changed
+				}
+				if arrow.Value {
+					changed = joinState(&values.UsesModuleState, &values.ReadsState, arrow.UsesModuleState, arrow.ReadsState) || changed
+				}
+			}
+			for fi := range c.funcValues {
+				changed = joinState(&values.UsesModuleState, &values.ReadsState, fi.UsesModuleState, fi.ReadsState) || changed
 			}
 		}
 		valuesThrow := false
 		for _, arrow := range c.Info.Arrows {
-			for _, callee := range arrow.calls {
-				if callee.UsesModuleState {
-					arrow.UsesModuleState = true
-				}
-				if callee.ReadsState {
-					arrow.ReadsState = true
-				}
-			}
 			for _, callee := range arrow.throwCalls {
 				if callee.Type.Throws {
 					switch {
@@ -1860,8 +1882,9 @@ func (c *Checker) moduleVar(v *syntax.VarStmt) {
 		// only serialized.
 		mutable = false
 	}
-	if v.Const && typ.Kind == KArray && goBasic0(typ.Elem) && c.readOnlyVars[v.Name] {
-		// const PRIORITIES = ["alta", ...], only read: shared safely.
+	if v.Const && (typ.Kind == KArray || typ.Kind == KRecord) && goBasic0(typ.Elem) && c.readOnlyVars[v.Name] {
+		// const PRIORITIES = ["alta", ...] or const LABELS: Record<string,
+		// string> = { ... }, only read: shared safely.
 		mutable = false
 	}
 	if v.Const && typ.Kind == KArray && c.readOnlyVars[v.Name] && c.unwrittenValue(typ.Elem) {

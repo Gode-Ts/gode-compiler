@@ -68,6 +68,15 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 			if sym.Func.Declare {
 				c.errorf(e.Pos, "GODE_SUBSET_001", "%s can only be called, not used as a value", e.Name)
 			}
+			c.funcValues[sym.Func] = true
+			// Taken as a value, it may run here, as when a package calls
+			// it: what it reads and writes, the function taking it does.
+			if c.fn != nil && c.fn.info != nil {
+				c.fn.info.calls = append(c.fn.info.calls, sym.Func)
+			}
+			if c.fn != nil && c.fn.arrow != nil {
+				c.fn.arrow.calls = append(c.fn.arrow.calls, sym.Func)
+			}
 		}
 		return sym.Type
 	case *syntax.NumberLit:
@@ -158,7 +167,17 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 		otherwise := branch(e.Else, false)
 		return c.unify(e.Pos, then, otherwise, expected)
 	case *syntax.MemberExpr:
-		return c.member(e)
+		t := c.member(e)
+		if recv := c.Info.Types[e.X]; t.Kind == KFunc && recv != nil && recv.Kind == KStruct && recv.Struct.Class == nil {
+			// repo.list taken as a value: the methods of the classes
+			// that implement the interface are function values.
+			for _, ci := range c.implementations(recv.Struct) {
+				if fi := ci.Method(e.Name); fi != nil {
+					c.funcValues[fi] = true
+				}
+			}
+		}
+		return t
 	case *syntax.IndexExpr:
 		x := c.expr(e.X, nil)
 		if e.Optional || x.Kind == KNullable && InOptChain(e.X) {
@@ -1722,6 +1741,11 @@ func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type
 	if inline && savedFn != nil {
 		info.Inline = true
 		c.fn.outer = savedFn
+	}
+	if (inline || npm) && savedFn != nil {
+		// It runs within the call it is passed to, as does a callback a
+		// package calls.
+		info.inFunc, info.inArrow = savedFn.info, savedFn.arrow
 	}
 	for _, d := range info.Defaults {
 		c.want(d.Value, c.expr(d.Value, d.Local.Type), d.Local.Type)

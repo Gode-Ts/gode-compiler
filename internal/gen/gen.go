@@ -150,6 +150,14 @@ func Generate(files []*syntax.File, info *check.Info, opts Options) (string, err
 			g.line("")
 		}
 	}
+	for _, fi := range info.Funcs {
+		if (fi.UsesModuleState || fi.ReadsState) && !fi.Declare && fi.Owner == nil {
+			g.impl[fi] = "impl" + fi.GoName
+			g.locking = true
+		}
+	}
+	// A module value holding a function holds its body, not the function
+	// that takes the lock: whoever calls a function value holds it.
 	for _, mv := range info.ModuleVars {
 		g.moduleVar(mv)
 	}
@@ -164,12 +172,6 @@ func Generate(files []*syntax.File, info *check.Info, opts Options) (string, err
 			g.line("var _ = func() bool {\n%s()\nreturn true\n}()", fi.GoName)
 		}
 		g.line("")
-	}
-	for _, fi := range info.Funcs {
-		if (fi.UsesModuleState || fi.ReadsState) && !fi.Declare && fi.Owner == nil {
-			g.impl[fi] = "impl" + fi.GoName
-			g.locking = true
-		}
 	}
 	for _, a := range info.Arrows {
 		// Route handlers and <Suspense> boundaries take the lock too.

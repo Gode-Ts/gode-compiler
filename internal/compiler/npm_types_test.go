@@ -221,3 +221,39 @@ export function f(): number { return textcase(2) }`, ""},
 		})
 	}
 }
+
+// A callback a package calls runs within that call: the function passing
+// it takes the lock for what the callback writes, whether an arrow or a
+// function passed by name.
+func TestPackageCallbacksTakeTheLock(t *testing.T) {
+	dir, _ := filepath.Abs(filepath.Join("testdata", "npm-types"))
+	src := t.TempDir()
+	os.WriteFile(filepath.Join(src, "main.ts"), []byte(`import { each, times } from "iter"
+let seen = 0
+function label(i: number): string {
+  seen += i
+  return "n" + i
+}
+export function count(xs: string[]): number {
+  each(xs, (x) => {
+    seen += x.length
+  })
+  return 0
+}
+export function labels(n: number): string[] {
+  return times(n, label)
+}
+`), 0o644)
+	cfg := config.Default().WithPackage("main")
+	cfg.NPMRoot = dir
+	result := compiler.CompileDir(src, cfg)
+	if result.Diagnostics.HasErrors() {
+		t.Fatal(result.Diagnostics.String())
+	}
+	for _, name := range []string{"func Count(", "func Labels("} {
+		i := strings.Index(result.Go, name)
+		if i < 0 || !strings.Contains(result.Go[i:i+200], "godeMu.Lock()") {
+			t.Errorf("%s should take the lock:\n%s", name, result.Go)
+		}
+	}
+}

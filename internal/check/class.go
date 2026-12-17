@@ -1045,6 +1045,20 @@ func (c *Checker) findWrites(files []*syntax.File) {
 						c.writtenFields[k.Value] = true
 					}
 				}
+			case *syntax.UnaryExpr:
+				// delete r[k] and delete o.f write r and o.
+				if n.Op == "delete" {
+					var x syntax.Expr
+					switch t := n.X.(type) {
+					case *syntax.MemberExpr:
+						x = t.X
+					case *syntax.IndexExpr:
+						x = t.X
+					}
+					if id, ok := x.(*syntax.Ident); ok {
+						c.writtenVars[id.Name] = true
+					}
+				}
 			case *syntax.Ident:
 				uses[n.Name] = append(uses[n.Name], n)
 			case *syntax.CallExpr:

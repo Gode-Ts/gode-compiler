@@ -245,11 +245,89 @@ function feedNames(): string {
 function addTag(o: { tags: string[] }): void {
   o.tags.push("b")
 }
+const LABELS: Record<string, string> = { a: "A" }
+const SEEN: Record<string, number> = {}
+const GONE: Record<string, string> = { a: "A" }
+function labelOf(k: string): string {
+  return LABELS[k] ?? k
+}
+function seeKey(k: string): number {
+  SEEN[k] = 1
+  return SEEN[k]
+}
+function forgetKey(k: string): string {
+  delete GONE[k]
+  return GONE[k] ?? ""
+}
 `)
 	if diags != "" {
 		t.Fatal(diags)
 	}
-	want := map[string]bool{"useConfig": false, "useCounter": true, "hasLevel": false, "addName": true, "meta": false, "touchMeta": true, "filterLabels": false, "rowCount": true, "layoutMetaJSON": false, "feedNames": true}
+	want := map[string]bool{"useConfig": false, "useCounter": true, "hasLevel": false, "addName": true, "meta": false, "touchMeta": true, "filterLabels": false, "rowCount": true, "layoutMetaJSON": false, "feedNames": true, "labelOf": false, "seeKey": true, "forgetKey": true}
+	for _, fi := range info.Funcs {
+		if w, ok := want[fi.Name]; ok && fi.UsesModuleState != w {
+			t.Errorf("%s: state=%v, want %v", fi.Name, fi.UsesModuleState, w)
+		}
+	}
+}
+
+// A callback reads and writes for the function it runs in: an inline one,
+// as xs.forEach(...), for the function around it, and one kept as a value
+// for every call of a function value.
+func TestCheckModuleStateThroughCallbacks(t *testing.T) {
+	info, diags := checkSrc(t, `
+let hits = 0
+const bump = (): number => {
+  hits += 1
+  return hits
+}
+function bumpNamed(): number {
+  hits += 10
+  return hits
+}
+function call(f: () => number): number {
+  return f()
+}
+function callNamed(): number {
+  return call(bumpNamed)
+}
+function sumInline(xs: number[]): void {
+  xs.forEach((x) => {
+    hits += x
+  })
+}
+function nestedInline(xss: number[][]): void {
+  xss.forEach((xs) => xs.forEach((x) => {
+    hits += x
+  }))
+}
+function pure(xs: number[]): number[] {
+  return xs.map((x) => x * 2)
+}
+function main(): number {
+  return call(bump)
+}
+interface Store {
+  add(n: number): number
+}
+class MemStore implements Store {
+  add(n: number): number {
+    hits += n
+    return hits
+  }
+}
+const store: Store = new MemStore()
+function callValue(f: (n: number) => number): number {
+  return f(1)
+}
+function viaMember(): number {
+  return callValue(store.add)
+}
+`)
+	if diags != "" {
+		t.Fatal(diags)
+	}
+	want := map[string]bool{"call": true, "callNamed": true, "sumInline": true, "nestedInline": true, "pure": false, "main": true, "callValue": true, "viaMember": true}
 	for _, fi := range info.Funcs {
 		if w, ok := want[fi.Name]; ok && fi.UsesModuleState != w {
 			t.Errorf("%s: state=%v, want %v", fi.Name, fi.UsesModuleState, w)

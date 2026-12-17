@@ -512,9 +512,10 @@ Generated Go keeps TypeScript semantics where the languages differ:
   whose fields are strings, numbers or booleans only its constructor
   assigns (`const db = new Database(path)`), or instances of such classes,
   or an interface of methods only such classes implement (a service
-  holding its repository as a port), a `const` array of primitives
-  that is only read (`includes`, `map`, `length`, `xs[i]`, `for...of`,
-  spreads), a `const` array of objects of them, and a `const` object only
+  holding its repository as a port), a `const` array or `Record` of
+  primitives that is only read (`includes`, `map`, `length`, `xs[i]`,
+  `LABELS[k] ?? k`, `for...of`, spreads; `r[k] = v` and `delete r[k]`
+  write it), a `const` array of objects of them, and a `const` object only
   passed to `JSON.stringify` (Next's `metadata`, nested objects and
   `title: string | { template, default }` too), when no object's field
   of theirs is assigned, nor an array of theirs changed (`push`, `sort`...),
@@ -522,7 +523,12 @@ Generated Go keeps TypeScript semantics where the languages differ:
   lock with each other (a read lock), and those that write take it alone,
   route handlers too; a call through an interface does what the classes
   implementing it do (`this.tasks.list()` reads, `this.tasks.insert(t)`
-  writes);
+  writes). A callback reads and writes for whoever runs it: an inline
+  one (`xs.forEach(...)`, `xs.map(...)`) and one a package calls, for the
+  function passing it; one kept as a value (an arrow, a function passed by
+  name, `repo.list` taken off an interface), for every call of a function
+  value, which holds the lock while it runs; a module value holding a
+  function holds its body, so calling it there takes no lock twice;
   a file database has one writing connection and as many reading ones as
   CPUs (queries inside `BEGIN ... COMMIT` use the writing one).
   An async function lets go of the lock while it awaits a timer
