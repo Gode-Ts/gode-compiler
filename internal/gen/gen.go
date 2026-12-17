@@ -204,6 +204,14 @@ func Generate(files []*syntax.File, info *check.Info, opts Options) (string, err
 			}
 		}
 		g.line("// %s is %s of the npm package %q.", v.Sym.GoName, strings.Join(v.Ref.Path, "."), v.Ref.Module)
+		if v.Data && v.Sym.Type.Kind != check.KUnknown {
+			// Data of its type, as const empty: Result<JsonObject>:
+			// decoded once, as the result of a function would be.
+			gt := g.goType(v.Sym.Type)
+			g.line("var %s %s = func() %s {\nrt := godeJSPool[0]\nrt.Lock()\ndefer rt.Unlock()\nout, err := %s(rt, godeJSValueOf(rt, %q, \"m%d\", %s).v, %q)\nif err != nil {\npanic(err)\n}\nreturn out\n}()", v.Sym.GoName, gt, gt, g.fromJS(v.Sym.Type), v.Ref.Module, module, strings.Join(quoted, ", "), v.Ref.Module+"."+strings.Join(v.Ref.Path, "."))
+			g.line("")
+			continue
+		}
 		if v.Data {
 			// Data of a type gode cannot represent: its value, decoded
 			// as the result of a function would be.
@@ -1474,7 +1482,7 @@ func (g *gen) directCall(e syntax.Expr, want *check.Type) string {
 		return ""
 	}
 	ft := ci.Func.Type
-	if !(ft.Async || ft.Throws) || ft.Result.Kind == check.KVoid || g.goType(ft.Result) != g.goType(want) {
+	if !(ft.Async || ft.Throws) || ft.Result.Kind == check.KVoid || g.goType(ft.Result) != g.goType(want) || g.convKey(ft.Result) != g.convKey(want) {
 		return ""
 	}
 	var fn, args string

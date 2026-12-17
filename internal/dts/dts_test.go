@@ -88,6 +88,7 @@ func TestLoad(t *testing.T) {
 		// opaque are exports read with types gode cannot represent as
 		// unknown.
 		opaque  map[string]string
+		typed   map[string]string
 		handles map[string][]string
 		classes map[string]string
 	}{
@@ -144,6 +145,15 @@ func TestLoad(t *testing.T) {
 				"patch(obj: T, changes: {[P in keyof<T>]?: T[P]}): T",
 				"describe(v: T): T extends string ? {text} : {value}",
 				"settled(): number extends object ? string : boolean"},
+		},
+		// A recursive JSON type is unknown; a union of objects told apart
+		// by ok is kept, from a type a generic function's result names.
+		"resultkit": {
+			funcs: []string{"succeed(data: T, warnings?: string[]): {ok,data,warnings} | {ok,error,warnings}",
+				"fail(code: string, message: string): {ok,data,warnings} | {ok,error,warnings}",
+				"isOk(result: {ok,data,warnings} | {ok,error,warnings}): boolean"},
+			types: []string{"Json", "JsonObject", "Result", "Envelope"},
+			typed: map[string]string{"Json": "unknown", "JsonObject": "Record<string, unknown>"},
 		},
 		// An alias that names a class whose methods take the alias.
 		"cyclekit": {
@@ -256,6 +266,16 @@ func TestLoad(t *testing.T) {
 				if !strings.Contains(md.Skipped[name], why) {
 					t.Errorf("skipped[%s] = %q, want %q", name, md.Skipped[name], why)
 				}
+			}
+			for name, want := range want.typed {
+				for _, td := range md.Types {
+					if td.Name == name && typeString(td.Type) != want {
+						t.Errorf("type %s = %s, want %s", name, typeString(td.Type), want)
+					}
+				}
+			}
+			if module == "resultkit" && len(md.Opaque) > 0 {
+				t.Errorf("opaque: %q", md.Opaque)
 			}
 			for name, why := range want.opaque {
 				if !strings.Contains(md.Opaque[name], why) {

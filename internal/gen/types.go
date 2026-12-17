@@ -183,6 +183,11 @@ func (g *gen) convert(expr string, from, to *check.Type) string {
 		et := g.goType(to.Elem)
 		return fmt.Sprintf("func(v %s) %s {\nreturn godeRecordFrom([]string{%s}, []%s{%s})\n}(%s)", g.goType(from), g.goType(to), strings.Join(keys, ", "), et, strings.Join(vals, ", "), expr)
 	}
+	if !check.Identical(from, to) && check.DataCovariant(from, to) && !(from.Kind == check.KStruct && to.Kind == check.KRecord) {
+		// Result<{ open: number }> as Result<JsonObject>: a copy, each
+		// property read as the other's.
+		return g.dataCopy(from, to) + "(" + expr + ")"
+	}
 	if from.Kind == check.KNull {
 		if to.Kind == check.KStruct && to.Struct.External {
 			return g.zero(to)
@@ -259,6 +264,65 @@ func (g *gen) convert(expr string, from, to *check.Type) string {
 		return "godePtr(" + g.typedConst(expr, to.Elem) + ")"
 	}
 	return expr
+}
+
+// dataCopy returns the generated function that copies data of type from as
+// type to, check.DataCovariant's.
+func (g *gen) dataCopy(from, to *check.Type) string {
+	key := "copy " + nullMark(from) + g.convKey(from) + " as " + nullMark(to) + g.convKey(to)
+	if name, ok := g.encoders[key]; ok {
+		return name
+	}
+	name := fmt.Sprintf("godeCopy%d", len(g.encoders)+1)
+	g.encoders[key] = name
+	var body strings.Builder
+	saved := g.out
+	g.out = &body
+	g.line("func %s(v %s) %s {", name, g.goType(from), g.goType(to))
+	switch {
+	case from.Kind == check.KNullable:
+		if !from.Elem.IsReference() {
+			g.line("if v == nil {\nreturn nil\n}")
+			g.line("x := %s", g.convert("*v", from.Elem, to.Elem))
+			g.line("return &x")
+			break
+		}
+		g.line("return %s", g.convert("v", from.Elem, to.Elem))
+	case from.Kind == check.KArray:
+		g.line("if v == nil {\nreturn nil\n}")
+		g.line("out := make(%s, len(v))", g.goType(to))
+		g.line("for i, e := range v {\nout[i] = %s\n}", g.convert("e", from.Elem, to.Elem))
+		g.line("return out")
+	case from.Kind == check.KRecord:
+		g.helper("godeRecord")
+		g.line("if v == nil {\nreturn nil\n}")
+		g.line("keys := v.Keys()")
+		g.line("vals := make([]%s, len(keys))", g.goType(to.Elem))
+		g.line("for i, k := range keys {\nvals[i] = %s\n}", g.convert("v.Get(k)", from.Elem, to.Elem))
+		g.line("return godeRecordFrom(keys, vals)")
+	case from.Kind == check.KOneOf:
+		disc := check.Discriminant(to)
+		g.line("switch x := v.(type) {")
+		for _, m := range from.Members {
+			d := check.MemberNamed(to, disc, check.FieldLiteral(m.Struct, disc))
+			g.line("case %s:\nreturn %s", g.goType(m), g.convert("x", m, d))
+		}
+		g.line("}")
+		g.line("return nil")
+	case from.Kind == check.KStruct:
+		st := to.Struct
+		g.line("if v == nil {\nreturn nil\n}")
+		set := map[string]string{}
+		for _, f := range st.Fields {
+			src := check.FieldOf(from.Struct, f.Name)
+			set[f.GoName] = g.convert("v."+src.GoName, src.Type, f.Type)
+		}
+		g.line("return &%s{%s}", strings.TrimPrefix(g.goType(to), "*"), keyedFields(st, set))
+	}
+	g.line("}")
+	g.out = saved
+	g.encoderSrc.WriteString("\n" + body.String())
+	return name
 }
 
 // typedConst makes untyped numeric constants explicit where Go would

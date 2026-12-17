@@ -377,7 +377,7 @@ func (g *gen) callbackToJS(f string, fn *check.Func) {
 // fromJS returns the generated function that converts a JavaScript value
 // to Go type t, checking it: func(v goja.Value, what string) (T, error).
 func (g *gen) fromJS(t *check.Type) string {
-	key := "from " + nullMark(t) + g.goType(t)
+	key := "from " + nullMark(t) + g.convKey(t)
 	if name, ok := g.encoders[key]; ok {
 		return name
 	}
@@ -403,8 +403,18 @@ func (g *gen) fromJS(t *check.Type) string {
 		g.line("var out %s", g.goType(t))
 		g.line("err := godeJSDecode(godeJS, v, &out, what, true)")
 		g.line("return out, err")
+	case check.KOneOf:
+		if disc := check.Discriminant(t); disc != "" {
+			g.unionFromJS(t, disc, false)
+			break
+		}
+		g.line("var out %s", g.goType(t))
+		g.line("err := godeJSDecode(godeJS, v, &out, what, false)")
+		g.line("return out, err")
 	case check.KNullable:
 		switch {
+		case check.Discriminant(t.Elem) != "":
+			g.unionFromJS(t.Elem, check.Discriminant(t.Elem), true)
 		case t.Elem.Kind == check.KHandle:
 			g.line("if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {\nreturn nil, nil\n}")
 			g.line("return godeJSHandle(godeJS, v, what)")
@@ -430,6 +440,35 @@ func (g *gen) fromJS(t *check.Type) string {
 	g.out = saved
 	g.encoderSrc.WriteString("\n" + body.String())
 	return name
+}
+
+// unionFromJS writes the body of a fromJS for the union t, objects told
+// apart by the property disc: JavaScript's object is read as the member
+// its property names.
+func (g *gen) unionFromJS(t *check.Type, disc string, nullable bool) {
+	if nullable {
+		g.line("if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {\nreturn nil, nil\n}")
+	}
+	g.use("reflect")
+	g.use("fmt")
+	g.line("o, ok := v.(*goja.Object)")
+	g.line("if !ok {\nreturn nil, fmt.Errorf(%q, what, godeJSTypeOf(v))\n}", "%s returned %s; its declaration says it is an object")
+	g.line("d := o.Get(%q)", disc)
+	g.line("switch {")
+	for _, m := range t.Members {
+		lit := check.FieldLiteral(m.Struct, disc)
+		var test string
+		switch {
+		case check.FieldOf(m.Struct, disc).Type.Kind == check.KBool:
+			test = fmt.Sprintf("d != nil && d.ExportType() != nil && d.ExportType().Kind() == reflect.Bool && d.ToBoolean() == %s", lit)
+		default:
+			test = fmt.Sprintf("d != nil && d.ExportType() != nil && d.ExportType().Kind() == reflect.String && d.String() == %q", lit)
+		}
+		g.line("case %s:", test)
+		g.line("return %s(godeJS, v, what)", g.fromJS(m))
+	}
+	g.line("}")
+	g.line("return nil, fmt.Errorf(\"%%s returned an object whose %%s matches no type of its declaration\", what, %q)", disc)
 }
 
 // nullMark tells apart T and T | null where both are the same Go type.

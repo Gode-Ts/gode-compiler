@@ -24,7 +24,7 @@ import { makeCard } from "cardkit"
 import type { Card } from "cardkit"
 import { createCard, completeCard, cardStatus, openCards } from "cardflow"
 import { succeed, fail, isOk, emptyResult } from "resultkit"
-import type { Envelope } from "resultkit"
+import type { Envelope, Result, Json } from "resultkit"
 import { note, tagged, describeNote, summary } from "srckit"
 import type { Note } from "srckit"
 import ago from "plugkit/plugin/ago.js"
@@ -33,6 +33,14 @@ import "plugkit/plugin/hello.js"
 // A plugin and settings, for every JavaScript runtime.
 plugkit.extend(ago, { suffix: " atrás" })
 plugkit.use({ unit: "s" })
+
+// A result of a package, told apart by ok: narrowed as the program's own.
+function describeResult(r: Result<Json>): string {
+  if (r.ok) {
+    return "ok " + JSON.stringify(r.data) + " " + r.warnings.length
+  }
+  return "fail " + r.error.code + ": " + r.error.message
+}
 
 function isPet(p: Pet | null): p is Pet {
   return p !== null
@@ -379,12 +387,18 @@ export async function main(): Promise<void> {
   const third: Card = completeCard(makeCard("3", "tres"))
   for (const c of cards) console.log(c.id, c.title, c.done, cardStatus(c))
   console.log(third.done, cardStatus(third), openCards(cards).length)
-  // Types gode cannot represent are opaque values: passed back to the
-  // package, serialized, narrowed.
+  // A union of objects told apart by ok, over a recursive JSON type
+  // (unknown): typed, narrowed, passed back to the package as a Result<Json>.
   const env: Envelope = succeed({ open: openCards(cards).length, ids: cards.map((c) => c.id) })
   const failed = fail("cards.none", "No hay tarjetas.")
   console.log(JSON.stringify(succeed({ cards })), JSON.stringify(env))
   console.log(isOk(env), isOk(failed), JSON.stringify(failed), JSON.stringify(emptyResult))
+  console.log(describeResult(env), describeResult(failed), describeResult(succeed("x", ["w"])))
+  if (!failed.ok) console.log(failed.error.code.toUpperCase(), failed.warnings.length)
+  const one = succeed({ title: "uno", done: false })
+  if (one.ok) console.log(one.data.title.length, one.data.done)
+  const empty0 = emptyResult
+  if (empty0.ok) console.log(Object.keys(empty0.data).length, empty0.warnings.length)
   const raw: unknown = succeed("x", ["w"])
   console.log(typeof raw === "string", JSON.stringify(raw))
   // A package of TypeScript sources, typed from them.

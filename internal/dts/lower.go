@@ -99,10 +99,22 @@ func (l *loader) export(name string, e *entity) error {
 		return nil
 	}
 	v, err := l.value(name, e, 0)
+	var dataType *syntax.TypeExpr
+	if err != nil && !l.funcTyped(e) {
+		dataType = l.dataConst(e)
+	}
 	if err != nil && l.funcTyped(e) {
 		// A function gode cannot call, as a plugin, dayjs's PluginFunc:
 		// a value the program gives other packages, as unknown.
 		v, err = &syntax.VarStmt{Const: true, Type: named("unknown")}, nil
+	} else if dataType != nil {
+		// A const of data, as const empty: Result<JsonObject>: read as
+		// its type.
+		if l.out.Data == nil {
+			l.out.Data = map[string]bool{}
+		}
+		l.out.Data[name] = true
+		v, err = &syntax.VarStmt{Const: true, Type: dataType}, nil
 	} else if err != nil && e.vars != nil && e.vars.Err == "" && len(e.funcs) == 0 {
 		// A const of a type gode cannot represent: an opaque value.
 		l.opaqueWhy = append(l.opaqueWhy, err.Error())
@@ -747,6 +759,14 @@ func (l *loader) lowerType(t *syntax.TypeExpr, s *fileScope, sub substs, m mode)
 				// named the second time.
 				return nil, fmt.Errorf("type %s refers to itself", t.Name)
 			}
+			if td.Type != nil && td.Type.Kind == syntax.TypeUnion && len(td.Extends) == 0 && !l.inCallback && l.containsSelf(e.typ, e.scope) {
+				// A union that contains itself, maybe through the types of
+				// its members, as a JSON value (string | number | ... |
+				// JsonObject | readonly Json[]): unknown, which the
+				// program narrows with typeof.
+				l.aliases[key] = aliasResult{named("unknown"), nil}
+				return named("unknown"), nil
+			}
 			asub, err := typeSubsts(td, e.scope, as)
 			if err != nil {
 				return nil, err
@@ -863,6 +883,7 @@ func (l *loader) lowerType(t *syntax.TypeExpr, s *fileScope, sub substs, m mode)
 		}
 		return l.objectOf(t.Pos, fields, inner)
 	case syntax.TypeUnion:
+		objects := false
 		if m == result {
 			// T | Promise<T> is awaited like Promise<T>: a settled value
 			// passes through.
@@ -955,6 +976,12 @@ func (l *loader) lowerType(t *syntax.TypeExpr, s *fileScope, sub substs, m mode)
 				// T | TNullish: what it is depends on the call, which the
 				// checker resolves.
 				kept = append(kept, lm)
+			case m != param && !l.inCallback && l.funcField == noFunc && l.objectType(kept[0]) && l.objectType(lm):
+				// Objects, as { ok: true; data: T } | { ok: false; error:
+				// E }: a union, if a property tells them apart (checked
+				// once all are read).
+				kept = append(kept, lm)
+				objects = true
 			case m == result && l.funcField != resultPos && !l.inCallback:
 				// A function's result of different kinds, as validator's
 				// normalizeEmail(): string | false: unknown, which the
@@ -963,6 +990,9 @@ func (l *loader) lowerType(t *syntax.TypeExpr, s *fileScope, sub substs, m mode)
 			case m != param:
 				return nil, errors.New("a union of different types is not supported")
 			}
+		}
+		if objects && !l.discriminated(kept) {
+			return nil, errors.New("a union of object types without a property that tells them apart is not supported")
 		}
 		if fn != nil {
 			return union(dedupe(append(append(kept, fn), nullish...))), nil
@@ -1939,6 +1969,11 @@ func (l *loader) typeName(d *syntax.Decl, s *fileScope, want string, args []*syn
 	l.funcField = noFunc
 	l.declDepth++
 	out, err := l.lowerDecl(td, s, sub, name)
+	if err != nil && td.Type != nil && td.Type.Kind == syntax.TypeUnion && !td.Class && len(td.Extends) == 0 && l.containsSelf(d, s) {
+		// type Json = string | ... | readonly Json[], declared: unknown,
+		// as where it is used.
+		out, err = &syntax.TypeDecl{Pos: td.Pos, Name: name, Exported: true, Type: named("unknown")}, nil
+	}
 	l.declDepth--
 	l.funcField = savedField
 	l.instantiating[d]--
@@ -1969,6 +2004,136 @@ func (l *loader) typeName(d *syntax.Decl, s *fileScope, want string, args []*syn
 	}
 	l.out.Types = append(l.out.Types, out)
 	return name, nil
+}
+
+// objectType reports whether t, lowered, is an object type of data.
+func (l *loader) objectType(t *syntax.TypeExpr) bool {
+	return l.objectFields(t) != nil
+}
+
+// objectFields returns the properties of t, lowered, if it is an object
+// type of data, resolving the names of the module's types.
+func (l *loader) objectFields(t *syntax.TypeExpr) []*syntax.Field {
+	for depth := 0; t != nil && depth < 8; depth++ {
+		switch t.Kind {
+		case syntax.TypeObject:
+			if t.Fields == nil {
+				return []*syntax.Field{}
+			}
+			return t.Fields
+		case syntax.TypeName:
+			var next *syntax.TypeExpr
+			for _, td := range l.out.Types {
+				if td.Name == t.Name && !td.Handle && !td.Class && len(td.TypeParams) == 0 {
+					next = td.Type
+				}
+			}
+			t = next
+			continue
+		}
+		return nil
+	}
+	return nil
+}
+
+// discriminated reports whether a required property of each of members,
+// object types, has a literal type (a string or true or false) with a
+// different value in each: the property that tells them apart.
+func (l *loader) discriminated(members []*syntax.TypeExpr) bool {
+	literal := func(fs []*syntax.Field, name string) string {
+		for _, f := range fs {
+			if f.Name == name && !f.Optional && f.Type != nil && f.Type.Kind == syntax.TypeLiteral {
+				return f.Type.Name
+			}
+		}
+		return ""
+	}
+	first := l.objectFields(members[0])
+	for _, f := range first {
+		seen := map[string]bool{}
+		ok := true
+		for _, m := range members {
+			v := literal(l.objectFields(m), f.Name)
+			if v == "" || seen[v] {
+				ok = false
+				break
+			}
+			seen[v] = true
+		}
+		if ok {
+			return true
+		}
+	}
+	return false
+}
+
+// dataConst is the type of the const e, lowered, if e is data gode can
+// read, with no methods to call: nil otherwise.
+func (l *loader) dataConst(e *entity) *syntax.TypeExpr {
+	if e.vars == nil || e.vars.Err != "" || len(e.funcs) > 0 || e.ns != nil || e.module != nil {
+		return nil
+	}
+	t, err := l.lowerType(e.vars.Type, e.scope, nil, data)
+	if err != nil || t.Kind == syntax.TypeName && t.Name == "unknown" {
+		return nil
+	}
+	return t
+}
+
+// containsSelf reports whether the declaration d of scope s holds itself
+// as data, through the types its type names: type Json = string |
+// JsonObject | readonly Json[], with interface JsonObject { [key: string]:
+// Json }. Methods, function types, do not count.
+func (l *loader) containsSelf(d *syntax.Decl, s *fileScope) bool {
+	type at struct {
+		t *syntax.TypeExpr
+		s *fileScope
+	}
+	seen := map[*syntax.Decl]bool{}
+	var walk func(t *syntax.TypeExpr, s *fileScope, depth int) bool
+	walk = func(t *syntax.TypeExpr, s *fileScope, depth int) bool {
+		if t == nil || depth > 64 || t.Kind == syntax.TypeFunc {
+			// Through a method, as Moment's diff(other: MomentInput), a
+			// type does not hold itself as data.
+			return false
+		}
+		if t.Kind == syntax.TypeName {
+			if e := l.member(s, t.Name); e != nil && e.typ != nil && e.typ.TypeDecl != nil {
+				if e.typ == d {
+					return true
+				}
+				if !seen[e.typ] {
+					seen[e.typ] = true
+					if walk(e.typ.TypeDecl.Type, e.scope, depth+1) {
+						return true
+					}
+					for _, x := range e.typ.TypeDecl.Extends {
+						if walk(x, e.scope, depth+1) {
+							return true
+						}
+					}
+				}
+			}
+		}
+		next := []at{{t.Elem, s}}
+		for _, x := range t.Args {
+			next = append(next, at{x, s})
+		}
+		for _, x := range t.Members {
+			next = append(next, at{x, s})
+		}
+		for _, f := range t.Fields {
+			next = append(next, at{f.Type, s})
+		}
+		for _, n := range next {
+			if walk(n.t, n.s, depth+1) {
+				return true
+			}
+		}
+		return false
+	}
+	seen[d] = true
+	return walk(d.TypeDecl.Type, s, 0)
 }
 
 // origin identifies the declaration td of scope s across packages: its

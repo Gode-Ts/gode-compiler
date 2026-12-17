@@ -571,7 +571,90 @@ func Assignable(src, dst *Type) bool {
 	if src.Kind == KStruct && dst.Kind == KRecord && RecordFields(src.Struct, dst.Elem) {
 		return true
 	}
+	if !Identical(src, dst) && DataCovariant(src, dst) {
+		return true
+	}
 	return Identical(src, dst)
+}
+
+// DataCovariant reports data of type src that reads as dst, as TypeScript
+// allows, though Go needs a copy: Result<{ open: number }> as
+// Result<JsonObject>, the member of one union of objects as the member of
+// the other its property names, and plain objects with the same
+// properties, each of which is read as the other's. Go copies it.
+func DataCovariant(src, dst *Type) bool {
+	return dataCovariant(src, dst, 0)
+}
+
+func dataCovariant(src, dst *Type, depth int) bool {
+	if depth > 16 {
+		return false
+	}
+	elem := func(s, d *Type) bool {
+		return Identical(s, d) || dataCovariant(s, d, depth+1) || d.Kind == KUnknown && len(d.Members) == 0 && s.Kind != KVoid
+	}
+	switch {
+	case src.Kind == KNullable && dst.Kind == KNullable:
+		return elem(src.Elem, dst.Elem)
+	case src.Kind == KArray && dst.Kind == KArray:
+		return elem(src.Elem, dst.Elem)
+	case src.Kind == KRecord && dst.Kind == KRecord:
+		return elem(src.Elem, dst.Elem)
+	case src.Kind == KStruct && dst.Kind == KRecord:
+		return RecordFields(src.Struct, dst.Elem)
+	case IsObjectUnion(src) && IsObjectUnion(dst):
+		disc := Discriminant(dst)
+		if disc == "" || Discriminant(src) != disc {
+			return false
+		}
+		for _, m := range src.Members {
+			d := memberNamed(dst, disc, FieldLiteral(m.Struct, disc))
+			if d == nil || !elem(m, d) {
+				return false
+			}
+		}
+		return true
+	case src.Kind == KStruct && dst.Kind == KStruct:
+		s, d := src.Struct, dst.Struct
+		if !plainData(s) || !plainData(d) || len(s.Fields) != len(d.Fields) {
+			return false
+		}
+		for _, f := range d.Fields {
+			g := fieldOf(s, f.Name)
+			if g == nil || g.Optional != f.Optional || g.Literal != f.Literal {
+				return false
+			}
+			if f.Optional && !Identical(g.Type, f.Type) {
+				// Go holds an optional property as a pointer; only one
+				// of the same type is copied as it is.
+				return false
+			}
+			if !elem(g.Type, f.Type) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// plainData reports an object type, not a class's nor Go's, with no
+// methods to keep: data that can be copied property by property.
+func plainData(st *Struct) bool {
+	return st.Class == nil && !st.External && !st.Implemented && st.Embeds == nil
+}
+
+// MemberNamed is the member of the union of objects t whose property disc
+// is lit.
+func MemberNamed(t *Type, disc, lit string) *Type { return memberNamed(t, disc, lit) }
+
+func memberNamed(t *Type, disc, lit string) *Type {
+	for _, m := range t.Members {
+		if FieldLiteral(m.Struct, disc) == lit {
+			return m
+		}
+	}
+	return nil
 }
 
 // RecordFields reports a plain object that can be read as a Record of

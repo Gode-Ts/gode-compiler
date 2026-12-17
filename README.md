@@ -1019,16 +1019,36 @@ functions and the other way round. The declaration is recognized by its
 file, with symbolic links resolved, so this holds for workspace packages
 that pnpm links into each consumer's `node_modules`.
 
+A union of objects that a property tells apart, a string literal or
+`true`/`false`, is typed as in the program: Zentra's command results,
+
+```ts
+type ZentraJsonValue = string | number | boolean | null | ZentraJsonObject | readonly ZentraJsonValue[]
+type ZentraCommandResult<TData extends ZentraJsonValue> =
+  | { readonly ok: true; data: TData; warnings: readonly string[] }
+  | { readonly ok: false; error: ZentraCommandError; warnings: readonly string[] }
+```
+
+are narrowed by `ok` (`if (r.ok) r.data.item.id else r.error.code`).
+Values crossing from JavaScript are read as the member their property names.
+A type that holds itself as data, such as `ZentraJsonValue` (a recursive JSON
+type), is `unknown`, and an index signature over it, `ZentraJsonObject`, is a
+`Record<string, unknown>`. As in TypeScript, `Result<{ item: InboxItem }>`
+can be given where `Result<ZentraJsonValue>` or `Result<ZentraJsonObject>`
+is expected: Go copies it into the other's members. The same goes for plain
+objects with the same properties and for arrays and records of them. A
+const of data, such as `const emptyResult: Result<JsonObject>`, is read once
+as its type.
+
 What gode cannot represent as a Go value does not stop the build: it is an
 opaque JavaScript value, `unknown`, and `godec` reports a `GODE_BIND_005`
 warning naming it. This holds for:
 
 - a parameter or result of a function none of whose overloads gode can
-  read otherwise (a `RegExp`, a recursive JSON type, declarations too large
-  to read);
-- a union of objects, such as `{ ok: true, data } | { ok: false, error }`,
-  wherever a package's function takes or returns it, and an imported type
-  that is one;
+  read otherwise (a `RegExp`, declarations too large to read);
+- a union of objects that no property tells apart, wherever a package's
+  function takes or returns it, an imported type that is one, and a union
+  of objects inside the data a function returns;
 - an exported type or const gode cannot read.
 
 The program passes such values back to the package's functions,

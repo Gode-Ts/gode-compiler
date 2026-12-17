@@ -257,6 +257,17 @@ func (c *Checker) bindNPMValues() {
 				// dayjs.extend(...): the functions of its namespace.
 				sym.NPMObject = &npmObject{module: m, path: []string{p.name}, fields: ns.Type.Fields, methods: map[string][]*FuncInfo{}}
 			}
+		} else if v, ok := m.consts[export]; ok && m.decl.Data[export] {
+			// Data, as const empty: Result<JsonObject>: read once, as
+			// its type.
+			exported = exported || m.decl.ExportedConsts[export]
+			var t *Type
+			c.inModule(m, nil, func() { t = c.resolveType(v.Type) })
+			if !c.npmCrosses(p.imp.Pos, t, true) {
+				t = Unknown
+			}
+			sym = &Symbol{Name: p.local, GoName: npmGoName(m, []string{p.name}, 0) + "Value", Kind: SymModuleVar, Type: t, Const: true}
+			c.Info.NPMValues = append(c.Info.NPMValues, &NPMValue{Sym: sym, Ref: &NPMRef{Module: m.decl.Name, Path: []string{p.name}}, Data: true})
 		} else if v, ok := m.consts[export]; ok && v.Type != nil && v.Type.Kind == syntax.TypeName && v.Type.Name == "unknown" {
 			// A value the program only gives other packages, as a dayjs
 			// plugin: each JavaScript runtime's own.
@@ -461,10 +472,11 @@ func (c *Checker) npmOpaque(pos syntax.Pos, name string, t *Type, result bool) *
 	return Unknown
 }
 
-// objectUnion reports whether t is a union of objects, as a result that
-// is { ok: true, data } or { ok: false, error }. The package's functions
-// give and take such values as opaque JavaScript values, unknown, so that
-// one a function returns can be passed to another.
+// objectUnion reports whether t is a union of objects that no property
+// tells apart. The package's functions give and take such values as
+// opaque JavaScript values, unknown, so that one a function returns can be
+// passed to another. A union told apart, as { ok: true, data } | { ok:
+// false, error }, crosses as a Go value of its member.
 func objectUnion(t *Type) bool {
 	t = NonNull(t)
 	if t.Kind != KOneOf || len(t.Members) == 0 {
@@ -475,7 +487,8 @@ func objectUnion(t *Type) bool {
 			return false
 		}
 	}
-	return true
+	// One a property tells apart crosses as a Go value.
+	return Discriminant(t) == ""
 }
 
 // npmCrosses reports whether values of type t can cross as Go values;
@@ -512,7 +525,12 @@ func (c *Checker) npmCrosses(pos syntax.Pos, t *Type, result bool) bool {
 		}
 		return true
 	}
+	depth := 0
 	ok = func(t *Type, seen map[*Struct]bool) bool {
+		if t.Kind == KStruct || t.Kind == KArray || t.Kind == KRecord || t.Kind == KTuple {
+			depth++
+			defer func() { depth-- }()
+		}
 		switch t.Kind {
 		case KNumber, KString, KBool, KUnknown, KInvalid, KDate:
 			return true
@@ -531,6 +549,19 @@ func (c *Checker) npmCrosses(pos syntax.Pos, t *Type, result bool) bool {
 			}
 			return true
 		case KOneOf:
+			if IsObjectUnion(t) && Discriminant(t) != "" && (!result || depth == 0) {
+				// Objects told apart by a property: JavaScript's value is
+				// the member its property names. Read back, it is one
+				// the package returns, not one inside its data.
+				depth++
+				defer func() { depth-- }()
+				for _, m := range t.Members {
+					if !ok(m, seen) {
+						return false
+					}
+				}
+				return true
+			}
 			// One of several types, which the program sends: JavaScript's
 			// value could not be told apart.
 			if result {
@@ -553,7 +584,7 @@ func (c *Checker) npmCrosses(pos syntax.Pos, t *Type, result bool) bool {
 			}
 			seen[t.Struct] = true
 			for _, f := range t.Struct.Fields {
-				if oneOf := NonNull(f.Type); oneOf.Kind == KOneOf {
+				if oneOf := NonNull(f.Type); oneOf.Kind == KOneOf && !IsObjectUnion(oneOf) {
 					// A function or another value; read back, it is left
 					// out.
 					for _, m := range oneOf.Members {

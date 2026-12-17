@@ -558,6 +558,9 @@ type Checker struct {
 	pendingNPM []npmImport
 	// pendingNPMTypes are the npm types the program imports by name.
 	pendingNPMTypes []npmTypeImport
+	// npmUnions are the unions of objects of npm packages' declarations,
+	// by how they print: one type for each use of the same one.
+	npmUnions map[string]*Type
 	// npmEffects are the npm modules imported for their effects alone,
 	// as import "dayjs/locale/es.js".
 	npmEffects []string
@@ -1240,6 +1243,26 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 					rest = append(rest, t)
 				}
 			}
+		}
+		if c.typeModule != "" && fn == nil && len(rest) > 1 && discriminatedStructs(rest) {
+			// { ok: true; data: T } | { ok: false; error: E } in the
+			// declarations of a package: a union of object types, as in
+			// the program, which the program reads and narrows. Each use
+			// of Result<T> with the same T is one type, as Go names its
+			// members.
+			key := (&Type{Kind: KOneOf, Members: rest}).String()
+			if c.npmUnions == nil {
+				c.npmUnions = map[string]*Type{}
+			}
+			t := c.npmUnions[key]
+			if t == nil {
+				t = c.newUnion(te.Pos, rest)
+				c.npmUnions[key] = t
+			}
+			if nullable {
+				return NullableOf(t)
+			}
+			return t
 		}
 		if c.typeModule != "" && (fn != nil && len(rest) > 0 || len(rest) > 1) {
 			// Types of different kinds, in the declarations of a package:

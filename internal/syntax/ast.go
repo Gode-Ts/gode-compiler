@@ -79,6 +79,9 @@ type ModuleDecl struct {
 	// Opaque gives, for each export that gode reads with some of its
 	// types as opaque JavaScript values (unknown), which and why.
 	Opaque map[string]string
+	// Data are the consts of data, as const empty: Result<JsonObject>,
+	// whose value is read once, as the type their declaration gives.
+	Data map[string]bool
 	// Classes maps exports that are classes, whose constructors the
 	// program can call with new, to their type names.
 	Classes map[string]string

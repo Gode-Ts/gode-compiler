@@ -101,6 +101,17 @@ func (c *Checker) checkUnions() {
 	}
 }
 
+// discriminatedStructs reports whether members are object types (not
+// classes) that a property tells apart.
+func discriminatedStructs(members []*Type) bool {
+	for _, m := range members {
+		if m.Kind != KStruct || m.Struct.Class != nil {
+			return false
+		}
+	}
+	return Discriminant(&Type{Kind: KOneOf, Members: members}) != ""
+}
+
 // IsObjectUnion reports whether t is a union of object types of the
 // program.
 func IsObjectUnion(t *Type) bool {
@@ -114,6 +125,18 @@ func IsObjectUnion(t *Type) bool {
 	}
 	return true
 }
+
+// FieldLiteral is the literal type of the property name of st: a for
+// kind: "a", true for ok: true.
+func FieldLiteral(st *Struct, name string) string {
+	if f := fieldOf(st, name); f != nil {
+		return f.Literal
+	}
+	return ""
+}
+
+// FieldOf is the property name of st, or nil.
+func FieldOf(st *Struct, name string) *Field { return fieldOf(st, name) }
 
 func fieldOf(st *Struct, name string) *Field {
 	for _, f := range st.Fields {
