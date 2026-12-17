@@ -553,6 +553,8 @@ type Checker struct {
 	// valueCallee stands for every function value in the call graph: it
 	// throws when one of them may.
 	valueCallee *FuncInfo
+	// unionAlias is the named union type being resolved.
+	unionAlias *namedType
 	// funcValues are the functions the program uses as values, which a
 	// call of a function value may run.
 	funcValues map[*FuncInfo]bool
@@ -614,6 +616,9 @@ type namedType struct {
 	// nesting counts those being built.
 	insts   map[string]*Type
 	nesting int
+	// selfRef is set when a union type refers to itself while it is
+	// resolved, as type Json = string | Json[] | { [k: string]: Json }.
+	selfRef bool
 }
 
 // Check type-checks the files of one package.
@@ -895,6 +900,9 @@ func (c *Checker) Declare(sym *Symbol) { c.module.syms[sym.Name] = sym }
 func (c *Checker) resolveNamed(name string, pos syntax.Pos) *Type {
 	nt := c.named[name]
 	if nt.resolved != nil {
+		if nt.busy {
+			nt.selfRef = true
+		}
 		return nt.resolved
 	}
 	if nt.busy {
@@ -931,18 +939,62 @@ func (c *Checker) resolveNamed(name string, pos syntax.Pos) *Type {
 		// they see a placeholder, the union once it is resolved.
 		placeholder := &Type{Kind: KOneOf}
 		nt.resolved = placeholder
-		savedName := c.unionName
-		c.unionName = name
+		savedName, savedAlias := c.unionName, c.unionAlias
+		c.unionName, c.unionAlias = name, nt
 		if nt.display != "" {
 			c.unionName = nt.display
 		}
 		t := c.resolveType(nt.decl.Type)
-		c.unionName = savedName
+		c.unionName, c.unionAlias = savedName, savedAlias
 		*placeholder = *t
 		return placeholder
 	}
 	nt.resolved = c.resolveType(nt.decl.Type)
 	return nt.resolved
+}
+
+// jsonShaped reports whether the members of a union are those of a JSON
+// value: primitives, arrays, records and object types, and the union
+// itself.
+func jsonShaped(members []*Type) bool {
+	for _, m := range members {
+		switch m.Kind {
+		case KString, KNumber, KBool, KArray, KRecord, KUnknown, KOneOf:
+		case KStruct:
+			if m.Struct.Class != nil || m.Struct.External {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// brandedType is the primitive of a branded type, as
+// string & { readonly __brand: unique symbol }: at run time a string,
+// the object type there only for TypeScript. It is nil for other
+// intersections.
+func (c *Checker) brandedType(te *syntax.TypeExpr) *Type {
+	var prim *Type
+	for _, m := range te.Members {
+		if m.Kind == syntax.TypeObject {
+			continue
+		}
+		if m.Kind != syntax.TypeName || len(m.Args) > 0 {
+			return nil
+		}
+		switch m.Name {
+		case "string", "number", "boolean":
+		default:
+			return nil
+		}
+		if prim != nil {
+			return nil
+		}
+		prim = c.resolveType(m)
+	}
+	return prim
 }
 
 // namedRef resolves a reference to the named type key: a generic one is
@@ -1189,6 +1241,9 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 		if c.typeModule != "" {
 			break
 		}
+		if t := c.brandedType(te); t != nil {
+			return t
+		}
 		// A & { extra: T }: one object type with the properties of
 		// each, the later declaring one again.
 		var fields []*Field
@@ -1308,6 +1363,11 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 				}
 				return t
 			}
+		}
+		if len(rest) > 1 && fn == nil && c.unionAlias != nil && c.unionAlias.decl.Type == te && c.unionAlias.selfRef && jsonShaped(rest) {
+			// type Json = string | number | Json[] | { [k: string]: Json }:
+			// any JSON value, which the program narrows as an unknown.
+			return Unknown
 		}
 		if len(rest) > 1 {
 			c.errorf(te.Pos, "GODE_TYPE_001", "union types are only supported as T | null, unions of string, number and boolean, unions of literals of one type, or unions of object types told apart by a property, as { kind: \"a\" } | { kind: \"b\" }")

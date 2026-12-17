@@ -334,3 +334,42 @@ function viaMember(): number {
 		}
 	}
 }
+
+// TestCheckBrandsAndJSONValues: a branded primitive is the primitive, and
+// a union that holds itself with JSON's kinds is any JSON value; other
+// unions of different kinds, and other intersections, are still errors.
+func TestCheckBrandsAndJSONValues(t *testing.T) {
+	_, diags := checkSrc(t, `
+type Id = string & { readonly __idBrand: unique symbol }
+type Cents = number & { readonly __cents: unique symbol }
+type Json = string | number | boolean | null | Json[] | { [k: string]: Json }
+type Value = string | number | boolean | null | Obj | readonly Value[]
+interface Obj { readonly [key: string]: Value }
+
+function id(s: string): Id { return s.trim() as Id }
+function total(xs: Cents[]): number { let t = 0; for (const x of xs) { t += x } return t }
+
+export function main(): void {
+  const a = id(" x ")
+  const n: number = a.length
+  const j: Json = JSON.parse("[1]")
+  const v: Value = j
+  if (Array.isArray(v)) { console.log(v.length) }
+  console.log(a.toUpperCase(), n, total([1 as Cents, 2 as Cents]))
+}
+`)
+	if diags != "" {
+		t.Fatalf("unexpected diagnostics:\n%s", diags)
+	}
+	for _, c := range []struct{ src, want string }{
+		{"type Mixed = string | number[]\nexport const m: Mixed = \"a\"\n", "union types are only supported"},
+		{"type Tree = string | Tree[] | Date\nexport const t: Tree = \"a\"\n", "union types are only supported"},
+		{"type Two = string & number\nexport const x: Two = 1 as Two\n", "intersections are only supported"},
+		{"type B = string & string[]\nexport const x: B = \"a\" as B\n", "intersections are only supported"},
+	} {
+		_, diags := checkSrc(t, c.src)
+		if !strings.Contains(diags, c.want) {
+			t.Errorf("%q: want %q in:\n%s", c.src, c.want, diags)
+		}
+	}
+}

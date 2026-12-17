@@ -33,7 +33,7 @@ func TestWorkspaceMatchesNode(t *testing.T) {
 	if result.Diagnostics.HasErrors() {
 		t.Fatal(result.Diagnostics.String())
 	}
-	for _, want := range []string{"packages/contracts/src/item.ts", "packages/contracts/src/errors.ts", "packages/domain/src/index.ts"} {
+	for _, want := range []string{"packages/contracts/src/item.ts", "packages/contracts/src/errors.ts", "packages/domain/src/index.ts", "linked/core/src/index.ts"} {
 		found := false
 		for _, f := range result.Workspace {
 			found = found || strings.HasSuffix(filepath.ToSlash(f), want)

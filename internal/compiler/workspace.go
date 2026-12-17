@@ -14,15 +14,16 @@ import (
 	"github.com/Gode-Ts/gode-compiler/internal/syntax"
 )
 
-// A monorepo's own packages (pnpm's workspace:*, a package.json's
-// workspaces) that publish TypeScript sources are compiled with the
-// program, as Go, rather than run as JavaScript: they may use gode:sqlite,
-// go: packages and npm packages, and calls into them cost what a call of
-// the program costs. A package is the workspace's own when the link
-// node_modules has for it leads to a directory of the workspace outside any
-// node_modules. Packages from elsewhere (link: to another repository, the
-// registry) stay npm packages. A package opts out with
-// "gode": { "native": false } in its package.json.
+// Packages whose TypeScript sources are at hand, rather than installed,
+// are compiled with the program, as Go, rather than run as JavaScript: a
+// monorepo's own (pnpm's workspace:*, a package.json's workspaces) and
+// those linked from another checkout (link:, file:). They may use
+// gode:sqlite, go: packages and npm packages, and calls into them cost what
+// a call of the program costs. A package is at hand when the link
+// node_modules has for it leads to a directory outside any node_modules;
+// packages from the registry, installed inside node_modules, stay npm
+// packages. A package opts out with "gode": { "native": false } in its
+// package.json.
 //
 // The files of a program share their names, so each package's top-level
 // names get a suffix of the package's (InboxItem_contracts), and the files
@@ -101,9 +102,6 @@ func nativeWorkspace(files []*syntax.File, cfg config.Config, srcDir string) ([]
 				break
 			}
 		}
-	}
-	if root == "" {
-		return files, nil, nil, nil
 	}
 	w := &workspace{root: root, cfg: cfg, srcDir: srcDir, byDir: map[string]*workspacePkg{}, used: map[string]bool{}, original: map[string]string{}}
 	queue := append([]*syntax.File(nil), files...)
@@ -272,14 +270,14 @@ func (w *workspace) locate(from, name string) string {
 	return ""
 }
 
-// native reports whether the package in dir is the workspace's own,
-// compiled with the program.
+// native reports whether the package in dir is compiled with the
+// program: its sources are at hand, outside any node_modules, in the
+// workspace or linked from elsewhere.
 func (w *workspace) native(dir string) bool {
-	rel, err := filepath.Rel(w.root, dir)
-	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+	if w.root != "" && dir == w.root {
 		return false
 	}
-	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
+	for _, part := range strings.Split(filepath.ToSlash(dir), "/") {
 		if part == "node_modules" {
 			return false
 		}

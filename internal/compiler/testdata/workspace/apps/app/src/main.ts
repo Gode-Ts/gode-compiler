@@ -4,6 +4,17 @@ import type { Item } from "@demo/domain"
 import { describe, version } from "@demo/contracts"
 import type { Item as WireItem } from "@demo/contracts"
 import errorCode, { notFound } from "@demo/contracts/errors"
+import { failure, success, toProductId } from "@ext/core"
+import type { JsonValue, ProductId } from "@ext/core"
+
+function show(id: ProductId): string {
+  return "<" + id + ">"
+}
+
+function created(id: ProductId, tags: string[]) {
+  const r = success({ id: id, tags: tags, count: tags.length })
+  return r.ok ? r.data.id + " " + r.data.count : "?"
+}
 
 function titles(items: Item[]): string[] {
   return items.map((i) => i.title)
@@ -17,4 +28,15 @@ export function main(): void {
   console.log(titles(items), a.slug, b.slug, b.done)
   console.log(label(a), "|", label(b), "|", describe(w), version)
   console.log(notFound(a.id), errorCode("missing"), JSON.stringify(w))
+  const id = toProductId("  zentra ")
+  console.log(show(id), id.length, created(id, ["a", "b"]))
+  const f = failure({ code: "E_GONE", message: "no está" }, ["ojo"])
+  console.log(f.ok, f.ok ? "" : f.error.code + ": " + f.error.message, f.warnings)
+  const raw: JsonValue = JSON.parse("{\"n\": [1, \"dos\", null]}")
+  console.log(JSON.stringify(raw))
+  try {
+    toProductId("   ")
+  } catch (e) {
+    console.log("error:", (e as Error).message)
+  }
 }

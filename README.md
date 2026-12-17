@@ -87,6 +87,13 @@ Generated Go keeps TypeScript semantics where the languages differ:
 - Private methods and accessors, `#bump()` and `get #next()`.
 - Unions of object types may be recursive, `type Tree = { kind: "leaf";
   v: number } | { kind: "pair"; l: Tree; r: Tree }`.
+- Branded types, `type Id = string & { readonly __brand: unique symbol }`,
+  are their primitive: the object type is there only for TypeScript, and
+  `s as Id` gives an `Id`.
+- A union that holds itself with JSON's kinds, `type Json = string |
+  number | boolean | null | Json[] | { [k: string]: Json }` (directly or
+  through an interface of `Json` values), is any JSON value: an `unknown`,
+  narrowed as one (`typeof`, `Array.isArray`).
 - Function types with a rest parameter, `Record<string, (...xs:
   number[]) => number>`: arrows given there may take the rest, `(...xs)
   => ...`, or name its first elements, `(a, b) => ...` (an element not
@@ -1008,8 +1015,8 @@ packages/contracts/src/index.ts
 
 godec finds the package through the app's `node_modules` (the links pnpm
 makes), and reads its entry from `exports` (a path, conditions, subpaths and
-`./*`), `types`, `main` or `src/index.ts`, as long as it is TypeScript inside
-the workspace. It follows the package's relative imports and re-exports
+`./*`), `types`, `main` or `src/index.ts`, as long as it is TypeScript outside
+any `node_modules`. It follows the package's relative imports and re-exports
 (`export * from "./item.ts"`, `export { describe as d } from`,
 `export { x }`), its default export, and the packages it imports in turn;
 the npm packages these import are bundled from the package's own
@@ -1018,6 +1025,13 @@ declare a type `Item`, and errors name them as written, in the package's
 file. A package whose entry is a client component file stays JavaScript,
 and so does one that opts out with `"gode": { "native": false }` in its
 package.json, which is then an npm package.
+
+The same holds for a package of another checkout that the app links,
+`"@zentra-os/core": "link:../../../zentra/packages/core"` (or `file:`): its
+sources are at hand, so it is compiled with the program instead of run in
+goja. Only packages installed into `node_modules`, as the registry's are,
+stay npm packages; an app outside any workspace that links one compiles it
+too.
 
 ## npm packages
 
