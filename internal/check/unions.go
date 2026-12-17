@@ -250,7 +250,7 @@ func (c *Checker) narrowUnion(m *syntax.MemberExpr, lits []string, not bool) []*
 	if sym == nil || sym.Type.Kind != KOneOf || Discriminant(sym.Type) != m.Name {
 		return nil
 	}
-	if sym.Kind != SymLocal && sym.Kind != SymParam {
+	if !narrowable(sym) {
 		return nil
 	}
 	t := unionMembers(sym.Type, lits, not)
@@ -264,6 +264,14 @@ func (c *Checker) narrowUnion(m *syntax.MemberExpr, lits []string, not bool) []*
 		view.NarrowedFrom = sym.NarrowedFrom
 	}
 	return []*Symbol{&view}
+}
+
+// narrowable reports whether a test of sym narrows it where the test holds:
+// a local, a parameter, or a const of the module or one it imports, as an
+// npm package's const empty: Result<JsonObject>, which nothing reassigns
+// in between.
+func narrowable(sym *Symbol) bool {
+	return sym.Kind == SymLocal || sym.Kind == SymParam || sym.Kind == SymModuleVar && sym.Const
 }
 
 // switchUnion narrows, in each case of switch (x.kind), the name x to
@@ -288,12 +296,18 @@ func (c *Checker) switchUnion(s *syntax.SwitchStmt) [][]*Symbol {
 	hasDefault, groupDefault, fallen, plain := false, false, false, true
 	def := -1
 	for i, sc := range s.Cases {
-		switch lit, ok := sc.Test.(*syntax.StringLit); {
+		lit, ok := sc.Test.(*syntax.StringLit)
+		b, isBool := sc.Test.(*syntax.BoolLit)
+		switch {
 		case sc.Test == nil:
 			hasDefault, groupDefault = true, true
 		case ok:
 			all = append(all, lit.Value)
 			group = append(group, lit.Value)
+		case isBool:
+			// switch (r.ok) { case false: ... }
+			all = append(all, strconv.FormatBool(b.Value))
+			group = append(group, strconv.FormatBool(b.Value))
 		default:
 			plain = false
 		}

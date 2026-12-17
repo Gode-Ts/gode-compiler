@@ -3065,10 +3065,10 @@ func (c *Checker) narrowTypeofElse(op, name syntax.Expr) *Symbol {
 		return nil
 	}
 	sym := c.scope.lookup(id.Name)
-	if sym != nil && IsMixedUnion(sym.Type) && (sym.Kind == SymLocal || sym.Kind == SymParam) {
+	if sym != nil && IsMixedUnion(sym.Type) && narrowable(sym) {
 		return typeofView(sym, lit.Value, false)
 	}
-	if sym == nil || sym.Type.Kind != KUnknown || len(sym.Type.Members) == 0 || sym.Kind != SymLocal && sym.Kind != SymParam {
+	if sym == nil || sym.Type.Kind != KUnknown || len(sym.Type.Members) == 0 || !narrowable(sym) {
 		return nil
 	}
 	var rest []*Type
@@ -3139,10 +3139,10 @@ func (c *Checker) narrowTypeof(op, name syntax.Expr) *Symbol {
 		return nil
 	}
 	sym := c.scope.lookup(id.Name)
-	if sym != nil && IsMixedUnion(sym.Type) && (sym.Kind == SymLocal || sym.Kind == SymParam) {
+	if sym != nil && IsMixedUnion(sym.Type) && narrowable(sym) {
 		return typeofView(sym, lit.Value, true)
 	}
-	if sym == nil || sym.Type.Kind != KUnknown || sym.Kind != SymLocal && sym.Kind != SymParam {
+	if sym == nil || sym.Type.Kind != KUnknown || !narrowable(sym) {
 		return nil
 	}
 	var t *Type
@@ -3197,7 +3197,7 @@ func (c *Checker) narrowGuard(e *syntax.CallExpr, want bool) []*Symbol {
 	}
 	gt, t := g.Type, sym.Type
 	switch {
-	case t.Kind == KUnknown && want && (sym.Kind == SymLocal || sym.Kind == SymParam):
+	case t.Kind == KUnknown && want && narrowable(sym):
 		// Go asserts the value's type: only the primitives, which an
 		// unknown always holds as string, float64 or bool.
 		if gt.Kind == KString || gt.Kind == KNumber || gt.Kind == KBool {

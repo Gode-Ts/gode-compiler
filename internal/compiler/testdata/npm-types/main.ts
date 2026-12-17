@@ -397,8 +397,9 @@ export async function main(): Promise<void> {
   if (!failed.ok) console.log(failed.error.code.toUpperCase(), failed.warnings.length)
   const one = succeed({ title: "uno", done: false })
   if (one.ok) console.log(one.data.title.length, one.data.done)
-  const empty0 = emptyResult
-  if (empty0.ok) console.log(Object.keys(empty0.data).length, empty0.warnings.length)
+  // An imported const is narrowed as a local is.
+  if (emptyResult.ok) console.log(Object.keys(emptyResult.data).length, emptyResult.warnings.length)
+  if (!emptyResult.ok) console.log("never", emptyResult.error.code)
   const raw: unknown = succeed("x", ["w"])
   console.log(typeof raw === "string", JSON.stringify(raw))
   // A package of TypeScript sources, typed from them.

@@ -657,10 +657,14 @@ function area(s: Shape): number {
 }
 ```
 
-One property has a different string literal type in each member. Comparing
-it (`===`, `!==`, `switch`, with `&&`, `||`, early returns, `continue`)
-narrows the variable to the members it allows, and a `switch` with a case
-for every member counts as returning. Properties every member has can be
+One property has a different string literal type in each member, or
+`true` and `false` (`ok: true` / `ok: false`). Comparing it (`===`, `!==`,
+`switch`, with `&&`, `||`, early returns, `continue`) narrows the variable
+to the members it allows, and a `switch` with a case for every member
+counts as returning. Locals, parameters and consts are narrowed, the
+module's own and those it imports, a package's included (`if
+(emptyResult.ok)`); a `let` of the module is not, as another function may
+set it in between. Properties every member has can be
 read without narrowing. Go holds the union as an `any` with a pointer to
 the member's struct (anonymous members are named after the union, as
 `ShapeCircle`), so values keep reference semantics; unions may be
