@@ -1008,6 +1008,13 @@ them or pass them back. Declarations spread over files as in
 the methods of an `export =` const as named imports. Only the exports a
 program imports are read.
 
+A data type one package takes from another (`import type { Card } from
+"cardkit"` in the declarations of `cardflow`) is the same type in both, as
+in TypeScript: a `Card` from `cardkit` can be passed to `cardflow`'s
+functions and the other way round. The declaration is recognized by its
+file, with symbolic links resolved, so this holds for workspace packages
+that pnpm links into each consumer's `node_modules`.
+
 Generic functions keep the type parameters their parameters or result use,
 and each call infers them from its arguments and from what its callbacks
 return, or takes them from the call (`JSON5.parse<Config>(text)`, decoded

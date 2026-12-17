@@ -106,6 +106,11 @@ type TypeDecl struct {
 	// interface with methods. Skipped gives why members were left out.
 	Handle  bool
 	Skipped map[string]string
+	// Origin identifies, for a data type the declaration reader lowered,
+	// the declaration it came from (its file and position). Two packages
+	// whose typings use the same declaration, as one importing the other's
+	// type, give it the same Origin: TypeScript sees one type.
+	Origin string
 }
 
 // FuncDecl is a function declaration, or `declare function` when Declare is

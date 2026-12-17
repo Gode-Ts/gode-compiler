@@ -20,6 +20,9 @@ import { isText, isCount, isNil, keep, head, unwrap, wrapIt, peel, must } from "
 import { box, unbox, zip, leaf, depth, List, listOf, Stack, Cache } from "boxkit"
 import type { Box as BoxOf } from "boxkit"
 import plugkit from "plugkit"
+import { makeCard } from "cardkit"
+import type { Card } from "cardkit"
+import { createCard, completeCard, cardStatus, openCards } from "cardflow"
 import ago from "plugkit/plugin/ago.js"
 import "plugkit/plugin/hello.js"
 
@@ -366,4 +369,10 @@ export async function main(): Promise<void> {
   console.log(typeof t1 === "string" ? t1.length : -1, t2 === false, yell("go"))
   // Members a plugin added, and the function's namespace.
   console.log(plugkit(5).ago(), plugkit(2).until(plugkit(9)), plugkit.label(plugkit(3)), plugkit().format())
+  // A type one package takes from another is the same type.
+  const cards: Card[] = [createCard("1", "  uno "), makeCard("2", "dos")]
+  cards[0] = completeCard(cards[0])
+  const third: Card = completeCard(makeCard("3", "tres"))
+  for (const c of cards) console.log(c.id, c.title, c.done, cardStatus(c))
+  console.log(third.done, cardStatus(third), openCards(cards).length)
 }

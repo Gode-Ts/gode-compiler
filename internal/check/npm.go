@@ -60,6 +60,7 @@ func npmTypeKey(module, name string) string { return "npm:" + module + ":" + nam
 
 // collectModules registers every declare module block and its types.
 func (c *Checker) collectModules(files []*syntax.File) {
+	origins := map[string]*namedType{}
 	for _, f := range files {
 		for _, md := range f.Modules {
 			if md.Name == "" {
@@ -74,7 +75,18 @@ func (c *Checker) collectModules(files []*syntax.File) {
 			c.modules[md.Name] = m
 			for _, td := range md.Types {
 				m.types[td.Name] = td
-				c.named[npmTypeKey(md.Name, td.Name)] = &namedType{decl: td, path: f.Path, module: md.Name, display: td.Name, goName: "Npm" + npmIdent(md.Name) + names.Exported(td.Name)}
+				if nt := origins[td.Origin]; td.Origin != "" && nt != nil {
+					// The type another package declares, as a package's
+					// functions taking the Item type of the package it
+					// imports: the same type.
+					c.named[npmTypeKey(md.Name, td.Name)] = nt
+					continue
+				}
+				nt := &namedType{decl: td, path: f.Path, module: md.Name, display: td.Name, goName: "Npm" + npmIdent(md.Name) + names.Exported(td.Name)}
+				c.named[npmTypeKey(md.Name, td.Name)] = nt
+				if td.Origin != "" {
+					origins[td.Origin] = nt
+				}
 			}
 			for _, fd := range md.Funcs {
 				m.funcs[fd.Name] = append(m.funcs[fd.Name], fd)

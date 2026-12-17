@@ -3,6 +3,7 @@ package dts
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
@@ -1914,8 +1915,22 @@ func (l *loader) typeName(d *syntax.Decl, s *fileScope, want string, args []*syn
 			out.TypeParams = append(out.TypeParams, lp)
 		}
 	}
+	if !out.Handle && !td.Class && (len(args) == 0 || isGeneric(td, sub)) {
+		out.Origin = origin(s, td)
+	}
 	l.out.Types = append(l.out.Types, out)
 	return name, nil
+}
+
+// origin identifies the declaration td of scope s across packages: its
+// file, with symbolic links resolved (pnpm links a workspace package into
+// each consumer's node_modules), and its position there.
+func origin(s *fileScope, td *syntax.TypeDecl) string {
+	path := s.path
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+	}
+	return fmt.Sprintf("%s:%d:%d:%s", path, td.Pos.Line, td.Pos.Col, td.Name)
 }
 
 // genericDecl adds a generic interface or class to the module with its
