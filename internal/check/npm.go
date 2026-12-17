@@ -47,6 +47,13 @@ type npmImport struct {
 	path   string // the importing file
 }
 
+// npmTypeImport is a type imported from an npm package by name.
+type npmTypeImport struct {
+	pos          syntax.Pos
+	local, key   string
+	module, path string
+}
+
 // npmObject is a const exported by an npm package whose methods can be
 // called, such as validator in validator.isEmail(s).
 type npmObject struct {
@@ -119,6 +126,21 @@ func npmIdent(module string) string {
 // bindNPMImport binds an import of a declared npm package. Types are bound
 // now; values once the module's types can be resolved.
 func (c *Checker) bindNPMImport(imp *syntax.Import, m *npmModule) {
+	opaque := func(name, local string) {
+		if why, ok := m.decl.Opaque[name]; ok {
+			c.warnf(imp.Pos, "GODE_BIND_005", "%q from %q is used with opaque JavaScript values (unknown) where gode cannot represent its types: %s (read from %s); narrow them, pass them back to packages or serialize them, or declare the parts you use with declare module %q { ... } in a .d.ts file", local, m.decl.Name, why, m.decl.Typings, m.decl.Name)
+		}
+	}
+	if imp.Default != "" {
+		opaque("default", imp.Default)
+	}
+	for i, name := range imp.Names {
+		local := name
+		if i < len(imp.Locals) {
+			local = imp.Locals[i]
+		}
+		opaque(name, local)
+	}
 	if imp.Default != "" {
 		if why, ok := m.decl.Skipped["default"]; ok {
 			c.errorf(imp.Pos, "GODE_BIND_004", "cannot use the default export of %q: %s (read from %s); declare the parts you use with declare module %q { ... } in a .d.ts file", m.decl.Name, why, m.decl.Typings, m.decl.Name)
@@ -161,6 +183,9 @@ func (c *Checker) bindNPMImport(imp *syntax.Import, m *npmModule) {
 				continue
 			}
 			c.named[local] = c.named[npmTypeKey(m.decl.Name, name)]
+			if len(m.types[name].TypeParams) == 0 {
+				c.pendingNPMTypes = append(c.pendingNPMTypes, npmTypeImport{pos: imp.Pos, local: local, key: npmTypeKey(m.decl.Name, name), module: m.decl.Name, path: c.path})
+			}
 			continue
 		}
 		c.pendingNPM = append(c.pendingNPM, npmImport{imp: imp, module: m, name: name, local: local, path: c.path})
@@ -169,6 +194,18 @@ func (c *Checker) bindNPMImport(imp *syntax.Import, m *npmModule) {
 
 // bindNPMValues declares the values imported from npm packages.
 func (c *Checker) bindNPMValues() {
+	for _, p := range c.pendingNPMTypes {
+		// A type whose values cannot cross as Go values, as a union of
+		// objects, is what the package's functions give and take: an
+		// opaque JavaScript value, unknown.
+		t := c.resolveNamed(p.key, p.pos)
+		if !objectUnion(t) {
+			continue
+		}
+		c.path = p.path
+		c.warnf(p.pos, "GODE_BIND_005", "type %q from %q is used as an opaque JavaScript value (unknown): %s cannot be represented as a Go value yet", p.local, p.module, t)
+		c.named[p.local] = &namedType{decl: &syntax.TypeDecl{Pos: p.pos, Name: p.local, Type: &syntax.TypeExpr{Pos: p.pos, Kind: syntax.TypeName, Name: "unknown"}}, path: p.path, resolved: Unknown, display: p.local}
+	}
 	used := map[string]bool{}
 	for _, p := range c.pendingNPM {
 		c.path = p.module.path
@@ -225,7 +262,8 @@ func (c *Checker) bindNPMValues() {
 			// plugin: each JavaScript runtime's own.
 			exported = exported || m.decl.ExportedConsts[export]
 			sym = &Symbol{Name: p.local, GoName: npmGoName(m, []string{p.name}, 0) + "Value", Kind: SymModuleVar, Type: Unknown, Const: true}
-			c.Info.NPMValues = append(c.Info.NPMValues, &NPMValue{Sym: sym, Ref: &NPMRef{Module: m.decl.Name, Path: []string{p.name}}})
+			_, data := m.decl.Opaque[export]
+			c.Info.NPMValues = append(c.Info.NPMValues, &NPMValue{Sym: sym, Ref: &NPMRef{Module: m.decl.Name, Path: []string{p.name}}, Data: data})
 		} else if v, ok := m.consts[export]; ok {
 			exported = exported || m.decl.ExportedConsts[export]
 			obj := c.npmObjectOf(m, v, []string{p.name})
@@ -323,10 +361,11 @@ func (c *Checker) npmInstance(m *npmModule, ref *NPMRef, goName string, pos synt
 		}
 		pt := fi.Type.Params[i]
 		markCallbacks(pt, map[*Struct]bool{})
-		c.npmBoundary(p.Pos, pt, false)
+		pt = c.npmOpaque(p.Pos, p.Name, pt, false)
+		fi.Type.Params[i] = pt
 		fi.Params = append(fi.Params, &Symbol{Name: p.Name, GoName: goLocal(p.Name), Kind: SymParam, Type: pt})
 	}
-	c.npmBoundary(pos, fi.Type.Result, true)
+	fi.Type.Result = c.npmOpaque(pos, "", fi.Type.Result, true)
 	c.Info.NPMFuncs = append(c.Info.NPMFuncs, fi)
 	return fi
 }
@@ -397,6 +436,51 @@ func (c *Checker) npmMethod(e *syntax.CallExpr, obj *npmObject, name string, awa
 // npmBoundary checks that values of type t can cross between Go and
 // JavaScript: primitives, and arrays, records and objects of them.
 func (c *Checker) npmBoundary(pos syntax.Pos, t *Type, result bool) {
+	if !c.npmCrosses(pos, t, result) {
+		c.errorf(pos, "GODE_SUBSET_001", "%s cannot be passed to or from an npm package yet; use primitives, arrays, records and plain objects", t)
+	}
+}
+
+// npmOpaque is npmBoundary for a parameter or result of an npm function:
+// data that cannot cross as a Go value, as a union of objects, crosses as
+// an opaque JavaScript value, unknown, which it returns instead.
+func (c *Checker) npmOpaque(pos syntax.Pos, name string, t *Type, result bool) *Type {
+	if f := NonNull(t); f.Kind == KFunc {
+		// A function stays one: a callback, or an error.
+		c.npmBoundary(pos, t, result)
+		return t
+	}
+	if !objectUnion(t) && c.npmCrosses(pos, t, result) {
+		return t
+	}
+	what := "its result"
+	if !result {
+		what = "parameter " + name
+	}
+	c.warnf(pos, "GODE_BIND_005", "%s of an npm function, %s, is used as an opaque JavaScript value (unknown): gode cannot represent it as a Go value yet", what, t)
+	return Unknown
+}
+
+// objectUnion reports whether t is a union of objects, as a result that
+// is { ok: true, data } or { ok: false, error }. The package's functions
+// give and take such values as opaque JavaScript values, unknown, so that
+// one a function returns can be passed to another.
+func objectUnion(t *Type) bool {
+	t = NonNull(t)
+	if t.Kind != KOneOf || len(t.Members) == 0 {
+		return false
+	}
+	for _, m := range t.Members {
+		if m.Kind != KStruct {
+			return false
+		}
+	}
+	return true
+}
+
+// npmCrosses reports whether values of type t can cross as Go values;
+// callbacks that cannot are reported here.
+func (c *Checker) npmCrosses(pos syntax.Pos, t *Type, result bool) bool {
 	var ok func(t *Type, seen map[*Struct]bool) bool
 	top := func(t *Type) bool {
 		// A JavaScript object crosses as itself, not inside data.
@@ -410,23 +494,23 @@ func (c *Checker) npmBoundary(pos syntax.Pos, t *Type, result bool) {
 		fn := f.Func
 		if fn.Async {
 			c.errorf(pos, "GODE_SUBSET_001", "async callbacks cannot be passed to npm packages yet")
-			return
+			return true
 		}
 		for _, p := range fn.Params {
 			if NonNull(p).Kind == KFunc {
 				c.errorf(pos, "GODE_SUBSET_001", "callbacks that take functions cannot be passed to npm packages yet")
-				return
+				return true
 			}
 			c.npmBoundary(pos, p, true)
 		}
 		if fn.Result.Kind != KVoid {
 			if NonNull(fn.Result).Kind == KFunc {
 				c.errorf(pos, "GODE_SUBSET_001", "callbacks that return functions cannot be passed to npm packages yet")
-				return
+				return true
 			}
 			c.npmBoundary(pos, fn.Result, false)
 		}
-		return
+		return true
 	}
 	ok = func(t *Type, seen map[*Struct]bool) bool {
 		switch t.Kind {
@@ -499,9 +583,7 @@ func (c *Checker) npmBoundary(pos syntax.Pos, t *Type, result bool) {
 		}
 		return false
 	}
-	if !top(t) && !ok(t, map[*Struct]bool{}) {
-		c.errorf(pos, "GODE_SUBSET_001", "%s cannot be passed to or from an npm package yet; use primitives, arrays, records and plain objects", t)
-	}
+	return top(t) || ok(t, map[*Struct]bool{})
 }
 
 // pickOverload chooses, of an npm function's overloads, the first that

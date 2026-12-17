@@ -1015,6 +1015,26 @@ functions and the other way round. The declaration is recognized by its
 file, with symbolic links resolved, so this holds for workspace packages
 that pnpm links into each consumer's `node_modules`.
 
+What gode cannot represent as a Go value does not stop the build: it is an
+opaque JavaScript value, `unknown`, and `godec` reports a `GODE_BIND_005`
+warning naming it. This holds for:
+
+- a parameter or result of a function none of whose overloads gode can
+  read otherwise (a `RegExp`, a recursive JSON type, declarations too large
+  to read);
+- a union of objects, such as `{ ok: true, data } | { ok: false, error }`,
+  wherever a package's function takes or returns it, and an imported type
+  that is one;
+- an exported type or const gode cannot read.
+
+The program passes such values back to the package's functions,
+serializes them (`JSON.stringify`, `res.json`) or narrows them as any
+`unknown`, so a result that one function returns can be given to another.
+An opaque const is read from JavaScript once, as a function's result is.
+Functions are not made opaque: a callback gode cannot pass is still an
+error. Declaring the parts a program uses with `declare module` gives them
+types again.
+
 Generic functions keep the type parameters their parameters or result use,
 and each call infers them from its arguments and from what its callbacks
 return, or takes them from the call (`JSON5.parse<Config>(text)`, decoded

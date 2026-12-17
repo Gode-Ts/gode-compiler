@@ -196,6 +196,21 @@ func (g *gen) convert(expr string, from, to *check.Type) string {
 		}
 		return "godeIterOf(" + expr + ")"
 	}
+	if check.NonNull(to).Kind == check.KUnknown && from.Kind == check.KLib {
+		// req.body and its kin stand for the request until a key is
+		// read; as a value, as an npm package's unknown parameter, they
+		// are its map.
+		switch from.Lib {
+		case check.LibBody:
+			return paren(expr) + ".Body"
+		case check.LibQuery:
+			return paren(expr) + ".Query"
+		case check.LibHeaders:
+			return paren(expr) + ".Headers"
+		case check.LibCookies:
+			return paren(expr) + ".Cookies"
+		}
+	}
 	if check.NonNull(to).Kind == check.KUnknown && from.Kind == check.KNumber {
 		// Numbers are float64 in an any too, not Go's int constants.
 		return g.typedConst(expr, from)

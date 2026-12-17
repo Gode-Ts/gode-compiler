@@ -204,6 +204,13 @@ func Generate(files []*syntax.File, info *check.Info, opts Options) (string, err
 			}
 		}
 		g.line("// %s is %s of the npm package %q.", v.Sym.GoName, strings.Join(v.Ref.Path, "."), v.Ref.Module)
+		if v.Data {
+			// Data of a type gode cannot represent: its value, decoded
+			// as the result of a function would be.
+			g.line("var %s any = func() any {\nrt := godeJSPool[0]\nrt.Lock()\ndefer rt.Unlock()\nvar out any\nif err := godeJSDecode(rt, godeJSValueOf(rt, %q, \"m%d\", %s).v, &out, %q, true); err != nil {\npanic(err)\n}\nreturn out\n}()", v.Sym.GoName, v.Ref.Module, module, strings.Join(quoted, ", "), v.Ref.Module+"."+strings.Join(v.Ref.Path, "."))
+			g.line("")
+			continue
+		}
 		g.line("var %s any = godeJSReplica(func(godeJS *godeJSRT) *godeJSObject {\nreturn godeJSValueOf(godeJS, %q, \"m%d\", %s)\n})", v.Sym.GoName, v.Ref.Module, module, strings.Join(quoted, ", "))
 		g.line("")
 	}

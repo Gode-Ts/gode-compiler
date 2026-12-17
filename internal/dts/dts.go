@@ -308,6 +308,11 @@ type loader struct {
 	declDepth int
 	// instantiating counts the instantiations of each type under way.
 	instantiating map[*syntax.Decl]int
+	// opaque is set while lowering a function none of whose overloads
+	// gode can represent: types it cannot represent become unknown, and
+	// opaqueWhy collects why, for the export being read.
+	opaque    bool
+	opaqueWhy []string
 }
 
 func (l *loader) file(path string) (*fileScope, error) {

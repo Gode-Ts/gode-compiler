@@ -76,6 +76,9 @@ type ModuleDecl struct {
 	// why gode cannot use it.
 	Typings string
 	Skipped map[string]string
+	// Opaque gives, for each export that gode reads with some of its
+	// types as opaque JavaScript values (unknown), which and why.
+	Opaque map[string]string
 	// Classes maps exports that are classes, whose constructors the
 	// program can call with new, to their type names.
 	Classes map[string]string

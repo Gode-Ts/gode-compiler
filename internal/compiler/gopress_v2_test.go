@@ -117,3 +117,36 @@ export default app
 		}
 	}
 }
+
+// req.body and its kin stand for the request until a key is read; given
+// whole as unknown, to a function of the program or of an npm package,
+// they are the request's maps.
+func TestGopressV2RequestMapsAsUnknown(t *testing.T) {
+	result := compileGopressV2(`
+import gopress, { Request, Response } from "gopress"
+
+const app = gopress()
+app.use(gopress.json())
+
+function show(v: unknown): string {
+  return JSON.stringify(v)
+}
+
+app.post("/echo", async (req: Request, res: Response) => {
+  res.status(200).send(show(req.body) + show(req.query) + show(req.headers) + show(req.cookies))
+})
+
+export default app
+`)
+	if result.Diagnostics.HasErrors() {
+		t.Fatalf("unexpected diagnostics:\n%s", result.Diagnostics.String())
+	}
+	for _, want := range []string{"Show(req.Body)", "Show(req.Query)", "Show(req.Headers)", "Show(req.Cookies)"} {
+		if !strings.Contains(result.Go, want) {
+			t.Errorf("generated Go missing %q:\n%s", want, result.Go)
+		}
+	}
+	if strings.Contains(result.Go, "Show(req)") {
+		t.Errorf("the request itself is given as unknown:\n%s", result.Go)
+	}
+}

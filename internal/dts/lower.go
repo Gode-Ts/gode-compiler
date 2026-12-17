@@ -47,6 +47,15 @@ func lowered(t *syntax.TypeExpr) *binding { return &binding{done: t} }
 
 // export adds the export name, referring to e, to the module.
 func (l *loader) export(name string, e *entity) error {
+	l.opaqueWhy = nil
+	defer func() {
+		if len(l.opaqueWhy) > 0 {
+			if l.out.Opaque == nil {
+				l.out.Opaque = map[string]string{}
+			}
+			l.out.Opaque[name] = strings.Join(slices.Compact(l.opaqueWhy), "; ")
+		}
+	}()
 	// A class merged with a namespace is still the class: the namespace
 	// holds types its members use, as LRUCache.Options.
 	isClass := e.typ != nil && e.typ.Kind == syntax.DeclType && e.typ.TypeDecl != nil && e.typ.TypeDecl.Class
@@ -70,7 +79,15 @@ func (l *loader) export(name string, e *entity) error {
 		}
 		typeName, err := lower(d, e.scope, want, nil)
 		if err != nil {
-			return err
+			if d.TypeDecl.Class || l.taken[want] {
+				return err
+			}
+			// A type gode cannot represent, as a generic union of
+			// objects: an opaque JavaScript value, unknown.
+			l.taken[want] = true
+			l.out.Types = append(l.out.Types, &syntax.TypeDecl{Pos: d.TypeDecl.Pos, Name: want, Exported: true, Type: named("unknown")})
+			l.opaqueWhy = append(l.opaqueWhy, err.Error())
+			return nil
 		}
 		if d.TypeDecl.Class {
 			// An exported class is also a value: its constructor.
@@ -85,6 +102,10 @@ func (l *loader) export(name string, e *entity) error {
 	if err != nil && l.funcTyped(e) {
 		// A function gode cannot call, as a plugin, dayjs's PluginFunc:
 		// a value the program gives other packages, as unknown.
+		v, err = &syntax.VarStmt{Const: true, Type: named("unknown")}, nil
+	} else if err != nil && e.vars != nil && e.vars.Err == "" && len(e.funcs) == 0 {
+		// A const of a type gode cannot represent: an opaque value.
+		l.opaqueWhy = append(l.opaqueWhy, err.Error())
 		v, err = &syntax.VarStmt{Const: true, Type: named("unknown")}, nil
 	}
 	if err != nil {
@@ -276,6 +297,19 @@ func (l *loader) overloads(funcs []*syntax.FuncDecl, s *fileScope, sub substs) (
 		if !seen[key] {
 			seen[key] = true
 			out = append(out, lf)
+		}
+	}
+	if len(out) == 0 && !l.opaque {
+		// No overload can be represented: take what gode cannot
+		// represent, in parameters and results, as opaque JavaScript
+		// values (unknown), which the program passes back to packages,
+		// serializes or narrows.
+		l.opaque = true
+		mark := len(l.opaqueWhy)
+		out, _ = l.overloads(funcs, s, sub)
+		l.opaque = false
+		if len(out) == 0 {
+			l.opaqueWhy = l.opaqueWhy[:mark]
 		}
 	}
 	if len(out) == 0 {
@@ -472,7 +506,11 @@ func (l *loader) signature(fd *syntax.FuncDecl, s *fileScope, sub substs) (*synt
 			if p.Optional && allOptional(params[i:]) {
 				break
 			}
-			return nil, fmt.Errorf("parameter %s: %v", p.Name, err)
+			if !l.opaque || p.Type == nil || p.Type.Kind == syntax.TypeFunc {
+				return nil, fmt.Errorf("parameter %s: %v", p.Name, err)
+			}
+			l.opaqueWhy = append(l.opaqueWhy, fmt.Sprintf("parameter %s: %v", p.Name, err))
+			t = named("unknown")
 		}
 		out.Params = append(out.Params, &syntax.Param{Pos: p.Pos, Name: p.Name, Type: t, Optional: p.Optional})
 	}
@@ -485,6 +523,10 @@ func (l *loader) signature(fd *syntax.FuncDecl, s *fileScope, sub substs) (*synt
 		return out, nil
 	}
 	res, err := l.lowerType(fd.Result, s, sub, result)
+	if err != nil && l.opaque {
+		l.opaqueWhy = append(l.opaqueWhy, fmt.Sprintf("its result: %v", err))
+		res, err = named("unknown"), nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("its result: %v", err)
 	}

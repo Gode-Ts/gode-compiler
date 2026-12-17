@@ -23,6 +23,8 @@ import plugkit from "plugkit"
 import { makeCard } from "cardkit"
 import type { Card } from "cardkit"
 import { createCard, completeCard, cardStatus, openCards } from "cardflow"
+import { succeed, fail, isOk, emptyResult } from "resultkit"
+import type { Envelope } from "resultkit"
 import ago from "plugkit/plugin/ago.js"
 import "plugkit/plugin/hello.js"
 
@@ -375,4 +377,12 @@ export async function main(): Promise<void> {
   const third: Card = completeCard(makeCard("3", "tres"))
   for (const c of cards) console.log(c.id, c.title, c.done, cardStatus(c))
   console.log(third.done, cardStatus(third), openCards(cards).length)
+  // Types gode cannot represent are opaque values: passed back to the
+  // package, serialized, narrowed.
+  const env: Envelope = succeed({ open: openCards(cards).length, ids: cards.map((c) => c.id) })
+  const failed = fail("cards.none", "No hay tarjetas.")
+  console.log(JSON.stringify(succeed({ cards })), JSON.stringify(env))
+  console.log(isOk(env), isOk(failed), JSON.stringify(failed), JSON.stringify(emptyResult))
+  const raw: unknown = succeed("x", ["w"])
+  console.log(typeof raw === "string", JSON.stringify(raw))
 }

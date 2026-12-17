@@ -85,15 +85,18 @@ func TestLoad(t *testing.T) {
 		types   []string
 		consts  []string
 		skipped map[string]string
+		// opaque are exports read with types gode cannot represent as
+		// unknown.
+		opaque  map[string]string
 		handles map[string][]string
 		classes map[string]string
 	}{
 		// export = a function merged with a namespace; a union parameter
 		// narrowed to its object member; any becomes unknown.
 		"textcase": {
-			funcs:   []string{"default(s: string, options?: Options | string): string", "words(s: string): string[]", "count(s: string, opts?: {min}): Record<string, number>"},
-			types:   []string{"Options"},
-			skipped: map[string]string{"bad": "its result: type RegExp is not supported"},
+			funcs:  []string{"default(s: string, options?: Options | string): string", "words(s: string): string[]", "count(s: string, opts?: {min}): Record<string, number>"},
+			types:  []string{"Options"},
+			opaque: map[string]string{"bad": "its result: type RegExp is not supported"},
 		},
 		// Re-exports across files, an overloaded generic, typeof through a
 		// namespace import, an object with a method.
@@ -254,6 +257,14 @@ func TestLoad(t *testing.T) {
 					t.Errorf("skipped[%s] = %q, want %q", name, md.Skipped[name], why)
 				}
 			}
+			for name, why := range want.opaque {
+				if !strings.Contains(md.Opaque[name], why) {
+					t.Errorf("opaque[%s] = %q, want %q", name, md.Opaque[name], why)
+				}
+				if _, ok := md.Skipped[name]; ok {
+					t.Errorf("%s is opaque, not skipped", name)
+				}
+			}
 		})
 	}
 	if md, _ := Load("missing", fixtures); md != nil {
@@ -305,8 +316,12 @@ func TestLoadStopsAtMaxDecls(t *testing.T) {
 	if err != nil || md == nil {
 		t.Fatalf("Load: %v %v", md, err)
 	}
-	if why := md.Skipped["start"]; !strings.Contains(why, "too large to read") {
-		t.Errorf("skipped[start] = %q, want the declarations too large", why)
+	// What gode cannot read is an opaque value: start() returns unknown.
+	if why := md.Opaque["start"]; !strings.Contains(why, "too large to read") {
+		t.Errorf("opaque[start] = %q, want the declarations too large", why)
+	}
+	if len(md.Funcs) != 1 || md.Funcs[0].Result == nil || md.Funcs[0].Result.Name != "unknown" {
+		t.Errorf("start should return unknown: %+v", md.Funcs)
 	}
 }
 

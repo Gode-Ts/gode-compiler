@@ -169,6 +169,10 @@ const (
 type NPMValue struct {
 	Sym *Symbol
 	Ref *NPMRef
+	// Data marks a const gode reads as an opaque value (a type it cannot
+	// represent): its value, read from JavaScript once, rather than each
+	// runtime's object.
+	Data bool
 }
 
 type CallInfo struct {
@@ -552,6 +556,8 @@ type Checker struct {
 	// typeof of one whose type is not known yet.
 	topVars    map[string]*topVar
 	pendingNPM []npmImport
+	// pendingNPMTypes are the npm types the program imports by name.
+	pendingNPMTypes []npmTypeImport
 	// npmEffects are the npm modules imported for their effects alone,
 	// as import "dayjs/locale/es.js".
 	npmEffects []string
@@ -787,6 +793,12 @@ func (c *Checker) Errorf(pos syntax.Pos, code, format string, args ...any) {
 
 func (c *Checker) errorf(pos syntax.Pos, code, format string, args ...any) {
 	c.diags = append(c.diags, diagnostics.Errorf(c.path, diagnostics.Position{Line: pos.Line, Column: pos.Col}, code, format, args...))
+}
+
+func (c *Checker) warnf(pos syntax.Pos, code, format string, args ...any) {
+	d := diagnostics.Errorf(c.path, diagnostics.Position{Line: pos.Line, Column: pos.Col}, code, format, args...)
+	d.Severity = diagnostics.Warning
+	c.diags = append(c.diags, d)
 }
 
 func (c *Checker) bindImport(imp *syntax.Import) {
