@@ -18,7 +18,7 @@ func universe() *scope {
 	}
 	for _, fn := range []string{"String", "Number", "Boolean", "parseInt", "parseFloat", "isNaN", "isFinite",
 		"encodeURIComponent", "encodeURI", "decodeURIComponent", "decodeURI", "structuredClone",
-		"__godeSqliteOpen", "__godeSqliteExec", "__godeSqliteQuery"} {
+		"__godeSqliteOpen", "__godeSqliteExec", "__godeSqliteRun", "__godeSqliteRows"} {
 		s.syms[fn] = &Symbol{Name: fn, Kind: SymGlobalFunc, Type: Invalid, Const: true}
 	}
 	for fn := range nextIntrinsics {
@@ -495,7 +495,7 @@ func (c *Checker) globalCall(e *syntax.CallExpr, name string) *Type {
 		return c.nextCall(e, name)
 	}
 	switch name {
-	case "__godeSqliteOpen", "__godeSqliteExec", "__godeSqliteQuery":
+	case "__godeSqliteOpen", "__godeSqliteExec", "__godeSqliteRun", "__godeSqliteRows":
 		return c.sqliteCall(e, name)
 	case "renderToStaticMarkup":
 		// react-dom/server: the HTML of a node, which gode has already.

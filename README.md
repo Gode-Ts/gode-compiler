@@ -332,7 +332,12 @@ Generated Go keeps TypeScript semantics where the languages differ:
   type for them names the columns; SQLite has no booleans, so a flag is a
   `number`. Its Go uses database/sql with modernc.org/sqlite (pure Go, no
   cgo), which godec lists in `gode_npm.json` for the build. SQL errors are
-  thrown as `Error`s.
+  thrown as `Error`s. A statement is prepared once and kept (up to 512 of
+  them; a script of several statements runs as it is), and rows of an
+  object type of numbers, strings, booleans, `unknown`, or one of them or
+  `null`, are read straight from the columns into it, columns the type
+  lacks left out; other row types, as `Record<string, unknown>`, read the
+  rows as `JSON.parse` would, all their columns.
 - A top-level call, such as `initDb()`, runs once: in a gopress app as the
   app is built, before it serves requests; elsewhere (a gonext app, a
   program) when the program starts, after the module variables are set, in

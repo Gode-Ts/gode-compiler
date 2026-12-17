@@ -45,10 +45,15 @@ export function main(): void {
 	if result.GoRequires[compiler.SQLiteGoModule] != compiler.SQLiteGoVersion {
 		t.Fatalf("GoRequires = %v", result.GoRequires)
 	}
-	for _, want := range []string{`_ "modernc.org/sqlite"`, "func godeSqliteQuery(", "type Database struct"} {
+	// Rows of a struct type come straight from the columns, and the
+	// parameters go as they are: no JSON in between.
+	for _, want := range []string{`_ "modernc.org/sqlite"`, "func godeSqliteRows[T any](", "type Database struct", "godeSqliteRows[*Row](this.Handle, sql, params)", "godeSqliteRun(this.Handle, sql, params)"} {
 		if !strings.Contains(result.Go, want) {
 			t.Errorf("generated Go is missing %q", want)
 		}
+	}
+	if strings.Contains(result.Go, "godeJSON(params)") {
+		t.Errorf("the parameters go through JSON:\n%s", result.Go)
 	}
 }
 
