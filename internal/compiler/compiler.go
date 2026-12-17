@@ -35,6 +35,12 @@ type Result struct {
 	// Gonext is set for a Next.js app: the Go has BuildGonextApp, and
 	// imports github.com/Gode-Ts/gonext.
 	Gonext bool
+	// NPMPaths are the directories of the workspace packages compiled with
+	// the program, whose node_modules hold npm packages they import.
+	NPMPaths []string
+	// Workspace are the TypeScript files of those packages, which a
+	// rebuild watches.
+	Workspace []string
 }
 
 // SQLiteGoModule is the SQLite driver of gode:sqlite, pure Go; this version
@@ -111,6 +117,22 @@ func compileTyped(sources []sourceFile, cfg config.Config, srcDir string) (resul
 		files, client = kept, comps
 		implicitAsync(files)
 	}
+	if diags := programReExports(files, false); len(diags) > 0 {
+		result.Diagnostics = append(result.Diagnostics, diags...)
+		return result
+	}
+	// The monorepo's own packages are compiled with the program.
+	nProgram := len(files)
+	files, npmPaths, wsNames, wsDiags := nativeWorkspace(files, cfg, srcDir)
+	result.Diagnostics = append(result.Diagnostics, wsDiags...)
+	defer func() { unrename(result.Diagnostics, wsNames) }()
+	if wsDiags.HasErrors() {
+		return result
+	}
+	result.NPMPaths = npmPaths
+	for _, f := range files[nProgram:] {
+		result.Workspace = append(result.Workspace, f.Path)
+	}
 	if app != "" {
 		kept, synth, routes, original, diags := prepareGonext(files, app)
 		result.Diagnostics = append(result.Diagnostics, diags...)
@@ -137,7 +159,7 @@ func compileTyped(sources []sourceFile, cfg config.Config, srcDir string) (resul
 		}
 		files = append(files, file)
 	}
-	if typings, diags := packageTypings(files, cfg, srcDir); len(typings) > 0 || len(diags) > 0 {
+	if typings, diags := packageTypings(files, cfg, srcDir, npmPaths); len(typings) > 0 || len(diags) > 0 {
 		files = append(files, typings...)
 		result.Diagnostics = append(result.Diagnostics, diags...)
 		if diags.HasErrors() {
@@ -205,7 +227,7 @@ func compileTyped(sources []sourceFile, cfg config.Config, srcDir string) (resul
 
 // packageTypings reads the declarations of imported npm packages that the
 // program does not declare itself.
-func packageTypings(files []*syntax.File, cfg config.Config, srcDir string) ([]*syntax.File, diagnostics.List) {
+func packageTypings(files []*syntax.File, cfg config.Config, srcDir string, more []string) ([]*syntax.File, diagnostics.List) {
 	declared := map[string]bool{"gopress": true, "gonext": true, check.SQLiteModule: true, "zod": true}
 	for _, f := range files {
 		for _, m := range f.Modules {
@@ -219,6 +241,7 @@ func packageTypings(files []*syntax.File, cfg config.Config, srcDir string) ([]*
 	if abs, err := filepath.Abs(srcDir); err == nil {
 		dirs = append(dirs, abs)
 	}
+	dirs = append(dirs, more...)
 	var out []*syntax.File
 	var diags diagnostics.List
 	// Only the names the program imports are read: a package such as

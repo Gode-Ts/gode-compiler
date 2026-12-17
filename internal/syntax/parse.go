@@ -209,6 +209,10 @@ func (c *converter) topLevel(file *File, n *tree_sitter.Node, exported bool) {
 			file.DefaultExport = fd.Name
 			return
 		}
+		if re := c.reExport(n); re != nil {
+			file.ReExports = append(file.ReExports, re)
+			return
+		}
 		c.unsupported(n, "export form")
 	case "type_alias_declaration":
 		td := &TypeDecl{Pos: c.pos(n), Name: c.text(n.ChildByFieldName("name")), Exported: exported, Type: c.typeExpr(n.ChildByFieldName("value"))}
@@ -570,6 +574,44 @@ func (c *converter) importStmt(n *tree_sitter.Node) *Import {
 	return imp
 }
 
+// reExport reads export { a, b as c } from "x", export * from "x" and
+// export { a, b }; nil for other forms (export * as ns from "x").
+func (c *converter) reExport(n *tree_sitter.Node) *ReExport {
+	re := &ReExport{Pos: c.pos(n), TypeOnly: hasToken(n, "type")}
+	if source := n.ChildByFieldName("source"); source != nil {
+		re.Source = c.stringValue(source)
+	}
+	clause := false
+	for _, child := range namedChildren(n) {
+		switch child.Kind() {
+		case "export_clause":
+			clause = true
+			for _, spec := range namedChildren(child) {
+				if spec.Kind() != "export_specifier" {
+					continue
+				}
+				name := c.text(spec.ChildByFieldName("name"))
+				as := name
+				if alias := spec.ChildByFieldName("alias"); alias != nil {
+					as = c.text(alias)
+				}
+				re.Names = append(re.Names, name)
+				re.As = append(re.As, as)
+			}
+		case "namespace_export":
+			return nil
+		}
+	}
+	switch {
+	case clause:
+		return re
+	case hasToken(n, "*") && re.Source != "":
+		re.All = true
+		return re
+	}
+	return nil
+}
+
 func (c *converter) funcDecl(n *tree_sitter.Node, exported, declare bool) *FuncDecl {
 	fn := &FuncDecl{Pos: c.pos(n), Name: c.text(n.ChildByFieldName("name")), Exported: exported, Declare: declare, Async: hasToken(n, "async")}
 	if tp := n.ChildByFieldName("type_parameters"); tp != nil {
@@ -649,6 +691,9 @@ func (c *converter) params(n *tree_sitter.Node) []*Param {
 			}
 			if v := p.ChildByFieldName("value"); v != nil {
 				param.Default = c.expr(v)
+				// In the declarations read from a package's TypeScript
+				// sources, warnings: string[] = [] may be left out.
+				param.Optional = param.Optional || c.decl
 			}
 			out = append(out, param)
 		case "comment":

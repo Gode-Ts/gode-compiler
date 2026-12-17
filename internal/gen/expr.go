@@ -361,6 +361,10 @@ func (g *gen) ident(e *syntax.Ident) string {
 		}
 	}
 	if sym.NarrowedFrom != nil && sym.NarrowedFrom.Type.Kind == check.KUnknown {
+		if check.AsFromUnknown(sym.Type) {
+			// isRecord(value), Array.isArray(value): the any as one.
+			return g.asFromUnknown(sym.GoName, sym.Type)
+		}
 		// typeof x === "string": the Go variable is an any.
 		return sym.GoName + ".(" + g.goType(sym.Type) + ")"
 	}
@@ -369,6 +373,14 @@ func (g *gen) ident(e *syntax.Ident) string {
 		return "*" + sym.GoName
 	}
 	return sym.GoName
+}
+
+// asFromUnknown reads the unknown x as t, which a check narrowed it to:
+// the value itself when Go holds it as t, a copy otherwise (a struct of the
+// program as a Record, a parsed object as a struct).
+func (g *gen) asFromUnknown(x string, t *check.Type) string {
+	g.helper("godeAs")
+	return fmt.Sprintf("godeAs[%s](%s)", g.goType(t), x)
 }
 
 // ---- numbers ----
@@ -996,6 +1008,9 @@ func typeofName(t *check.Type) string {
 
 func (g *gen) member(e *syntax.MemberExpr) string {
 	if info := g.info.Members[e]; info != nil && info.NarrowedTo != nil {
+		if check.AsFromUnknown(info.NarrowedTo) {
+			return g.asFromUnknown(g.memberRaw(e), info.NarrowedTo)
+		}
 		// a.b of a union of primitives, which typeof narrowed.
 		return paren(g.memberRaw(e)) + ".(" + g.goType(info.NarrowedTo) + ")"
 	}

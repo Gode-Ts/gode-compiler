@@ -171,6 +171,10 @@ func packageTypes(dir, sub string) string {
 	if len(pkg.Exports) > 0 {
 		var exports any
 		json.Unmarshal(pkg.Exports, &exports)
+		if only, ok := exports.(string); ok && sub == "" {
+			// "exports": "./src/index.ts"
+			candidates = append(candidates, only)
+		}
 		if m, ok := exports.(map[string]any); ok {
 			if _, conditional := m["."]; conditional || sub != "" {
 				candidates = append(candidates, conditionTypes(m[key])...)

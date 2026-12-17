@@ -643,7 +643,26 @@ its place. In Go it is a `*godeRecord[T]`, a map with its keys in order.
 Type guards narrow where they return true: `function isText(v: unknown):
 v is string` makes `v` a string inside `if (isText(v))`, and a guard of a
 `T | null` makes it a `T` (`if (!isItem(x)) return` too). An `unknown` is
-narrowed only to `string`, `number` or `boolean`, which Go can assert.
+narrowed to `string`, `number` or `boolean`, which Go asserts, and to a
+`Record`, an array or a plain object type, as a contracts package checks
+data it receives:
+
+```ts
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === "object" && !Array.isArray(v)
+}
+function parse(v: unknown): Item[] {
+  if (!isRecord(v) || !Array.isArray(v.items)) throw new Error("no items")
+  return v.items.filter(isItem)
+}
+```
+
+The guard's argument may be a property (`isRecord(value.data)`), as may
+`typeof value.id === "string"` and `Array.isArray(value.items)`, and
+`xs.filter((x) => typeof x === "string")` of an `unknown[]` is a
+`string[]`. Go reads the value as the type the check found: itself when
+it already is one, a copy through JSON otherwise (a program's object passed
+as `unknown` and read as a `Record`).
 
 Discriminated unions of object types work as in TypeScript:
 
@@ -951,6 +970,33 @@ schemas passed to functions. gode holds `null` and `undefined` alike: a
 property the input does not have reads as `undefined`, a `null` as `null`,
 so `parse(undefined)` reports "received null". `url()` checks a scheme,
 and a host for http(s), ws(s) and ftp, rather than the WHATWG parser.
+
+## Workspaces (monorepos)
+
+In a pnpm workspace (`pnpm-workspace.yaml`) or an npm/yarn one
+(`"workspaces"` in the root package.json), an app's imports of the
+workspace's packages are compiled with the program, as its own files, not
+run as JavaScript:
+
+```
+pnpm-workspace.yaml
+apps/api/src/app.ts         import { createItem } from "@acme/domain"
+packages/domain/src/index.ts  export function createItem(...)
+packages/contracts/src/index.ts
+```
+
+godec finds the package through the app's `node_modules` (the links pnpm
+makes), and reads its entry from `exports` (a path, conditions, subpaths and
+`./*`), `types`, `main` or `src/index.ts`, as long as it is TypeScript inside
+the workspace. It follows the package's relative imports and re-exports
+(`export * from "./item.ts"`, `export { describe as d } from`,
+`export { x }`), its default export, and the packages it imports in turn;
+the npm packages these import are bundled from the package's own
+`node_modules`. Each package's names are its own: two packages may both
+declare a type `Item`, and errors name them as written, in the package's
+file. A package whose entry is a client component file stays JavaScript,
+and so does one that opts out with `"gode": { "native": false }` in its
+package.json, which is then an npm package.
 
 ## npm packages
 

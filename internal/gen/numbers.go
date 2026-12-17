@@ -316,10 +316,14 @@ func godeFromLen[R any](n float64, f func(any, float64) R) []R {
 	}
 	return out
 }`}
-	helperDefs["godeIsArray"] = helperDef{code: `
+	helperDefs["godeIsArray"] = helperDef{imports: []string{"reflect"}, code: `
+// godeIsArray reports an array in an unknown: one JSON gave ([]any) or one
+// of the program's (a []float64, a []*Item).
 func godeIsArray(v any) bool {
-	_, ok := v.([]any)
-	return ok
+	if _, ok := v.([]any); ok {
+		return true
+	}
+	return v != nil && reflect.TypeOf(v).Kind() == reflect.Slice
 }`}
 }
 

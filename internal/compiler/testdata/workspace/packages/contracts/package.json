@@ -1,0 +1,2 @@
+{ "name": "@demo/contracts", "private": true, "type": "module",
+  "exports": { ".": "./src/index.ts", "./errors": "./src/errors.ts" } }

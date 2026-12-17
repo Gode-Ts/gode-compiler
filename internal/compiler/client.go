@@ -123,11 +123,64 @@ func splitClient(files []*syntax.File, srcDir string) ([]*syntax.File, []npm.Com
 // async: it renders with the request, which async functions have.
 func clientDecl(f *syntax.File, srcDir string, byPath map[string]*syntax.File, server map[*syntax.File]bool, first int, location bool) (*syntax.File, []npm.Component, diagnostics.List) {
 	decl := &syntax.File{Path: f.Path, Types: f.Types, DefaultExport: f.DefaultExport}
+	// Type names the props and the file's types use, which a package's
+	// import may bring (InboxItem from a workspace package).
+	typeNames := map[string]bool{}
+	var collect func(t *syntax.TypeExpr)
+	collect = func(t *syntax.TypeExpr) {
+		if t == nil {
+			return
+		}
+		if t.Kind == syntax.TypeName {
+			typeNames[t.Name] = true
+		}
+		collect(t.Elem)
+		collect(t.Result)
+		for _, x := range t.Args {
+			collect(x)
+		}
+		for _, x := range t.Members {
+			collect(x)
+		}
+		for _, fl := range t.Fields {
+			collect(fl.Type)
+		}
+		for _, p := range t.Params {
+			collect(p.Type)
+		}
+	}
+	for _, td := range f.Types {
+		collect(td.Type)
+	}
+	for _, fd := range f.Funcs {
+		if len(fd.Params) > 0 {
+			collect(fd.Params[0].Type)
+		}
+	}
 	for _, imp := range f.Imports {
 		// The types it imports, from the program's files.
 		t := resolveImport(f.Path, imp.Source, srcDir, byPath)
 		if t != nil && (server[t] || t.Client) {
 			decl.Imports = append(decl.Imports, imp)
+			continue
+		}
+		if t != nil || !bareImport(imp.Source) {
+			continue
+		}
+		// From a package: the names of types the props use, as types.
+		types := &syntax.Import{Pos: imp.Pos, Source: imp.Source, TypeOnly: true}
+		for i, n := range imp.Names {
+			local := n
+			if i < len(imp.Locals) {
+				local = imp.Locals[i]
+			}
+			if typeNames[local] {
+				types.Names = append(types.Names, n)
+				types.Locals = append(types.Locals, local)
+			}
+		}
+		if len(types.Names) > 0 {
+			decl.Imports = append(decl.Imports, types)
 		}
 	}
 	var comps []npm.Component

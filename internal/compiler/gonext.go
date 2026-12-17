@@ -744,31 +744,16 @@ func varNamed(f *syntax.File, name string) bool {
 // suffix, wherever the file uses it, and returns the new names by the old.
 func renameFile(f *syntax.File, suffix string) map[string]string {
 	names := map[string]string{}
-	add := func(n string) {
-		if n != "" {
-			names[n] = n + suffix
-		}
+	for n := range topNames(f) {
+		names[n] = n + suffix
 	}
-	for _, fd := range f.Funcs {
-		add(fd.Name)
-	}
-	for _, td := range f.Types {
-		add(td.Name)
-	}
-	for _, cd := range f.Classes {
-		add(cd.Name)
-	}
-	for _, ed := range f.Enums {
-		add(ed.Name)
-	}
-	for _, s := range f.Stmts {
-		if v, ok := s.(*syntax.VarStmt); ok {
-			add(v.Name)
-			for _, n := range v.Names {
-				add(n)
-			}
-		}
-	}
+	renameWith(f, names)
+	return names
+}
+
+// renameWith writes each name of names, by the old, wherever f uses it:
+// declarations, references, types (also typeof x), JSX tags.
+func renameWith(f *syntax.File, names map[string]string) {
 	re := func(s *string) {
 		if n, ok := names[*s]; ok {
 			*s = n
@@ -791,7 +776,7 @@ func renameFile(f *syntax.File, suffix string) map[string]string {
 			case *syntax.Ident:
 				re(&n.Name)
 			case *syntax.TypeExpr:
-				if n.Kind == syntax.TypeName {
+				if n.Kind == syntax.TypeName || n.Kind == syntax.TypeQuery {
 					re(&n.Name)
 				}
 			case *syntax.FuncDecl:
@@ -838,8 +823,9 @@ func renameFile(f *syntax.File, suffix string) map[string]string {
 		}
 	}
 	walk(reflect.ValueOf(f))
-	f.DefaultExport = names[f.DefaultExport]
-	return names
+	if n, ok := names[f.DefaultExport]; ok {
+		f.DefaultExport = n
+	}
 }
 
 // usesNext reports whether a file of the program imports a next module.

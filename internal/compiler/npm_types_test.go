@@ -131,9 +131,9 @@ export function f(): string[] { return pluck([], 3) }`, `expected string | ((x: 
 export function f(): number[] { return rank([1, 2], (s: string) => 1) }`, `parameter "s" should be number`},
 		"fn or value generic member": {`import { rank } from "optkit"
 export function f(): number[] { return rank([1, 2], true) }`, `expected string | [string, unknown] | ((value: number) => unknown) | null, got boolean`},
-		"guard to an object from unknown": {`import { pick } from "keykit"
-function isRow(v: unknown): v is { id: number } { return true }
-export function f(v: unknown): number { if (isRow(v)) { return 1 } return 0 }`, `a type guard narrows unknown only to string, number or boolean, not { id: number }`},
+		"guard to a Date from unknown": {`import { pick } from "keykit"
+function isDay(v: unknown): v is Date { return true }
+export function f(v: unknown): number { if (isDay(v)) { return 1 } return 0 }`, `a type guard narrows unknown only to string, number, boolean, a Record, an array or a plain object type, not Date`},
 		"guard of no parameter": {`function isText(v: unknown): w is string { return true }
 export function f(): void {}`, `"w" is not a parameter`},
 		"guard keeps unknown outside": {`import { isText } from "guardkit"

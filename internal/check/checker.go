@@ -2915,6 +2915,11 @@ func (c *Checker) narrowing(cond syntax.Expr, want bool) []*Symbol {
 			return c.narrowing(id, want)
 		}
 	case *syntax.CallExpr:
+		if m, ok := e.Fn.(*syntax.MemberExpr); ok && want && len(e.Args) == 1 && m.Name == "isArray" {
+			if id, ok := m.X.(*syntax.Ident); ok && id.Name == "Array" {
+				return c.narrowIsArray(e.Args[0])
+			}
+		}
 		return c.narrowGuard(e, want)
 	case *syntax.BinaryExpr:
 		if e.Op == "instanceof" && want {
@@ -3123,8 +3128,24 @@ func (c *Checker) narrowTypeof(op, name syntax.Expr) *Symbol {
 	if m, ok := u.X.(*syntax.MemberExpr); ok {
 		// typeof r.qty === "number", of a union of primitives.
 		key, t := PathKey(m), c.Info.Types[m]
-		if key == "" || t == nil || t.Kind != KUnknown || len(t.Members) == 0 {
+		if key == "" || t == nil || t.Kind != KUnknown {
 			return nil
+		}
+		if len(t.Members) == 0 {
+			// typeof item.id === "string" of an unknown property.
+			var to *Type
+			switch lit.Value {
+			case "string":
+				to = String
+			case "number":
+				to = Number
+			case "boolean":
+				to = Bool
+			default:
+				return nil
+			}
+			orig := &Symbol{Name: key, Kind: SymLocal, Type: t}
+			return &Symbol{Name: key, Kind: SymLocal, Type: to, NarrowedFrom: orig}
 		}
 		for _, mt := range t.Members {
 			if mt.Kind == KString && lit.Value == "string" || mt.Kind == KNumber && lit.Value == "number" || mt.Kind == KBool && lit.Value == "boolean" {
@@ -3178,6 +3199,10 @@ func (c *Checker) narrowGuard(e *syntax.CallExpr, want bool) []*Symbol {
 	if g.Param >= len(e.Args) {
 		return nil
 	}
+	if m, ok := e.Args[g.Param].(*syntax.MemberExpr); ok && want {
+		// isRecord(value.data): the property, as the guard says.
+		return c.narrowUnknownPath(m, g.Type)
+	}
 	id, ok := e.Args[g.Param].(*syntax.Ident)
 	if !ok {
 		return nil
@@ -3200,12 +3225,12 @@ func (c *Checker) narrowGuard(e *syntax.CallExpr, want bool) []*Symbol {
 	case t.Kind == KUnknown && want && narrowable(sym):
 		// Go asserts the value's type: only the primitives, which an
 		// unknown always holds as string, float64 or bool.
-		if gt.Kind == KString || gt.Kind == KNumber || gt.Kind == KBool {
+		if gt.Kind == KString || gt.Kind == KNumber || gt.Kind == KBool || AsFromUnknown(gt) {
 			return view(gt)
 		}
 		if gt.Kind != KUnknown && gt.Kind != KInvalid && gt.Kind != KNull && !c.guardErrs[e] {
 			c.guardErrs[e] = true
-			c.errorf(e.Pos, "GODE_SUBSET_001", "a type guard narrows unknown only to string, number or boolean, not %s", gt)
+			c.errorf(e.Pos, "GODE_SUBSET_001", "a type guard narrows unknown only to string, number, boolean, a Record, an array or a plain object type, not %s", gt)
 		}
 	case t.Kind == KNullable && want && gt.Kind != KNull && gt.Kind != KNullable && Assignable(gt, t.Elem):
 		return c.narrowIdent(id)
@@ -3213,6 +3238,54 @@ func (c *Checker) narrowGuard(e *syntax.CallExpr, want bool) []*Symbol {
 		return c.narrowIdent(id)
 	}
 	return nil
+}
+
+// AsFromUnknown reports a type an unknown can be narrowed to besides the
+// primitives, which Go reads with godeAs: a Record, an array or a plain
+// object type, as isRecord(value): value is Record<string, unknown> says.
+func AsFromUnknown(t *Type) bool {
+	switch t.Kind {
+	case KRecord, KArray:
+		return true
+	case KStruct:
+		return t.Struct.Class == nil && !t.Struct.External
+	}
+	return false
+}
+
+// narrowUnknownPath narrows the unknown property m to t where a check
+// holds.
+func (c *Checker) narrowUnknownPath(m *syntax.MemberExpr, t *Type) []*Symbol {
+	key, mt := PathKey(m), c.Info.Types[m]
+	if key == "" || mt == nil || mt.Kind != KUnknown || len(mt.Members) > 0 || !AsFromUnknown(t) && !isPrimitive(t) {
+		return nil
+	}
+	orig := &Symbol{Name: key, Kind: SymLocal, Type: mt}
+	return []*Symbol{{Name: key, Kind: SymLocal, Type: t, NarrowedFrom: orig}}
+}
+
+// narrowIsArray narrows an unknown x, or property, to unknown[] where
+// Array.isArray(x) holds.
+func (c *Checker) narrowIsArray(x syntax.Expr) []*Symbol {
+	arr := &Type{Kind: KArray, Elem: Unknown}
+	if m, ok := x.(*syntax.MemberExpr); ok {
+		return c.narrowUnknownPath(m, arr)
+	}
+	id, ok := x.(*syntax.Ident)
+	if !ok {
+		return nil
+	}
+	sym := c.scope.lookup(id.Name)
+	if sym == nil || sym.Type.Kind != KUnknown || len(sym.Type.Members) > 0 || !narrowable(sym) {
+		return nil
+	}
+	v := *sym
+	v.Type = arr
+	v.NarrowedFrom = sym
+	if sym.NarrowedFrom != nil {
+		v.NarrowedFrom = sym.NarrowedFrom
+	}
+	return []*Symbol{&v}
 }
 
 func (c *Checker) narrowIdent(id *syntax.Ident) []*Symbol {
@@ -3267,9 +3340,9 @@ func (c *Checker) narrowPath(m *syntax.MemberExpr) []*Symbol {
 
 // narrowedMember reads a.b where a check narrowed it.
 func (c *Checker) narrowedMember(e *syntax.MemberExpr, t *Type) *Type {
-	if t.Kind == KUnknown && len(t.Members) > 0 {
+	if t.Kind == KUnknown {
 		if key := PathKey(e); key != "" {
-			if sym := c.scope.lookup(key); sym != nil && sym.NarrowedFrom != nil && isPrimitive(sym.Type) && Identical(sym.NarrowedFrom.Type, t) {
+			if sym := c.scope.lookup(key); sym != nil && sym.NarrowedFrom != nil && (isPrimitive(sym.Type) || len(t.Members) == 0 && AsFromUnknown(sym.Type)) && Identical(sym.NarrowedFrom.Type, t) {
 				if info := c.Info.Members[e]; info != nil {
 					info.NarrowedTo = sym.Type
 					return sym.Type

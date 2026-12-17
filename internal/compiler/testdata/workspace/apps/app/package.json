@@ -1,0 +1,2 @@
+{ "name": "@demo/app", "private": true, "type": "module",
+  "dependencies": { "@demo/contracts": "workspace:*", "@demo/domain": "workspace:*" } }

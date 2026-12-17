@@ -5,6 +5,7 @@ package npm
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/evanw/esbuild/pkg/api"
@@ -25,8 +26,13 @@ var process = globalThis.process || { env: { NODE_ENV: "production" }, argv: [],
 
 // Bundle bundles modules, resolved from node_modules above resolveDir, into
 // one script that assigns their module namespaces to global.m0, global.m1,
-// ... in order.
-func Bundle(modules []string, resolveDir, global string) ([]byte, error) {
+// ... in order. A module not found there is looked for in the node_modules
+// of each of pkgDirs: the workspace packages that import it.
+func Bundle(modules []string, resolveDir, global string, pkgDirs ...string) ([]byte, error) {
+	var nodePaths []string
+	for _, d := range pkgDirs {
+		nodePaths = append(nodePaths, filepath.Join(d, "node_modules"))
+	}
 	var entry strings.Builder
 	for i, m := range modules {
 		fmt.Fprintf(&entry, "export * as m%d from %q;\n", i, m)
@@ -38,6 +44,7 @@ func Bundle(modules []string, resolveDir, global string) ([]byte, error) {
 			ResolveDir: resolveDir,
 			Sourcefile: "gode-npm-entry.js",
 		},
+		NodePaths:  nodePaths,
 		Bundle:     true,
 		Format:     api.FormatIIFE,
 		GlobalName: global,

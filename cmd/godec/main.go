@@ -134,7 +134,7 @@ func runCompileLike(args []string, stdout, stderr io.Writer, emit bool) int {
 		}
 	}
 	if len(result.NPMModules) > 0 {
-		bundle, err := npm.Bundle(result.NPMModules, cfg.NPMRoot, gen.NPMGlobal)
+		bundle, err := npm.Bundle(result.NPMModules, cfg.NPMRoot, gen.NPMGlobal, result.NPMPaths...)
 		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1

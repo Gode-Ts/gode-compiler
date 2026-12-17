@@ -789,6 +789,13 @@ func (c *Checker) guardedElem(e *syntax.CallExpr, elem *Type) *Type {
 		return nil
 	}
 	ft := c.Info.Types[e.Args[0]]
+	if ft != nil && ft.Kind == KFunc && ft.Func.Guard == nil && elem.Kind == KUnknown {
+		// (x) => typeof x === "string": a type predicate, as TypeScript
+		// infers one.
+		if t := typeofPredicate(e.Args[0]); t != nil {
+			ft.Func.Guard = &Guard{Param: 0, Type: t}
+		}
+	}
 	if ft == nil || ft.Kind != KFunc || ft.Func.Guard == nil || ft.Func.Guard.Param != 0 {
 		return nil
 	}
@@ -798,6 +805,36 @@ func (c *Checker) guardedElem(e *syntax.CallExpr, elem *Type) *Type {
 		return gt
 	case elem.Kind == KNullable && gt.Kind != KNull && gt.Kind != KNullable && Assignable(gt, elem.Elem):
 		return elem.Elem
+	}
+	return nil
+}
+
+// typeofPredicate is the primitive an arrow (x) => typeof x === "string"
+// keeps, nil for other functions.
+func typeofPredicate(e syntax.Expr) *Type {
+	arrow, ok := e.(*syntax.ArrowFunc)
+	if !ok || len(arrow.Params) != 1 || arrow.Expr == nil {
+		return nil
+	}
+	b, ok := arrow.Expr.(*syntax.BinaryExpr)
+	if !ok || b.Op != "===" {
+		return nil
+	}
+	u, ok := b.X.(*syntax.UnaryExpr)
+	lit, isLit := b.Y.(*syntax.StringLit)
+	if !ok || !isLit || u.Op != "typeof" {
+		return nil
+	}
+	if id, ok := u.X.(*syntax.Ident); !ok || id.Name != arrow.Params[0].Name {
+		return nil
+	}
+	switch lit.Value {
+	case "string":
+		return String
+	case "number":
+		return Number
+	case "boolean":
+		return Bool
 	}
 	return nil
 }

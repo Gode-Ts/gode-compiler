@@ -1,0 +1,784 @@
+package compiler
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/Gode-Ts/gode-compiler/internal/check"
+	"github.com/Gode-Ts/gode-compiler/internal/config"
+	"github.com/Gode-Ts/gode-compiler/internal/diagnostics"
+	"github.com/Gode-Ts/gode-compiler/internal/syntax"
+)
+
+// A monorepo's own packages (pnpm's workspace:*, a package.json's
+// workspaces) that publish TypeScript sources are compiled with the
+// program, as Go, rather than run as JavaScript: they may use gode:sqlite,
+// go: packages and npm packages, and calls into them cost what a call of
+// the program costs. A package is the workspace's own when the link
+// node_modules has for it leads to a directory of the workspace outside any
+// node_modules. Packages from elsewhere (link: to another repository, the
+// registry) stay npm packages. A package opts out with
+// "gode": { "native": false } in its package.json.
+//
+// The files of a program share their names, so each package's top-level
+// names get a suffix of the package's (InboxItem_contracts), and the files
+// that import them use the names so suffixed; diagnostics show the names as
+// written.
+
+// workspacePkg is a package of the monorepo compiled with the program.
+type workspacePkg struct {
+	name   string // as imported: @scope/pkg
+	dir    string // its directory, symbolic links resolved
+	suffix string
+	files  []*syntax.File
+	byPath map[string]*syntax.File
+	// names are the package's top-level names, suffixed, by the names
+	// written.
+	names   map[string]string
+	exports map[string]map[string]exportRef // by entry file
+}
+
+// exportRef is what a package exports under a name: a name of the
+// program, suffixed, or a name of an npm package it passes on.
+type exportRef struct {
+	local     string
+	npmSource string
+	npmName   string
+}
+
+type workspace struct {
+	root     string
+	cfg      config.Config
+	srcDir   string
+	byDir    map[string]*workspacePkg
+	pkgs     []*workspacePkg
+	used     map[string]bool
+	original map[string]string // names suffixed → as written
+	diags    diagnostics.List
+}
+
+// workspaceRoot is the directory above dir (dir too) with a
+// pnpm-workspace.yaml or a package.json declaring workspaces, "" if none.
+func workspaceRoot(dir string) string {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return ""
+	}
+	if real, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = real
+	}
+	for d := abs; ; d = filepath.Dir(d) {
+		if _, err := os.Stat(filepath.Join(d, "pnpm-workspace.yaml")); err == nil {
+			return d
+		}
+		if data, err := os.ReadFile(filepath.Join(d, "package.json")); err == nil {
+			var pkg struct {
+				Workspaces json.RawMessage `json:"workspaces"`
+			}
+			if json.Unmarshal(data, &pkg) == nil && len(pkg.Workspaces) > 0 && string(pkg.Workspaces) != "null" {
+				return d
+			}
+		}
+		if filepath.Dir(d) == d {
+			return ""
+		}
+	}
+}
+
+// nativeWorkspace adds to files the monorepo packages they import, with
+// their names suffixed, and writes the imports of them as the names they
+// stand for. It returns the files, the packages' directories (where their
+// npm dependencies are found) and the names suffixed, by the names written.
+func nativeWorkspace(files []*syntax.File, cfg config.Config, srcDir string) ([]*syntax.File, []string, map[string]string, diagnostics.List) {
+	root := ""
+	for _, d := range []string{srcDir, cfg.NPMRoot} {
+		if d != "" {
+			if root = workspaceRoot(d); root != "" {
+				break
+			}
+		}
+	}
+	if root == "" {
+		return files, nil, nil, nil
+	}
+	w := &workspace{root: root, cfg: cfg, srcDir: srcDir, byDir: map[string]*workspacePkg{}, used: map[string]bool{}, original: map[string]string{}}
+	queue := append([]*syntax.File(nil), files...)
+	for len(queue) > 0 {
+		f := queue[0]
+		queue = queue[1:]
+		added := w.rewrite(f)
+		queue = append(queue, added...)
+	}
+	if len(w.pkgs) == 0 {
+		return files, nil, nil, w.diags
+	}
+	var dirs []string
+	for _, p := range w.pkgs {
+		files = append(files, p.files...)
+		dirs = append(dirs, p.dir)
+	}
+	return files, dirs, w.original, w.diags
+}
+
+// rewrite writes f's imports of workspace packages as the names they stand
+// for, loading the packages first seen; it returns their files.
+func (w *workspace) rewrite(f *syntax.File) []*syntax.File {
+	var added []*syntax.File
+	local := map[string]string{}
+	kept := f.Imports[:0:0]
+	for _, imp := range f.Imports {
+		if !bareImport(imp.Source) {
+			kept = append(kept, imp)
+			continue
+		}
+		pkg, entry, isNew, ok := w.packageFor(f.Path, imp)
+		if !ok {
+			kept = append(kept, imp)
+			continue
+		}
+		if isNew {
+			added = append(added, pkg.files...)
+		}
+		pos := diagnostics.Position{Line: imp.Pos.Line, Column: imp.Pos.Col}
+		if imp.Namespace != "" {
+			w.diags = append(w.diags, diagnostics.Errorf(f.Path, pos, "GODE_SUBSET_001", "import * as %s from %q is not supported for a package of the workspace; import its names", imp.Namespace, imp.Source))
+			continue
+		}
+		table := pkg.exportsOf(entry, map[string]bool{})
+		bind := func(name, as string) {
+			ref, ok := table[name]
+			if !ok {
+				w.diags = append(w.diags, diagnostics.Errorf(f.Path, pos, "GODE_BIND_003", "%s has no export %q", imp.Source, name))
+				return
+			}
+			if ref.npmSource != "" {
+				// A name the package passes on from an npm package: the
+				// file imports it from there.
+				kept = append(kept, &syntax.Import{Pos: imp.Pos, Names: []string{ref.npmName}, Locals: []string{as}, Source: ref.npmSource, TypeOnly: imp.TypeOnly})
+				return
+			}
+			if as != ref.local {
+				local[as] = ref.local
+			}
+		}
+		if imp.Default != "" {
+			bind("default", imp.Default)
+		}
+		for i, name := range imp.Names {
+			as := name
+			if i < len(imp.Locals) {
+				as = imp.Locals[i]
+			}
+			bind(name, as)
+		}
+	}
+	f.Imports = kept
+	if len(local) > 0 {
+		renameWith(f, local)
+	}
+	return added
+}
+
+// bareImport reports an import of a package, not of a file of the program
+// nor of a module gode provides.
+func bareImport(source string) bool {
+	switch {
+	case source == "", strings.HasPrefix(source, "."), strings.HasPrefix(source, "/"), strings.HasPrefix(source, "@/"),
+		strings.HasSuffix(source, ".css"), check.IsGoImport(source), check.IsNextModule(source), check.IsReactModule(source),
+		strings.HasPrefix(source, "gode:"), source == "gopress", source == "gonext", source == "zod":
+		return false
+	}
+	return true
+}
+
+// packageFor is the workspace package imp names, loaded, and its file
+// imp's source is; isNew is set the first time the package is seen. ok is
+// false for a package that is not the workspace's own.
+func (w *workspace) packageFor(from string, imp *syntax.Import) (pkg *workspacePkg, entry string, isNew, ok bool) {
+	name := packageOf(imp.Source)
+	sub := strings.TrimPrefix(imp.Source, name)
+	dir := w.locate(from, name)
+	if dir == "" {
+		return nil, "", false, false
+	}
+	pkg = w.byDir[dir]
+	if pkg == nil {
+		if !w.native(dir) {
+			return nil, "", false, false
+		}
+		pkg = &workspacePkg{name: name, dir: dir, byPath: map[string]*syntax.File{}, exports: map[string]map[string]exportRef{}}
+		pkg.suffix = "_" + w.ident(name)
+		w.byDir[dir] = pkg
+		isNew = true
+	}
+	entry = sourceEntry(dir, sub)
+	pos := diagnostics.Position{Line: imp.Pos.Line, Column: imp.Pos.Col}
+	if entry == "" {
+		w.diags = append(w.diags, diagnostics.Errorf(from, pos, "GODE_BIND_003", "%s: the workspace package %s has no TypeScript source for %q in its package.json exports", imp.Source, name, "."+sub))
+		return pkg, "", isNew, true
+	}
+	loadedBefore := len(pkg.files)
+	if pkg.byPath[entry] == nil {
+		if diags := w.load(pkg, entry); len(diags) > 0 {
+			w.diags = append(w.diags, diags...)
+		}
+	}
+	if isNew {
+		w.pkgs = append(w.pkgs, pkg)
+		w.rename(pkg, 0)
+		return pkg, entry, true, true
+	}
+	if len(pkg.files) > loadedBefore {
+		// A subpath that brings files of its own: they get the
+		// package's suffix too, and are rewritten as new files.
+		w.rename(pkg, loadedBefore)
+		return pkg, entry, true, true
+	}
+	return pkg, entry, false, true
+}
+
+// locate is the directory of the package name as node_modules above from
+// (or the npm root) links it, symbolic links resolved; "" if none.
+func (w *workspace) locate(from, name string) string {
+	var starts []string
+	if abs, err := filepath.Abs(filepath.Dir(from)); err == nil {
+		starts = append(starts, abs)
+	}
+	for _, d := range []string{w.cfg.NPMRoot, w.srcDir} {
+		if d == "" {
+			continue
+		}
+		if abs, err := filepath.Abs(d); err == nil {
+			starts = append(starts, abs)
+		}
+	}
+	for _, start := range starts {
+		for d := start; ; d = filepath.Dir(d) {
+			candidate := filepath.Join(d, "node_modules", filepath.FromSlash(name))
+			if real, err := filepath.EvalSymlinks(candidate); err == nil {
+				if st, err := os.Stat(real); err == nil && st.IsDir() {
+					return real
+				}
+			}
+			if filepath.Dir(d) == d {
+				break
+			}
+		}
+	}
+	return ""
+}
+
+// native reports whether the package in dir is the workspace's own,
+// compiled with the program.
+func (w *workspace) native(dir string) bool {
+	rel, err := filepath.Rel(w.root, dir)
+	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+		return false
+	}
+	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
+		if part == "node_modules" {
+			return false
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "package.json"))
+	if err != nil {
+		return false
+	}
+	var pkg struct {
+		Gode struct {
+			Native *bool `json:"native"`
+		} `json:"gode"`
+	}
+	if json.Unmarshal(data, &pkg) != nil {
+		return false
+	}
+	if pkg.Gode.Native != nil && !*pkg.Gode.Native {
+		return false
+	}
+	if sourceEntry(dir, "") == "" {
+		return false
+	}
+	// A package of client components is bundled for the browser, as
+	// npm packages are.
+	src, err := os.ReadFile(sourceEntry(dir, ""))
+	return err == nil && !clientSource(src)
+}
+
+// clientSource reports a file that begins with "use client".
+func clientSource(src []byte) bool {
+	s := strings.TrimLeft(string(src), " \t\r\n\ufeff")
+	for strings.HasPrefix(s, "//") {
+		if i := strings.IndexByte(s, '\n'); i >= 0 {
+			s = strings.TrimLeft(s[i+1:], " \t\r\n")
+		} else {
+			return false
+		}
+	}
+	return strings.HasPrefix(s, `"use client"`) || strings.HasPrefix(s, `'use client'`)
+}
+
+// ident is a Go-friendly name for the package name, not used before:
+// contracts for @zentra-tareas/contracts.
+func (w *workspace) ident(name string) string {
+	base := name
+	if i := strings.LastIndexByte(base, '/'); i >= 0 {
+		base = base[i+1:]
+	}
+	var b strings.Builder
+	upper := false
+	for _, r := range base {
+		switch {
+		case r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' && b.Len() > 0:
+			if upper && b.Len() > 0 && r >= 'a' && r <= 'z' {
+				r -= 'a' - 'A'
+			}
+			b.WriteRune(r)
+			upper = false
+		default:
+			upper = true
+		}
+	}
+	out := b.String()
+	if out == "" {
+		out = "pkg"
+	}
+	id := out
+	for i := 2; w.used[id]; i++ {
+		id = fmt.Sprintf("%s%d", out, i)
+	}
+	w.used[id] = true
+	return id
+}
+
+// sourceEntry is the TypeScript file the package in dir exports at sub ("",
+// "/x"), from its package.json's exports, main or types, or src/index.ts.
+func sourceEntry(dir, sub string) string {
+	data, err := os.ReadFile(filepath.Join(dir, "package.json"))
+	if err != nil {
+		return ""
+	}
+	var pkg struct {
+		Exports json.RawMessage `json:"exports"`
+		Main    string          `json:"main"`
+		Module  string          `json:"module"`
+		Types   string          `json:"types"`
+	}
+	if json.Unmarshal(data, &pkg) != nil {
+		return ""
+	}
+	key := "." + sub
+	isSource := func(p string) bool {
+		return (strings.HasSuffix(p, ".ts") || strings.HasSuffix(p, ".tsx") || strings.HasSuffix(p, ".mts")) && !strings.HasSuffix(p, ".d.ts")
+	}
+	file := func(p string) string {
+		full := filepath.Join(dir, filepath.FromSlash(p))
+		if st, err := os.Stat(full); err == nil && !st.IsDir() && isSource(p) {
+			return full
+		}
+		return ""
+	}
+	if len(pkg.Exports) > 0 {
+		var target json.RawMessage
+		var asString string
+		var byKey map[string]json.RawMessage
+		switch {
+		case json.Unmarshal(pkg.Exports, &asString) == nil:
+			if sub == "" {
+				target = pkg.Exports
+			}
+		case json.Unmarshal(pkg.Exports, &byKey) == nil:
+			subpaths := false
+			for k := range byKey {
+				subpaths = subpaths || strings.HasPrefix(k, ".")
+			}
+			switch {
+			case !subpaths && sub == "":
+				target = pkg.Exports // conditions of "."
+			case byKey[key] != nil:
+				target = byKey[key]
+			default:
+				// "./*": "./src/*.ts"
+				keys := make([]string, 0, len(byKey))
+				for k := range byKey {
+					keys = append(keys, k)
+				}
+				sort.Strings(keys)
+				for _, k := range keys {
+					star := strings.IndexByte(k, '*')
+					if star < 0 || !strings.HasPrefix(key, k[:star]) || !strings.HasSuffix(key, k[star+1:]) {
+						continue
+					}
+					middle := key[star : len(key)-(len(k)-star-1)]
+					for _, leaf := range leaves(byKey[k]) {
+						if f := file(strings.Replace(leaf, "*", middle, 1)); f != "" {
+							return f
+						}
+					}
+				}
+			}
+		}
+		for _, leaf := range leaves(target) {
+			if f := file(leaf); f != "" {
+				return f
+			}
+		}
+		if target != nil || sub != "" {
+			return ""
+		}
+	}
+	if sub == "" {
+		for _, p := range []string{pkg.Module, pkg.Main, pkg.Types, "src/index.ts", "src/index.tsx", "index.ts", "index.tsx"} {
+			if p != "" {
+				if f := file(p); f != "" {
+					return f
+				}
+			}
+		}
+		return ""
+	}
+	for _, p := range []string{"src" + sub + ".ts", "src" + sub + ".tsx", "src" + sub + "/index.ts", strings.TrimPrefix(sub, "/") + ".ts"} {
+		if f := file(p); f != "" {
+			return f
+		}
+	}
+	return ""
+}
+
+// leaves are the paths an exports target names: itself, or its
+// conditions' paths, depth first.
+func leaves(raw json.RawMessage) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return []string{s}
+	}
+	var arr []json.RawMessage
+	if json.Unmarshal(raw, &arr) == nil {
+		var out []string
+		for _, a := range arr {
+			out = append(out, leaves(a)...)
+		}
+		return out
+	}
+	// Conditions: Go's maps forget their order, so the decoder reads it.
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return nil
+	}
+	var out []string
+	for dec.More() {
+		if _, err := dec.Token(); err != nil {
+			return out
+		}
+		var v json.RawMessage
+		if err := dec.Decode(&v); err != nil {
+			return out
+		}
+		out = append(out, leaves(v)...)
+	}
+	return out
+}
+
+// load parses entry and the files of the package it reaches by relative
+// imports and re-exports.
+func (w *workspace) load(pkg *workspacePkg, entry string) diagnostics.List {
+	var diags diagnostics.List
+	queue := []string{entry}
+	var loaded []*syntax.File
+	for len(queue) > 0 {
+		path := queue[0]
+		queue = queue[1:]
+		if pkg.byPath[path] != nil {
+			continue
+		}
+		src, err := os.ReadFile(path)
+		if err != nil {
+			diags = append(diags, diagnostics.Errorf(path, diagnostics.Position{Line: 1, Column: 1}, "GODE_PARSE_001", "%s", err))
+			continue
+		}
+		f, d := syntax.Parse(path, src)
+		diags = append(diags, d...)
+		if f == nil {
+			continue
+		}
+		if f.Client {
+			diags = append(diags, diagnostics.Errorf(path, diagnostics.Position{Line: 1, Column: 1}, "GODE_SUBSET_001", "a \"use client\" file in the workspace package %s, which gode compiles with the program; give the package its own entry for client components", pkg.name))
+		}
+		pkg.byPath[path] = f
+		pkg.files = append(pkg.files, f)
+		loaded = append(loaded, f)
+		var sources []string
+		for _, imp := range f.Imports {
+			sources = append(sources, imp.Source)
+		}
+		for _, re := range f.ReExports {
+			sources = append(sources, re.Source)
+		}
+		for _, s := range sources {
+			if !strings.HasPrefix(s, "./") && !strings.HasPrefix(s, "../") {
+				continue
+			}
+			if next := sourcePath(filepath.Join(filepath.Dir(path), s)); next != "" {
+				queue = append(queue, next)
+			} else {
+				diags = append(diags, diagnostics.Errorf(path, diagnostics.Position{Line: 1, Column: 1}, "GODE_BIND_003", "cannot find %q, imported by %s", s, path))
+			}
+		}
+	}
+	if d := defaultImports(loaded, pkg.dir); len(d) > 0 {
+		diags = append(diags, d...)
+	}
+	diags = append(diags, programReExports(loaded, true)...)
+	return diags
+}
+
+// sourcePath is the TypeScript file base names, trying the extensions
+// TypeScript does (./label, ./label.js for label.ts, ./dir for its index).
+func sourcePath(base string) string {
+	try := []string{base, base + ".ts", base + ".tsx", filepath.Join(base, "index.ts"), filepath.Join(base, "index.tsx")}
+	for _, js := range []string{".js", ".mjs", ".jsx"} {
+		if strings.HasSuffix(base, js) {
+			stem := strings.TrimSuffix(base, js)
+			try = append(try, stem+".ts", stem+".tsx", stem+".mts")
+		}
+	}
+	for _, p := range try {
+		if st, err := os.Stat(p); err == nil && !st.IsDir() && (strings.HasSuffix(p, ".ts") || strings.HasSuffix(p, ".tsx") || strings.HasSuffix(p, ".mts")) {
+			return p
+		}
+	}
+	return ""
+}
+
+// rename gives the top-level names of the package's files from the from-th
+// on its suffix, everywhere in the package.
+func (w *workspace) rename(pkg *workspacePkg, from int) {
+	if pkg.names == nil {
+		pkg.names = map[string]string{}
+	}
+	fresh := map[string]string{}
+	for _, f := range pkg.files[from:] {
+		for n := range topNames(f) {
+			if _, ok := pkg.names[n]; !ok {
+				pkg.names[n] = n + pkg.suffix
+				fresh[n] = n + pkg.suffix
+				w.original[n+pkg.suffix] = n
+			}
+		}
+	}
+	// Files loaded before see the new names too (a subpath's file may
+	// declare what an earlier one only re-exported).
+	for i, f := range pkg.files {
+		if i < from {
+			if len(fresh) > 0 {
+				renameWith(f, fresh)
+			}
+			continue
+		}
+		renameWith(f, pkg.names)
+	}
+	pkg.exports = map[string]map[string]exportRef{}
+}
+
+// exportsOf is what the package's file path exports, by name.
+func (pkg *workspacePkg) exportsOf(path string, seen map[string]bool) map[string]exportRef {
+	if t, ok := pkg.exports[path]; ok {
+		return t
+	}
+	out := map[string]exportRef{}
+	f := pkg.byPath[path]
+	if f == nil || seen[path] {
+		return out
+	}
+	seen[path] = true
+	suffixed := func(n string) string {
+		if s, ok := pkg.names[n]; ok {
+			return s
+		}
+		return n
+	}
+	// Names are suffixed by now: the declarations carry the new ones.
+	unsuffixed := func(n string) string { return strings.TrimSuffix(n, pkg.suffix) }
+	for _, fd := range f.Funcs {
+		if fd.Exported {
+			out[unsuffixed(fd.Name)] = exportRef{local: fd.Name}
+		}
+	}
+	for _, td := range f.Types {
+		if td.Exported {
+			out[unsuffixed(td.Name)] = exportRef{local: td.Name}
+		}
+	}
+	for _, cd := range f.Classes {
+		if cd.Exported {
+			out[unsuffixed(cd.Name)] = exportRef{local: cd.Name}
+		}
+	}
+	for _, ed := range f.Enums {
+		if ed.Exported {
+			out[unsuffixed(ed.Name)] = exportRef{local: ed.Name}
+		}
+	}
+	for _, s := range f.Stmts {
+		if v, ok := s.(*syntax.VarStmt); ok && v.Exported {
+			if v.Name != "" {
+				out[unsuffixed(v.Name)] = exportRef{local: v.Name}
+			}
+			for _, n := range v.Names {
+				if n != "" {
+					out[unsuffixed(n)] = exportRef{local: n}
+				}
+			}
+		}
+	}
+	if f.DefaultExport != "" {
+		out["default"] = exportRef{local: f.DefaultExport}
+	}
+	imported := map[string]exportRef{}
+	for _, imp := range f.Imports {
+		if bareImport(imp.Source) {
+			for i, n := range imp.Names {
+				as := n
+				if i < len(imp.Locals) {
+					as = imp.Locals[i]
+				}
+				imported[as] = exportRef{npmSource: imp.Source, npmName: n}
+			}
+		}
+	}
+	for _, re := range f.ReExports {
+		switch {
+		case re.Source == "":
+			// export { a, b as c } of names the file has.
+			for i, n := range re.Names {
+				ref, ok := imported[n]
+				if !ok {
+					ref = exportRef{local: suffixed(n)}
+				}
+				out[re.As[i]] = ref
+			}
+		case strings.HasPrefix(re.Source, "./") || strings.HasPrefix(re.Source, "../"):
+			target := sourcePath(filepath.Join(filepath.Dir(path), re.Source))
+			table := pkg.exportsOf(target, seen)
+			if re.All {
+				for k, v := range table {
+					if k != "default" {
+						if _, ok := out[k]; !ok {
+							out[k] = v
+						}
+					}
+				}
+				continue
+			}
+			for i, n := range re.Names {
+				if v, ok := table[n]; ok {
+					out[re.As[i]] = v
+				} else {
+					out[re.As[i]] = exportRef{local: suffixed(n)}
+				}
+			}
+		default:
+			// export { x } from "an npm package".
+			for i, n := range re.Names {
+				out[re.As[i]] = exportRef{npmSource: re.Source, npmName: n}
+			}
+		}
+	}
+	pkg.exports[path] = out
+	return out
+}
+
+// topNames are the names f declares at its top level.
+func topNames(f *syntax.File) map[string]bool {
+	names := map[string]bool{}
+	add := func(n string) {
+		if n != "" {
+			names[n] = true
+		}
+	}
+	for _, fd := range f.Funcs {
+		add(fd.Name)
+	}
+	for _, td := range f.Types {
+		add(td.Name)
+	}
+	for _, cd := range f.Classes {
+		add(cd.Name)
+	}
+	for _, ed := range f.Enums {
+		add(ed.Name)
+	}
+	for _, s := range f.Stmts {
+		if v, ok := s.(*syntax.VarStmt); ok {
+			add(v.Name)
+			for _, n := range v.Names {
+				add(n)
+			}
+		}
+	}
+	return names
+}
+
+// programReExports checks the re-exports of the program's files, which
+// share their names: export { a } marks a declared there as exported, and
+// a re-export may not rename. The files of a workspace package (pkg) may:
+// what they export is looked up by the names they export.
+func programReExports(files []*syntax.File, pkg bool) diagnostics.List {
+	var diags diagnostics.List
+	for _, f := range files {
+		for _, re := range f.ReExports {
+			pos := diagnostics.Position{Line: re.Pos.Line, Column: re.Pos.Col}
+			if re.All && !strings.HasPrefix(re.Source, ".") && !pkg {
+				diags = append(diags, diagnostics.Errorf(f.Path, pos, "GODE_SUBSET_001", "export * from %q: name the exports, as export { a, b } from %q", re.Source, re.Source))
+				continue
+			}
+			for i, n := range re.Names {
+				as := re.As[i]
+				if as == "default" && re.Source == "" {
+					f.DefaultExport = n
+					continue
+				}
+				if as != n && !pkg {
+					if _, ok := topNames(f)[n]; ok || re.Source != "" {
+						diags = append(diags, diagnostics.Errorf(f.Path, pos, "GODE_SUBSET_001", "export { %s as %s }: renaming on export is not supported, as the files of a program share their names", n, as))
+					}
+				}
+			}
+			if re.Source == "" {
+				markExported(f, re.Names)
+			}
+		}
+	}
+	return diags
+}
+
+// markExported marks the declarations of names in f as exported.
+func markExported(f *syntax.File, names []string) {
+	want := map[string]bool{}
+	for _, n := range names {
+		want[n] = true
+	}
+	for _, fd := range f.Funcs {
+		fd.Exported = fd.Exported || want[fd.Name]
+	}
+	for _, td := range f.Types {
+		td.Exported = td.Exported || want[td.Name]
+	}
+	for _, cd := range f.Classes {
+		cd.Exported = cd.Exported || want[cd.Name]
+	}
+	for _, ed := range f.Enums {
+		ed.Exported = ed.Exported || want[ed.Name]
+	}
+	for _, s := range f.Stmts {
+		if v, ok := s.(*syntax.VarStmt); ok && want[v.Name] {
+			v.Exported = true
+		}
+	}
+}

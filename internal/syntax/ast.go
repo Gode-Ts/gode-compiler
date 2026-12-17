@@ -27,6 +27,22 @@ type File struct {
 	Enums   []*EnumDecl
 	// Client marks a "use client" file of Next.js.
 	Client bool
+	// ReExports are export { a, b as c } from "source", export * from
+	// "source" and export { a, b } of names the file declares (Source "").
+	ReExports []*ReExport
+}
+
+// ReExport is an export of names the file does not declare where it
+// exports them: export { a, b as c } from "./b", export * from "./b", or
+// export { a } of a name declared elsewhere in the file.
+type ReExport struct {
+	Pos    Pos
+	Source string   // "" for export { a, b } of the file's own names
+	Names  []string // the names exported, as the source has them
+	As     []string // As[i] is the name Names[i] is exported as
+	// All is export * from "source".
+	All      bool
+	TypeOnly bool
 }
 
 // EnumDecl is enum Level { Debug, Info = 2 } or enum Color { Red = "red" }.
