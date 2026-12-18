@@ -425,6 +425,15 @@ Generated Go keeps TypeScript semantics where the languages differ:
   the same instance of every override under it, with one Go name, so a
   call through the base dispatches. A type argument is also inferred from
   a class that `implements Visitor<number>`.
+- An interface or object type may have a generic method whose type
+  parameters are only in `Result` and `ResultAsync` types, as a unit of
+  work's `run<T>(input: { work: (tx: Tx) => ResultAsync<T, Error> }):
+  ResultAsync<T, Error>`: Go keeps a Result's value as `any`, so it is one
+  Go function for every `T`. Each call infers `T`, also from the results
+  of the arrows it is given, or takes it as written (`uow.run<string>(...)`);
+  an object literal implements it with a generic method (`run<T>(input) {
+  ... }`), checked once with `T` unknown. Elsewhere, as `get<T>(key):
+  T`, the method is an error.
 - `typeof o.v === "number"` narrows a property or a Record key of a union
   of primitives, and its negation narrows to the one other member, until
   the path is assigned. `typeof` of a value that may be missing is

@@ -526,12 +526,15 @@ type (
 		Omit []string
 	}
 	ArrowFunc struct {
-		Pos    Pos
-		Async  bool
-		Params []*Param
-		Result *TypeExpr
-		Body   *Block
-		Expr   Expr
+		// TypeParams of a generic method of an object literal, run<T>(...)
+		// { ... }: checked once, with them unknown.
+		TypeParams []*TypeParam
+		Pos        Pos
+		Async      bool
+		Params     []*Param
+		Result     *TypeExpr
+		Body       *Block
+		Expr       Expr
 		// Ref is set on an arrow the checker writes for a function used
 		// as a value, as filter(xs, isString): it calls Ref with the
 		// arguments it takes, and has no Params or Expr until checked.

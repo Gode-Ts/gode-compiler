@@ -1481,6 +1481,9 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 		}
 		return rest[0]
 	case syntax.TypeFunc:
+		if len(te.TypeParams) > 0 && c.typeModule == "" {
+			return c.genericFuncType(te)
+		}
 		fn := &Func{}
 		for _, p := range te.Params {
 			pt := c.resolveType(p.Type)

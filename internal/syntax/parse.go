@@ -1081,10 +1081,6 @@ func (c *converter) objectMember(t *TypeExpr, member *tree_sitter.Node) {
 		case "method_signature":
 			// m(x: T): R is the property m: (x: T) => R.
 			tp := member.ChildByFieldName("type_parameters")
-			if tp != nil && !c.decl {
-				c.unsupported(member, "generic method")
-				return
-			}
 			fn := &TypeExpr{Pos: c.pos(member), Kind: TypeFunc, Params: c.params(member.ChildByFieldName("parameters"))}
 			if tp != nil {
 				fn.TypeParams = c.typeParams(tp)
@@ -1665,6 +1661,9 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 					continue
 				}
 				fn := &ArrowFunc{Pos: c.pos(prop), Async: hasToken(prop, "async"), Params: c.params(prop.ChildByFieldName("parameters")), Body: c.block(body)}
+				if tp := prop.ChildByFieldName("type_parameters"); tp != nil {
+					fn.TypeParams = c.typeParams(tp)
+				}
 				if ret := prop.ChildByFieldName("return_type"); ret != nil {
 					fn.Result = c.typeAnnotation(ret)
 				}

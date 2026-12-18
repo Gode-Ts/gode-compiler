@@ -209,6 +209,10 @@ type Func struct {
 	// Rest is set when the last parameter is ...xs: T[], an array of the
 	// arguments from there on.
 	Rest bool
+	// Generic is set for a generic method of an object type of the
+	// program, run<T>(...): this Func is it with its type parameters
+	// unknown, and each call types an instance.
+	Generic *GenericFunc
 }
 
 // Guard says that where a function returns true, its parameter Param has

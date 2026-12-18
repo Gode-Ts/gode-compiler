@@ -1141,6 +1141,9 @@ func (c *Checker) valueCall(e *syntax.CallExpr, ft *Type, awaited bool) *Type {
 			}
 		}
 	}
+	if ft.Func.Generic != nil {
+		ft = c.genericValueCall(e, ft.Func.Generic)
+	}
 	if ft.Func.Async && !ft.Func.NPMCallback {
 		// An async arrow: awaited, it returns its result or its error.
 		c.promiseCalls[e] = true
@@ -1709,6 +1712,20 @@ func (c *Checker) inlineArrow(e *syntax.ArrowFunc, expected *Type) *Type {
 }
 
 func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type {
+	if len(e.TypeParams) > 0 {
+		// run<T>(...) { ... } of an object literal: one function, its type
+		// parameters unknown, as the generic method it implements is.
+		bind := map[string]*Type{}
+		for name, t := range c.typeArgs {
+			bind[name] = t
+		}
+		for _, tp := range e.TypeParams {
+			bind[tp.Name] = Unknown
+		}
+		saved := c.typeArgs
+		c.typeArgs = bind
+		defer func() { c.typeArgs = saved }()
+	}
 	inline := c.inline
 	c.inline = false
 	var want *Func
