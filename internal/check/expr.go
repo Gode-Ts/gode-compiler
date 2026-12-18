@@ -682,6 +682,12 @@ func (c *Checker) memberOf(e *syntax.MemberExpr, x *Type) *Type {
 				c.Info.Members[e] = &MemberInfo{Field: f, Union: x}
 				return t
 			}
+			if has, _ := presenceOf(x, e.Name); has != nil {
+				// r.issues, there on one member: undefined on the other.
+				f := fieldOf(has.Struct, e.Name)
+				c.Info.Members[e] = &MemberInfo{Field: &Field{Name: f.Name, GoName: f.GoName, Type: f.Type, Optional: true}, Union: x}
+				return UndefOf(f.Type)
+			}
 			if disc := Discriminant(x); disc != "" {
 				c.errorf(e.Pos, "GODE_TYPE_002", "property %q is not on every member of %s; check %s.%s first", e.Name, x, describe(e.X), disc)
 				return Invalid
@@ -1319,6 +1325,20 @@ func oneOfExpected(e syntax.Expr, t *Type) *Type {
 				return o
 			}
 			t = o
+		}
+		if prop := PresenceProp(NonNull(t)); prop != "" {
+			// { issues } or { value }: the member that has the property
+			// the literal has, or the other.
+			has, lacks := presenceOf(NonNull(t), prop)
+			for _, p := range e.Props {
+				if p.Spread || p.KeyExpr != nil {
+					return t
+				}
+				if p.Key == prop {
+					return has
+				}
+			}
+			return lacks
 		}
 		if disc := Discriminant(NonNull(t)); disc != "" {
 			for _, p := range e.Props {

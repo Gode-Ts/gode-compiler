@@ -664,6 +664,13 @@ func (c *Checker) instanceOf(e *syntax.BinaryExpr) *Type {
 		}
 		return Bool
 	}
+	if ok && id.Name == "Promise" && c.classes["Promise"] == nil {
+		// result instanceof Promise, of T | Promise<T>: a promise the
+		// program holds is settled, its value, so never.
+		c.Info.InstanceOf[e] = nil
+		c.Info.ErrorNames[e] = "Promise"
+		return Bool
+	}
 	if ok && id.Name == "Date" && c.classes["Date"] == nil {
 		// value instanceof Date, of string | Date or unknown: a Date.
 		u := NonNull(x)

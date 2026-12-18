@@ -1,6 +1,9 @@
 package names
 
-import "strings"
+import (
+	"strings"
+	"unicode"
+)
 
 var initialisms = map[string]string{
 	"id":   "ID",
@@ -33,8 +36,10 @@ func Local(name string) string {
 }
 
 func splitIdentifier(name string) []string {
-	if strings.Contains(name, "_") || strings.Contains(name, "-") {
-		raw := strings.FieldsFunc(name, func(r rune) bool { return r == '_' || r == '-' })
+	// ~standard, data-id: Go names have letters and digits only.
+	notIdent := func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }
+	if strings.IndexFunc(name, notIdent) >= 0 {
+		raw := strings.FieldsFunc(name, notIdent)
 		parts := raw[:0]
 		for _, part := range raw {
 			if part != "" {

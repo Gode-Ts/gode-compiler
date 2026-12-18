@@ -161,7 +161,16 @@ func (g *gen) unionGetter(u *check.Type, f *check.Field) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "\nfunc %s(x any) %s {\n\tswitch x := x.(type) {\n", name, g.goType(t))
 	for _, m := range u.Members {
-		fmt.Fprintf(&b, "\tcase %s:\n\t\treturn x.%s\n", g.goType(m), f.GoName)
+		mf := check.FieldOf(m.Struct, f.Name)
+		switch {
+		case mf == nil || mf.Type.Kind == check.KNull:
+			// A union told apart by f: undefined on this member.
+			fmt.Fprintf(&b, "\tcase %s:\n\t\treturn %s\n", g.goType(m), g.zero(t))
+		case mf.Optional == f.Optional:
+			fmt.Fprintf(&b, "\tcase %s:\n\t\treturn x.%s\n", g.goType(m), f.GoName)
+		default:
+			fmt.Fprintf(&b, "\tcase %s:\n\t\treturn %s\n", g.goType(m), g.convert("x."+mf.GoName, mf.Type, t))
+		}
 	}
 	b.WriteString("\t}\n\tpanic(\"unreachable\")\n}\n")
 	g.unionCode = append(g.unionCode, b.String())

@@ -673,6 +673,13 @@ func (g *gen) binary(e *syntax.BinaryExpr) string {
 			}
 			return fmt.Sprintf("func() bool { _, ok := any(%s).(*godeDate); return ok }()", x)
 		}
+		if g.info.ErrorNames[e] == "Promise" {
+			// A promise Go holds is its settled value.
+			if _, ok := e.X.(*syntax.Ident); ok {
+				return "false"
+			}
+			return fmt.Sprintf("func() bool { _ = %s; return false }()", x)
+		}
 		if name := g.info.ErrorNames[e]; name != "" {
 			g.helper("godeErrName")
 			if xt.Kind == check.KUnknown {

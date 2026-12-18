@@ -84,6 +84,20 @@ Generated Go keeps TypeScript semantics where the languages differ:
 - Unions told apart by a boolean, `type Result<T> = { ok: true; value: T }
   | { ok: false; error: string }`: `if (r.ok)`, `!r.ok`, `r.ok ===
   false` and `r.ok ? ... : ...` narrow `r`.
+- Unions of two object types told apart by a property one has and the
+  other has not, or has as `undefined`, as Standard Schema's `{ value: T;
+  issues?: undefined } | { issues: Issue[] }`: `if (r.issues)` (of an
+  object or array property), `r.issues !== undefined` and their negations
+  narrow `r`; `r.issues` reads `undefined` on the other member; an object
+  literal is the member whose property it has.
+- `PropertyKey` is `string | number` (gode has no symbols), also in
+  unions with object types; `NonNullable<T>` is `T` without `null` and
+  `undefined`.
+- `x instanceof Promise`, of a `T | Promise<T>` such as a validator's
+  result, is `false`: a promise the program holds is its settled value
+  (`Promise<T>` is `T`).
+- A property whose name is not a Go name, as `"~standard"`, keeps it in
+  JSON and is a Go field of its letters and digits.
 - `new Map(xs.map((x) => [k, v]))` and `Object.fromEntries(...)`: the
   `[k, v]` a callback returns there is a pair, `[K, V]`.
 - A `const` arrow with its parameter and result types written may call

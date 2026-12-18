@@ -94,9 +94,9 @@ func (c *Checker) checkUnions() {
 	saved := c.path
 	defer func() { c.path = saved }()
 	for _, u := range c.unions {
-		if Discriminant(u.t) == "" {
+		if Discriminant(u.t) == "" && PresenceProp(u.t) == "" {
 			c.path = u.path
-			c.errorf(u.pos, "GODE_TYPE_001", "the members of %s need a property with a different string literal type in each, as kind: \"a\", to tell them apart", u.t)
+			c.errorf(u.pos, "GODE_TYPE_001", "the members of %s need a property with a different string literal type in each, as kind: \"a\", or, of two, one that only one has, to tell them apart", u.t)
 		}
 	}
 }
@@ -173,6 +173,86 @@ func Discriminant(t *Type) string {
 		}
 	}
 	return ""
+}
+
+// presenceOf tells apart the two members of a union of object types by
+// the property name, when no literal property does: has, where it is
+// required and not null, and lacks, where it is missing or undefined, as
+// { value: T; issues?: undefined } | { issues: Issue[] }. nil when name
+// does not.
+func presenceOf(t *Type, name string) (has, lacks *Type) {
+	if !IsObjectUnion(t) || len(t.Members) != 2 || Discriminant(t) != "" {
+		return nil, nil
+	}
+	for i := 0; i < 2; i++ {
+		a, b := t.Members[i], t.Members[1-i]
+		f := fieldOf(a.Struct, name)
+		if f == nil || f.Optional || f.Type.Kind == KNull || f.Type.Kind == KNullable || f.Type.Kind == KUnknown || f.Type.Kind == KInvalid {
+			continue
+		}
+		if g := fieldOf(b.Struct, name); g == nil || g.Type.Kind == KNull {
+			return a, b
+		}
+	}
+	return nil, nil
+}
+
+// PresenceProp is a property that tells apart the members of the union t
+// by being there or not, or "".
+func PresenceProp(t *Type) string {
+	if !IsObjectUnion(t) || len(t.Members) != 2 {
+		return ""
+	}
+	for _, m := range t.Members {
+		for _, f := range m.Struct.Fields {
+			if has, _ := presenceOf(t, f.Name); has != nil {
+				return f.Name
+			}
+		}
+	}
+	return ""
+}
+
+// truthyIsPresent reports whether a value of t is truthy, so that if
+// (x.issues) tells that it is there: an object, not a string or number.
+func truthyIsPresent(t *Type) bool {
+	switch t.Kind {
+	case KArray, KStruct, KRecord, KDate, KFunc, KMap, KSet, KTuple, KError:
+		return true
+	}
+	return false
+}
+
+// narrowPresence narrows the name x of x.issues, a union whose members
+// it tells apart, where x.issues is truthy (want) or, when only a
+// missing one is falsy, where it is not.
+func (c *Checker) narrowPresence(m *syntax.MemberExpr, want, exact bool) []*Symbol {
+	id, ok := m.X.(*syntax.Ident)
+	if !ok || m.Optional {
+		return nil
+	}
+	sym := c.scope.lookup(id.Name)
+	if sym == nil || !narrowable(sym) {
+		return nil
+	}
+	has, lacks := presenceOf(sym.Type, m.Name)
+	if has == nil {
+		return nil
+	}
+	t := has
+	if !want {
+		if !exact && !truthyIsPresent(fieldOf(has.Struct, m.Name).Type) {
+			return nil
+		}
+		t = lacks
+	}
+	view := *sym
+	view.Type = t
+	view.NarrowedFrom = sym
+	if sym.NarrowedFrom != nil {
+		view.NarrowedFrom = sym.NarrowedFrom
+	}
+	return []*Symbol{&view}
 }
 
 // unionMembers narrows the union t to the members whose discriminant is

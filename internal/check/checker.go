@@ -1397,6 +1397,17 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 			if t.Kind == KOneOf {
 				members = t.Members // a union inside a union
 			}
+			if t.Kind == KUnknown && len(t.Members) > 0 {
+				// PropertyKey | Segment: a union of primitives inside.
+				members = nil
+				for _, m := range t.Members {
+					if m.Kind == KNull {
+						nullable = true
+					} else {
+						members = append(members, m)
+					}
+				}
+			}
 			for _, t := range members {
 				if t.Kind == KFunc && fn == nil {
 					fn = t
@@ -1596,6 +1607,14 @@ func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 			return Invalid
 		}
 		return ArrayOf(c.resolveType(te.Args[0]))
+	case "PropertyKey":
+		// string | number | symbol: gode has no symbols.
+		return primUnion([]*Type{String, Number}, false)
+	case "NonNullable":
+		if !arity(1) {
+			return Invalid
+		}
+		return NonNull(c.resolveType(te.Args[0]))
 	case "Generator", "IterableIterator", "Iterable", "Iterator", "IteratorObject":
 		// What a generator returns, and what it takes: an iterator.
 		if len(te.Args) < 1 || len(te.Args) > 3 {
@@ -3135,6 +3154,10 @@ func (c *Checker) narrowing(cond syntax.Expr, want bool) []*Symbol {
 			// if (r.ok): r is the member with ok: true.
 			return syms
 		}
+		if syms := c.narrowPresence(e, want, false); syms != nil {
+			// if (r.issues): r is the member that has issues.
+			return syms
+		}
 		if want && e.Optional {
 			// x?.y holds: x is there, and so is x.y.
 			syms := c.narrowing(e.X, true)
@@ -3233,6 +3256,12 @@ func (c *Checker) narrowing(cond syntax.Expr, want bool) []*Symbol {
 			}
 			if syms := c.narrowDisc(e.Y, e.X, notEqual != want); syms != nil {
 				return syms
+			}
+			// r.issues !== undefined: r is the member that has issues.
+			if m, ok := e.X.(*syntax.MemberExpr); ok && isNullLit(e.Y) {
+				if syms := c.narrowPresence(m, notEqual == want, true); syms != nil {
+					return syms
+				}
 			}
 			if notEqual != want {
 				// typeof x === "string" holds: x is a string.
