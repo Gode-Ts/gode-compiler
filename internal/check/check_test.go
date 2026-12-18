@@ -98,6 +98,7 @@ func TestCheckReportsErrorsWithPositions(t *testing.T) {
 		"iterator method":            {"function f(m: Map<string, number>): string {\n  return m.keys().join(\",\")\n}", "method join() on IterableIterator<string> is not supported"},
 		"missing return":             {"function f(n: number): number {\n  if (n > 1) {\n    return 1\n  }\n}", `function "f" must return a number on every path`},
 		"empty array":                {"function f(): number {\n  const xs = []\n  return 1\n}", "cannot infer the element type of []"},
+		"exclude of objects":         {"interface A {\n  a: number\n}\ntype B = Exclude<A, A>", "Exclude is supported of unions of literals"},
 		"reject a non-error":         {"function f(): Promise<number> {\n  return Promise.reject(\"no\")\n}", "only Error values can be rejected with"},
 		"as never of a value":        {"function f(n: number): string {\n  return n as never\n}", "x as never is supported of Promise.reject"},
 		"then of two functions":      {"async function g(): Promise<number> {\n  return 1\n}\nasync function f(): Promise<number> {\n  return g().then((n) => n, () => 0)\n}", "then takes one function in gode"},

@@ -40,6 +40,8 @@ Generated Go keeps TypeScript semantics where the languages differ:
   the type declares them, which is JavaScript's order unless an object
   literal or JSON text gives them in another, or an optional property is
   set after the ones declared after it.
+- `Exclude<L, "a">` and `Extract<L, "a">` of a union of literals `L`,
+  which gode holds as the primitive it is of.
 - `Partial<T>`, `Required<T>`, `Readonly<T>`, `Pick<T, "a" | "b">` and
   `Omit<T, "a">` of the program's object types; `interface B extends A,
   Pick<C, "x">` (generic ones too) has their properties, then its own,

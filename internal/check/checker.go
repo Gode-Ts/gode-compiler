@@ -1607,6 +1607,20 @@ func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 			return Invalid
 		}
 		return c.resolveType(te.Args[0])
+	case "Exclude", "Extract":
+		// Exclude<"a" | "b" | "c", "c">: gode holds a union of literals as
+		// the primitive it is of, and so the type that is left of it.
+		if !arity(2) {
+			return Invalid
+		}
+		from := c.resolveType(te.Args[0])
+		c.resolveType(te.Args[1])
+		switch from.Kind {
+		case KString, KNumber, KBool, KInvalid:
+			return from
+		}
+		c.errorf(te.Pos, "GODE_SUBSET_001", "%s is supported of unions of literals, as %s<\"a\" | \"b\", \"b\">", te.Name, te.Name)
+		return Invalid
 	case "Partial", "Required", "Readonly":
 		if c.typeModule == "" {
 			// Partial<Opts>: Opts with every property optional, Required
