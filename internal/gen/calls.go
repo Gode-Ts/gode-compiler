@@ -690,7 +690,14 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 		}
 		return fmt.Sprintf("godeFromCodes(%v, %s)", name == "String.fromCodePoint", numbers())
 	case "Promise.resolve":
+		if len(e.Args) == 0 {
+			return ""
+		}
 		return arg(0)
+	case "Promise.reject":
+		return g.promiseReject(e)
+	case "promise.then", "promise.catch", "promise.finally":
+		return g.promiseCall(e, ci)
 	case "Object.keys":
 		if t := g.typeOf(e.Args[0]); t.Kind == check.KStruct {
 			// The properties it has: optional ones when set.

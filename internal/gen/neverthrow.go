@@ -112,16 +112,14 @@ func (g *gen) resultCall(e *syntax.CallExpr, ci *check.CallInfo) string {
 			f = tmp
 		}
 		arg := g.fromAny(x, p)
+		var args []string
 		if len(ft.Params) > 0 {
-			arg = g.convert(arg, p, ft.Params[0])
-		} else {
-			if !isSimple(arg) {
-				g.line("_ = %s", arg)
-			}
-			arg = ""
+			args = append(args, g.convert(arg, p, ft.Params[0]))
+		} else if !isSimple(arg) {
+			g.line("_ = %s", arg)
 		}
-		call := g.checkErr(paren(f)+"("+arg+")", ft)
-		return call, ft.Result
+		// A callback that throws, as one that rejects, fails the call.
+		return g.callFunc(paren(f), ft, args), ft.Result
 	}
 	switch method {
 	case "isOk":

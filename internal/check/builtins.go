@@ -764,13 +764,39 @@ func (c *Checker) namespaceCall(e *syntax.CallExpr, ns, method string) *Type {
 		}
 		return ArrayOf(t.Elem)
 	case "Promise.resolve":
-		// A settled promise is its value.
-		if len(e.Args) != 1 {
-			c.errorf(e.Pos, "GODE_TYPE_002", "Promise.resolve takes one argument")
-			c.args(e.Args)
-			return Invalid
+		// A settled promise is its value: Promise.resolve() of nothing,
+		// Promise.resolve(p) of a promise what p resolves to.
+		c.promiseCalls[e] = true
+		switch len(e.Args) {
+		case 0:
+			return Void
+		case 1:
+			if call, ok := e.Args[0].(*syntax.CallExpr); ok {
+				c.promiseOK[call] = true
+			}
+			return c.expr(e.Args[0], nil)
 		}
-		return c.expr(e.Args[0], nil)
+		c.errorf(e.Pos, "GODE_TYPE_002", "Promise.resolve takes one argument")
+		c.args(e.Args)
+		return Invalid
+	case "Promise.reject":
+		// A promise that rejects is an error raised where it is made: gode
+		// runs async code in order, and nothing reads the promise first.
+		c.promiseCalls[e] = true
+		if len(e.Args) != 1 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "Promise.reject takes one error")
+			c.args(e.Args)
+			return Never
+		}
+		t := c.expr(e.Args[0], nil)
+		if ci := classOf(t); ci != nil && ci.IsError() {
+			t = ErrorT
+		}
+		if t.Kind != KError && t.Kind != KInvalid {
+			c.errorf(e.Pos, "GODE_TYPE_002", "only Error values can be rejected with, as in Promise.reject(new Error(\"message\"))")
+		}
+		c.markThrow(e.Pos)
+		return Never
 	case "Promise.all":
 		c.errorf(e.Pos, "GODE_SUBSET_001", "Promise.all is only supported as const [a, b] = await Promise.all([...])")
 		c.args(e.Args)

@@ -562,6 +562,13 @@ type Checker struct {
 	awaitable    map[*syntax.CallExpr]bool
 	awaitTarget  *syntax.CallExpr
 	awaitPending map[*syntax.CallExpr]string
+	// promiseOK are the calls of async functions that need no await, as
+	// what consumes their promise reads it: p.then(f), Promise.resolve(p),
+	// ResultAsync.fromPromise(p, f), return p. promiseCalls are the calls
+	// that give a promise: of async functions, Promise.resolve and reject,
+	// then.
+	promiseOK    map[*syntax.CallExpr]bool
+	promiseCalls map[*syntax.CallExpr]bool
 	// inTemplate counts the template signatures of generic functions
 	// being read, whose types only guide inference.
 	inTemplate int
@@ -664,6 +671,8 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 		condCtx:      map[*syntax.BinaryExpr]bool{},
 		awaitable:    map[*syntax.CallExpr]bool{},
 		awaitPending: map[*syntax.CallExpr]string{},
+		promiseOK:    map[*syntax.CallExpr]bool{},
+		promiseCalls: map[*syntax.CallExpr]bool{},
 		Info: &Info{
 			Types:        map[syntax.Expr]*Type{},
 			Uses:         map[*syntax.Ident]*Symbol{},
@@ -1764,12 +1773,11 @@ func (c *Checker) signature(pos syntax.Pos, name string, params []*syntax.Param,
 		// Inferred from the return statements when the body is checked.
 		fn.Result = nil
 	case result.Kind == syntax.TypeName && result.Name == "Promise":
-		if declare {
-			// declare function f(): Promise<T> describes an async function.
-			fn.Async = true
-		} else if !async {
-			c.errorf(result.Pos, "GODE_TYPE_002", "a function returning Promise<T> must be declared async")
-		}
+		// declare function f(): Promise<T> describes an async function,
+		// and so does a function that returns a Promise without being
+		// async: it returns a promise it got, of p.then(f), of
+		// Promise.reject(e).
+		fn.Async = true
 		if len(result.Args) != 1 {
 			c.errorf(result.Pos, "GODE_TYPE_001", "Promise needs 1 type argument")
 			fn.Result = Invalid
@@ -2882,6 +2890,9 @@ func (c *Checker) returnStmt(s *syntax.ReturnStmt) {
 		// return f() of an async f, in an async function, returns what
 		// f resolves to: return await f().
 		s.Value = &syntax.AwaitExpr{Pos: call.Pos, X: call}
+	} else if ok && fn.async {
+		// return p of a promise p, as of a method: what it resolves to.
+		c.promiseOK[call] = true
 	}
 	if fn.inFinally > 0 {
 		c.errorf(s.Pos, "GODE_SUBSET_001", "return inside finally is not supported")

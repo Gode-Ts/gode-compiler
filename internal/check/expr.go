@@ -908,7 +908,15 @@ func (c *Checker) call0(e *syntax.CallExpr, awaited bool) *Type {
 				return c.npmMethod(e, sym.NPMObject, fn.Name, awaited)
 			}
 		}
+		px, promised := fn.X.(*syntax.CallExpr)
+		promised = promised && (fn.Name == "then" || fn.Name == "catch" || fn.Name == "finally")
+		if promised {
+			c.promiseOK[px] = true
+		}
 		recv := c.expr(fn.X, nil)
+		if promised && c.promiseCalls[px] {
+			return c.promiseMethod(e, fn, recv)
+		}
 		if recv.Kind == KNullable && (fn.Optional || InOptChain(fn.X)) {
 			// x?.method(): called when x is there; otherwise undefined.
 			if recv.Elem.Kind == KArray && (fn.Name == "push" || fn.Name == "pop") {
@@ -1129,10 +1137,11 @@ func (c *Checker) valueCall(e *syntax.CallExpr, ft *Type, awaited bool) *Type {
 	}
 	if ft.Func.Async && !ft.Func.NPMCallback {
 		// An async arrow: awaited, it returns its result or its error.
-		if !awaited {
+		c.promiseCalls[e] = true
+		switch {
+		case !awaited && !c.promiseOK[e]:
 			c.errorf(e.Pos, "GODE_TYPE_002", "async call %s must be awaited", describe(e.Fn))
-		}
-		if c.fn == nil || !c.fn.async {
+		case awaited && (c.fn == nil || !c.fn.async):
 			c.errorf(e.Pos, "GODE_SUBSET_001", "async functions can be called only in async functions")
 		}
 		c.markThrow(e.Pos)
@@ -1195,9 +1204,14 @@ func (c *Checker) userCall(e *syntax.CallExpr, fi *FuncInfo, awaited bool) *Type
 			return t
 		}
 		c.Info.Calls[e] = &CallInfo{Kind: CallUser, Func: inst}
+		if inst.Type.Async {
+			c.promiseCalls[e] = true
+		}
 		switch {
-		case inst.Type.Async && !awaited:
+		case inst.Type.Async && !awaited && !c.promiseOK[e]:
 			c.errorf(e.Pos, "GODE_TYPE_002", "async call %q must be awaited", inst.Name)
+		case inst.Type.Async && !awaited:
+			c.markThrow(e.Pos) // its promise, read where it is
 		case !inst.Type.Async && awaited:
 			c.notAwaitable(e, fmt.Sprintf("await target %q must return Promise<T>", inst.Name))
 		}
@@ -1210,9 +1224,14 @@ func (c *Checker) userCall(e *syntax.CallExpr, fi *FuncInfo, awaited bool) *Type
 	}
 	c.Info.Calls[e] = &CallInfo{Kind: CallUser, Func: fi}
 	c.funcResult(fi)
+	if fi.Type.Async {
+		c.promiseCalls[e] = true
+	}
 	switch {
-	case fi.Type.Async && !awaited:
+	case fi.Type.Async && !awaited && !c.promiseOK[e]:
 		c.errorf(e.Pos, "GODE_TYPE_002", "async call %q must be awaited", fi.Name)
+	case fi.Type.Async && !awaited:
+		c.markThrow(e.Pos) // its promise, read where it is
 	case !fi.Type.Async && awaited:
 		c.notAwaitable(e, fmt.Sprintf("await target %q must return Promise<T>", fi.Name))
 	}
@@ -1706,7 +1725,11 @@ func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type
 			want = own
 		}
 	}
-	c.awaitBody(e, c.awaitsBody)
+	// () => f() of an async f, in an async function or where an async
+	// function is expected: an async arrow, which returns what f
+	// resolves to. Elsewhere, as p.then(() => f()), f's promise is read
+	// where the arrow is called.
+	c.awaitBody(e, c.awaitsBody || want != nil && want.Async && !want.NPMCallback || !inline && c.fn != nil && c.fn.async)
 	c.awaitsBody = false
 	fn := &Func{Async: e.Async}
 	info := &ArrowInfo{Type: fn, Handler: handler}

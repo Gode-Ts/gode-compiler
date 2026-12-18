@@ -201,6 +201,9 @@ var goMethod = map[string]string{
 }
 
 func (g *gen) libCall(e *syntax.CallExpr, ci *check.CallInfo) string {
+	if strings.HasPrefix(ci.Builtin, "neverthrow.ResultAsync.") {
+		return g.resultAsyncStatic(e, ci)
+	}
 	if strings.HasPrefix(ci.Builtin, "neverthrow.") {
 		return g.resultCall(e, ci)
 	}

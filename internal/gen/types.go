@@ -165,7 +165,11 @@ func (g *gen) convert(expr string, from, to *check.Type) string {
 		return expr
 	}
 	if from.Kind == check.KLib && from.Lib == check.LibNever && !(to.Kind == check.KLib && to.Lib == check.LibNever) {
-		// z.NEVER, a value that is never read: the zero value.
+		// z.NEVER, a value that is never read: the zero value, after
+		// what makes it runs (Promise.reject(e) in a callback).
+		if expr != "nil" && expr != "" {
+			g.line("_ = %s", expr)
+		}
 		return "*new(" + g.goType(to) + ")"
 	}
 	if out, ok := g.toUnknown(expr, from, to); ok {

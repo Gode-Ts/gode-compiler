@@ -365,3 +365,62 @@ func asyncArrowFunc(s syntax.Stmt) *syntax.FuncDecl {
 	}
 	return &syntax.FuncDecl{Pos: v.Pos, Name: v.Name, Exported: v.Exported, Async: true, Params: a.Params, Result: a.Result, Body: body}
 }
+
+// promiseMethod checks p.then(f), p.catch(f) and p.finally(f) of a promise
+// p, which gode holds as what it resolves to, or as the error it raises.
+// then(f) is f of the value, which may give a promise, read as what it
+// resolves to; catch(f) is f of the error, if any; finally(f) runs f.
+func (c *Checker) promiseMethod(e *syntax.CallExpr, m *syntax.MemberExpr, recv *Type) *Type {
+	c.promiseCalls[e] = true
+	if len(e.Args) != 1 {
+		c.errorf(e.Pos, "GODE_SUBSET_001", "%s takes one function in gode", m.Name)
+		c.args(e.Args)
+		return Invalid
+	}
+	var param *Type
+	switch m.Name {
+	case "then":
+		param = recv
+	case "catch":
+		param = Unknown
+	}
+	want := &Type{Kind: KFunc, Func: &Func{Result: nil}}
+	if param != nil && param.Kind != KVoid {
+		want.Func.Params = []*Type{param}
+		want.Func.Names = []string{"v"}
+	}
+	if a, ok := e.Args[0].(*syntax.ArrowFunc); ok {
+		if call, ok := a.Expr.(*syntax.CallExpr); ok {
+			// () => g(): the promise g gives, read as what it resolves to.
+			c.promiseOK[call] = true
+		}
+	}
+	ft := c.expr(e.Args[0], want)
+	c.Info.Calls[e] = &CallInfo{Kind: CallBuiltin, Builtin: "promise." + m.Name, Recv: recv}
+	if ft.Kind != KFunc {
+		if ft.Kind != KInvalid {
+			c.errorf(e.Args[0].ExprPos(), "GODE_TYPE_002", "%s needs a function, got %s", m.Name, ft)
+		}
+		return Invalid
+	}
+	if ft.Func.Async && (c.fn == nil || !c.fn.async) {
+		c.errorf(e.Args[0].ExprPos(), "GODE_SUBSET_001", "an async callback of %s is supported in async functions", m.Name)
+	}
+	// The promise may have raised its error, and f may raise one.
+	c.markThrow(e.Pos)
+	res := ft.Func.Result
+	if res == nil {
+		res = Void
+	}
+	switch m.Name {
+	case "then":
+		return res
+	case "catch":
+		if j, ok := joinResultTypes(recv, res); ok {
+			return j
+		}
+		c.errorf(e.Pos, "GODE_TYPE_002", "catch: the value %s and what the function gives, %s, have no type in common", recv, res)
+		return Invalid
+	}
+	return recv
+}

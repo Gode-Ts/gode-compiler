@@ -212,9 +212,15 @@ func (c *Checker) progGenericCall(e *syntax.CallExpr, tmpl *FuncInfo, awaited bo
 	}
 	c.Info.Calls[e] = &CallInfo{Kind: CallUser, Func: inst}
 	t := c.funcResult(inst)
+	if inst.Type.Async {
+		c.promiseCalls[e] = true
+	}
 	switch {
-	case inst.Type.Async && !awaited:
+	case inst.Type.Async && !awaited && !c.promiseOK[e]:
 		c.errorf(e.Pos, "GODE_TYPE_002", "async call %q must be awaited", inst.Name)
+	case inst.Type.Async && !awaited:
+		c.promiseCalls[e] = true
+		c.markThrow(e.Pos)
 	case !inst.Type.Async && awaited:
 		c.notAwaitable(e, fmt.Sprintf("await target %q must return Promise<T>", inst.Name))
 	}

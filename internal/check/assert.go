@@ -8,6 +8,16 @@ import (
 
 // assertExpr checks x as T, x as const, x satisfies T and x!.
 func (c *Checker) assertExpr(e *syntax.AssertExpr, expected *Type) *Type {
+	if e.Op == "as" && e.Type != nil && e.Type.Kind == syntax.TypeName && e.Type.Name == "never" && len(e.Type.Args) == 0 {
+		// Promise.reject(e) as never: a value there never is, which
+		// passes as any type.
+		x := c.expr(e.X, nil)
+		if !isNeverT(x) && x.Kind != KInvalid {
+			c.errorf(e.Pos, "GODE_SUBSET_001", "x as never is supported of Promise.reject(...), which gives no value")
+		}
+		c.Info.Asserts[e] = "same"
+		return Never
+	}
 	switch e.Op {
 	case "const":
 		if lit, ok := e.X.(*syntax.ArrayLit); ok && expected == nil && len(lit.Elems) >= 2 && len(lit.Elems) <= MaxTuple && !slices.ContainsFunc(lit.Elems, isSpread) {

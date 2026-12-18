@@ -592,6 +592,11 @@ func Assignable(src, dst *Type) bool {
 	if src.Kind == KFunc && dst.Kind == KFunc && FewerParams(src.Func, dst.Func) {
 		return true
 	}
+	if src.Kind == KFunc && dst.Kind == KFunc && resultFuncFits(src.Func, dst.Func) {
+		// () => okAsync(1) as () => ResultAsync<number, Error>: Go holds
+		// every Result alike, so the function is the same.
+		return true
+	}
 	if src.Kind == KStruct && dst.Kind == KRecord && RecordFields(src.Struct, dst.Elem) {
 		return true
 	}

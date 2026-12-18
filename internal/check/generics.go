@@ -395,6 +395,15 @@ func (c *Checker) infer(pos syntax.Pos, te *syntax.TypeExpr, t *Type, bind map[s
 			c.infer(pos, te.Args[0], t.Elem, bind, vars)
 		case te.Name == "Record" && len(te.Args) == 2 && t.Kind == KRecord:
 			c.infer(pos, te.Args[1], t.Elem, bind, vars)
+		case te.Name == "Promise" && len(te.Args) == 1:
+			// Promise<T> against what it resolves to.
+			c.infer(pos, te.Args[0], t, bind, vars)
+		case c.resultTypes[te.Name] != "" && len(te.Args) == 2 && IsResultLike(t):
+			// Result<T, E> or ResultAsync<T, E> against one: T and E; never
+			// (of okAsync(1), E) gives way to what another argument says.
+			for i, a := range te.Args {
+				c.infer(pos, a, t.Members[i], bind, vars)
+			}
 		case len(te.Args) > 0 && c.genericClasses[te.Name] != nil:
 			// Box<U> against an instance of the generic class Box.
 			if ci := classOf(t); ci != nil && ci.generic == c.genericClasses[te.Name] {

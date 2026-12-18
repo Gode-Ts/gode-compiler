@@ -88,7 +88,10 @@ func (Neverthrow) Bind(c *Checker, imp *syntax.Import) bool {
 			// Bound so that a file that imports them compiles; using
 			// them is an error. ResultAsync is a type too.
 			if name == "ResultAsync" {
+				// The type, and its static fromPromise and fromSafePromise.
 				c.resultTypes[local] = "ResultAsync"
+				c.Declare(&Symbol{Name: local, GoName: "godeResult_ResultAsync", Kind: SymLib, Type: &Type{Kind: KLib, Lib: libResultFn + ".ResultAsync"}, Const: true})
+				continue
 			}
 			c.Declare(&Symbol{Name: local, GoName: "godeResult_" + name, Kind: SymLib, Type: &Type{Kind: KLib, Lib: libResultFn + ".unsupported." + name}, Const: true})
 		default:
@@ -140,6 +143,9 @@ func (Neverthrow) TopLevel(c *Checker, stmt syntax.Stmt) bool { return false }
 func (Neverthrow) Finish(c *Checker) {}
 
 func (Neverthrow) Call(c *Checker, e *syntax.CallExpr, recv *Type, method string) (*Type, bool) {
+	if method != "" && recv.Kind == KLib && recv.Lib == libResultFn+".ResultAsync" {
+		return c.resultAsyncStatic(e, method), true
+	}
 	if method == "" && recv.Kind == KLib && len(recv.Lib) > len(libResultFn) && recv.Lib[:len(libResultFn)] == libResultFn {
 		return c.resultFn(e, recv.Lib[len(libResultFn)+1:]), true
 	}
@@ -236,6 +242,9 @@ func (c *Checker) resultMethod(e *syntax.CallExpr, recv *Type, method string) *T
 	// callback checks a function of one parameter of type p, and returns
 	// what it returns.
 	callback := func(arg syntax.Expr, p *Type) *Type {
+		// Called as a function value is: where one may throw, the call
+		// raises what it throws.
+		c.noteCall(e.Pos, c.valueCallee)
 		want := &Type{Kind: KFunc, Func: &Func{Params: []*Type{p}, Names: []string{"v"}}}
 		ft := c.expr(arg, want)
 		if ft.Kind != KFunc || ft.Func.Result == nil || ft.Func.Result.Kind == KVoid {
@@ -422,4 +431,81 @@ func resultAssignable(src, dst *Type) bool {
 		return false
 	}
 	return true
+}
+
+// resultAsyncStatic checks ResultAsync.fromPromise(p, f), a ResultAsync of
+// what p resolves to, or of f of the error p raises, and
+// ResultAsync.fromSafePromise(p), of a p that raises none.
+func (c *Checker) resultAsyncStatic(e *syntax.CallExpr, method string) *Type {
+	want := 2
+	if method == "fromSafePromise" {
+		want = 1
+	} else if method != "fromPromise" {
+		c.errorf(e.Pos, "GODE_SUBSET_001", "ResultAsync.%s is not supported; gode supports fromPromise and fromSafePromise", method)
+		c.args(e.Args)
+		return Invalid
+	}
+	if len(e.Args) != want {
+		c.errorf(e.Pos, "GODE_TYPE_002", "ResultAsync.%s takes %d argument(s)", method, want)
+		c.args(e.Args)
+		return Invalid
+	}
+	var vt, et *Type
+	if len(e.TypeArgs) > 0 {
+		vt = c.resolveType(e.TypeArgs[0])
+		if len(e.TypeArgs) > 1 {
+			et = c.resolveType(e.TypeArgs[1])
+		}
+	}
+	if call, ok := e.Args[0].(*syntax.CallExpr); ok {
+		c.promiseOK[call] = true
+	}
+	t := c.expr(e.Args[0], vt)
+	if vt != nil {
+		c.want(e.Args[0], t, vt)
+	} else {
+		vt = t
+	}
+	c.Info.Calls[e] = &CallInfo{Kind: CallLib, Builtin: "neverthrow.ResultAsync." + method}
+	// The promise may raise its error, which the ResultAsync holds.
+	c.markThrow(e.Pos)
+	if method == "fromSafePromise" {
+		return ResultAsyncOf(vt, Never)
+	}
+	fwant := &Type{Kind: KFunc, Func: &Func{Params: []*Type{Unknown}, Names: []string{"e"}}}
+	ft := c.expr(e.Args[1], fwant)
+	if ft.Kind != KFunc || ft.Func.Result == nil || ft.Func.Result.Kind == KVoid {
+		if ft.Kind != KInvalid {
+			c.errorf(e.Args[1].ExprPos(), "GODE_TYPE_002", "fromPromise needs a function of the error that returns a value")
+		}
+		return Invalid
+	}
+	if len(ft.Func.Params) > 0 && ft.Func.Params[0].Kind != KUnknown {
+		c.errorf(e.Args[1].ExprPos(), "GODE_TYPE_002", "fromPromise needs a function of unknown, got %s", ft)
+		return Invalid
+	}
+	if et == nil {
+		et = ft.Func.Result
+	} else if !Assignable(ft.Func.Result, et) {
+		c.errorf(e.Args[1].ExprPos(), "GODE_TYPE_002", "fromPromise: %s is not assignable to %s", ft.Func.Result, et)
+	}
+	return ResultAsyncOf(vt, et)
+}
+
+// resultFuncFits reports whether a function returning a Result passes as
+// one returning another: of the same parameters, and a Result that
+// passes as the other.
+func resultFuncFits(src, dst *Func) bool {
+	if len(src.Params) != len(dst.Params) || src.Async != dst.Async || src.Rest != dst.Rest {
+		return false
+	}
+	if src.Result == nil || dst.Result == nil || !IsResultLike(src.Result) || !IsResultLike(dst.Result) {
+		return false
+	}
+	for i := range src.Params {
+		if !Identical(src.Params[i], dst.Params[i]) {
+			return false
+		}
+	}
+	return src.Result.Lib == dst.Result.Lib && resultAssignable(src.Result, dst.Result)
 }

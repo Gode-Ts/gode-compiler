@@ -98,6 +98,10 @@ func TestCheckReportsErrorsWithPositions(t *testing.T) {
 		"iterator method":            {"function f(m: Map<string, number>): string {\n  return m.keys().join(\",\")\n}", "method join() on IterableIterator<string> is not supported"},
 		"missing return":             {"function f(n: number): number {\n  if (n > 1) {\n    return 1\n  }\n}", `function "f" must return a number on every path`},
 		"empty array":                {"function f(): number {\n  const xs = []\n  return 1\n}", "cannot infer the element type of []"},
+		"reject a non-error":         {"function f(): Promise<number> {\n  return Promise.reject(\"no\")\n}", "only Error values can be rejected with"},
+		"as never of a value":        {"function f(n: number): string {\n  return n as never\n}", "x as never is supported of Promise.reject"},
+		"then of two functions":      {"async function g(): Promise<number> {\n  return 1\n}\nasync function f(): Promise<number> {\n  return g().then((n) => n, () => 0)\n}", "then takes one function in gode"},
+		"floating promise":           {"async function g(): Promise<number> {\n  return 1\n}\nfunction f(): number {\n  const p = g()\n  return 0\n}", `async call "g" must be awaited`},
 		"async not awaited":          {"declare function a(): Promise<string>\nasync function f(): Promise<string> {\n  const x = a()\n  return \"\"\n}", `async call "a" must be awaited`},
 	}
 	for name, tc := range cases {

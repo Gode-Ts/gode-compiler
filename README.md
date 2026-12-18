@@ -480,6 +480,19 @@ Generated Go keeps TypeScript semantics where the languages differ:
   elsewhere than a result, as the `params: Promise<{ id: string }>` Next.js
   gives a page, is `T`; `await` of a value is the value, and
   `Promise.resolve(v)` is `v`.
+- A promise is a value where it is consumed. gode runs async code in
+  order, so a promise is what it resolves to, or the error it raises where
+  it is made: `Promise.reject(e)` raises `e` (`Promise.reject(e) as never`
+  passes as any value), `p.then(f)` is `f` of `p`'s value (and of what `f`'s
+  promise resolves to), `p.catch(f)` is `f` of `p`'s error, if any, and
+  `p.finally(f)` runs `f` after `p`. A call of an async function needs no
+  `await` where its promise is consumed so: `f().then(...)`,
+  `Promise.resolve(f())`, `ResultAsync.fromPromise(f(), toError)` and
+  `return f()`; elsewhere it must be awaited. A function that returns a
+  `Promise` without being `async` is async (`function unwrap<T>(r):
+  Promise<T> { return r.match(...) }`), and so is an arrow `() => f()` of an
+  async `f` in an async function or where an async function is expected.
+  `then` and `catch` take one function.
 - Static methods can be generic: `static json<T>(data: T): Response`.
 - Tuples (`[number, number]`, `[string, T][]`, `[string, number?]`, up to 8
   elements) are Go structs with a field per element, written and read as
@@ -1099,9 +1112,10 @@ const renamed = await repo
   .andThen((item) => repo.save(item))
 ```
 
-Async callbacks (`map(async (v) => ...)`), `ResultAsync.fromPromise`,
-`fromSafePromise`, `fromThrowable`, `safeTry` and `combine` are not
-supported yet.
+`ResultAsync.fromPromise(p, toError)` holds what the promise `p` resolves
+to, or `toError` of the error it raises; `fromSafePromise(p)` one that
+raises none. Async callbacks (`map(async (v) => ...)`), `fromThrowable`,
+`safeTry` and `combine` are not supported yet.
 
 `import { randomUUID } from "node:crypto"` is Go's `crypto/rand`: a
 random UUID of version 4.
