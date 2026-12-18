@@ -146,6 +146,9 @@ func (g *gen) libMember(x string, e *syntax.MemberExpr, info *check.MemberInfo) 
 	if strings.HasPrefix(info.Lib, "neverthrow.") {
 		return g.resultMember(x, e, info)
 	}
+	if info.Lib == "uuid.namespace" {
+		return uuidNamespace(e)
+	}
 	switch info.Lib {
 	case "request.params", "request.query", "request.headers", "request.cookies", "request.body":
 		return x
@@ -203,6 +206,9 @@ func (g *gen) libCall(e *syntax.CallExpr, ci *check.CallInfo) string {
 	}
 	if strings.HasPrefix(ci.Builtin, "zod.") {
 		return g.zodCall(e, ci)
+	}
+	if strings.HasPrefix(ci.Builtin, "uuid.") {
+		return g.uuidCall(e, ci)
 	}
 	if ci.Builtin == "node:crypto.randomUUID" {
 		g.helper("godeRandomUUID")

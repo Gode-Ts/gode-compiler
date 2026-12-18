@@ -2068,7 +2068,8 @@ func (c *Checker) isLibCall(call *syntax.CallExpr) bool {
 			// A zod schema, a Result and a UUID are variables of the
 			// program.
 			return sym != nil && sym.Kind == SymLib && sym.Type.Lib != LibZod &&
-				!strings.HasPrefix(sym.Type.Lib, libResultFn+".") && !strings.HasPrefix(sym.Type.Lib, libNodeCrypto+".")
+				!strings.HasPrefix(sym.Type.Lib, libResultFn+".") && !strings.HasPrefix(sym.Type.Lib, libNodeCrypto+".") &&
+				!strings.HasPrefix(sym.Type.Lib, libUUID+".")
 		case *syntax.MemberExpr:
 			fn = f.X
 		case *syntax.CallExpr:

@@ -1083,6 +1083,26 @@ branches of `c ? ok(a) : err(b)` make one `Result`; `ok(undefined)` is a
 `import { randomUUID } from "node:crypto"` is Go's `crypto/rand`: a
 random UUID of version 4.
 
+## uuid
+
+The npm package `uuid` is compiled to Go, not run in goja:
+
+```ts
+import { v4, v5, v7, validate, version, NIL } from "uuid"
+
+const id = v7()                       // by time: sorts in the order made
+const fixed = v5("zentra", v5.DNS)    // the same as Node gives
+validate(input)                       // input: unknown
+version(id)                           // 7; throws TypeError on a bad UUID
+```
+
+`v4` and `v7` are random (`v7` starts with the time in milliseconds and
+counts up within one, as uuid 11 does), `v3` (MD5) and `v5` (SHA-1) hash a
+name in a namespace (`v3.DNS`, `v5.URL` or a UUID), and `validate`,
+`version`, `NIL` and `MAX` are uuid's. Options and buffers
+(`v7({ msecs })`, `v4(undefined, buf)`), `v1`, `v6`, `parse` and
+`stringify` are not supported.
+
 ## Workspaces (monorepos)
 
 In a pnpm workspace (`pnpm-workspace.yaml`) or an npm/yarn one
@@ -1125,8 +1145,8 @@ package and its first error; the program is compiled again without it,
 and the packages only it imported are not compiled either. Zentra's
 `@zentra-os/core`, `@zentra-os/runtime-errors` and
 `@zentra-os/domain-primitives` compile, with the `@zentra-os/result`
-(neverthrow, zod 3) and `@zentra-os/zod-primitives` it imports; only the
-npm package `uuid` runs in goja. A generic function that is never called
+(neverthrow, zod 3), `@zentra-os/zod-primitives` and `uuid` it imports,
+with no goja. A generic function that is never called
 is never checked, signature included, so a package's unused generic
 helpers do not keep it from compiling. `GODE_LINKED_ERRORS=1`
 shows the errors of linked packages instead. A
@@ -1138,7 +1158,7 @@ A program can import pure JavaScript npm packages:
 
 ```ts
 import slugify from "slugify"
-import { v4 } from "uuid"
+import dayjs from "dayjs"
 import validator from "validator" // types from @types/validator
 ```
 

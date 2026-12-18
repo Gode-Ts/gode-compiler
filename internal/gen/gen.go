@@ -886,7 +886,7 @@ func (g *gen) exprStmt(e syntax.Expr) {
 	if g.callStmt(call) {
 		return
 	}
-	if ci := g.info.Calls[call]; ci != nil && ci.Kind == check.CallLib {
+	if ci := g.info.Calls[call]; ci != nil && ci.Kind == check.CallLib && !strings.HasPrefix(ci.Builtin, "uuid.") {
 		g.line(g.expr(call))
 		return
 	}

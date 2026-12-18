@@ -237,7 +237,7 @@ func compileOnce(sources []sourceFile, cfg config.Config, srcDir string, npmDirs
 			return result, linked, asked
 		}
 	}
-	libs := []check.Library{check.Gopress{}, check.Zod{}, check.Neverthrow{}, check.NodeCrypto{}}
+	libs := []check.Library{check.Gopress{}, check.Zod{}, check.Neverthrow{}, check.NodeCrypto{}, check.UUID{}}
 	goRequires := map[string]string{}
 	if wanted := goImports(files); len(wanted) > 0 {
 		// import { NewString } from "go:github.com/google/uuid": the
@@ -308,7 +308,7 @@ func compileOnce(sources []sourceFile, cfg config.Config, srcDir string, npmDirs
 // packageTypings reads the declarations of imported npm packages that the
 // program does not declare itself.
 func packageTypings(files []*syntax.File, cfg config.Config, srcDir string, more []string) ([]*syntax.File, diagnostics.List) {
-	declared := map[string]bool{"gopress": true, "gonext": true, check.SQLiteModule: true, "zod": true, "zod/v3": true, "neverthrow": true, "node:crypto": true}
+	declared := map[string]bool{"gopress": true, "gonext": true, check.SQLiteModule: true, "zod": true, "zod/v3": true, "neverthrow": true, "node:crypto": true, "uuid": true}
 	for _, f := range files {
 		for _, m := range f.Modules {
 			declared[m.Name] = true

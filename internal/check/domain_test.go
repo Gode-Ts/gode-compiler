@@ -13,7 +13,7 @@ func checkLibs(t *testing.T, src string) string {
 	if diags.HasErrors() {
 		t.Fatalf("parse errors:\n%s", diags.String())
 	}
-	_, diags = Check([]*syntax.File{file}, Zod{}, Neverthrow{}, NodeCrypto{})
+	_, diags = Check([]*syntax.File{file}, Zod{}, Neverthrow{}, NodeCrypto{}, UUID{})
 	return diags.String()
 }
 
@@ -43,12 +43,19 @@ export const b: Unwrap<Promise<string>> = "s"
 	}
 }
 
-// TestCheckDomainLibraries: node:crypto's randomUUID only; instanceof Date of what may be a Date.
+// TestCheckDomainLibraries: node:crypto's randomUUID only; uuid's v3, v4,
+// v5, v7, validate, version, NIL and MAX, without options; instanceof Date of what may be a Date.
 func TestCheckDomainLibraries(t *testing.T) {
 	cases := []struct{ src, want string }{
 		{"import { createHash } from \"node:crypto\"\n", "gode supports randomUUID"},
 		{"import { randomUUID } from \"node:crypto\"\nexport const id: number = randomUUID()\n", "type string is not assignable to number"},
 		{"export function f(n: number): boolean { return n instanceof Date }\n", "instanceof Date needs a Date"},
+		{"import { v1 } from \"uuid\"\n", "uuid's \"v1\" is not supported"},
+		{"import * as uuid from \"uuid\"\n", "import the names, as import { name } from \"uuid\""},
+		{"import { v7 } from \"uuid\"\nexport const id = v7({ msecs: 1 })\n", "options and buffers are not supported"},
+		{"import { v5 } from \"uuid\"\nexport const id = v5(\"a\", v5.OID)\n", "has DNS and URL"},
+		{"import { version } from \"uuid\"\nexport const n: string = version(\"x\")\n", "type number is not assignable to string"},
+		{"import { v5 } from \"uuid\"\nexport const id = v5(1, v5.DNS)\n", "expected string, got number"},
 		{"import { ok, type Result } from \"neverthrow\"\nexport function f(): Result<void, Error> { return ok(1) }\n", "expected undefined, got number"},
 	}
 	for _, c := range cases {
