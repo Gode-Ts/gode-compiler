@@ -512,6 +512,10 @@ func Assignable(src, dst *Type) bool {
 		// A schema passes as a ZodType of what it reads, or ZodTypeAny.
 		return dst.Zod.Out.Kind == KUnknown || Assignable(src.Zod.Out, dst.Zod.Out)
 	}
+	if zodStandard(src, dst) {
+		// A zod schema where a Standard Schema is read.
+		return true
+	}
 	if IsHTML(dst) && src.Kind == KNull {
 		// React renders null as nothing: return null of a component.
 		return true

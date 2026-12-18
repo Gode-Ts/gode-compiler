@@ -323,3 +323,44 @@ export function main(): void {
 		t.Errorf("output differs\n--- node\n%s--- go\n%s", want, got)
 	}
 }
+
+// TestWorkspaceLibraryNames: a package that imports z from "zod/v3", and
+// passes it on, and a program that imports z from "zod" each keep their
+// own: the package's schemas are zod 3's and the program's zod 4's.
+func TestWorkspaceLibraryNames(t *testing.T) {
+	ws := t.TempDir()
+	write := func(name, content string) {
+		p := filepath.Join(ws, name)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("pnpm-workspace.yaml", "packages:\n  - \"apps/*\"\n  - \"packages/*\"\n")
+	write("packages/v3/package.json", `{"name": "@w/v3", "exports": "./src/index.ts"}`)
+	write("packages/v3/src/index.ts", "import { z } from \"zod/v3\"\nexport { z } from \"zod/v3\"\nexport const Old = z.string().min(2)\n")
+	write("packages/uses/package.json", `{"name": "@w/uses", "exports": "./src/index.ts"}`)
+	write("packages/uses/src/index.ts", "import { z } from \"@w/v3\"\nexport const Older = z.number()\n")
+	write("apps/app/src/main.ts", "import { Old } from \"@w/v3\"\nimport { Older } from \"@w/uses\"\nimport { z } from \"zod\"\nconst New = z.string().min(2)\nexport function main(): void {\n  console.log(Old.safeParse(\"x\").success, New.safeParse(\"x\").success, Older.safeParse(1).success)\n}\n")
+	os.MkdirAll(filepath.Join(ws, "apps/app/node_modules/@w"), 0o755)
+	for _, n := range []string{"v3", "uses"} {
+		os.Symlink(filepath.Join("..", "..", "..", "..", "packages", n), filepath.Join(ws, "apps/app/node_modules/@w", n))
+	}
+	cfg := config.Default().WithPackage("main")
+	cfg.NPMRoot = filepath.Join(ws, "apps/app")
+	result := compiler.CompileDir(filepath.Join(ws, "apps/app/src"), cfg)
+	if result.Diagnostics.HasErrors() {
+		t.Fatal(result.Diagnostics.String())
+	}
+	for _, line := range strings.Split(result.Go, "\n") {
+		switch {
+		case strings.HasPrefix(line, "var modNew") && strings.Contains(line, "godeZ3("):
+			t.Errorf("the program's schema is zod 4's: %s", line)
+		case strings.HasPrefix(line, "var modOld") && !strings.Contains(line, "godeZ3("):
+			t.Errorf("the packages' schemas are zod 3's: %s", line)
+		}
+	}
+	if !strings.Contains(result.Go, "godeZ3(") {
+		t.Errorf("no zod 3 schema:\n%s", result.Go)
+	}
+}

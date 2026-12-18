@@ -427,3 +427,53 @@ func (g *gen) zodMethod(e *syntax.CallExpr, method string, recv func() string, a
 	}
 	panic("gen: zod method " + method)
 }
+
+// zodStandard is the zod schema expr as the Standard Schema to: its
+// validate parses with the schema, giving { value } or { issues }.
+func (g *gen) zodStandard(expr string, from, to *check.Type) string {
+	g.zodHelpers()
+	sh := check.StandardOf(to)
+	lit := func(t *check.Type) string { return strings.TrimPrefix(g.goType(t), "*") }
+	field := func(st *check.Type, name string) *check.Field { return check.FieldOf(st.Struct, name) }
+	slot := func(f *check.Field) *check.Type {
+		if f.Optional {
+			return check.NullableOf(f.Type)
+		}
+		return f.Type
+	}
+	value := field(sh.Success, "value").Type
+	out := "out"
+	if value.Kind != check.KUnknown || len(value.Members) > 0 {
+		out = g.zodAs("out", value)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "func() %s {\n", g.goType(to))
+	fmt.Fprintf(&b, "zs := %s\n", expr)
+	fmt.Fprintf(&b, "p := &%s{}\n", lit(sh.Props))
+	if f := field(sh.Props, "version"); f != nil {
+		fmt.Fprintf(&b, "p.%s = %s\n", f.GoName, g.convert("1.0", check.Number, slot(f)))
+	}
+	if f := field(sh.Props, "vendor"); f != nil {
+		fmt.Fprintf(&b, "p.%s = %s\n", f.GoName, g.convert(`"zod"`, check.String, slot(f)))
+	}
+	vf := field(sh.Props, "validate")
+	fmt.Fprintf(&b, "p.%s = func(v any) %s {\n", vf.GoName, g.goType(sh.Result))
+	b.WriteString("out, zerr := godeZParse(zs, v)\nif zerr != nil {\n")
+	issues := field(sh.Failure, "issues")
+	fmt.Fprintf(&b, "issues := %s{}\n", g.goType(issues.Type))
+	b.WriteString("for _, zi := range zerr.Issues {\n")
+	fmt.Fprintf(&b, "i := &%s{}\n", lit(sh.Issue))
+	if f := field(sh.Issue, "message"); f != nil {
+		fmt.Fprintf(&b, "i.%s = %s\n", f.GoName, g.convert("zi.Message", check.String, slot(f)))
+	}
+	if f := field(sh.Issue, "path"); f != nil {
+		fmt.Fprintf(&b, "i.%s = %s\n", f.GoName, g.convert("zi.Path", check.ArrayOf(check.Unknown), slot(f)))
+	}
+	b.WriteString("issues = append(issues, i)\n}\n")
+	fmt.Fprintf(&b, "f := &%s{}\nf.%s = %s\nreturn f\n}\n", lit(sh.Failure), issues.GoName, g.convert("issues", issues.Type, slot(issues)))
+	vfield := field(sh.Success, "value")
+	fmt.Fprintf(&b, "s := &%s{}\ns.%s = %s\nreturn s\n}\n", lit(sh.Success), vfield.GoName, g.convert(out, value, slot(vfield)))
+	sf := field(to, "~standard")
+	fmt.Fprintf(&b, "return &%s{%s: p}\n}()", lit(to), sf.GoName)
+	return b.String()
+}

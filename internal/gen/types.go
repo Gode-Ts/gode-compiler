@@ -209,6 +209,9 @@ func (g *gen) convert(expr string, from, to *check.Type) string {
 	if out, ok := g.toUnknown(expr, from, to); ok {
 		return out
 	}
+	if check.IsZodSchema(from) && check.StandardOf(check.NonNull(to)) != nil {
+		return g.zodStandard(expr, from, check.NonNull(to))
+	}
 	if from.Kind == check.KNull && check.IsHTML(to) {
 		// null as a React node: nothing.
 		return `""`

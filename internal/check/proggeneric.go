@@ -180,6 +180,7 @@ func (c *Checker) progGenericCall(e *syntax.CallExpr, tmpl *FuncInfo, awaited bo
 			c.diags = c.diags[:mark]
 		}
 	}
+	c.zodAsStandard(fd.TypeParams, bind)
 	for _, tp := range fd.TypeParams {
 		if bind[tp.Name] != nil {
 			continue

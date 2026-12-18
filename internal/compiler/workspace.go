@@ -148,6 +148,7 @@ func nativeWorkspace(files []*syntax.File, cfg config.Config, srcDir string, npm
 			out.linked[p.dir] = p.name
 		}
 	}
+	libLocals(out.files, out.original)
 	return out
 }
 
@@ -817,4 +818,71 @@ func markExported(f *syntax.File, names []string) {
 			v.Exported = true
 		}
 	}
+}
+
+// libLocals names apart a local name that files import from different
+// modules gode provides, as z from "zod" in the program and from
+// "zod/v3" in a package: the names of the program are one namespace, so
+// the files of the later module call theirs z__2, which messages show as
+// z.
+func libLocals(files []*syntax.File, original map[string]string) {
+	first := map[string]string{} // local name -> the module it is from
+	for _, f := range files {
+		renames := map[string]string{}
+		for _, imp := range f.Imports {
+			if !libraryImport(imp) {
+				continue
+			}
+			locals := append([]string{imp.Default, imp.Namespace}, imp.Locals...)
+			for _, l := range locals {
+				if l == "" {
+					continue
+				}
+				src, seen := first[l]
+				if !seen {
+					first[l] = imp.Source
+					continue
+				}
+				if src == imp.Source {
+					continue
+				}
+				// The same module keeps one name across files.
+				key := l + "\x00" + imp.Source
+				n, ok := first[key]
+				if !ok {
+					n = fmt.Sprintf("%s__%d", l, len(first))
+					first[key] = n
+					if original != nil {
+						original[n] = l
+					}
+				}
+				renames[l] = n
+			}
+		}
+		if len(renames) == 0 {
+			continue
+		}
+		for _, imp := range f.Imports {
+			if !libraryImport(imp) {
+				continue
+			}
+			for _, p := range []*string{&imp.Default, &imp.Namespace} {
+				if n, ok := renames[*p]; ok && first[*p+"\x00"+imp.Source] == n {
+					*p = n
+				}
+			}
+			for i, l := range imp.Locals {
+				if n, ok := renames[l]; ok && first[l+"\x00"+imp.Source] == n {
+					imp.Locals[i] = n
+				}
+			}
+		}
+		renameWith(f, renames)
+	}
+}
+
+// libraryImport reports an import of a module gode provides, as "zod" or
+// "node:util": not of a file of the program, nor of a package.
+func libraryImport(imp *syntax.Import) bool {
+	return !imp.TypeOnly && !bareImport(imp.Source) && !strings.HasPrefix(imp.Source, ".") && !strings.HasPrefix(imp.Source, "/")
 }

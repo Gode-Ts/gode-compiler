@@ -1131,9 +1131,17 @@ character(s)"), and a union that reports its first option that read the
 input's type. A program may import both, as a package of zod 3 in a
 program of zod 4: each schema has the issues of the zod whose `z` made
 it, and the schemas made from it (`.optional()`, `.min()`, `.array()`)
-too.
+too, also when a package of the workspace passes zod 3's `z` on and the
+program imports zod 4's as `z` as well.
 
-Not supported: the async methods, `z.record`, `z.tuple`, discriminated
+A schema passes where a Standard Schema is read (`StandardSchemaV1`, an
+interface with a `"~standard"` property whose `validate` gives `{ value
+}` or `{ issues }`), as zod's schemas implement it: `vendor` is `"zod"`,
+`version` 1, and `validate` parses, giving the value read or the issues'
+messages and paths. A generic `S extends StandardSchemaV1` inferred from
+a schema reads what the schema does (`S["~standard"]["types"]`).
+
+Not supported: the async methods, `z.tuple`, discriminated
 unions, `superRefine`, messages written as functions, and the issue
 properties of `ctx.addIssue` other than `code`, `message` and `path`.
 `null` and `undefined` are told apart (`parse(undefined)` reports
