@@ -620,7 +620,9 @@ func dataCovariant(src, dst *Type, depth int) bool {
 		return false
 	}
 	elem := func(s, d *Type) bool {
-		return Identical(s, d) || dataCovariant(s, d, depth+1) || d.Kind == KUnknown && len(d.Members) == 0 && s.Kind != KVoid
+		return Identical(s, d) || dataCovariant(s, d, depth+1) || d.Kind == KUnknown && len(d.Members) == 0 && s.Kind != KVoid ||
+			s.Kind == KFunc && d.Kind == KFunc && resultFuncFits(s.Func, d.Func) ||
+			s.Kind == KStruct && d.Kind == KRecord && RecordFields(s.Struct, d.Elem)
 	}
 	switch {
 	case src.Kind == KNullable && dst.Kind == KNullable:
@@ -645,15 +647,23 @@ func dataCovariant(src, dst *Type, depth int) bool {
 		return true
 	case src.Kind == KStruct && dst.Kind == KStruct:
 		s, d := src.Struct, dst.Struct
-		if !plainData(s) || !plainData(d) || len(s.Fields) != len(d.Fields) {
+		if !plainData(s) || !plainData(d) {
 			return false
+		}
+		for _, g := range s.Fields {
+			if fieldOf(d, g.Name) == nil {
+				return false
+			}
 		}
 		for _, f := range d.Fields {
 			g := fieldOf(s, f.Name)
-			if g == nil || g.Optional != f.Optional || g.Literal != f.Literal {
+			if g == nil && f.Optional {
+				continue // not there: undefined
+			}
+			if g == nil || g.Optional && !f.Optional || g.Literal != f.Literal {
 				return false
 			}
-			if f.Optional && !Identical(g.Type, f.Type) {
+			if g.Optional && f.Optional && !Identical(g.Type, f.Type) {
 				// Go holds an optional property as a pointer; only one
 				// of the same type is copied as it is.
 				return false

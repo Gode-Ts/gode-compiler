@@ -1,0 +1,7 @@
+{"level":30,"app":"x","name":"nuevo","message":"ok"}
+{"level":30,"app":"x","name":"nuevo","a":1}
+{"level":30,"app":"x","name":"nuevo"}
+{"level":40,"app":"x","name":"nuevo","message":42}
+{"level":30,"app":"x","name":"nuevo","step":1,"message":"propio","message":"gana el argumento"}
+{"level":50,"app":"x","name":"nuevo","message":"unknown level verbose"}
+{"level":50,"app":"x","name":"nuevo","message":"default level:verbose must be included in custom levels"}

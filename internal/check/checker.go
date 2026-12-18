@@ -283,6 +283,9 @@ type Info struct {
 	// Hoists are the callbacks made of a call's result, xs.sort(byKeys(f)):
 	// the call runs once, into Sym, before the method's.
 	Hoists map[*syntax.ArrowFunc]*Hoist
+	// DynCalls are x[k](...) of a class's instance: a call of the method
+	// k names.
+	DynCalls map[*syntax.CallExpr]*DynCall
 	// DateFormats are the formats of toLocaleDateString and its kin, by
 	// call, and of new Intl.DateTimeFormat.
 	DateFormats map[syntax.Expr]*DateFormat
@@ -693,6 +696,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 			NarrowTypes:  map[*syntax.BinaryExpr]*Type{},
 			Lookups:      map[syntax.Expr]bool{},
 			Hoists:       map[*syntax.ArrowFunc]*Hoist{},
+			DynCalls:     map[*syntax.CallExpr]*DynCall{},
 			DateFormats:  map[syntax.Expr]*DateFormat{},
 			JSX:          map[*syntax.JSXElement]*JSXInfo{},
 			Actions:      map[*syntax.JSXAttr]*ActionInfo{},

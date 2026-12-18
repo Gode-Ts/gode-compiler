@@ -230,6 +230,20 @@ func compileOnce(sources []sourceFile, cfg config.Config, srcDir string, npmDirs
 		}
 		files = append(files, file)
 	}
+	if original, diags := bindPino(files); original != nil || len(diags) > 0 {
+		// pino is TypeScript of its own, added to the program; the files
+		// that import it name what it declares.
+		result.Diagnostics = append(result.Diagnostics, diags...)
+		if diags.HasErrors() {
+			return result, linked, asked
+		}
+		defer func() { unrename(result.Diagnostics, original) }()
+		file, diags := syntax.Parse(filepath.Join(srcDir, check.PinoFile), []byte(check.PinoSource))
+		if diags.HasErrors() {
+			panic(fmt.Sprintf("pino does not parse: %v", diags))
+		}
+		files = append(files, file)
+	}
 	if typings, diags := packageTypings(files, cfg, srcDir, npmPaths); len(typings) > 0 || len(diags) > 0 {
 		files = append(files, typings...)
 		result.Diagnostics = append(result.Diagnostics, diags...)
@@ -308,7 +322,7 @@ func compileOnce(sources []sourceFile, cfg config.Config, srcDir string, npmDirs
 // packageTypings reads the declarations of imported npm packages that the
 // program does not declare itself.
 func packageTypings(files []*syntax.File, cfg config.Config, srcDir string, more []string) ([]*syntax.File, diagnostics.List) {
-	declared := map[string]bool{"gopress": true, "gonext": true, check.SQLiteModule: true, "zod": true, "zod/v3": true, "neverthrow": true, "node:crypto": true, "uuid": true}
+	declared := map[string]bool{"gopress": true, "gonext": true, check.SQLiteModule: true, "zod": true, "zod/v3": true, "neverthrow": true, "node:crypto": true, "uuid": true, check.PinoModule: true}
 	for _, f := range files {
 		for _, m := range f.Modules {
 			declared[m.Name] = true
@@ -431,4 +445,55 @@ func importsModule(files []*syntax.File, name string) bool {
 		}
 	}
 	return false
+}
+
+// bindPino takes the imports of pino out of the files, which then name
+// what check.PinoSource declares: original maps those names back to the
+// ones the files gave, for diagnostics, and is nil when no file imports
+// pino.
+func bindPino(files []*syntax.File) (original map[string]string, diags diagnostics.List) {
+	for _, f := range files {
+		var kept []*syntax.Import
+		names := map[string]string{}
+		for _, imp := range f.Imports {
+			if imp.Source != check.PinoModule {
+				kept = append(kept, imp)
+				continue
+			}
+			if imp.Namespace != "" {
+				diags = append(diags, diagnostics.Errorf(f.Path, diagnostics.Position{Line: imp.Pos.Line, Column: imp.Pos.Col}, "GODE_SUBSET_001", "import pino by its names, as import pino, { type Logger } from \"pino\""))
+				continue
+			}
+			bind := func(name, as string) {
+				to, ok := check.PinoExports[name]
+				if !ok {
+					diags = append(diags, diagnostics.Errorf(f.Path, diagnostics.Position{Line: imp.Pos.Line, Column: imp.Pos.Col}, "GODE_BIND_003", "pino has no export %q gode supports", name))
+					return
+				}
+				names[as] = to
+				if original == nil {
+					original = map[string]string{}
+				}
+				original[to] = as
+			}
+			if imp.Default != "" {
+				bind("default", imp.Default)
+			}
+			for i, name := range imp.Names {
+				as := name
+				if i < len(imp.Locals) && imp.Locals[i] != "" {
+					as = imp.Locals[i]
+				}
+				bind(name, as)
+			}
+			if original == nil {
+				original = map[string]string{}
+			}
+		}
+		if len(kept) != len(f.Imports) {
+			f.Imports = kept
+			renameWith(f, names)
+		}
+	}
+	return original, diags
 }

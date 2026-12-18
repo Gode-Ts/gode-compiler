@@ -1,0 +1,6 @@
+a - {} true
+1
+b warn {"intento":2,"quien":"yo"} true
+boom
+c - {} false
+x

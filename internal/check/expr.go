@@ -826,6 +826,11 @@ func (c *Checker) call0(e *syntax.CallExpr, awaited bool) *Type {
 	if t, ok := c.symbolIterator(e); ok {
 		return t
 	}
+	if ix, ok := e.Fn.(*syntax.IndexExpr); ok {
+		if t, ok := c.dynCall(e, ix, awaited); ok {
+			return t
+		}
+	}
 	switch fn := e.Fn.(type) {
 	case *syntax.Ident:
 		if fn.Name == "super" {

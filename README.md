@@ -69,6 +69,12 @@ Generated Go keeps TypeScript semantics where the languages differ:
   methods: a call with a property's name, `prop(s, "size")` or
   `emit("saved", payload)`, makes an instance with `K` that name, where
   `obj[key]` reads that property and `Events[K]` is its type.
+- `x[k](args)` of a class's instance, with `k` a string
+  (`logger[level](msg)`): gode holds a union of string literals as a
+  string, so the call is of whichever method of the class, or of those it
+  extends, `k` names among those that take the arguments, all of which
+  return one type; a key that names none throws a `TypeError`. The
+  arguments are not arrow functions or spreads.
 - `new Array<T>(n)` (its elements start at `T`'s zero value, which
   `fill` usually replaces) and `xs.fill(v, start?, end?)`.
 - `Partial<Record<K, V>>` is the record: its keys may be missing already.
@@ -1142,6 +1148,38 @@ name in a namespace (`v3.DNS`, `v5.URL` or a UUID), and `validate`,
 (`v7({ msecs })`, `v4(undefined, buf)`), `v1`, `v6`, `parse` and
 `stringify` are not supported.
 
+## pino
+
+The npm package `pino` is compiled to Go, not run in goja: a logger writes
+a JSON line to stdout for each message at its level or above, as pino 10
+does by default.
+
+```ts
+import pino, { type Logger, type LoggerOptions } from "pino"
+
+const logger: Logger = pino({ name: "api", level: "debug" })
+logger.info("listening")
+logger.child({ requestId }).error({ err, operation }, "failed")
+logger[level]({ durationMs }, "done")   // level: "info" | "warn" | ...
+```
+
+Lines are pino's, key for key: `level`, `time`, the `pid` and `hostname`
+of `base` (or the `base` given, none for `base: null`), `name`, the
+bindings of each child, the object's properties and `msg`. An `Error`, as
+the object or under `err`, is written as pino's serializer writes it
+(`type`, `message` and `stack` with their causes', then its own
+properties), but its stack has no frames, as no `.stack` in gode
+has. The options are `level`, `name`, `base`, `timestamp`
+(`true`/`false`), `enabled`, `messageKey` and `errorKey`; loggers have
+the six level methods and `silent`, `child(bindings)`, `level` (read and
+set; a child's is its parent's until set) and `isLevelEnabled`. The types
+`Logger`, `LoggerOptions`, `Level`, `LevelWithSilent` and `Bindings` are
+imported by name. Lines are written in order with the program's other
+output, where pino's default stream writes them a moment later. A
+format string with arguments (`info("%s ok", name)`), transports,
+`destination`, serializers, redaction, mixins and custom levels are not
+supported.
+
 ## Workspaces (monorepos)
 
 In a pnpm workspace (`pnpm-workspace.yaml`) or an npm/yarn one
@@ -1185,7 +1223,8 @@ and the packages only it imported are not compiled either. Zentra's
 `@zentra-os/core`, `@zentra-os/runtime-errors` and
 `@zentra-os/domain-primitives` compile, with the `@zentra-os/result`
 (neverthrow, zod 3), `@zentra-os/zod-primitives` and `uuid` it imports,
-with no goja. A generic function that is never called
+with no goja, and so does `@zentra-os/logs` (pino) but its
+`withOperationLog`. A generic function that is never called
 is never checked, signature included, so a package's unused generic
 helpers do not keep it from compiling. `GODE_LINKED_ERRORS=1`
 shows the errors of linked packages instead. A
@@ -1283,7 +1322,13 @@ type), is `unknown`, and an index signature over it, `ZentraJsonObject`, is a
 `Record<string, unknown>`. As in TypeScript, `Result<{ item: InboxItem }>`
 can be given where `Result<ZentraJsonValue>` or `Result<ZentraJsonObject>`
 is expected: Go copies it into the other's members. The same goes for plain
-objects with the same properties and for arrays and records of them. A
+objects with the same properties and for arrays and records of them, an
+object that leaves out optional properties of the other (they are
+undefined) or has one of them as a property that is there, an object
+where a `Record` is expected, and a function returning a `Result` where
+one returning another it passes as is expected: an object literal with
+arrows given to a generic function, `run({ name, run: () => okAsync(1) })`
+for `Input<T>`, is typed before `T` is known. A
 const of data, such as `const emptyResult: Result<JsonObject>`, is read once
 as its type.
 

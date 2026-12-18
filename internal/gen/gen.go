@@ -883,6 +883,10 @@ func (g *gen) exprStmt(e syntax.Expr) {
 		// list.push(x) on an entry of a Map: the entry is list again.
 		defer g.line(g.expr(set))
 	}
+	if dc := g.info.DynCalls[call]; dc != nil {
+		g.dynCall(call, dc, true)
+		return
+	}
 	if g.callStmt(call) {
 		return
 	}

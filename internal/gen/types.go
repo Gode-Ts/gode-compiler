@@ -57,7 +57,13 @@ func (g *gen) goType(t *check.Type) string {
 		for i, p := range t.Func.Params {
 			params[i] = g.goType(p)
 			if t.Func.Rest && i == len(t.Func.Params)-1 {
-				params[i] = "..." + g.goType(p.Elem)
+				if p.Kind != check.KArray {
+					// ...args: TArgs, of a T extends unknown[] not
+					// inferred: unknown values.
+					params[i] = "...any"
+				} else {
+					params[i] = "..." + g.goType(p.Elem)
+				}
 			}
 		}
 		return "func(" + strings.Join(params, ", ") + ")" + g.funcValueResult(t.Func)
@@ -326,7 +332,14 @@ func (g *gen) dataCopy(from, to *check.Type) string {
 		set := map[string]string{}
 		for _, f := range st.Fields {
 			src := check.FieldOf(from.Struct, f.Name)
-			set[f.GoName] = g.convert("v."+src.GoName, src.Type, f.Type)
+			if src == nil {
+				continue // an optional property it has not: undefined
+			}
+			to := f.Type
+			if f.Optional && !src.Optional && !f.Type.IsReference() {
+				to = check.NullableOf(f.Type) // a property that is there
+			}
+			set[f.GoName] = g.convert("v."+src.GoName, src.Type, to)
 		}
 		g.line("return &%s{%s}", strings.TrimPrefix(g.goType(to), "*"), keyedFields(st, set))
 	}

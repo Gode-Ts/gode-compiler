@@ -1,0 +1,3 @@
+>info paso 0 | >warn paso 1 | >error paso 2 | >info por defecto 4
+14,49
+true TypeError

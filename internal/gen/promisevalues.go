@@ -13,6 +13,10 @@ import (
 // callFunc calls f, a function value of type ft, on args, and returns
 // its value: the error it returns, or panics with, fails the caller.
 func (g *gen) callFunc(f string, ft *check.Func, args []string) string {
+	for i := len(args); i < len(ft.Params) && !(ft.Rest && i == len(ft.Params)-1); i++ {
+		// A parameter left out, optional: undefined.
+		args = append(args, g.zero(ft.Params[i]))
+	}
 	call := f + "(" + strings.Join(args, ", ") + ")"
 	if g.info.ValuesThrow && !ft.Async && !ft.Throws {
 		g.helper("godeCallV")

@@ -9,6 +9,9 @@ import (
 )
 
 func (g *gen) call(e *syntax.CallExpr) string {
+	if dc := g.info.DynCalls[e]; dc != nil {
+		return g.dynCall(e, dc, false)
+	}
 	if pa := g.info.PromiseAll[e]; pa != nil {
 		return g.promiseAll(pa)
 	}
@@ -614,6 +617,16 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 			fn += "[" + g.goType(g.typeOf(e).Elem) + "]"
 		}
 		return g.checkErr(fn+"("+strings.Join(args, ", ")+")", &check.Func{Result: g.typeOf(e), Throws: true})
+	case "__godePinoBase", "__godePinoBindings", "__godePinoWrite":
+		g.helper("godePino")
+		ft := &check.Func{Params: []*check.Type{check.Number, check.Bool, check.String, check.String, check.String, check.Unknown, check.Unknown}}
+		if name == "__godePinoBindings" {
+			ft.Params = []*check.Type{check.Unknown, check.Unknown}
+		}
+		args := g.seq(len(e.Args), func(i int) string {
+			return g.convert(g.expr(e.Args[i]), g.typeOf(e.Args[i]), ft.Params[i])
+		})
+		return strings.Replace(name, "__godePino", "godePino", 1) + "(" + strings.Join(args, ", ") + ")"
 	case "renderToStaticMarkup":
 		return arg(0)
 	case "structuredClone":
