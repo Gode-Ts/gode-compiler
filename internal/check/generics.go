@@ -627,8 +627,8 @@ func typeID(t *Type) string {
 			// A schema, by what it reads.
 			return "zod(" + typeID(t.Zod.Out) + "," + typeID(orUnknown(t.Zod.In)) + ")"
 		}
-		if IsResult(t) {
-			return "result(" + typeID(t.Members[0]) + "," + typeID(t.Members[1]) + ")"
+		if IsResultLike(t) {
+			return t.Lib + "(" + typeID(t.Members[0]) + "," + typeID(t.Members[1]) + ")"
 		}
 	case KTuple:
 		var m []string

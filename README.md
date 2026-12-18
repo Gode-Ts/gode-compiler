@@ -1077,8 +1077,31 @@ error, and `ok(v)`, `err(e)`, `isOk`, `isErr`, `value` and `error` (after
 `_unsafeUnwrap` and `_unsafeUnwrapErr` do what neverthrow does. Where a
 `Result` is expected, `ok(v)` and `err(e)` are checked against it, and the
 branches of `c ? ok(a) : err(b)` make one `Result`; `ok(undefined)` is a
-`Result<void, E>`. `ResultAsync`, `okAsync`, `fromThrowable`, `safeTry` and
-`combine` are not supported yet.
+`Result<void, E>`.
+
+A `ResultAsync<T, E>` is a promise of a `Result`. gode runs async code in
+order, so it holds the `Result` it settles to: `okAsync(v)` and
+`errAsync(e)` make one, a function or a port method may return one
+without being `async`, and `await` gives its `Result` (`match` and
+`unwrapOr` give their value). Its `map`, `mapErr`, `andThen` and `orElse`
+give a `ResultAsync`, and their callback may return a `Result` or a
+`ResultAsync`; `result.asyncAndThen(f)` chains a `Result` into one:
+
+```ts
+byId(id: string): ResultAsync<Item, Error> {
+  const found = this.items.find((i) => i.id === id)
+  return found === undefined ? errAsync(new NotFound(id)) : okAsync(found)
+}
+
+const renamed = await repo
+  .byId(id)
+  .andThen((item) => validate(name).map((n) => ({ ...item, name: n })))
+  .andThen((item) => repo.save(item))
+```
+
+Async callbacks (`map(async (v) => ...)`), `ResultAsync.fromPromise`,
+`fromSafePromise`, `fromThrowable`, `safeTry` and `combine` are not
+supported yet.
 
 `import { randomUUID } from "node:crypto"` is Go's `crypto/rand`: a
 random UUID of version 4.

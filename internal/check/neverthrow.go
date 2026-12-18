@@ -13,10 +13,14 @@ type Neverthrow struct{}
 
 // The library types of neverthrow.
 const (
-	LibResult    = "neverthrow.Result"
-	LibNever     = "never"
-	libResultFn  = "neverthrow.fn"  // ok and err, called bare
-	libResultMod = "neverthrow.mod" // import * as nt
+	LibResult = "neverthrow.Result"
+	// LibResultAsync is a ResultAsync<T, E>: a promise of a Result. gode
+	// runs async code in order, so it holds the Result it settles to, as
+	// a Result does; await reads it as that Result.
+	LibResultAsync = "neverthrow.ResultAsync"
+	LibNever       = "never"
+	libResultFn    = "neverthrow.fn"  // ok and err, called bare
+	libResultMod   = "neverthrow.mod" // import * as nt
 )
 
 // Never is the type of a value there never is: the error of ok(v), the
@@ -30,6 +34,26 @@ func ResultOf(t, e *Type) *Type {
 
 // IsResult reports whether t is a Result of neverthrow.
 func IsResult(t *Type) bool { return t != nil && t.Kind == KLib && t.Lib == LibResult }
+
+// ResultAsyncOf is ResultAsync<t, e>.
+func ResultAsyncOf(t, e *Type) *Type {
+	return &Type{Kind: KLib, Lib: LibResultAsync, Members: []*Type{t, e}}
+}
+
+// IsResultAsync reports whether t is a ResultAsync of neverthrow.
+func IsResultAsync(t *Type) bool { return t != nil && t.Kind == KLib && t.Lib == LibResultAsync }
+
+// IsResultLike reports whether t is a Result or a ResultAsync, which Go
+// holds alike.
+func IsResultLike(t *Type) bool { return IsResult(t) || IsResultAsync(t) }
+
+// resultLike is a Result, or a ResultAsync when async, of t and e.
+func resultLike(async bool, t, e *Type) *Type {
+	if async {
+		return ResultAsyncOf(t, e)
+	}
+	return ResultOf(t, e)
+}
 
 // ResultValue and ResultError are the T and the E of a Result<T, E>.
 func ResultValue(t *Type) *Type { return t.Members[0] }
@@ -56,13 +80,13 @@ func (Neverthrow) Bind(c *Checker, imp *syntax.Import) bool {
 			local = imp.Locals[i]
 		}
 		switch name {
-		case "ok", "err":
+		case "ok", "err", "okAsync", "errAsync":
 			fn(local, name)
 		case "Result", "Ok", "Err":
 			c.resultTypes[local] = "Result"
-		case "ResultAsync", "okAsync", "errAsync", "fromThrowable", "fromPromise", "fromSafePromise", "fromAsyncThrowable", "safeTry", "combine", "combineWithAllErrors":
+		case "ResultAsync", "fromThrowable", "fromPromise", "fromSafePromise", "fromAsyncThrowable", "safeTry", "combine", "combineWithAllErrors":
 			// Bound so that a file that imports them compiles; using
-			// them is an error.
+			// them is an error. ResultAsync is a type too.
 			if name == "ResultAsync" {
 				c.resultTypes[local] = "ResultAsync"
 			}
@@ -83,15 +107,11 @@ func (c *Checker) resultTypeRef(te *syntax.TypeExpr) (*Type, bool) {
 	if !ok {
 		return nil, false
 	}
-	if kind == "ResultAsync" {
-		c.errorf(te.Pos, "GODE_SUBSET_001", "ResultAsync is not supported yet")
-		return Invalid, true
-	}
 	if len(te.Args) != 2 {
-		c.errorf(te.Pos, "GODE_TYPE_001", "Result needs the type of its value and of its error, as Result<User, Error>")
+		c.errorf(te.Pos, "GODE_TYPE_001", "%s needs the type of its value and of its error, as %s<User, Error>", kind, kind)
 		return Invalid, true
 	}
-	return ResultOf(c.resolveType(te.Args[0]), c.resolveType(te.Args[1])), true
+	return resultLike(kind == "ResultAsync", c.resolveType(te.Args[0]), c.resolveType(te.Args[1])), true
 }
 
 func (Neverthrow) Member(c *Checker, e *syntax.MemberExpr, recv *Type) (*Type, bool) {
@@ -123,7 +143,7 @@ func (Neverthrow) Call(c *Checker, e *syntax.CallExpr, recv *Type, method string
 	if method == "" && recv.Kind == KLib && len(recv.Lib) > len(libResultFn) && recv.Lib[:len(libResultFn)] == libResultFn {
 		return c.resultFn(e, recv.Lib[len(libResultFn)+1:]), true
 	}
-	if !IsResult(recv) {
+	if !IsResultLike(recv) {
 		return nil, false
 	}
 	return c.resultMethod(e, recv, method), true
@@ -133,8 +153,13 @@ func (Neverthrow) Call(c *Checker, e *syntax.CallExpr, recv *Type, method string
 // is one: v is checked as a T.
 func (c *Checker) resultFn(e *syntax.CallExpr, name string) *Type {
 	expected := c.callExpected
+	async := name == "okAsync" || name == "errAsync"
+	if async {
+		// okAsync(v) is ok(v), as a ResultAsync.
+		name = name[:len(name)-len("Async")]
+	}
 	if name != "ok" && name != "err" {
-		c.errorf(e.Pos, "GODE_SUBSET_001", "neverthrow's %s is not supported yet; gode supports Result, ok and err", name[len("unsupported."):])
+		c.errorf(e.Pos, "GODE_SUBSET_001", "neverthrow's %s is not supported yet; gode supports Result, ResultAsync, ok, err, okAsync and errAsync", name[len("unsupported."):])
 		c.args(e.Args)
 		return Invalid
 	}
@@ -144,7 +169,9 @@ func (c *Checker) resultFn(e *syntax.CallExpr, name string) *Type {
 		return Invalid
 	}
 	c.Info.Calls[e] = &CallInfo{Kind: CallLib, Builtin: "neverthrow." + name}
-	if expected != nil && IsResult(expected) {
+	if expected != nil && IsResultLike(expected) {
+		// ok gives a Result, okAsync a ResultAsync, of the types expected.
+		expected = resultLike(async, ResultValue(expected), ResultError(expected))
 		want := ResultValue(expected)
 		if name == "err" {
 			want = ResultError(expected)
@@ -167,17 +194,36 @@ func (c *Checker) resultFn(e *syntax.CallExpr, name string) *Type {
 		return Invalid
 	}
 	if name == "ok" {
-		return ResultOf(t, Never)
+		return resultLike(async, t, Never)
 	}
-	return ResultOf(Never, t)
+	return resultLike(async, Never, t)
 }
 
-// resultMethod checks the methods of a Result<T, E>.
+// resultMethod checks the methods of a Result<T, E> and of a
+// ResultAsync<T, E>, whose map, mapErr, andThen and orElse give a
+// ResultAsync, and whose match and unwrapOr are awaited.
 func (c *Checker) resultMethod(e *syntax.CallExpr, recv *Type, method string) *Type {
 	t, er := ResultValue(recv), ResultError(recv)
+	async := IsResultAsync(recv)
+	builtin := method
+	if method == "asyncAndThen" && !async {
+		// result.asyncAndThen(f): andThen with f giving a ResultAsync.
+		builtin = "andThen"
+	}
 	info := func(res *Type) *Type {
-		c.Info.Calls[e] = &CallInfo{Kind: CallLib, Builtin: "neverthrow.result." + method, Recv: recv}
+		c.Info.Calls[e] = &CallInfo{Kind: CallLib, Builtin: "neverthrow.result." + builtin, Recv: recv}
+		if async && (method == "match" || method == "unwrapOr") {
+			c.awaitable[e] = true
+		}
 		return res
+	}
+	switch method {
+	case "isOk", "isErr", "_unsafeUnwrap", "_unsafeUnwrapErr":
+		if async {
+			c.errorf(e.Pos, "GODE_TYPE_002", "ResultAsync has no %s: await it for its Result", method)
+			c.args(e.Args)
+			return Invalid
+		}
 	}
 	argc := func(n int) bool {
 		if len(e.Args) != n {
@@ -241,7 +287,7 @@ func (c *Checker) resultMethod(e *syntax.CallExpr, recv *Type, method string) *T
 		if u.Kind == KInvalid {
 			return Invalid
 		}
-		return info(ResultOf(u, er))
+		return info(resultLike(async, u, er))
 	case "mapErr":
 		if !argc(1) {
 			return Invalid
@@ -250,8 +296,11 @@ func (c *Checker) resultMethod(e *syntax.CallExpr, recv *Type, method string) *T
 		if f.Kind == KInvalid {
 			return Invalid
 		}
-		return info(ResultOf(t, f))
-	case "andThen", "orElse":
+		return info(resultLike(async, t, f))
+	case "andThen", "orElse", "asyncAndThen":
+		if method == "asyncAndThen" && async {
+			break
+		}
 		if !argc(1) {
 			return Invalid
 		}
@@ -263,24 +312,32 @@ func (c *Checker) resultMethod(e *syntax.CallExpr, recv *Type, method string) *T
 		if r.Kind == KInvalid {
 			return Invalid
 		}
-		if !IsResult(r) {
+		switch {
+		case method == "asyncAndThen" && !IsResultAsync(r):
+			c.errorf(e.Args[0].ExprPos(), "GODE_TYPE_002", "asyncAndThen needs a function that returns a ResultAsync, got %s", r)
+			return Invalid
+		case !async && method != "asyncAndThen" && IsResultAsync(r):
+			c.errorf(e.Args[0].ExprPos(), "GODE_TYPE_002", "%s of a Result needs a function that returns a Result, got %s; use asyncAndThen", method, r)
+			return Invalid
+		case !IsResultLike(r):
 			c.errorf(e.Args[0].ExprPos(), "GODE_TYPE_002", "%s needs a function that returns a Result, got %s", method, r)
 			return Invalid
 		}
+		out := async || IsResultAsync(r)
 		if method == "orElse" {
 			v, ok := joinResultTypes(t, ResultValue(r))
 			if !ok {
 				c.errorf(e.Pos, "GODE_TYPE_002", "orElse: the values %s and %s have no type in common", t, ResultValue(r))
 				return Invalid
 			}
-			return info(ResultOf(v, ResultError(r)))
+			return info(resultLike(out, v, ResultError(r)))
 		}
 		joined, ok := joinResultTypes(er, ResultError(r))
 		if !ok {
 			c.errorf(e.Pos, "GODE_TYPE_002", "andThen: the errors %s and %s have no type in common", er, ResultError(r))
 			return Invalid
 		}
-		return info(ResultOf(ResultValue(r), joined))
+		return info(resultLike(out, ResultValue(r), joined))
 	case "match":
 		if !argc(2) {
 			return Invalid
@@ -297,7 +354,11 @@ func (c *Checker) resultMethod(e *syntax.CallExpr, recv *Type, method string) *T
 		}
 		return info(joined)
 	}
-	c.errorf(e.Pos, "GODE_SUBSET_001", "Result.%s is not supported; gode supports isOk, isErr, map, mapErr, andThen, orElse, match, unwrapOr, value and error", method)
+	if async {
+		c.errorf(e.Pos, "GODE_SUBSET_001", "ResultAsync.%s is not supported; gode supports map, mapErr, andThen, orElse, match and unwrapOr", method)
+	} else {
+		c.errorf(e.Pos, "GODE_SUBSET_001", "Result.%s is not supported; gode supports isOk, isErr, map, mapErr, andThen, asyncAndThen, orElse, match, unwrapOr, value and error", method)
+	}
 	c.args(e.Args)
 	return Invalid
 }
@@ -313,7 +374,7 @@ func joinResultTypes(a, b *Type) (*Type, bool) {
 		return a, true
 	case Identical(a, b):
 		return a, true
-	case IsResult(a) && IsResult(b):
+	case IsResultLike(a) && IsResultLike(b):
 		v, ok := joinResultTypes(ResultValue(a), ResultValue(b))
 		if !ok {
 			return nil, false
@@ -322,7 +383,7 @@ func joinResultTypes(a, b *Type) (*Type, bool) {
 		if !ok {
 			return nil, false
 		}
-		return ResultOf(v, e), true
+		return resultLike(IsResultAsync(a) || IsResultAsync(b), v, e), true
 	case Assignable(a, b):
 		return b, true
 	case Assignable(b, a):

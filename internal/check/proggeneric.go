@@ -216,7 +216,7 @@ func (c *Checker) progGenericCall(e *syntax.CallExpr, tmpl *FuncInfo, awaited bo
 	case inst.Type.Async && !awaited:
 		c.errorf(e.Pos, "GODE_TYPE_002", "async call %q must be awaited", inst.Name)
 	case !inst.Type.Async && awaited:
-		c.errorf(e.Pos, "GODE_TYPE_002", "await target %q must return Promise<T>", inst.Name)
+		c.notAwaitable(e, fmt.Sprintf("await target %q must return Promise<T>", inst.Name))
 	}
 	c.noteCall(e.Pos, inst)
 	c.sendable(e.Args, inst)

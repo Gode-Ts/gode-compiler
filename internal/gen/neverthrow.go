@@ -13,7 +13,7 @@ import (
 
 func (g *gen) resultType(t *check.Type) (string, bool) {
 	switch t.Lib {
-	case check.LibResult:
+	case check.LibResult, check.LibResultAsync:
 		g.helper("godeResult")
 		return "*godeResult", true
 	case check.LibNever:
@@ -84,13 +84,13 @@ func (g *gen) resultCall(e *syntax.CallExpr, ci *check.CallInfo) string {
 			return "&godeResult{}"
 		}
 		if ci.Builtin == "neverthrow.ok" {
-			if check.IsResult(t) && check.ResultValue(t).Kind != check.KLib {
+			if check.IsResultLike(t) && check.ResultValue(t).Kind != check.KLib {
 				v = g.convert(v, at, check.ResultValue(t))
 				at = check.ResultValue(t)
 			}
 			return "&godeResult{ok: true, v: " + g.toAny(v, at) + "}"
 		}
-		if check.IsResult(t) && check.ResultError(t).Kind != check.KLib {
+		if check.IsResultLike(t) && check.ResultError(t).Kind != check.KLib {
 			v = g.convert(v, at, check.ResultError(t))
 			at = check.ResultError(t)
 		}

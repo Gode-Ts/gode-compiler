@@ -1,0 +1,11 @@
+ok a dos v2
+err NotFound: no existe b
+err Error: nombre requerido
+byId a | save a | byId b | byId a
+true 12
+true error: vacío
+total 9
+-1 7
+0
+x!
+10

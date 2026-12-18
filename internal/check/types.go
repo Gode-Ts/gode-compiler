@@ -402,8 +402,12 @@ func (t *Type) str(seen map[*Struct]bool) string {
 	case KRegExp:
 		return "RegExp"
 	case KLib:
-		if IsResult(t) {
-			return "Result<" + t.Members[0].str(seen) + ", " + t.Members[1].str(seen) + ">"
+		if IsResultLike(t) {
+			name := "Result"
+			if IsResultAsync(t) {
+				name = "ResultAsync"
+			}
+			return name + "<" + t.Members[0].str(seen) + ", " + t.Members[1].str(seen) + ">"
 		}
 		return t.Lib
 	case KHandle:
@@ -463,8 +467,8 @@ func Identical(a, b *Type) bool {
 		}
 		return true
 	case KLib:
-		if IsResult(a) && IsResult(b) {
-			return Identical(a.Members[0], b.Members[0]) && Identical(a.Members[1], b.Members[1])
+		if IsResultLike(a) && IsResultLike(b) {
+			return a.Lib == b.Lib && Identical(a.Members[0], b.Members[0]) && Identical(a.Members[1], b.Members[1])
 		}
 		if a.Zod != nil && b.Zod != nil && a.Lib == b.Lib {
 			return Identical(a.Zod.Out, b.Zod.Out)
@@ -493,8 +497,9 @@ func Assignable(src, dst *Type) bool {
 	if src.Kind == KInvalid || dst.Kind == KInvalid || isNeverT(src) {
 		return true
 	}
-	if IsResult(src) && IsResult(dst) {
-		return resultAssignable(src, dst)
+	if IsResultLike(src) && IsResultLike(dst) {
+		// A Result does not pass as a ResultAsync, nor one as the other.
+		return src.Lib == dst.Lib && resultAssignable(src, dst)
 	}
 	if src.Kind == KLib && dst.Kind == KLib && src.Zod != nil && dst.Zod != nil && src.Lib == dst.Lib {
 		// A schema passes as a ZodType of what it reads, or ZodTypeAny.

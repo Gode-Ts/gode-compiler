@@ -554,6 +554,14 @@ type Checker struct {
 	// zodTypes are the types a program imports from zod by their local
 	// names.
 	zodTypes map[string]string
+	// awaitable are the calls that await reads although they do not
+	// return a Promise: match and unwrapOr of a ResultAsync. awaitTarget
+	// is the call an await is checking, and awaitPending the error a call
+	// that returns no Promise would be, which the await reports unless
+	// the call gives a ResultAsync.
+	awaitable    map[*syntax.CallExpr]bool
+	awaitTarget  *syntax.CallExpr
+	awaitPending map[*syntax.CallExpr]string
 	// inTemplate counts the template signatures of generic functions
 	// being read, whose types only guide inference.
 	inTemplate int
@@ -653,7 +661,9 @@ type namedType struct {
 // Check type-checks the files of one package.
 func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 	c := &Checker{
-		condCtx: map[*syntax.BinaryExpr]bool{},
+		condCtx:      map[*syntax.BinaryExpr]bool{},
+		awaitable:    map[*syntax.CallExpr]bool{},
+		awaitPending: map[*syntax.CallExpr]string{},
 		Info: &Info{
 			Types:        map[syntax.Expr]*Type{},
 			Uses:         map[*syntax.Ident]*Symbol{},

@@ -1,6 +1,7 @@
 package check
 
 import (
+	"fmt"
 	"github.com/Gode-Ts/gode-compiler/internal/datefmt"
 	"slices"
 	"strconv"
@@ -313,16 +314,21 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 		}
 		if !ok {
 			// await of a value is the value: a settled promise, such as
-			// the params Next.js passes a page, or a plain value.
+			// the params Next.js passes a page, or a plain value; of a
+			// ResultAsync, its Result.
 			if c.fn == nil || !c.fn.async {
 				c.errorf(e.Pos, "GODE_SUBSET_001", "await is only valid inside async functions")
 			}
-			return c.expr(e.X, expected)
+			t := c.expr(e.X, expected)
+			if IsResultAsync(t) {
+				return ResultOf(ResultValue(t), ResultError(t))
+			}
+			return t
 		}
 		if c.fn == nil || !c.fn.async {
 			c.errorf(e.Pos, "GODE_SUBSET_001", "await is only valid inside async functions")
 		}
-		return c.call(call, true)
+		return c.awaitCall(call)
 	case *syntax.ObjectLit:
 		if t, ok := c.unionSpread(e); ok {
 			return t
@@ -456,7 +462,7 @@ func (c *Checker) unify(pos syntax.Pos, a, b, expected *Type) *Type {
 		return b
 	case isNeverT(b):
 		return a
-	case IsResult(a) && IsResult(b):
+	case IsResultLike(a) && IsResultLike(b):
 		// ok ? ok(v) : err(e): a Result of both.
 		if t, ok := joinResultTypes(a, b); ok {
 			return t
@@ -1144,8 +1150,39 @@ func (c *Checker) args(args []syntax.Expr) {
 
 func (c *Checker) noAwait(e *syntax.CallExpr, awaited bool) {
 	if awaited {
-		c.errorf(e.Pos, "GODE_TYPE_002", "await target must be a call returning Promise<T>")
+		c.notAwaitable(e, "await target must be a call returning Promise<T>")
 	}
+}
+
+// notAwaitable reports that await reads e, which returns no Promise:
+// later, where the await is e's, as e may give a ResultAsync.
+func (c *Checker) notAwaitable(e *syntax.CallExpr, msg string) {
+	if e == c.awaitTarget {
+		c.awaitPending[e] = msg
+		return
+	}
+	c.errorf(e.Pos, "GODE_TYPE_002", "%s", msg)
+}
+
+// awaitCall checks await call: a call of an async function, or one
+// giving a ResultAsync, whose Result await reads, or match or unwrapOr of
+// one.
+func (c *Checker) awaitCall(call *syntax.CallExpr) *Type {
+	outer := c.awaitTarget
+	c.awaitTarget = call
+	t := c.call(call, true)
+	c.awaitTarget = outer
+	msg, pending := c.awaitPending[call]
+	delete(c.awaitPending, call)
+	switch {
+	case IsResultAsync(t):
+		return ResultOf(ResultValue(t), ResultError(t))
+	case c.awaitable[call]:
+		return t
+	case pending:
+		c.errorf(call.Pos, "GODE_TYPE_002", "%s", msg)
+	}
+	return t
 }
 
 func (c *Checker) userCall(e *syntax.CallExpr, fi *FuncInfo, awaited bool) *Type {
@@ -1162,7 +1199,7 @@ func (c *Checker) userCall(e *syntax.CallExpr, fi *FuncInfo, awaited bool) *Type
 		case inst.Type.Async && !awaited:
 			c.errorf(e.Pos, "GODE_TYPE_002", "async call %q must be awaited", inst.Name)
 		case !inst.Type.Async && awaited:
-			c.errorf(e.Pos, "GODE_TYPE_002", "await target %q must return Promise<T>", inst.Name)
+			c.notAwaitable(e, fmt.Sprintf("await target %q must return Promise<T>", inst.Name))
 		}
 		c.noteCall(e.Pos, inst)
 		c.sendable(e.Args, inst)
@@ -1177,7 +1214,7 @@ func (c *Checker) userCall(e *syntax.CallExpr, fi *FuncInfo, awaited bool) *Type
 	case fi.Type.Async && !awaited:
 		c.errorf(e.Pos, "GODE_TYPE_002", "async call %q must be awaited", fi.Name)
 	case !fi.Type.Async && awaited:
-		c.errorf(e.Pos, "GODE_TYPE_002", "await target %q must return Promise<T>", fi.Name)
+		c.notAwaitable(e, fmt.Sprintf("await target %q must return Promise<T>", fi.Name))
 	}
 	c.noteCall(e.Pos, fi)
 	t := c.callArgs(e, fi.Type)
