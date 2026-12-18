@@ -213,6 +213,10 @@ func (g *gen) libCall(e *syntax.CallExpr, ci *check.CallInfo) string {
 	if strings.HasPrefix(ci.Builtin, "uuid.") {
 		return g.uuidCall(e, ci)
 	}
+	if ci.Builtin == "node:util.isDeepStrictEqual" {
+		g.helper("godeDeepEqual")
+		return fmt.Sprintf("godeDeepEqual(%s, %s)", g.valueAs(e.Args[0], check.Unknown), g.valueAs(e.Args[1], check.Unknown))
+	}
 	if ci.Builtin == "node:crypto.randomUUID" {
 		g.helper("godeRandomUUID")
 		return "godeRandomUUID()"

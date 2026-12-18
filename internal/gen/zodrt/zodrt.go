@@ -300,6 +300,11 @@ func godeZArray(elem *godeZod, msg *string) *godeZod {
 	return &godeZod{kind: "array", inner: elem, msg: msg}
 }
 
+// godeZRecord is z.record(key, value), of string keys.
+func godeZRecord(key, value *godeZod, msg *string) *godeZod {
+	return &godeZod{kind: "record", inner: value, out: key, msg: msg}
+}
+
 func godeZObject(msg *string, fields ...any) *godeZod {
 	s := &godeZod{kind: "object", msg: msg}
 	for i := 0; i+1 < len(fields); i += 2 {
@@ -779,6 +784,8 @@ func (s *godeZod) parse(v any, iss *[]*godeZIss) any {
 		return out
 	case "object":
 		return s.object(v, iss)
+	case "record":
+		return s.record(v, iss)
 	case "union":
 		if len(s.options) == 1 {
 			return s.options[0].run(v, iss)
@@ -855,6 +862,42 @@ func (s *godeZod) parse(v any, iss *[]*godeZIss) any {
 		return godeZIn(s.tx(godeZOut(v)))
 	}
 	return v
+}
+
+// record reads an object of any keys: each key read by the key schema,
+// out, and each value by the value schema, inner.
+func (s *godeZod) record(v any, iss *[]*godeZIss) any {
+	in, ok := v.(godeZKeyed)
+	if !ok {
+		expected := "record"
+		if s.v3 {
+			expected = "object"
+		}
+		s.typeIssue(iss, expected, v)
+		return v
+	}
+	out := godeZNewObj()
+	for _, k := range in.Keys() {
+		var keyIss []*godeZIss
+		key := s.out.run(k, &keyIss)
+		if len(keyIss) > 0 {
+			if s.v3 {
+				// zod 3 reports the key's issues at the key.
+				*iss = append(*iss, godeZPrefix(k, keyIss)...)
+			} else {
+				*iss = append(*iss, &godeZIss{code: "invalid_key", props: godeZProps("code", "invalid_key", "origin", "record", "issues", godeZFinish(keyIss)),
+					path: []any{k}, def: "Invalid key in record"})
+			}
+			continue
+		}
+		var sub []*godeZIss
+		r := godeZOut(s.inner.run(godeZPlain(in.GetAny(k)), &sub))
+		*iss = append(*iss, godeZPrefix(k, sub)...)
+		if ks, ok := key.(string); ok {
+			out.set(ks, r)
+		}
+	}
+	return out
 }
 
 func (s *godeZod) object(v any, iss *[]*godeZIss) any {

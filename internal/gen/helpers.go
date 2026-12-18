@@ -1508,6 +1508,107 @@ func godeView[T any](x any) T {
 	return out
 }`},
 
+	"godeDeepEqual": {imports: []string{"math", "reflect", "sort"}, code: `
+// godeDeepEqual is node:util's isDeepStrictEqual: values of one type with
+// the same properties, in any order, of equal values; numbers as
+// Object.is compares them; the same function.
+func godeDeepEqual(a, b any) bool { return godeDeepEq(reflect.ValueOf(a), reflect.ValueOf(b)) }
+
+type godeDeepKeyed interface {
+	Keys() []string
+	GetAny(string) any
+}
+
+func godeDeepEq(x, y reflect.Value) bool {
+	for x.IsValid() && x.Kind() == reflect.Interface {
+		if x.IsNil() {
+			x = reflect.Value{}
+		} else {
+			x = x.Elem()
+		}
+	}
+	for y.IsValid() && y.Kind() == reflect.Interface {
+		if y.IsNil() {
+			y = reflect.Value{}
+		} else {
+			y = y.Elem()
+		}
+	}
+	if !x.IsValid() || !y.IsValid() {
+		return x.IsValid() == y.IsValid()
+	}
+	if x.Type() != y.Type() {
+		return false
+	}
+	if x.CanInterface() && x.Kind() == reflect.Pointer && !x.IsNil() && !y.IsNil() {
+		if kx, ok := x.Interface().(godeDeepKeyed); ok {
+			ky := y.Interface().(godeDeepKeyed)
+			a, b := append([]string(nil), kx.Keys()...), append([]string(nil), ky.Keys()...)
+			if len(a) != len(b) {
+				return false
+			}
+			sort.Strings(a)
+			sort.Strings(b)
+			for i := range a {
+				if a[i] != b[i] || !godeDeepEq(reflect.ValueOf(kx.GetAny(a[i])), reflect.ValueOf(ky.GetAny(a[i]))) {
+					return false
+				}
+			}
+			return true
+		}
+	}
+	switch x.Kind() {
+	case reflect.Pointer:
+		if x.IsNil() || y.IsNil() {
+			return x.IsNil() == y.IsNil()
+		}
+		return x.Pointer() == y.Pointer() || godeDeepEq(x.Elem(), y.Elem())
+	case reflect.Struct:
+		for i := 0; i < x.NumField(); i++ {
+			if !godeDeepEq(x.Field(i), y.Field(i)) {
+				return false
+			}
+		}
+		return true
+	case reflect.Slice, reflect.Array:
+		if x.Kind() == reflect.Slice && x.IsNil() != y.IsNil() || x.Len() != y.Len() {
+			return false
+		}
+		for i := 0; i < x.Len(); i++ {
+			if !godeDeepEq(x.Index(i), y.Index(i)) {
+				return false
+			}
+		}
+		return true
+	case reflect.Map:
+		if x.Len() != y.Len() {
+			return false
+		}
+		for _, k := range x.MapKeys() {
+			if v := y.MapIndex(k); !v.IsValid() || !godeDeepEq(x.MapIndex(k), v) {
+				return false
+			}
+		}
+		return true
+	case reflect.Float32, reflect.Float64:
+		a, b := x.Float(), y.Float()
+		return a == b && math.Signbit(a) == math.Signbit(b) || math.IsNaN(a) && math.IsNaN(b)
+	case reflect.Func:
+		return x.Pointer() == y.Pointer()
+	case reflect.String:
+		return x.String() == y.String()
+	case reflect.Bool:
+		return x.Bool() == y.Bool()
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return x.Int() == y.Int()
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return x.Uint() == y.Uint()
+	case reflect.Chan, reflect.UnsafePointer:
+		return x.Pointer() == y.Pointer()
+	}
+	return true
+}`},
+
 	"godeRandomUUID": {imports: []string{"crypto/rand", "fmt"}, code: `
 // godeRandomUUID is crypto.randomUUID(): a random UUID of version 4.
 func godeRandomUUID() string {

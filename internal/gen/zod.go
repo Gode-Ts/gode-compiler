@@ -228,6 +228,12 @@ func (g *gen) zodCallOf(e *syntax.CallExpr, ci *check.CallInfo) string {
 			return fmt.Sprintf("godeZEnum(%s, %s)", g.zodMsg(e, 1), strings.Join(vals, ", "))
 		case "array":
 			return fmt.Sprintf("godeZArray(%s, %s)", arg(0), g.zodMsg(e, 1))
+		case "record":
+			if len(e.Args) == 1 || len(e.Args) == 2 && !check.IsZodSchema(g.typeOf(e.Args[1])) {
+				// z.record(value) of zod 3: string keys.
+				return fmt.Sprintf("godeZRecord(godeZNew(\"string\", nil), %s, %s)", arg(0), g.zodMsg(e, 1))
+			}
+			return fmt.Sprintf("godeZRecord(%s, %s, %s)", arg(0), arg(1), g.zodMsg(e, 2))
 		case "object", "strictObject", "looseObject":
 			out := fmt.Sprintf("godeZObject(%s", g.zodMsg(e, 1))
 			if shape := g.zodShape(e.Args[0]); shape != "" {

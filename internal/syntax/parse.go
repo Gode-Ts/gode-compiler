@@ -938,6 +938,10 @@ func (c *converter) typeExpr(n *tree_sitter.Node) *TypeExpr {
 		for _, arg := range namedChildren(n.ChildByFieldName("type_arguments")) {
 			t.Args = append(t.Args, c.typeExpr(arg))
 		}
+		if t.Name == "ReadonlyArray" && len(t.Args) == 1 && !c.decl {
+			// ReadonlyArray<T> is readonly T[], which gode reads as T[].
+			return &TypeExpr{Pos: pos, Kind: TypeArray, Elem: t.Args[0]}
+		}
 		return t
 	case "array_type":
 		return &TypeExpr{Pos: pos, Kind: TypeArray, Elem: c.typeExpr(namedChildren(n)[0])}

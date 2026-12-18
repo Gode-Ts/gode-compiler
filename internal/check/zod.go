@@ -450,6 +450,38 @@ func (c *Checker) zodFactory(e *syntax.CallExpr, method string) *Type {
 			return Invalid
 		}
 		return zodSchema(&ZodInfo{Kind: "array", Out: ArrayOf(el.Zod.Out), In: ArrayOf(el.Zod.In)})
+	case "record":
+		// z.record(z.string(), value), or z.record(value) of zod 3: an
+		// object of string keys.
+		if len(e.Args) < 1 || len(e.Args) > 3 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "z.record takes a key schema, a value schema and a message")
+			c.args(e.Args)
+			return Invalid
+		}
+		first := c.zodSchemaArg(e.Args[0])
+		value, rest := first, e.Args[1:]
+		if len(e.Args) >= 2 {
+			if t := c.expr(e.Args[1], nil); IsZodSchema(t) {
+				value, rest = t, e.Args[2:]
+				if first != nil && (first.Zod.Kind != "string" || first.Zod.Out.Keys != nil) {
+					c.errorf(e.Args[0].ExprPos(), "GODE_SUBSET_001", "z.record needs string keys, as z.record(z.string(), value)")
+					return Invalid
+				}
+			} else if t.Kind != KInvalid {
+				c.zodMessage(e.Args[1], false)
+			}
+		}
+		for _, a := range rest {
+			c.zodMessage(a, false)
+		}
+		if first == nil || value == nil {
+			return Invalid
+		}
+		in := value.Zod.In
+		if in == nil {
+			in = value.Zod.Out
+		}
+		return zodSchema(&ZodInfo{Kind: "record", Out: RecordOf(value.Zod.Out), In: RecordOf(in)})
 	case "object", "strictObject", "looseObject":
 		if len(e.Args) < 1 || len(e.Args) > 2 {
 			c.errorf(e.Pos, "GODE_TYPE_002", "z.%s takes the properties and a message", method)

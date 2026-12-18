@@ -116,8 +116,8 @@ Generated Go keeps TypeScript semantics where the languages differ:
   else as numbers (`Number(s)`), false with NaN.
 - A callback made by a call, `xs.sort(byKeys(f, g))`, is made once,
   before the method runs, as in JavaScript.
-- `readonly T[]` is `T[]` everywhere (TypeScript has kept it from being
-  changed).
+- `readonly T[]` and `ReadonlyArray<T>` are `T[]` everywhere (TypeScript
+  has kept them from being changed).
 - `throw` in the callback of a built-in method (`map`, `forEach`, `sort`,
   `replace` with a function, ...) raises the error from the method's
   call, to a `try` around it or out of the function, as a throwing call
@@ -1068,7 +1068,9 @@ if (!r.success) return r.error.flatten().fieldErrors.title?.[0]
 
 Supported: `string`, `number`, `int`, `boolean`, `date`, `literal`,
 `enum` (of strings written in place, or of a `string[]`), `array`,
-`object` (`strictObject`, `looseObject`), `union` (also of `z.string()`
+`object` (`strictObject`, `looseObject`), `record` (`z.record(z.string(),
+value)`, a `Record<string, T>`, its keys read by the key schema; zod 3's
+`z.record(value)` too), `union` (also of `z.string()`
 and `z.date()`, a `string | Date`), `unknown`, `any`, `null`,
 `undefined`, `preprocess`, the formats `email`, `url`, `uuid`, `guid` and
 `ipv4`, and `z.coerce.string/number/boolean`. Strings take `min`, `max`,
@@ -1148,7 +1150,9 @@ raises none. Async callbacks (`map(async (v) => ...)`), `fromThrowable`,
 `safeTry` and `combine` are not supported yet.
 
 `import { randomUUID } from "node:crypto"` is Go's `crypto/rand`: a
-random UUID of version 4.
+random UUID of version 4. `import { isDeepStrictEqual } from "node:util"`
+compares values as Node does: the same properties in any order, of equal
+values, numbers as `Object.is`.
 
 ## uuid
 
