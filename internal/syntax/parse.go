@@ -173,6 +173,12 @@ func (c *converter) errorf(n *tree_sitter.Node, code, format string, args ...any
 	c.diags = append(c.diags, diagnostics.Errorf(c.path, diagnostics.Position{Line: p.Line, Column: p.Col}, code, format, args...))
 }
 
+// unsupportedStmt is a statement gode does not compile, reported where
+// the code around it is checked.
+func (c *converter) unsupportedStmt(n *tree_sitter.Node, what string) Stmt {
+	return &UnsupportedStmt{Pos: c.pos(n), Code: "GODE_SUBSET_001", Msg: fmt.Sprintf("unsupported %s: %s", what, snippet(c.text(n)))}
+}
+
 func (c *converter) unsupported(n *tree_sitter.Node, what string) {
 	c.errorf(n, "GODE_SUBSET_001", "unsupported %s: %s", what, snippet(c.text(n)))
 }
@@ -1092,7 +1098,9 @@ func (c *converter) objectMember(t *TypeExpr, member *tree_sitter.Node) {
 			t.Fields = append(t.Fields, &Field{Pos: c.pos(member), Name: c.propertyName(member.ChildByFieldName("name")), Optional: hasToken(member, "?"), Type: fn})
 		case "call_signature", "construct_signature":
 			if !c.decl {
-				c.unsupported(member, "object type member")
+				// An error where the type is used.
+				t.Fields = append(t.Fields, &Field{Pos: c.pos(member), Name: "new()", Type: &TypeExpr{Pos: c.pos(member), Kind: TypeUnsupported,
+					Name: "unsupported object type member: " + snippet(c.text(member))}})
 				return
 			}
 			// In declaration files, (x: T): R is kept as the field "()"
@@ -1310,11 +1318,9 @@ func (c *converter) stmt(n *tree_sitter.Node) Stmt {
 		}
 		return s
 	case "class_declaration", "abstract_class_declaration":
-		c.unsupported(n, "class")
-		return nil
+		return c.unsupportedStmt(n, "class")
 	case "function_declaration":
-		c.unsupported(n, "nested function declaration (use a top-level function)")
-		return nil
+		return c.unsupportedStmt(n, "nested function declaration (use a top-level function)")
 	}
 	c.unsupported(n, "statement")
 	return nil

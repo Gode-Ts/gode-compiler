@@ -154,13 +154,14 @@ func TestLinkedPackageFallsBackToGoja(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	unsupported := "export class Box<T> {\n  kind: string\n  constructor() { this.kind = \"base\" }\n}\nexport class Base<T> extends Box<T> {}\n"
+	// A generic class with a static member does not compile yet.
+	unsupported := "export class Box<T> {\n  kind: string\n  constructor() { this.kind = \"base\" }\n}\nexport class Base<T> extends Box<T> {\n  static made = 0\n}\n"
 	write(other, "errs/package.json", `{"name": "@x/errs", "exports": "./src/index.ts"}`)
 	write(other, "errs/src/index.ts", unsupported+"export function kindOf(): string { return new Base<number>().kind }\n")
 	write(other, "vo/package.json", `{"name": "@x/vo", "exports": "./src/index.ts", "dependencies": {"@x/errs": "workspace:*"}}`)
 	// @x/vo does not compile either: once it runs in goja, @x/errs is
 	// not compiled, and only @x/vo is mentioned.
-	write(other, "vo/src/index.ts", "import { kindOf } from \"@x/errs\"\nexport function describe(n: number): string { return kindOf() + \" \" + n }\nexport class Pair<T> { constructor(readonly a: T) {} }\nexport class Twin<T> extends Pair<T> {}\n")
+	write(other, "vo/src/index.ts", "import { kindOf } from \"@x/errs\"\nexport function describe(n: number): string { return kindOf() + \" \" + n }\nexport class Pair<T> { constructor(readonly a: T) {} }\nexport class Twin<T> extends Pair<T> {\n  static made = 0\n}\n")
 	os.MkdirAll(filepath.Join(other, "vo/node_modules/@x"), 0o755)
 	os.Symlink(filepath.Join(other, "errs"), filepath.Join(other, "vo/node_modules/@x/errs"))
 	write(other, "ok/package.json", `{"name": "@x/ok", "exports": "./src/index.ts"}`)
@@ -223,6 +224,7 @@ func TestLinkedFallbackMatchesNode(t *testing.T) {
   constructor(kind: string) { this.kind = kind }
 }
 export class Base<T> extends Box<T> {
+  static made = 0
   constructor() { super("Base") }
 }
 export function kindOf(special: boolean): string { return special ? new Box<number>("Special").kind : new Base<number>().kind }

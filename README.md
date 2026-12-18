@@ -262,9 +262,13 @@ Generated Go keeps TypeScript semantics where the languages differ:
   console.log shows it as `Stack`. They may refer to themselves
   (`next: ListNode<T> | null`). A class of the program may extend an
   instance of one (`class Products extends Store<Product>`), and a generic
-  class may extend a class of the program or `Error` (`class JobError<T>
-  extends AppError`); a generic class cannot extend another generic class
-  or have static members yet. Methods may be generic (`map<U>(f: (v: T) =>
+  class may extend a class of the program, `Error` (`class JobError<T>
+  extends AppError`) or an instance of another generic class (`class
+  NamedHandler<T extends Named, R> extends Handler<T, R>`: each instance
+  extends that instance); a generic class cannot have static members yet.
+  What gode does not compile in a function's body, as a class declared
+  there, is an error only where the function is checked: a generic
+  function that is never called need not compile. Methods may be generic (`map<U>(f: (v: T) =>
   U): Box<U>`): each call makes an instance, as for generic functions,
   inferring `U` also from instances of generic classes. Methods may
   return `this`, the instance of their class, for chained calls.

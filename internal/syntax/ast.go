@@ -214,12 +214,16 @@ type TypeExpr struct {
 type TypeKind string
 
 const (
-	TypeName    TypeKind = "name"
-	TypeArray   TypeKind = "array"
-	TypeObject  TypeKind = "object"
-	TypeUnion   TypeKind = "union"
-	TypeFunc    TypeKind = "func"
-	TypeLiteral TypeKind = "literal"
+	TypeName TypeKind = "name"
+	// TypeUnsupported is a type gode does not compile, as an object type's
+	// new (...) signature in the program; Name holds the error, reported
+	// where the type is used.
+	TypeUnsupported TypeKind = "unsupported"
+	TypeArray       TypeKind = "array"
+	TypeObject      TypeKind = "object"
+	TypeUnion       TypeKind = "union"
+	TypeFunc        TypeKind = "func"
+	TypeLiteral     TypeKind = "literal"
 	// TypeQuery is typeof x.y, read only in declaration files; Name holds
 	// the dotted name.
 	TypeQuery TypeKind = "typeof"
@@ -254,6 +258,14 @@ type Field struct {
 
 // Stmt is a statement.
 type Stmt interface{ StmtPos() Pos }
+
+// UnsupportedStmt is a statement gode does not compile, as a class
+// declared in a function: an error where the code around it is checked,
+// so a generic function that is never called need not compile.
+type UnsupportedStmt struct {
+	Pos       Pos
+	Code, Msg string
+}
 
 // Expr is an expression.
 type Expr interface{ ExprPos() Pos }
@@ -371,18 +383,19 @@ type (
 	}
 )
 
-func (s *Block) StmtPos() Pos       { return s.Pos }
-func (s *VarStmt) StmtPos() Pos     { return s.Pos }
-func (s *ExprStmt) StmtPos() Pos    { return s.Pos }
-func (s *AssignStmt) StmtPos() Pos  { return s.Pos }
-func (s *IfStmt) StmtPos() Pos      { return s.Pos }
-func (s *ForStmt) StmtPos() Pos     { return s.Pos }
-func (s *ForOfStmt) StmtPos() Pos   { return s.Pos }
-func (s *WhileStmt) StmtPos() Pos   { return s.Pos }
-func (s *ReturnStmt) StmtPos() Pos  { return s.Pos }
-func (s *BreakStmt) StmtPos() Pos   { return s.Pos }
-func (s *LabeledStmt) StmtPos() Pos { return s.Pos }
-func (s *SwitchStmt) StmtPos() Pos  { return s.Pos }
+func (s *Block) StmtPos() Pos           { return s.Pos }
+func (s *UnsupportedStmt) StmtPos() Pos { return s.Pos }
+func (s *VarStmt) StmtPos() Pos         { return s.Pos }
+func (s *ExprStmt) StmtPos() Pos        { return s.Pos }
+func (s *AssignStmt) StmtPos() Pos      { return s.Pos }
+func (s *IfStmt) StmtPos() Pos          { return s.Pos }
+func (s *ForStmt) StmtPos() Pos         { return s.Pos }
+func (s *ForOfStmt) StmtPos() Pos       { return s.Pos }
+func (s *WhileStmt) StmtPos() Pos       { return s.Pos }
+func (s *ReturnStmt) StmtPos() Pos      { return s.Pos }
+func (s *BreakStmt) StmtPos() Pos       { return s.Pos }
+func (s *LabeledStmt) StmtPos() Pos     { return s.Pos }
+func (s *SwitchStmt) StmtPos() Pos      { return s.Pos }
 
 // SwitchCase is case Test: Body, or default: Body when Test is nil. The
 // checker sets Cond to Disc === Test.

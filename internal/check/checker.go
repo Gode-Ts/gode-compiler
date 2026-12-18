@@ -1229,6 +1229,10 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 	if te == nil {
 		return Invalid
 	}
+	if te.Kind == syntax.TypeUnsupported {
+		c.errorf(te.Pos, "GODE_SUBSET_001", "%s", te.Name)
+		return Invalid
+	}
 	switch te.Kind {
 	case syntax.TypePredicate:
 		return Bool // its guard is read with the function
@@ -2348,6 +2352,8 @@ func (c *Checker) define(pos syntax.Pos, sym *Symbol) {
 
 func (c *Checker) stmt(s syntax.Stmt) {
 	switch s := s.(type) {
+	case *syntax.UnsupportedStmt:
+		c.errorf(s.Pos, s.Code, "%s", s.Msg)
 	case *syntax.Block:
 		c.block(s, true)
 	case *syntax.VarStmt:
