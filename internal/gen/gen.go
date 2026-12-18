@@ -59,6 +59,9 @@ type gen struct {
 	slotLoading bool
 	// npmCallbacks are the arrows passed as callbacks to npm functions.
 	npmCallbacks map[*syntax.ArrowFunc]bool
+	// capturesCtx are async arrows the runtime calls with no context, as
+	// a Suspense boundary's: they use that of the code around them.
+	capturesCtx map[*syntax.ArrowFunc]bool
 	// builders are local strings grown with +=, declared as strings.Builder.
 	builders map[*check.Symbol]bool
 	// builderHint names the capacity hint of each builder; hintVars lists
@@ -112,6 +115,7 @@ func Generate(files []*syntax.File, info *check.Info, opts Options) (string, err
 		helpers:      map[string]bool{},
 		unionGetters: map[string]string{},
 		npmCallbacks: map[*syntax.ArrowFunc]bool{},
+		capturesCtx:  map[*syntax.ArrowFunc]bool{},
 		reads:        map[*check.Symbol]int{},
 		jsLabels:     map[syntax.Stmt]string{},
 		goLabels:     map[syntax.Stmt]string{},

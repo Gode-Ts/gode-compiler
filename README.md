@@ -188,6 +188,12 @@ Generated Go keeps TypeScript semantics where the languages differ:
   one or spread (`f(1, ...xs, 2)`); the callee always gets an array of its
   own, which it may push to. A function with a rest parameter can be
   passed where a function of fixed parameters is expected.
+- A rest parameter of a tuple, `(...args: [string, number]) => R`, is the
+  parameters of the tuple, `(a: string, b: number) => R`, and an arrow
+  declaring one has `args`, the tuple, in its body; `f(...args)` of a
+  tuple passes its elements. So generic wrappers of functions work:
+  `wrap<TArgs extends unknown[], R>(fn: (...args: TArgs) => R)` infers
+  `TArgs` as the tuple of `fn`'s parameters, `[]` included.
 - Overload signatures before a function's implementation
   (`function f(x: number): T` ... `function f(x: number, y?: number): T
   { ... }`): TypeScript has checked the calls against them, and gode
@@ -479,13 +485,14 @@ Generated Go keeps TypeScript semantics where the languages differ:
   setTimeout, unless the context ends first. A helper returning
   `new Promise((resolve) => setTimeout(() => resolve(v), ms))`, as
   `delay<T>(ms, v: T): Promise<T>`, waits and then resolves to `v`, read
-  when the timer fires. Arrows can be async at the top
-  level (a top-level `const f = async (...) => ...` is a function) and
-  inside async functions, whose context they keep; they are called with
-  `await`. A function type returning `Promise<T>`, as
-  `(n: number) => Promise<number>`, is an async function: an async arrow
-  or an async function passes as one, and runs in the context of the code
-  that passed it.
+  when the timer fires. Arrows can be async anywhere a function value
+  can be made, in functions that are not async too (`function logged(fn)
+  { return async (n) => ... }`); they are called with `await`. A function
+  type returning `Promise<T>`, as `(n: number) => Promise<number>`, is an
+  async function: an async arrow or an async function passes as one. A
+  Go function value of it takes the `context.Context` of its caller
+  first, so it runs in the context of the code that calls it (its locks
+  of module state included), wherever it was made.
 - A promise the program is handed is already settled: `Promise<T>`
   elsewhere than a result, as the `params: Promise<{ id: string }>` Next.js
   gives a page, is `T`; `await` of a value is the value, and

@@ -130,8 +130,11 @@ type FuncInfo struct {
 
 // ArrowInfo describes an arrow function value.
 type ArrowInfo struct {
-	Type   *Func
-	Params []*Symbol
+	// RestTuple is the parameter of (...args: [A, B]) => ...: a tuple the
+	// arrow makes of the parameters it is, the last ones of Params.
+	RestTuple *Symbol
+	Type      *Func
+	Params    []*Symbol
 	// Handler arrows (gopress route handlers) are full functions: they can be
 	// async, await and throw. Other arrows are callbacks and can do neither.
 	Handler bool
@@ -1481,6 +1484,14 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 				// (text: string, times?: number) => string: times may be
 				// left out.
 				pt = UndefOf(pt)
+			}
+			if p.Rest && pt.Kind == KTuple {
+				// (...args: [string, number]) => R: (a: string, b: number) => R.
+				for i, m := range pt.Members {
+					fn.Params = append(fn.Params, m)
+					fn.Names = append(fn.Names, fmt.Sprintf("%s%d", p.Name, i))
+				}
+				continue
 			}
 			fn.Params = append(fn.Params, pt)
 			fn.Names = append(fn.Names, p.Name)

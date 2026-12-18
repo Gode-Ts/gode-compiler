@@ -1,52 +1,55 @@
-// Async functions as values, settled promises (Promise<T> props, await of
-// a value, Promise.resolve) and generic static methods.
-class Resp {
-  status: number
-  body: string
-  constructor(body: string, init?: { status?: number }) {
-    this.body = body
-    this.status = init?.status ?? 200
-  }
-  static json<T>(data: T, init?: { status?: number }): Resp {
-    return new Resp(JSON.stringify(data), init)
-  }
-}
-class NextResp extends Resp {
-  static redirect(url: string): NextResp {
-    return new NextResp(url, { status: 307 })
-  }
-  static json<T>(data: T, init?: { status?: number }): NextResp {
-    return new NextResp(JSON.stringify(data), init)
-  }
-}
+// Async functions as values, made in functions that are not async and
+// called later: each runs in the context of its caller.
+const calls: string[] = []
+
 async function twice(n: number): Promise<number> {
+  if (n < 0) {
+    throw new Error("negativo")
+  }
   return n * 2
 }
-async function log(s: string): Promise<void> {
-  console.log("log", s)
+
+function logged(name: string, fn: (n: number) => Promise<number>): (n: number) => Promise<number> {
+  return async (n: number): Promise<number> => {
+    calls.push(name + " empieza " + n)
+    try {
+      const r = await fn(n)
+      calls.push(name + " ok " + r)
+      return r
+    } catch (e) {
+      calls.push(name + " falló")
+      throw e
+    }
+  }
 }
-async function run(f: (n: number) => Promise<number>, x: number): Promise<number> {
-  return (await f(x)) + 1
+
+class Registry {
+  private handlers = new Map<string, (n: number) => Promise<number>>()
+  add(name: string, fn: (n: number) => Promise<number>): void {
+    this.handlers.set(name, logged(name, fn))
+  }
+  async run(name: string, n: number): Promise<number> {
+    const h = this.handlers.get(name)
+    if (h === undefined) {
+      return -1
+    }
+    return await h(n)
+  }
 }
-async function each(xs: string[], f: (s: string) => Promise<void>): Promise<void> {
-  for (const x of xs) await f(x)
-}
-type Props = { params: Promise<{ id: string }>; title?: string }
-async function page({ params, title }: Props): Promise<string> {
-  const { id } = await params
-  return "id=" + id + " " + (title ?? "-")
-}
+
 export async function main(): Promise<void> {
-  const r = Resp.json({ a: 1, b: [1, 2] }, { status: 201 })
-  console.log(r.status, r.body)
-  console.log(Resp.json("x").body, NextResp.json([true]).body)
-  const n = NextResp.redirect("/x")
-  console.log(n.status, n.body)
-  console.log(await run(twice, 3))
-  console.log(await run(async (n) => n + 10, 3))
-  await each(["a", "b"], log)
-  console.log(await page({ params: Promise.resolve({ id: "7" }) }))
-  console.log(await page({ params: { id: "8" }, title: "t" }))
-  const v = await "plain"
-  console.log(v, await Promise.resolve(42))
+  const r = new Registry()
+  r.add("doble", twice)
+  r.add("suma", async (n: number) => n + 1)
+  console.log(await r.run("doble", 4), await r.run("suma", 4), await r.run("nada", 1))
+  try {
+    await r.run("doble", -1)
+  } catch (e) {
+    console.log("atrapado", e instanceof Error ? e.message : "")
+  }
+  const fs = [logged("a", twice), logged("b", async (n: number) => n * 10)]
+  for (const f of fs) {
+    console.log(await f(3))
+  }
+  console.log(calls.join(" | "))
 }

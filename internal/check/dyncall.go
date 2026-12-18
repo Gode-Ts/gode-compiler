@@ -107,3 +107,33 @@ func (c *Checker) errorsSince(mark int) bool {
 	}
 	return false
 }
+
+// spreadTuples writes f(...args) of a tuple args, [A, B], as f(args[0],
+// args[1]): its elements, each an argument.
+func (c *Checker) spreadTuples(e *syntax.CallExpr) {
+	var out []syntax.Expr
+	changed := false
+	for _, a := range e.Args {
+		sp, ok := a.(*syntax.SpreadExpr)
+		if !ok {
+			out = append(out, a)
+			continue
+		}
+		id, ok := sp.X.(*syntax.Ident)
+		sym := (*Symbol)(nil)
+		if ok {
+			sym = c.scope.lookup(id.Name)
+		}
+		if sym == nil || sym.Type == nil || sym.Type.Kind != KTuple {
+			out = append(out, a)
+			continue
+		}
+		changed = true
+		for k := range sym.Type.Members {
+			out = append(out, &syntax.IndexExpr{Pos: sp.Pos, X: &syntax.Ident{Pos: id.Pos, Name: id.Name}, Index: &syntax.NumberLit{Pos: sp.Pos, Text: fmt.Sprint(k), Value: float64(k)}})
+		}
+	}
+	if changed {
+		e.Args = out
+	}
+}

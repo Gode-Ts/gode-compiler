@@ -13,6 +13,12 @@ func init() {
 	for n := 1; n <= check.MaxTuple; n++ {
 		helperDefs[tupleHelper(n)] = helperDef{deps: []string{"godeRecord"}, imports: []string{"bytes", "encoding/json", "fmt"}, code: tupleCode(n)}
 	}
+	helperDefs[tupleHelper(0)] = helperDef{code: `
+// godeTuple0 is the empty tuple, [], as the arguments of a function of
+// none, (...args: []).
+type godeTuple0 struct{}
+
+func (*godeTuple0) MarshalJSON() ([]byte, error) { return []byte("[]"), nil }`}
 }
 
 func tupleHelper(n int) string { return fmt.Sprintf("godeTuple%d", n) }
@@ -79,6 +85,9 @@ func (t *%[1]s[%[5]s]) UnmarshalJSON(data []byte) error {
 func (g *gen) tupleType(t *check.Type) string {
 	name := tupleHelper(len(t.Members))
 	g.helper(name)
+	if len(t.Members) == 0 {
+		return name
+	}
 	args := make([]string, len(t.Members))
 	for i, m := range t.Members {
 		args[i] = g.goType(m)

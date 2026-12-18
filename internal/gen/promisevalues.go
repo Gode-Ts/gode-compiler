@@ -17,6 +17,9 @@ func (g *gen) callFunc(f string, ft *check.Func, args []string) string {
 		// A parameter left out, optional: undefined.
 		args = append(args, g.zero(ft.Params[i]))
 	}
+	if ft.Async {
+		args = append([]string{g.ctx()}, args...)
+	}
 	call := f + "(" + strings.Join(args, ", ") + ")"
 	if g.info.ValuesThrow && !ft.Async && !ft.Throws {
 		g.helper("godeCallV")

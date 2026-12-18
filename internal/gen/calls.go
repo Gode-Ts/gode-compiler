@@ -66,7 +66,7 @@ func (g *gen) call(e *syntax.CallExpr) string {
 		ft := g.typeOf(e.Fn).Func
 		f := g.expr(e.Fn)
 		args := g.argsOf(e.Args, ft)
-		if ft.Async && ft.NPMCallback {
+		if ft.Async {
 			args = append([]string{g.ctx()}, args...)
 		}
 		call := f + "(" + strings.Join(args, ", ") + ")"

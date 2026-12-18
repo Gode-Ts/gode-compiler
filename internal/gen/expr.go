@@ -335,11 +335,8 @@ func (g *gen) ident(e *syntax.Ident) string {
 		if impl, ok := g.impl[sym.Func]; ok {
 			return impl
 		}
-		if ft := sym.Func.Type; ft.Async {
-			// An async function as a value: like an async arrow, it runs
-			// in the context it is taken in.
-			return g.asyncValue(sym.GoName, ft)
-		}
+		// An async function as a value takes its caller's context, as
+		// the function does.
 		return sym.GoName
 	}
 	if g.builders[sym] {
@@ -1496,18 +1493,36 @@ func (g *gen) arrow(e *syntax.ArrowFunc, want *check.Func) string {
 			params[i] = name + " ..." + g.goType(p.Elem)
 		}
 	}
+	ownCtx := fn.Async && !g.capturesCtx[e]
+	if ownCtx {
+		// It runs in the context of its caller.
+		g.use("context")
+		params = append([]string{"ctx context.Context"}, params...)
+	}
 	sig := fmt.Sprintf("func(%s)%s", strings.Join(params, ", "), g.results(fn))
 	saved := g.fn
 	g.fn = &fnState{result: fn.Result, hasErr: fn.Throws || fn.Async, npmHeld: g.npmCallbacks[e], panics: info.Panics}
 	if info.Inline && saved != nil && saved.npmHeld {
 		g.fn.npmHeld = true // runs within the call, as the code around it
 	}
-	if fn.Async && saved != nil {
+	if ownCtx {
+		g.fn.ctx = "ctx"
+	} else if fn.Async && saved != nil {
 		g.fn.ctx = saved.ctx
 	}
 	body := g.capture(func() {
 		for _, l := range picks {
 			g.line("%s", l)
+		}
+		if rt := info.RestTuple; rt != nil {
+			// (...args: [A, B]): the tuple of its parameters.
+			n := len(rt.Type.Members)
+			var elems []string
+			for _, sym := range info.Params[len(info.Params)-n:] {
+				elems = append(elems, sym.GoName)
+			}
+			g.line("%s := %s", rt.GoName, g.tupleLit(elems, rt.Type))
+			g.line("_ = %s", rt.GoName)
 		}
 		g.paramDefaults(info.Defaults)
 		if e.Expr != nil {
@@ -1769,27 +1784,4 @@ func fieldOf(st *check.Struct, name string) *check.Field {
 		}
 	}
 	return nil
-}
-
-// asyncValue wraps the async function name, which takes a context, as a
-// function value that uses the context of the code taking it.
-func (g *gen) asyncValue(name string, ft *check.Func) string {
-	ctx := "context.Background()"
-	if g.fn != nil && g.fn.ctx != "" {
-		ctx = g.fn.ctx
-	} else {
-		g.use("context")
-	}
-	params := make([]string, len(ft.Params))
-	args := []string{ctx}
-	for i, p := range ft.Params {
-		pn := fmt.Sprintf("gode_a%d", i)
-		params[i] = pn + " " + g.goType(p)
-		if ft.Rest && i == len(ft.Params)-1 {
-			params[i] = pn + " ..." + g.goType(p.Elem)
-			pn += "..."
-		}
-		args = append(args, pn)
-	}
-	return "func(" + strings.Join(params, ", ") + ")" + g.funcValueResult(ft) + " { return " + name + "(" + strings.Join(args, ", ") + ") }"
 }

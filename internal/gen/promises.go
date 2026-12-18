@@ -96,6 +96,13 @@ func (g *gen) promiseAll(pa *check.PromiseAllInfo) string {
 	g.fn.ctx = saved
 	i, x := g.temp(), g.temp()
 	call := fmt.Sprintf("%s(%s, float64(%s))", fv, x, i)
+	if ft.Async {
+		branchCtx := gctx
+		if shared {
+			branchCtx = saved
+		}
+		call = fmt.Sprintf("%s(%s, %s, float64(%s))", fv, branchCtx, x, i)
+	}
 	g.line("for %s, %s := range %s {", i, x, xs)
 	if !shared {
 		if g.locking {

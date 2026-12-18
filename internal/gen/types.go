@@ -67,6 +67,11 @@ func (g *gen) goType(t *check.Type) string {
 				}
 			}
 		}
+		if t.Func.Async {
+			// An async function value runs in the context of its caller.
+			g.use("context")
+			params = append([]string{"context.Context"}, params...)
+		}
 		return "func(" + strings.Join(params, ", ") + ")" + g.funcValueResult(t.Func)
 	case check.KLib:
 		return g.libType(t)
@@ -523,6 +528,9 @@ func (g *gen) adapter(ci *check.ClassInfo, st *check.Struct) string {
 // closure, so that it is still the same function to === and indexOf.
 func (g *gen) fewerParams(expr string, from *check.Func, to *check.Type) string {
 	var params, args []string
+	if to.Func.Async {
+		params, args = append(params, "ctx context.Context"), append(args, "ctx")
+	}
 	for i, p := range to.Func.Params {
 		params = append(params, fmt.Sprintf("p%d %s", i, g.goType(p)))
 		if i < len(from.Params) {
@@ -545,6 +553,9 @@ func (g *gen) paramTypes(fn *check.Func) string {
 	for i, p := range fn.Params {
 		out[i] = g.goType(p)
 	}
+	if fn.Async {
+		out = append([]string{"context.Context"}, out...)
+	}
 	return strings.Join(out, ", ")
 }
 
@@ -556,7 +567,7 @@ func (g *gen) funcValueResult(f *check.Func) string {
 	case f.NPMCallback:
 		return " (" + g.goType(f.Result) + ", error)"
 	case f.Async && f.Result.Kind == check.KVoid:
-		// An async arrow, which uses the context it was made in.
+		// An async function value, which takes its caller's context.
 		return " error"
 	case f.Async:
 		return " (" + g.goType(f.Result) + ", error)"

@@ -826,6 +826,7 @@ func (c *Checker) call0(e *syntax.CallExpr, awaited bool) *Type {
 	if t, ok := c.symbolIterator(e); ok {
 		return t
 	}
+	c.spreadTuples(e)
 	if ix, ok := e.Fn.(*syntax.IndexExpr); ok {
 		if t, ok := c.dynCall(e, ix, awaited); ok {
 			return t
@@ -1783,6 +1784,23 @@ func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type
 				}
 			}
 			info.RestPicks = true
+		case p.Rest && i == len(e.Params)-1 && p.Type != nil && c.resolveType(p.Type).Kind == KTuple:
+			// (...args: [A, B]) => ...: an arrow of two parameters, whose
+			// tuple args is.
+			tt := c.resolveType(p.Type)
+			for k, m := range tt.Members {
+				name := fmt.Sprintf("gode_%s%d", p.Name, k)
+				fn.Params = append(fn.Params, m)
+				fn.Names = append(fn.Names, name)
+				sym := &Symbol{Name: name, GoName: goLocal(name), Kind: SymParam, Type: m}
+				info.Params = append(info.Params, sym)
+			}
+			if want != nil && !Identical(&Type{Kind: KFunc, Func: &Func{Params: fn.Params}}, &Type{Kind: KFunc, Func: &Func{Params: want.Params}}) {
+				c.errorf(p.Pos, "GODE_TYPE_002", "parameter %q should be %s", p.Name, TupleOf(want.Params[i:]...))
+			}
+			info.RestTuple = &Symbol{Name: p.Name, GoName: goLocal(p.Name), Kind: SymLocal, Type: tt, Const: true}
+			c.scope.syms[p.Name] = info.RestTuple
+			continue
 		case p.Rest:
 			// (...xs: T[]) => ...: only as a value of its own type.
 			if want != nil || i != len(e.Params)-1 {
@@ -1840,7 +1858,7 @@ func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type
 			info.Defaults = append(info.Defaults, &ParamDefault{Param: sym, Local: local, Value: p.Default})
 		}
 	}
-	if want != nil && len(e.Params) > len(want.Params) && restAt < 0 {
+	if want != nil && len(e.Params) > len(want.Params) && restAt < 0 && info.RestTuple == nil {
 		c.errorf(e.Pos, "GODE_TYPE_002", "the callback takes at most %d parameter(s)", len(want.Params))
 	}
 	if info.RestPicks {
@@ -1850,7 +1868,7 @@ func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type
 			fn.Names = append(fn.Names, "_")
 		}
 	}
-	if want != nil && info.Value && len(e.Params) < len(want.Params) && !info.RestPicks {
+	if want != nil && info.Value && len(e.Params) < len(want.Params) && !info.RestPicks && info.RestTuple == nil {
 		// (req) => ... where (req, params) => ... is expected: it is
 		// one, which leaves the rest unused.
 		for _, p := range want.Params[len(e.Params):] {
@@ -1870,8 +1888,6 @@ func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type
 	}
 	if e.Async && !handler && (inline || npm) {
 		c.errorf(e.Pos, "GODE_SUBSET_001", "async callbacks are not supported; use a for...of loop with await")
-	} else if e.Async && !handler && (c.fn == nil || !c.fn.async) {
-		c.errorf(e.Pos, "GODE_SUBSET_001", "an async arrow can be written at the top level or in an async function, whose context it uses")
 	}
 	savedFn := c.fn
 	c.fn = &funcCtx{result: result, async: e.Async, canThrow: canThrow, arrow: info}

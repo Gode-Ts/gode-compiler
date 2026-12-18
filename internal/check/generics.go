@@ -461,6 +461,14 @@ func (c *Checker) infer(pos syntax.Pos, te *syntax.TypeExpr, t *Type, bind map[s
 		if t.Kind == KFunc && t.Func.Result != nil && t.Func.Result.Kind != KVoid {
 			c.infer(pos, te.Result, t.Func.Result, bind, vars)
 		}
+		if n := len(te.Params); t.Kind == KFunc && n > 0 && !t.Func.Rest {
+			// (...args: A) => R of a function of fixed parameters: A is
+			// the tuple of those from there on.
+			last := te.Params[n-1]
+			if last.Rest && last.Type != nil && last.Type.Kind == syntax.TypeName && vars[last.Type.Name] && bind[last.Type.Name] == nil && len(t.Func.Params) >= n-1 && len(t.Func.Params)-(n-1) <= MaxTuple {
+				bind[last.Type.Name] = TupleOf(t.Func.Params[n-1:]...)
+			}
+		}
 	case syntax.TypeObject:
 		if t.Kind == KStruct {
 			for _, f := range te.Fields {

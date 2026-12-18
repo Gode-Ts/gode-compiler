@@ -16,6 +16,11 @@ const GonextPkg = "github.com/Gode-Ts/gonext"
 // reads by its handle.
 func (g *gen) nextCall(e *syntax.CallExpr, name string) string {
 	g.use(GonextPkg)
+	if name == "__gonextSuspense" {
+		if arrow, ok := e.Args[2].(*syntax.ArrowFunc); ok {
+			g.capturesCtx[arrow] = true
+		}
+	}
 	args := g.seq(len(e.Args), func(i int) string { return g.expr(e.Args[i]) })
 	fn := strings.TrimPrefix(name, "__gonext")
 	switch name {
