@@ -173,6 +173,9 @@ func EmbedsStruct(s, d *Struct) bool {
 type Field struct {
 	Name   string
 	GoName string
+	// Readonly marks a property the program does not set: readonly, or
+	// a method of an interface.
+	Readonly bool
 	// Private marks a #name of a class, which console.log and JSON leave
 	// out.
 	Private  bool
@@ -654,8 +657,14 @@ func dataCovariant(src, dst *Type, depth int) bool {
 		if !plainData(s) || !plainData(d) {
 			return false
 		}
+		// Properties d has not: s is copied as a d, keeping its own,
+		// as TypeScript lets an object with more be passed where fewer
+		// are read, when the properties of one or the other cannot be
+		// set, so that the copy need not share writes.
+		readonly := !slices.ContainsFunc(d.Fields, func(f *Field) bool { return !f.Readonly }) ||
+			!slices.ContainsFunc(s.Fields, func(f *Field) bool { return !f.Readonly })
 		for _, g := range s.Fields {
-			if fieldOf(d, g.Name) == nil {
+			if fieldOf(d, g.Name) == nil && !readonly {
 				return false
 			}
 		}

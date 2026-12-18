@@ -753,6 +753,11 @@ func (c *Checker) classBodies(ci *ClassInfo) {
 // a literal, or new C().
 func (c *Checker) literalType(e syntax.Expr) *Type {
 	switch e := e.(type) {
+	case *syntax.AssertExpr:
+		if e.Op == "const" {
+			// version = 2 as const: the literal's type, kept as its kind.
+			return c.literalType(e.X)
+		}
 	case *syntax.NumberLit:
 		return Number
 	case *syntax.StringLit, *syntax.TemplateLit:

@@ -1455,7 +1455,8 @@ func (g *gen) object(e *syntax.ObjectLit) string {
 					g.line("if %s.%s != nil {\n%s.%s = %s.%s\n}", src, f.GoName, tmp, to.GoName, src, f.GoName)
 					continue
 				}
-				g.line("%s.%s = %s.%s", tmp, to.GoName, src, f.GoName)
+				// lockToken: string into lockToken: string | null.
+				g.line("%s.%s = %s", tmp, to.GoName, g.convert(src+"."+f.GoName, f.Type, slot(to)))
 			}
 			if nullable {
 				g.line("}")

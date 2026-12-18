@@ -90,6 +90,18 @@ Generated Go keeps TypeScript semantics where the languages differ:
   object or array property), `r.issues !== undefined` and their negations
   narrow `r`; `r.issues` reads `undefined` on the other member; an object
   literal is the member whose property it has.
+- An object with more properties may be passed where an object type with
+  fewer is expected (`update(input)` of a `Fence & { reason: string }`
+  where a `Fence` is read), when the properties of one or the other are
+  `readonly` (an interface's methods are): it is copied as the narrower
+  type, which keeps only its own.
+- A class field set to a literal `as const` (`readonly version = 2 as
+  const`) has the literal's type.
+- A call of a generic function or method whose type parameter only an
+  arrow's results tell takes it from the type the call is expected to
+  give when that is a union or may be null: `return this.run(() => { ...
+  return { status: "updated" } })` where a `Mutation` union is returned,
+  or `... return null` where a `Row | null` is.
 - `PropertyKey` is `string | number` (gode has no symbols), also in
   unions with object types; `NonNullable<T>` is `T` without `null` and
   `undefined`.
@@ -244,8 +256,10 @@ Generated Go keeps TypeScript semantics where the languages differ:
   `symmetricDifference`, `isSubsetOf`, `isSupersetOf`, `isDisjointFrom`);
   `Object.groupBy` (an object without a prototype, as Node writes it) and
   `Map.groupBy` with an inline arrow; `structuredClone` of data (objects,
-  arrays, Maps, Sets, Dates; shared and circular references stay so among
-  the copies); `delete r[k]` of a Record and `delete o.p` of an optional
+  arrays, Maps, Sets, Dates, and `unknown` values, as JSON's; shared and
+  circular references stay so among the copies; the copy is of the type
+  the call is expected to give, so `structuredClone({ ...r, token: null
+  })` can be stored as a record); `delete r[k]` of a Record and `delete o.p` of an optional
   property; `Object.freeze(x)`, which gives `x` without stopping later
   changes; `String.raw` templates; and `Object.assign(target, { a: x })`
   as a statement, of a name or a property path, with object literals.
@@ -1263,8 +1277,10 @@ and the packages only it imported are not compiled either. Zentra's
 `@zentra-os/core`, `@zentra-os/runtime-errors` and
 `@zentra-os/domain-primitives` compile, with the `@zentra-os/result`
 (neverthrow, zod 3), `@zentra-os/zod-primitives` and `uuid` it imports,
-with no goja, and so does `@zentra-os/logs` (pino) but its
-`withOperationLog`. A generic function that is never called
+with no goja, and so do `@zentra-os/logs` (pino),
+`@zentra-os/standard-schema` and `@zentra-os/integration-events` (its
+inboxes, event registry, envelopes and unit of work), as Node runs them.
+A generic function that is never called
 is never checked, signature included, so a package's unused generic
 helpers do not keep it from compiling. `GODE_LINKED_ERRORS=1`
 shows the errors of linked packages instead. A

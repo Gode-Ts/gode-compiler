@@ -507,8 +507,17 @@ func (c *Checker) globalCall(e *syntax.CallExpr, name string) *Type {
 		}
 		return String
 	case "structuredClone":
-		// A deep copy of data: objects, arrays, Maps, Sets, Dates.
-		t := one()
+		// A deep copy of data: objects, arrays, Maps, Sets, Dates. The
+		// copy is what the call is expected to give, as the value is:
+		// structuredClone({ ...r, lockToken: null }) where a record is.
+		var t *Type
+		if exp := c.resultExpected[e]; exp != nil && len(e.Args) == 1 && exp.Kind != KInvalid {
+			t = c.expr(e.Args[0], exp)
+			c.want(e.Args[0], t, exp)
+			t = exp
+		} else {
+			t = one()
+		}
 		if !cloneable(t, map[*Struct]bool{}) {
 			c.errorf(e.Pos, "GODE_SUBSET_001", "structuredClone of %s is not supported: it copies data, not functions or class instances", t)
 		}
@@ -1130,12 +1139,14 @@ func cloneable(t *Type, seen map[*Struct]bool) bool {
 	case KMap:
 		return cloneable(t.Key, seen) && cloneable(t.Elem, seen)
 	case KTuple, KUnknown, KOneOf:
+		// unknown, as the values of a Record<string, unknown> read from
+		// JSON: copied as they are.
 		for _, m := range t.Members {
 			if !cloneable(m, seen) {
 				return false
 			}
 		}
-		return t.Kind != KUnknown || len(t.Members) > 0
+		return true
 	case KStruct:
 		if t.Struct.Class != nil || t.Struct.External {
 			return false

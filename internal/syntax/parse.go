@@ -1077,7 +1077,7 @@ func (c *converter) objectMember(t *TypeExpr, member *tree_sitter.Node) {
 	{
 		switch member.Kind() {
 		case "property_signature":
-			f := &Field{Pos: c.pos(member), Name: c.propertyName(member.ChildByFieldName("name")), Optional: hasToken(member, "?")}
+			f := &Field{Pos: c.pos(member), Name: c.propertyName(member.ChildByFieldName("name")), Optional: hasToken(member, "?"), Readonly: hasToken(member, "readonly")}
 			if typ := member.ChildByFieldName("type"); typ != nil {
 				f.Type = c.typeAnnotation(typ)
 			}
@@ -1095,7 +1095,7 @@ func (c *converter) objectMember(t *TypeExpr, member *tree_sitter.Node) {
 				c.errorf(member, "GODE_TYPE_001", "method %s needs a return type annotation", c.propertyName(member.ChildByFieldName("name")))
 				fn.Result = &TypeExpr{Pos: c.pos(member), Kind: TypeName, Name: "void"}
 			}
-			t.Fields = append(t.Fields, &Field{Pos: c.pos(member), Name: c.propertyName(member.ChildByFieldName("name")), Optional: hasToken(member, "?"), Type: fn})
+			t.Fields = append(t.Fields, &Field{Pos: c.pos(member), Name: c.propertyName(member.ChildByFieldName("name")), Optional: hasToken(member, "?"), Readonly: true, Type: fn})
 		case "call_signature", "construct_signature":
 			if !c.decl {
 				// An error where the type is used.

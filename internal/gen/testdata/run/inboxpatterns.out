@@ -1,0 +1,6 @@
+{"a":1,"v":2} true
+2 {"consumerId":"c1","lockToken":"t1","data":{"nested":{"xs":[1,2]}},"at":"1970-01-01T00:00:00.000Z"} true true
+stale
+updated
+missing
+c1 null 2 {"nested":{"xs":[1,2]}}

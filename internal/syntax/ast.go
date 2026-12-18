@@ -253,6 +253,9 @@ type Field struct {
 	Pos      Pos
 	Name     string
 	Optional bool
+	// Readonly marks readonly name: T, and a method: a property the
+	// program does not set.
+	Readonly bool
 	Type     *TypeExpr
 }
 

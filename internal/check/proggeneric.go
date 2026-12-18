@@ -133,6 +133,9 @@ func (c *Checker) progGenericCall(e *syntax.CallExpr, tmpl *FuncInfo, awaited bo
 		return 0
 	}
 	for step := 0; step < 3; step++ {
+		if step == 2 {
+			c.hintFromResult(e, fd, bind, vars)
+		}
 		for i := range e.Args {
 			p, a := paramOf(i)
 			if phase(a) != step {
@@ -412,4 +415,42 @@ func (c *Checker) genericValue(pos syntax.Pos, tmpl *FuncInfo) *FuncInfo {
 		c.funcResult(inst)
 	}
 	return inst
+}
+
+// hintFromResult binds, before the arrows of a call are typed, the type
+// parameters still open that the call's expected result tells, as
+// TypeScript types an arrow's results by it: run(() => { ... return {
+// status: "updated" } }) where a ResultAsync<Mutation, Error> is
+// returned makes T Mutation, of which the literal is a member, not { status:
+// string }.
+func (c *Checker) hintFromResult(e *syntax.CallExpr, fd *syntax.FuncDecl, bind map[string]*Type, vars map[string]bool) {
+	exp := c.resultExpected[e]
+	if exp == nil || exp.Kind == KInvalid || fd.Result == nil || fd.Async {
+		return
+	}
+	open := map[string]bool{}
+	for name := range vars {
+		if bind[name] == nil {
+			open[name] = true
+		}
+	}
+	if len(open) == 0 {
+		return
+	}
+	hint := map[string]*Type{}
+	mark := len(c.diags)
+	c.infer(e.Pos, fd.Result, exp, hint, open)
+	c.diags = c.diags[:mark]
+	for name, t := range hint {
+		if t != nil && t.Kind != KInvalid && t.Kind != KUnknown && contextual(t) {
+			bind[name] = t
+		}
+	}
+}
+
+// contextual reports a type an arrow's results need from their context
+// to be typed as it: a union of object types, or one with null, which a
+// literal or null alone does not make.
+func contextual(t *Type) bool {
+	return IsObjectUnion(t) || IsMixedUnion(t) || t.Kind == KNullable
 }

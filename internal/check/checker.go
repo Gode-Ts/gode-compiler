@@ -1161,8 +1161,12 @@ func (c *Checker) instance(nt *namedType, args []*Type, pos syntax.Pos) *Type {
 			st.Fields = c.fields(te)
 			if nt.module == "" {
 				st.Fields = c.extendFields(st, nt.decl, st.Fields)
+			} else {
+				// Only what crosses to JavaScript: the program's own
+				// generic types keep their functions, and the types they
+				// share them with are not marked.
+				c.dropUnsendable(st, te.Pos)
 			}
-			c.dropUnsendable(st, te.Pos)
 			c.Info.Structs = append(c.Info.Structs, st)
 			return
 		}
@@ -1209,7 +1213,7 @@ func (c *Checker) fields(te *syntax.TypeExpr) []*Field {
 		} else {
 			typ = c.resolveType(f.Type)
 		}
-		field := &Field{Name: f.Name, GoName: names.Exported(f.Name), Type: typ, Optional: f.Optional}
+		field := &Field{Name: f.Name, GoName: names.Exported(f.Name), Type: typ, Optional: f.Optional, Readonly: f.Readonly}
 		if f.Type != nil && f.Type.Kind == syntax.TypeLiteral && len(f.Type.Name) >= 2 && (f.Type.Name[0] == '"' || f.Type.Name[0] == '\'') {
 			field.Literal = f.Type.Name[1 : len(f.Type.Name)-1]
 		}
