@@ -81,7 +81,16 @@ func (g *gen) encodeValue(x string, t *check.Type, top bool) {
 	case check.KBool:
 		g.use("strconv")
 		g.line("b = strconv.AppendBool(b, %s)", x)
-	case check.KError, check.KMap, check.KSet:
+	case check.KError:
+		if g.errorClasses() {
+			// An instance of a class that extends Error writes the
+			// properties of the class.
+			g.helper("godeJSON")
+			g.line("b = append(b, godeJSON(%s)...)", x)
+		} else {
+			g.line(`b = append(b, "{}"...)`)
+		}
+	case check.KMap, check.KSet:
 		g.line(`b = append(b, "{}"...)`)
 	case check.KDate:
 		g.line("b = %s.AppendJSON(b)", paren(x))
@@ -275,4 +284,14 @@ func (g *gen) jsonBytes(x string, t *check.Type, capacity int) string {
 		return ""
 	}
 	return fmt.Sprintf("%s(make([]byte, 0, %d), %s)", enc, capacity, x)
+}
+
+// errorClasses reports whether the program has a class that extends Error.
+func (g *gen) errorClasses() bool {
+	for _, ci := range g.info.Classes {
+		if ci.Root().ErrorBase {
+			return true
+		}
+	}
+	return false
 }

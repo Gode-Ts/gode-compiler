@@ -5,5 +5,6 @@
 {"level":50,"name":"svc","requestId":"r-1","name":"hijo","err":{"type":"NotFound","message":"no está","stack":"Error: no está","code":"E404"},"msg":"no está"}
 {"level":30,"name":"svc","requestId":"r-1","name":"hijo","err":{"type":"Error","message":"afuera: adentro","stack":"Error: afuera\ncaused by: Error: adentro"},"msg":"afuera"}
 {"level":30,"name":"svc","requestId":"r-1","name":"hijo","msg":"propio","err":{"type":"Error","message":"no pisa","stack":"Error: no pisa"}}
+{"level":40,"name":"svc","requestId":"r-1","name":"hijo","err":{"type":"Gone","message":"ya no","stack":"Gone: ya no","since":2020,"name":"Gone"},"extra":{"since":2020,"name":"Gone"},"msg":"ya no"}
 {"level":60,"name":"svc","requestId":"r-1","name":"hijo","n":null,"level":"error","childLevel":"error","msg":"fatal"}
 {"level":60,"name":"svc","requestId":"r-1","name":"hijo","warn":false,"fatal":true,"nope":false}

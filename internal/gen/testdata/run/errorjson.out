@@ -1,0 +1,4 @@
+{"code":"E1","name":"NotFound"} {} {"e":{}}
+{"code":"E410","name":"Gone","since":2020} {"extra":1,"name":"Late"} {"name":"Field","kind":"f"}
+{"code":"unknown","name":"ZErr"} {"code":"domain.invalid","name":"ZErr"} [{"code":"unknown","name":"Otro"}]
+Gone Gone: h {"wrapped":{"code":"E410","name":"Gone","since":2020}}

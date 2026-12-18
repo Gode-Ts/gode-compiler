@@ -1406,6 +1406,16 @@ func godeJSONFields(b []byte, s reflect.Value, first *bool) []byte {
 		if !f.IsExported() {
 			continue
 		}
+		if f.Tag.Get("gode") == "errname" {
+			// An error's name, a property its class set.
+			if !*first {
+				b = append(b, ',')
+			}
+			*first = false
+			b = append(b, "\"name\":"...)
+			b = godeAppendStr(b, s.FieldByName("Name").String())
+			continue
+		}
 		name, opts, _ := strings.Cut(f.Tag.Get("json"), ",")
 		if name == "-" {
 			continue

@@ -280,8 +280,10 @@ Generated Go keeps TypeScript semantics where the languages differ:
   `ErrorOptions`, `unknown`) and `.stack`, whose first line is Node's
   (`Name: message`, as they are when it is read; there are no frames),
   and `String(e)` and templates write `Name: message`. An instance is a Go
-  `error`. `JSON.stringify` and `console.log` leave `message` and `name`
-  out; Node would write a stack trace for `console.log`. `err as AppError`
+  `error`. `JSON.stringify` and `console.log` leave `message` out, and
+  `name` unless the class sets it (`this.name = "NotFound"` in its
+  constructor, or `name = "NotFound"` declared): then it is a property,
+  written after those set before it, as in JavaScript; Node would write a stack trace for `console.log`. `err as AppError`
   reads a caught error or an `unknown` as the class (nothing if it is not
   one), and `err as { code?: string }` or `as Partial<AppError>`, a type
   of optional properties, as the properties of the instance it names, and

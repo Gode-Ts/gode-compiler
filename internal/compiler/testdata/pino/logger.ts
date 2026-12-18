@@ -10,6 +10,15 @@ class NotFound extends Error {
   }
 }
 
+class Gone extends Error {
+  readonly since: number
+  constructor(message: string) {
+    super(message)
+    this.name = "Gone"
+    this.since = 2020
+  }
+}
+
 function make(options: LoggerOptions | undefined, level: LevelWithSilent): Logger {
   return pino({ ...options, level, name: "svc" })
 }
@@ -25,6 +34,7 @@ export function main(): void {
   child.error(new NotFound("no está", "E404"))
   child.info({ err: new Error("afuera", { cause: new Error("adentro") }) })
   child.info({ msg: "propio", err: new Error("no pisa") })
+  child.warn({ err: new Gone("ya no"), extra: new Gone("otro") })
   log.level = "error"
   child.info("no sale")
   child.fatal({ n: NaN, level: log.level, childLevel: child.level }, "fatal")

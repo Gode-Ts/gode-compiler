@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/Gode-Ts/gode-compiler/internal/check"
+	"github.com/Gode-Ts/gode-compiler/internal/syntax"
 )
 
 // goType returns the Go spelling of t.
@@ -93,7 +94,25 @@ func (g *gen) structBody(st *check.Struct) string {
 		b.WriteString(st.Embeds.GoName + "\n")
 		fields = fields[len(st.Embeds.Fields):]
 	}
-	for _, f := range fields {
+	// this.name = ... makes name a property of the instance: after the
+	// class's own, set before the constructor runs, or where a name = ...
+	// is declared among them. JSON writes it there.
+	nameAt := -1
+	if ci := st.Class; ci != nil && ownsErrName(ci) {
+		nameAt = len(fields)
+		if after := namedAfter(ci.Decl); after != nil {
+			for i, f := range fields {
+				if after[f.Name] {
+					nameAt = i
+					break
+				}
+			}
+		}
+	}
+	for i, f := range fields {
+		if i == nameAt {
+			b.WriteString(errNameField)
+		}
 		tag := fmt.Sprintf("json:%q", jsonTag(f))
 		switch {
 		case f.Private:
@@ -115,6 +134,9 @@ func (g *gen) structBody(st *check.Struct) string {
 			tag = fmt.Sprintf(`json:"-" gode:%q godekey:%q`, g, f.Name)
 		}
 		fmt.Fprintf(&b, "%s %s `%s`\n", f.GoName, g.fieldType(st, f), tag)
+	}
+	if nameAt == len(fields) {
+		b.WriteString(errNameField)
 	}
 	if ci := st.Class; ci != nil && ci.Parent == nil && ci.Hierarchy() {
 		// The instance, as the class it was made of.
@@ -140,7 +162,8 @@ func jsonTag(f *check.Field) string {
 		// A callback for an npm package; JSON has no functions.
 		return "-"
 	}
-	if f.Optional {
+	if f.Optional || f.Type.Kind == check.KNullable && f.Type.Undef {
+		// Not there, or undefined: JSON leaves it out.
 		return f.Name + ",omitempty"
 	}
 	return f.Name
@@ -571,4 +594,69 @@ func (g *gen) toUnknown(x string, from, to *check.Type) (string, bool) {
 		v = "*" + tmp
 	}
 	return fmt.Sprintf("func() any {\nif %s == nil {\nreturn %s\n}\nreturn %s\n}()", tmp, missing, g.convert(v, from.Elem, to)), true
+}
+
+// ownsErrName reports a class extending Error whose constructor sets
+// this.name, and none of whose ancestors' does: name is a property of its
+// instances from then on, as JavaScript adds it.
+func ownsErrName(ci *check.ClassInfo) bool {
+	root := ci
+	for root.Parent != nil {
+		root = root.Parent
+	}
+	if !root.ErrorBase || !setsThisName(ci) {
+		return false
+	}
+	for a := ci.Parent; a != nil; a = a.Parent {
+		if setsThisName(a) {
+			return false
+		}
+	}
+	return true
+}
+
+// errNameField is where JSON writes an error's name.
+const errNameField = "GodeErrNameAt struct{} `json:\"-\" gode:\"errname\"`\n"
+
+// namedAfter is the properties a class declares after name = ..., nil
+// when it declares no name.
+func namedAfter(cd *syntax.ClassDecl) map[string]bool {
+	var after map[string]bool
+	for _, fd := range cd.Fields {
+		switch {
+		case fd.Static:
+		case after != nil:
+			after[fd.Name] = true
+		case fd.Name == "name" && fd.Value != nil:
+			after = map[string]bool{}
+		}
+	}
+	return after
+}
+
+func setsThisName(ci *check.ClassInfo) bool {
+	if ci.Decl == nil {
+		return false
+	}
+	if namedAfter(ci.Decl) != nil {
+		return true
+	}
+	if ci.Decl.Ctor == nil || ci.Decl.Ctor.Body == nil {
+		return false
+	}
+	found := false
+	syntax.Walk(ci.Decl.Ctor.Body, func(n any) bool {
+		if a, ok := n.(*syntax.AssignStmt); ok {
+			if m, ok := a.Target.(*syntax.MemberExpr); ok && m.Name == "name" {
+				if id, ok := m.X.(*syntax.Ident); ok && id.Name == "this" {
+					found = true
+				}
+			}
+		}
+		if _, ok := n.(*syntax.ArrowFunc); ok {
+			return false // another function's this
+		}
+		return !found
+	})
+	return found
 }
