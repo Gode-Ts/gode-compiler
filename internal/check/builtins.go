@@ -13,7 +13,7 @@ import (
 // universe holds the JavaScript globals the subset supports.
 func universe() *scope {
 	s := &scope{syms: map[string]*Symbol{}}
-	for _, ns := range []string{"Math", "JSON", "console", "Object", "Date", "Promise", "performance", "Array", "Map"} {
+	for _, ns := range []string{"Math", "JSON", "console", "Object", "Date", "Promise", "performance", "Array", "Map", "Reflect"} {
 		s.syms[ns] = &Symbol{Name: ns, Kind: SymNamespace, Type: Invalid, Const: true}
 	}
 	for _, fn := range []string{"String", "Number", "Boolean", "Symbol", "parseInt", "parseFloat", "isNaN", "isFinite",
@@ -633,6 +633,10 @@ func (c *Checker) namespaceCall(e *syntax.CallExpr, ns, method string) *Type {
 		return Bool
 	case "Array.from":
 		return c.arrayFrom(e)
+	case "Object.defineProperty":
+		return c.defineProperty(e)
+	case "Reflect.construct":
+		return c.reflectConstruct(e)
 	case "Object.freeze":
 		// The object, as it is: gode does not stop later changes.
 		if len(e.Args) != 1 {

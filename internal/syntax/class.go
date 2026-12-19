@@ -26,6 +26,9 @@ type ClassDecl struct {
 	// TypeParams make a generic class: each use with type arguments,
 	// Stack<number>, checks an instance.
 	TypeParams []*TypeParam
+	// Decorators are the class's @d, in the order written: each is
+	// called with the class once it is made, the last one first.
+	Decorators []Expr
 }
 
 // ClassField is a property declared in a class body, or by a parameter
@@ -67,6 +70,11 @@ type ClassMethod struct {
 // programClass reads a class declared by the program.
 func (c *converter) programClass(n *tree_sitter.Node, exported bool) *ClassDecl {
 	cd := &ClassDecl{Pos: c.pos(n), Exported: exported, Abstract: n.Kind() == "abstract_class_declaration"}
+	if p := n.Parent(); p != nil && p.Kind() == "export_statement" {
+		// @d export class C: the decorators are the export's.
+		cd.Decorators = c.decorators(p)
+	}
+	cd.Decorators = append(cd.Decorators, c.decorators(n)...)
 	if name := n.ChildByFieldName("name"); name != nil {
 		cd.Name = c.text(name)
 	}
@@ -105,7 +113,12 @@ func (c *converter) programClass(n *tree_sitter.Node, exported bool) *ClassDecl 
 	for _, m := range namedChildren(body) {
 		switch m.Kind() {
 		case "comment", ";":
+		case "decorator":
+			c.unsupported(m, "decorator of a class member")
 		case "public_field_definition":
+			if ds := c.decorators(m); len(ds) > 0 {
+				c.unsupported(m, "decorator of a class member")
+			}
 			cd.Fields = append(cd.Fields, c.classField(m))
 		case "method_definition", "abstract_method_signature":
 			cm := c.classMethod(m)
@@ -211,6 +224,22 @@ func (c *converter) classMethod(m *tree_sitter.Node) *ClassMethod {
 		cm.Body = c.block(body)
 	}
 	return cm
+}
+
+// decorators reads the @d of a declaration, in the order written.
+func (c *converter) decorators(n *tree_sitter.Node) []Expr {
+	var out []Expr
+	for _, d := range namedChildren(n) {
+		if d.Kind() != "decorator" {
+			continue
+		}
+		if inner := namedChildren(d); len(inner) == 1 {
+			out = append(out, c.expr(inner[0]))
+			continue
+		}
+		c.unsupported(d, "decorator")
+	}
+	return out
 }
 
 // IteratorMethod names the method [Symbol.iterator] of a class.

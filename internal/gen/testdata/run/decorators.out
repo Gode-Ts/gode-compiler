@@ -1,0 +1,10 @@
+factory Handler tasks.create | factory Audited tasks.created | apply Audited CreateTaskHandler | apply Handler CreateTaskHandler | factory Handler tasks.list | apply Handler ListTasksHandler | factory Handler tasks.broken | apply Handler BrokenHandler | sealed TasksModule
+module tasks of TasksModule
+tasks.create manual tasks.created created milk at 42 handler
+tasks.list schedule - listed milk handler
+tasks.broken failed: cannot make it
+Unmarked is not a module
+function true false true
+[class CreateTaskHandler extends HandlerBase] [class TasksModule]
+true Cannot redefine property: Symbol(demo/handler)
+{"id":"x"}

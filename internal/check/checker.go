@@ -273,6 +273,10 @@ type Info struct {
 	NPMModules []string
 	// News maps new C(...) of npm classes to their constructors.
 	News map[*syntax.NewExpr]*FuncInfo
+	// CtorNews maps new c(...) of c a class type to what it calls.
+	CtorNews map[*syntax.NewExpr]*CtorNew
+	// CtorCalls maps Reflect.construct(c, args) to what it makes.
+	CtorCalls map[*syntax.CallExpr]*CtorNew
 	// GoNews are new T() of Go struct types: T's zero value.
 	GoNews map[*syntax.NewExpr]*Type
 	// ValuesThrow is set when a function value may throw: every call of
@@ -512,6 +516,9 @@ type Checker struct {
 	genericClasses map[string]*genericClass
 	// classRefs are the classes used as values, by name.
 	classRefs map[string]*ClassRef
+	// anyArgs is set while the parameters of new (...) => T are
+	// resolved, which may be (...args: any[]).
+	anyArgs bool
 	// methodInstIDs numbers the instances of a generic method across the
 	// classes that declare it again, so an override's instance has the
 	// Go name of the one it overrides.
@@ -710,6 +717,8 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 			SelfRefs:     map[*syntax.VarStmt]bool{},
 			IndexMembers: map[*syntax.IndexExpr]*syntax.MemberExpr{},
 			News:         map[*syntax.NewExpr]*FuncInfo{},
+			CtorNews:     map[*syntax.NewExpr]*CtorNew{},
+			CtorCalls:    map[*syntax.CallExpr]*CtorNew{},
 			GoNews:       map[*syntax.NewExpr]*Type{},
 			Supers:       map[*syntax.CallExpr]*FuncInfo{},
 			InstanceOf:   map[*syntax.BinaryExpr]*ClassInfo{},
@@ -815,6 +824,12 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 				}
 				c.moduleVar(v)
 			}
+		}
+	}
+	for _, f := range files {
+		c.path = f.Path
+		for _, cd := range f.Classes {
+			c.classDecorators(cd)
 		}
 	}
 	for _, f := range files {
@@ -989,6 +1004,11 @@ func (c *Checker) resolveNamed(name string, pos syntax.Pos) *Type {
 	defer func() { c.path, c.typeModule = saved, savedModule }()
 	if nt.decl.Handle {
 		nt.resolved = &Type{Kind: KHandle, Class: &JSClass{Name: nt.display, GoName: nt.goName, Module: nt.module, decl: nt.decl, path: nt.path}}
+		return nt.resolved
+	}
+	if nt.decl.Type != nil && nt.module == "" && classShaped(nt.decl.Type) && len(nt.decl.Extends) == 0 {
+		// The type of a class: a KCtor.
+		nt.resolved = c.resolveType(nt.decl.Type)
 		return nt.resolved
 	}
 	if nt.decl.Type != nil && nt.decl.Type.Kind == syntax.TypeObject {
@@ -1221,6 +1241,13 @@ func (c *Checker) fields(te *syntax.TypeExpr) []*Field {
 			typ = c.resolveType(f.Type)
 		}
 		field := &Field{Name: f.Name, GoName: names.Exported(f.Name), Type: typ, Optional: f.Optional, Readonly: f.Readonly}
+		if f.Computed {
+			// [key]: T, key a const of a symbol.
+			if !c.symbolConst(f.Name) {
+				c.errorf(f.Pos, "GODE_TYPE_001", "a property [%s] is keyed by a const of a symbol, Symbol(...) or Symbol.for(...)", f.Name)
+			}
+			field.Name, field.GoName = SymbolKey(f.Name), ""
+		}
 		if f.Type != nil && f.Type.Kind == syntax.TypeLiteral && len(f.Type.Name) >= 2 && (f.Type.Name[0] == '"' || f.Type.Name[0] == '\'') {
 			field.Literal = f.Type.Name[1 : len(f.Type.Name)-1]
 		}
@@ -1347,12 +1374,20 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 		}
 		return TupleOf(members...)
 	case syntax.TypeObject:
+		if c.typeModule == "" && classShaped(te) {
+			return c.classShape(te)
+		}
 		return &Type{Kind: KStruct, Struct: &Struct{Fields: c.fields(te), Incomplete: te.Incomplete}}
+	case syntax.TypeCtor:
+		return c.ctorType(te)
 	case syntax.TypeIntersection:
 		if c.typeModule != "" {
 			break
 		}
 		if t := c.brandedType(te); t != nil {
+			return t
+		}
+		if t, ok := c.ctorIntersection(te); ok {
 			return t
 		}
 		// A & { extra: T }: one object type with the properties of
@@ -1630,6 +1665,10 @@ func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 		// The result of a function that does not return, as notFound().
 		return Void
 	case "any":
+		if c.anyArgs {
+			// new (...args: any[]) => T: a class whatever it takes.
+			return Unknown
+		}
 		c.errorf(te.Pos, "GODE_TYPE_001", "any is not supported; use a concrete type or unknown")
 		return Invalid
 	case "Array":

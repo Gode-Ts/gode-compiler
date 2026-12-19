@@ -693,6 +693,9 @@ func (c *converter) params(n *tree_sitter.Node) []*Param {
 	for _, p := range namedChildren(n) {
 		switch p.Kind() {
 		case "required_parameter", "optional_parameter":
+			if ds := c.decorators(p); len(ds) > 0 {
+				c.unsupported(p, "decorator of a parameter")
+			}
 			pattern := p.ChildByFieldName("pattern")
 			if pattern != nil && pattern.Kind() == "rest_pattern" {
 				if inner := namedChildren(pattern); len(inner) == 1 && inner[0].Kind() == "identifier" {
@@ -972,6 +975,19 @@ func (c *converter) typeExpr(n *tree_sitter.Node) *TypeExpr {
 		}
 	case "parenthesized_type":
 		return c.typeExpr(namedChildren(n)[0])
+	case "constructor_type":
+		if c.decl {
+			break // a declaration file's leaves it out, as before
+		}
+		// new (...args: A) => T, abstract new (...) => T: a class.
+		t := &TypeExpr{Pos: pos, Kind: TypeCtor, Params: c.params(n.ChildByFieldName("parameters")), Result: c.typeExpr(n.ChildByFieldName("type"))}
+		if hasToken(n, "abstract") {
+			t.Name = "abstract"
+		}
+		if tp := n.ChildByFieldName("type_parameters"); tp != nil {
+			c.unsupported(tp, "generic constructor type")
+		}
+		return t
 	case "function_type":
 		t := &TypeExpr{Pos: pos, Kind: TypeFunc, Params: c.params(n.ChildByFieldName("parameters"))}
 		t.Result = c.typeExpr(n.ChildByFieldName("return_type"))
@@ -1078,6 +1094,14 @@ func (c *converter) objectMember(t *TypeExpr, member *tree_sitter.Node) {
 		switch member.Kind() {
 		case "property_signature":
 			f := &Field{Pos: c.pos(member), Name: c.propertyName(member.ChildByFieldName("name")), Optional: hasToken(member, "?"), Readonly: hasToken(member, "readonly")}
+			if name := member.ChildByFieldName("name"); name != nil && name.Kind() == "computed_property_name" {
+				// [key]: T, key a symbol of the program.
+				if inner := namedChildren(name); len(inner) == 1 && inner[0].Kind() == "identifier" {
+					f.Name, f.Computed = c.text(inner[0]), true
+				} else if !c.decl {
+					c.unsupported(name, "computed property name (name a const symbol)")
+				}
+			}
 			if typ := member.ChildByFieldName("type"); typ != nil {
 				f.Type = c.typeAnnotation(typ)
 			}
@@ -1623,6 +1647,10 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 		}
 		if args := n.ChildByFieldName("arguments"); args != nil {
 			for _, arg := range namedChildren(args) {
+				if arg.Kind() == "spread_element" {
+					e.Args = append(e.Args, &SpreadExpr{Pos: c.pos(arg), X: c.expr(namedChildren(arg)[0])})
+					continue
+				}
 				e.Args = append(e.Args, c.expr(arg))
 			}
 		}

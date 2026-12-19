@@ -71,3 +71,32 @@ func TestParseNonEmptyTuples(t *testing.T) {
 		t.Fatalf("got %d types", len(file.Types))
 	}
 }
+
+func TestParseDecorators(t *testing.T) {
+	file, diags := Parse("in.ts", []byte("@A({ id: \"x\" })\n@B\nexport class C {}\n@D class E {}\ntype P = new (...args: unknown[]) => C\ntype Q = abstract new () => object\n"))
+	if diags.HasErrors() {
+		t.Fatal(diags.String())
+	}
+	if n := len(file.Classes[0].Decorators); n != 2 {
+		t.Fatalf("export class C: %d decorators, want 2", n)
+	}
+	if call, ok := file.Classes[0].Decorators[0].(*CallExpr); !ok || call.Fn.(*Ident).Name != "A" {
+		t.Fatalf("first decorator: %#v", file.Classes[0].Decorators[0])
+	}
+	if n := len(file.Classes[1].Decorators); n != 1 {
+		t.Fatalf("class E: %d decorators, want 1", n)
+	}
+	if p, q := file.Types[0].Type, file.Types[1].Type; p.Kind != TypeCtor || p.Name != "" || q.Kind != TypeCtor || q.Name != "abstract" {
+		t.Fatalf("constructor types: %#v %#v", p, q)
+	}
+	for src, want := range map[string]string{
+		"class C {\n  @F id!: string\n}\n":               "in.ts:2:3 GODE_SUBSET_001 error: unsupported decorator of a class member",
+		"class C {\n  @F m(): void {}\n}\n":              "in.ts:2:3 GODE_SUBSET_001 error: unsupported decorator of a class member",
+		"class C {\n  constructor(@F x: number) {}\n}\n": "in.ts:2:15 GODE_SUBSET_001 error: unsupported decorator of a parameter",
+	} {
+		_, diags := Parse("in.ts", []byte(src))
+		if !strings.Contains(diags.String(), want) {
+			t.Errorf("%s: got\n%s\nwant %s", src, diags.String(), want)
+		}
+	}
+}

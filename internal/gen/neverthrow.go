@@ -39,6 +39,11 @@ func (g *gen) fromAny(x string, t *check.Type) string {
 	if ci := check.ClassOf(t); ci != nil && t.Kind == check.KStruct && ci.Hierarchy() {
 		return g.asFromUnknown(x, t)
 	}
+	if t.Kind == check.KStruct && t.Struct.Class == nil && !t.Struct.External {
+		if f := g.interfaceFromAny(t.Struct); f != "" {
+			return f + "(" + x + ")"
+		}
+	}
 	g.helper("godeAsOr")
 	return "godeAsOr[" + g.goType(t) + "](" + x + ")"
 }

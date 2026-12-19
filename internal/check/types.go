@@ -57,6 +57,12 @@ const (
 	// KClassRef is a class of the program used as a value, typeof C, as
 	// { handler: OrderHandler }: Ref names it.
 	KClassRef
+	// KCtor is a class as a type, new (...args: any[]) => T: Func is
+	// what new makes of it (nil for a type of no new, as { readonly
+	// prototype: object }), Abstract marks abstract new, and Struct
+	// holds the properties the type reads of the class, as its name or
+	// one keyed by a symbol, [key]?: M. Go holds one as a *godeCtor.
+	KCtor
 )
 
 // Type is a TypeScript type the compiler understands.
@@ -94,6 +100,9 @@ type Type struct {
 	// ResultAsync<T, E> (| a Promise of them), which Go holds alike: a
 	// Result passes as one, and it is read as a ResultAsync.
 	Either bool
+	// Abstract marks a KCtor of abstract new (...) => T, which a class
+	// passes as, abstract or not, and new does not make.
+	Abstract bool
 }
 
 // ClassRef is a class of the program as a value: a function to
@@ -105,8 +114,22 @@ type ClassRef struct {
 	// Written and ExtendsWritten are the names JavaScript knows them
 	// by, when the program renamed them (a workspace package's).
 	Written, ExtendsWritten string
-	typ                     *Type
+	// Class is the class, nil for a generic one.
+	Class *ClassInfo
+	// Decorators are the class's @d, as checked.
+	Decorators []*Decorator
+	typ        *Type
 }
+
+// Decorator is a @d of a class: Expr is d, a function of Type that
+// takes the class.
+type Decorator struct {
+	Expr syntax.Expr
+	Type *Func
+}
+
+// Type is the class as a value, typeof C.
+func (r *ClassRef) Type() *Type { return r.typ }
 
 // JSName is the class's name in JavaScript.
 func (r *ClassRef) JSName() string {
@@ -322,7 +345,7 @@ func NonNull(t *Type) *Type {
 // itself, so t | null needs no extra pointer.
 func (t *Type) IsReference() bool {
 	switch t.Kind {
-	case KArray, KRecord, KFunc, KUnknown, KError, KLib, KHandle, KOneOf, KTuple, KDate, KMap, KSet, KIter, KRegExp, KSymbol, KClassRef:
+	case KArray, KRecord, KFunc, KUnknown, KError, KLib, KHandle, KOneOf, KTuple, KDate, KMap, KSet, KIter, KRegExp, KSymbol, KClassRef, KCtor:
 		return true
 	case KStruct:
 		return !t.Struct.External
@@ -452,6 +475,8 @@ func (t *Type) str(seen map[*Struct]bool) string {
 		return "symbol"
 	case KClassRef:
 		return "typeof " + t.Ref.Name
+	case KCtor:
+		return ctorString(t)
 	case KLib:
 		if IsResultLike(t) {
 			name := "Result"
@@ -493,6 +518,8 @@ func Identical(a, b *Type) bool {
 	switch a.Kind {
 	case KClassRef:
 		return a.Ref == b.Ref
+	case KCtor:
+		return a.Abstract == b.Abstract && (a.Func == nil) == (b.Func == nil) && (a.Func == nil || identicalFuncs(a.Func, b.Func)) && identicalProps(a.Struct, b.Struct)
 	case KUnknown:
 		return Assignable(a, b) && Assignable(b, a) && len(a.Members) == len(b.Members)
 	case KArray, KRecord, KNullable, KSet, KIter:
@@ -597,6 +624,9 @@ func Assignable(src, dst *Type) bool {
 	}
 	if dst.Kind == KNullable {
 		return src.Kind == KNull || Assignable(NonNull(src), dst.Elem)
+	}
+	if dst.Kind == KCtor {
+		return ctorAssignable(src, dst)
 	}
 	if dst.Kind == KOneOf && src.Kind == KUnknown && len(src.Members) > 0 && IsMixedUnion(dst) {
 		// Some of the primitives of a mixed union.

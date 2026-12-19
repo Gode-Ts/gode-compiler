@@ -232,6 +232,9 @@ func (g *gen) expr(e syntax.Expr) string {
 	case *syntax.AwaitExpr:
 		return g.expr(e.X)
 	case *syntax.NewExpr:
+		if cn := g.info.CtorNews[e]; cn != nil {
+			return g.ctorNew(cn)
+		}
 		if t := g.info.GoNews[e]; t != nil {
 			if p, ok := t.GoT.(*types.Pointer); ok {
 				return "new(" + g.goTypeString(p.Elem()) + ")"
@@ -814,6 +817,12 @@ func (g *gen) equality(e *syntax.BinaryExpr) string {
 	if x.Kind == check.KNull {
 		return g.nullCompare(g.expr(e.Y), y, x, strict, negate)
 	}
+	if fx, fy := check.NonNull(x), check.NonNull(y); check.IsClassValue(fx) && check.IsClassValue(fy) && (fx.Kind == check.KCtor || fy.Kind == check.KCtor) {
+		// Classes, one of a class type: the classes they hold.
+		v := g.seq(2, func(i int) string { return g.expr([]syntax.Expr{e.X, e.Y}[i]) })
+		g.helper("godeClass")
+		return fmt.Sprintf("godeClassOf(%s) %s godeClassOf(%s)", v[0], op, v[1])
+	}
 	xNullPrim := x.Kind == check.KNullable && !x.Elem.IsReference()
 	yNullPrim := y.Kind == check.KNullable && !y.Elem.IsReference()
 	not := ""
@@ -1095,7 +1104,7 @@ func typeofName(t *check.Type) string {
 		return "boolean"
 	case check.KSymbol:
 		return "symbol"
-	case check.KFunc, check.KClassRef:
+	case check.KFunc, check.KClassRef, check.KCtor:
 		return "function"
 	}
 	return "object"
@@ -1224,7 +1233,7 @@ func (g *gen) memberType(e *syntax.MemberExpr) *check.Type {
 		return check.UndefOf(check.MatchGroups)
 	case info.Builtin == "symbol.description":
 		return check.UndefOf(check.String)
-	case info.Builtin == "classref.name":
+	case info.Builtin == "classref.name", info.Builtin == "ctor.name":
 		return check.String
 	}
 	return check.NonNull(g.typeOf(e))
@@ -1248,6 +1257,8 @@ func (g *gen) memberOn(x string, e *syntax.MemberExpr) string {
 	switch info.Builtin {
 	case "classref.name":
 		return paren(x) + ".name"
+	case "ctor.name":
+		return paren(x) + ".class.name"
 	case "symbol.description":
 		return paren(x) + ".Description()"
 	case "string.length":
@@ -1605,6 +1616,9 @@ func (g *gen) lookup(e *syntax.IndexExpr) string {
 
 // index writes x[i], and a?.[i], which is undefined when a is not there.
 func (g *gen) index(e *syntax.IndexExpr) string {
+	if check.NonNull(g.typeOf(e.X)).Kind == check.KCtor {
+		return g.ctorIndex(e)
+	}
 	if m := g.info.IndexMembers[e]; m != nil {
 		return g.expr(m)
 	}

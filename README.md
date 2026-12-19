@@ -270,12 +270,34 @@ Generated Go keeps TypeScript semantics where the languages differ:
 - Symbols: `Symbol("d")`, `Symbol.for(key)` (the registry's, the same
   for a key), `Symbol.keyFor`, `description`, `String(symbol)`, `typeof`,
   `===`; console.log writes `Symbol(d)` and JSON leaves them out, as Node
-  does. A symbol cannot be a property key, but for `[Symbol.iterator]`.
+  does. A symbol is a property key of a class (see class types below),
+  and `[Symbol.iterator]`.
 - A class of the program as a value (`{ handler: OrderHandler }`,
   `typeof OrderHandler` as a type): it is passed, compared and has its
   `name`; console.log writes `[class OrderHandler extends Handler]` and
-  JSON leaves it out. `new` and static members are used on the class
-  itself, not on such a value.
+  JSON leaves it out. Static members are used on the class itself.
+- Class types: `new (...args: any[]) => T` (`any` is read there as
+  `unknown`), `abstract new (...) => T`, an object type of what only a
+  class has (`{ readonly name: string; readonly prototype: object }`),
+  and their intersections with properties keyed by a const symbol
+  (`ProviderClass<T> & { readonly [metaKey]?: Meta }`). A class passes as
+  one when its instances pass as `T` (as the class or an interface it
+  `implements`), it takes what `new` passes, and it is not abstract but
+  for `abstract new`. On a value of a class type: `new c(...args)` and
+  `Reflect.construct(c, args)` make a `T` (the arguments read as the
+  constructor's parameters; a constructor that throws, throws there),
+  `c.name`, `c[metaKey]`, `===` (the same class, of any class type),
+  `typeof c` (`"function"`), and `Object.defineProperty(c, metaKey, {
+  value, configurable })`, which throws a `TypeError` for a key defined
+  before, not configurable, as Node does.
+- Class decorators, as TypeScript's `experimentalDecorators`: `@d`,
+  `@factory(options)` and several, on a class or `export class`. Each is
+  a function that takes the class (a class type, as above) and returns
+  nothing; the factories run in the order written, then the decorators,
+  the last one first, once the class is made, before anything reads it.
+  Decorators of members and parameters, and one that returns a class,
+  are not supported yet. Node does not run decorators: the tests compare
+  with `tsx`.
 - Iterable classes: a generator method `*[Symbol.iterator]()` makes
   instances work in `for...of`, spreads, `Array.from` and `yield*`.
   `static { ... }` blocks run once the module's variables are set;

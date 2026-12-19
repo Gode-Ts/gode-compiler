@@ -223,7 +223,10 @@ const (
 	TypeObject      TypeKind = "object"
 	TypeUnion       TypeKind = "union"
 	TypeFunc        TypeKind = "func"
-	TypeLiteral     TypeKind = "literal"
+	// TypeCtor is new (Params) => Result, a class whose instances are
+	// Result; Name is "abstract" for abstract new (...) => Result.
+	TypeCtor    TypeKind = "ctor"
+	TypeLiteral TypeKind = "literal"
 	// TypeQuery is typeof x.y, read only in declaration files; Name holds
 	// the dotted name.
 	TypeQuery TypeKind = "typeof"
@@ -257,6 +260,9 @@ type Field struct {
 	// program does not set.
 	Readonly bool
 	Type     *TypeExpr
+	// Computed marks [name]: T, the property keyed by the symbol the
+	// const name holds.
+	Computed bool
 }
 
 // Stmt is a statement.

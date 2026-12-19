@@ -62,11 +62,125 @@ func (s *godeSymbol) KeyFor() *string {
 }
 
 func init() {
-	helperDefs["godeClass"] = helperDef{code: `
+	helperDefs["godeClass"] = helperDef{imports: []string{"fmt", "sync"}, deps: []string{"godeSymbol", "godeNamedError"}, code: `
 // godeClass is a class of the program used as a value: JavaScript's
 // function, which the program passes, compares and reads the name of.
 type godeClass struct {
 	name, extends string
+	// props are the properties Object.defineProperty gave it, by their
+	// symbol.
+	props map[any]*godeClassProp
+	// ctors are the class as each class type it passes as.
+	ctors map[string]*godeCtor
+}
+
+type godeClassProp struct {
+	value        any
+	configurable bool
+}
+
+// godeDecorate makes c: the class, its decorators run on it.
+func godeDecorate(c *godeClass, decorate func(c *godeClass)) *godeClass {
+	decorate(c)
+	return c
+}
+
+// godeCtor is a class as a class type, new (...) => T: new makes a T,
+// as the type reads the class's instances.
+type godeCtor struct {
+	class *godeClass
+	new   func(args []any) (any, error)
+}
+
+func (c *godeCtor) GodeClassValue() string { return c.class.GodeClassValue() }
+func (c *godeCtor) GodeNoJSON()            {}
+
+// godeArgAt is the i-th of the arguments a, undefined (nil) past them.
+func godeArgAt(a []any, i int) any {
+	if i < len(a) {
+		return a[i]
+	}
+	return nil
+}
+
+// godeArgsFrom is the arguments a from the i-th on.
+func godeArgsFrom(a []any, i int) []any {
+	if i < len(a) {
+		return a[i:]
+	}
+	return nil
+}
+
+// godeClassOf is the class a class value holds.
+func godeClassOf(v any) *godeClass {
+	switch c := v.(type) {
+	case *godeClass:
+		return c
+	case *godeCtor:
+		if c != nil {
+			return c.class
+		}
+	}
+	return nil
+}
+
+var godeCtorsMu sync.Mutex
+
+// godeCtorFor is the class c as a class type of Go key: one for each, so
+// that === and indexOf find it.
+func godeCtorFor(c *godeClass, key string, new func(args []any) (any, error)) *godeCtor {
+	godeCtorsMu.Lock()
+	defer godeCtorsMu.Unlock()
+	if k := c.ctors[key]; k != nil {
+		return k
+	}
+	if c.ctors == nil {
+		c.ctors = map[string]*godeCtor{}
+	}
+	k := &godeCtor{class: c, new: new}
+	c.ctors[key] = k
+	return k
+}
+
+// godeDefineProperty is Object.defineProperty(c, key, { value }): it
+// throws TypeError for a key defined before, not configurable.
+func godeDefineProperty(c *godeClass, key *godeSymbol, value any, configurable bool) error {
+	if p := c.props[key]; p != nil && !p.configurable {
+		return &godeNamedError{"TypeError", "Cannot redefine property: " + key.String()}
+	}
+	if c.props == nil {
+		c.props = map[any]*godeClassProp{}
+	}
+	c.props[key] = &godeClassProp{value: value, configurable: configurable}
+	return nil
+}
+
+// godeClassGet is c[key], undefined (T's zero value) if it has none.
+func godeClassGet[T any](c *godeClass, key *godeSymbol) T {
+	var zero T
+	p := c.props[key]
+	if p == nil || p.value == nil {
+		return zero
+	}
+	v, ok := p.value.(T)
+	if !ok {
+		panic(fmt.Sprintf("gode: %s[%s] holds a %T, read as a %T", c.name, key, p.value, zero))
+	}
+	return v
+}
+
+// godeClassGetPtr is c[key] of a primitive type, nil if it has none.
+func godeClassGetPtr[T any](c *godeClass, key *godeSymbol) *T {
+	p := c.props[key]
+	if p == nil || p.value == nil {
+		return nil
+	}
+	v, ok := p.value.(T)
+	if !ok {
+		var zero T
+		panic(fmt.Sprintf("gode: %s[%s] holds a %T, read as a %T", c.name, key, p.value, zero))
+	}
+	return &v
 }
 
 // GodeClassValue is how console.log writes it: [class Name extends

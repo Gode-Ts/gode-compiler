@@ -1323,7 +1323,7 @@ func (c *Checker) classRef(name string) *Type {
 	} else {
 		return Invalid
 	}
-	r := &ClassRef{Name: name, GoName: "godeClass" + goName, Extends: decl.Extends}
+	r := &ClassRef{Name: name, GoName: "godeClass" + goName, Extends: decl.Extends, Class: c.classes[name]}
 	r.typ = &Type{Kind: KClassRef, Ref: r}
 	if c.classRefs == nil {
 		c.classRefs = map[string]*ClassRef{}

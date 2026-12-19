@@ -234,6 +234,9 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 		if sym := c.scope.lookup(e.Name); sym != nil && sym.Kind == SymNPMClass {
 			return c.newHandle(e, sym, expected)
 		}
+		if sym := c.scope.lookup(e.Name); sym != nil && sym.Kind != SymClass && sym.Type != nil && NonNull(sym.Type).Kind == KCtor {
+			return c.newCtor(e)
+		}
 		if sym := c.scope.lookup(e.Name); sym != nil && sym.Kind == SymClass {
 			if gc := c.genericClasses[e.Name]; gc != nil {
 				return c.newGeneric(e, gc, expected)
@@ -607,6 +610,8 @@ func (c *Checker) binary(e *syntax.BinaryExpr, expected *Type) *Type {
 		case x.Kind == KUnknown && isPrimitive(y), y.Kind == KUnknown && isPrimitive(x):
 			// value === "a": an unknown value is compared with a string,
 			// number or boolean as JavaScript does.
+		case IsClassValue(NonNull(x)) && IsClassValue(NonNull(y)):
+			// Classes, of a class type or not: the same class.
 		case Identical(NonNull(x), NonNull(y)):
 			switch NonNull(x).Kind {
 			case KArray, KRecord:
@@ -749,6 +754,8 @@ func (c *Checker) memberOf(e *syntax.MemberExpr, x *Type) *Type {
 		c.notCalled(e, arrayMethods[e.Name])
 	case KRegExp:
 		return c.regexpMember(e)
+	case KCtor:
+		return c.ctorMember(e, x)
 	case KClassRef:
 		if e.Name == "name" {
 			c.Info.Members[e] = &MemberInfo{Builtin: "classref.name"}
@@ -993,6 +1000,8 @@ func (c *Checker) call0(e *syntax.CallExpr, awaited bool) *Type {
 // indexOf types x[i] on an x that is not null.
 func (c *Checker) indexOf(e *syntax.IndexExpr, x *Type) *Type {
 	switch x.Kind {
+	case KCtor:
+		return c.ctorIndex(e, x)
 	case KArray:
 		c.want(e.Index, c.expr(e.Index, Number), Number)
 		return x.Elem

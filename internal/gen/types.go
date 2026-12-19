@@ -35,6 +35,9 @@ func (g *gen) goType(t *check.Type) string {
 	case check.KClassRef:
 		g.helper("godeClass")
 		return "*godeClass"
+	case check.KCtor:
+		g.helper("godeClass")
+		return "*godeCtor"
 	case check.KArray:
 		return "[]" + g.goType(t.Elem)
 	case check.KTuple:
@@ -215,6 +218,13 @@ func (g *gen) convert(expr string, from, to *check.Type) string {
 	}
 	if out, ok := g.toUnknown(expr, from, to); ok {
 		return out
+	}
+	if f, t := check.NonNull(from), check.NonNull(to); t.Kind == check.KCtor && (f.Kind == check.KClassRef || f.Kind == check.KCtor) && !(from.Kind == check.KNullable && to.Kind != check.KNullable) {
+		if from.Kind == check.KNullable && f.Kind == check.KClassRef {
+			// A class or undefined: Go holds undefined as nil.
+			return fmt.Sprintf("func(c *godeClass) *godeCtor {\nif c == nil {\nreturn nil\n}\nreturn %s\n}(%s)", g.toCtor("c", f, t), expr)
+		}
+		return g.toCtor(expr, f, t)
 	}
 	if check.ResultAsObject(check.NonNull(from), check.NonNull(to)) && (from.Kind != check.KNullable || to.Kind == check.KNullable) {
 		// A Result, or none (nil, as Go holds a Result | undefined).
@@ -549,6 +559,36 @@ func (g *gen) adapter(ci *check.ClassInfo, st *check.Struct) string {
 	g.line("}")
 	g.out = saved
 	g.encoderSrc.WriteString("\n" + body.String())
+	return name
+}
+
+// interfaceFromAny is the function that reads an any as the interface
+// st, an object type classes implement: the object, or an instance of
+// one of the classes, as the object of its members it passes as. It is
+// "" when no class implements st.
+func (g *gen) interfaceFromAny(st *check.Struct) string {
+	var impls []*check.ClassInfo
+	for _, ci := range g.info.Classes {
+		if ci.Implements(st) && ci.Struct != nil {
+			impls = append(impls, ci)
+		}
+	}
+	if len(impls) == 0 {
+		return ""
+	}
+	name := "godeFromAny" + st.GoName
+	if g.adapters == nil {
+		g.adapters = map[string]bool{}
+	}
+	if g.adapters[name] {
+		return name
+	}
+	g.adapters[name] = true
+	cases := make([]string, len(impls))
+	for i, ci := range impls {
+		cases[i] = fmt.Sprintf("case *%s:\nreturn %s(x)", ci.GoName, g.adapter(ci, st))
+	}
+	g.encoderSrc.WriteString(fmt.Sprintf("\n// %s reads v as a %s: one, or an instance of a class that implements\n// it.\nfunc %s(v any) *%s {\nswitch x := v.(type) {\ncase *%s:\nreturn x\n%s\n}\nreturn nil\n}\n", name, st.Name, name, st.GoName, st.GoName, strings.Join(cases, "\n")))
 	return name
 }
 

@@ -646,6 +646,10 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 		return "godeClone(" + arg(0) + ")"
 	case "Object.freeze":
 		return arg(0)
+	case "Object.defineProperty":
+		return g.defineProperty(e)
+	case "Reflect.construct":
+		return g.ctorNew(g.info.CtorCalls[e])
 	case "Object.groupBy", "Map.groupBy":
 		xs := arg(0)
 		arrow := e.Args[1].(*syntax.ArrowFunc)
