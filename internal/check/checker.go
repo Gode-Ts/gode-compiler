@@ -473,9 +473,12 @@ type funcCtx struct {
 	// is inferred: pairHint, for [k, v].
 	hint     *Type
 	inferred []*Type
-	async    bool
-	canThrow bool
-	tryDepth int
+	// emptyReturns are the return [] of a result being inferred: the
+	// element type is the other returns'.
+	emptyReturns []*syntax.ArrayLit
+	async        bool
+	canThrow     bool
+	tryDepth     int
 	// finallyDepth counts the try blocks with a finally around the code:
 	// closures too, that do not catch.
 	finallyDepth int
@@ -515,6 +518,15 @@ type fieldWrite struct {
 }
 
 type Checker struct {
+	// lateExtends are the interfaces resolved while one they extend was,
+	// by its name: they take its properties once it is.
+	lateExtends map[string][]lateExtend
+	// varsPhase is set while the module variables are checked: a function
+	// one of them reads has the variables it reads checked first.
+	varsPhase bool
+	// varsBusy are the module variables being checked, in the variables
+	// phase.
+	varsBusy    map[*syntax.VarStmt]bool
 	implFields  []implField
 	fieldWrites map[*Field][]fieldWrite
 	classes     map[string]*ClassInfo
@@ -827,6 +839,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 		c.staticFields(f)
 	}
 	c.findWrites(files)
+	c.varsPhase = true
 	for _, f := range files {
 		c.path = f.Path
 		for _, stmt := range f.Stmts {
@@ -834,11 +847,13 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 				if top := c.topVars[v.Name]; top != nil && top.stmt == v && top.done {
 					continue // a schema typeof read before
 				}
-				c.importedVarsFirst(v, map[*syntax.VarStmt]bool{v: true})
+				c.varsBusy = map[*syntax.VarStmt]bool{v: true}
+				c.importedVarsFirst(v, c.varsBusy)
 				c.moduleVar(v)
 			}
 		}
 	}
+	c.varsPhase, c.varsBusy = false, nil
 	for _, f := range files {
 		c.path = f.Path
 		for _, cd := range f.Classes {
@@ -1036,6 +1051,13 @@ func (c *Checker) resolveNamed(name string, pos syntax.Pos) *Type {
 		}
 		if !st.External {
 			c.Info.Structs = append(c.Info.Structs, st)
+		}
+		// The interfaces that extend this one, resolved while it was
+		// (it names them), take its properties now.
+		late := c.lateExtends[name]
+		delete(c.lateExtends, name)
+		for _, l := range late {
+			l.st.Fields = c.extendFields(l.st, l.td, l.own)
 		}
 		return nt.resolved
 	}
@@ -2018,6 +2040,12 @@ func (c *Checker) ensureBody(fi *FuncInfo) {
 	fi.checking = true
 	savedScope, savedFn, savedPath, savedArgs := c.scope, c.fn, c.path, c.typeArgs
 	c.path, c.typeArgs = fi.path, fi.TypeArgs
+	if c.varsPhase {
+		// A function read by a module variable is checked before the
+		// variables of other files it reads are: they come first.
+		c.scope, c.fn = c.module, nil
+		c.varsFirst(fi.Decl.Body, c.varsBusy, true)
+	}
 	c.funcBody(fi)
 	c.scope, c.fn, c.path, c.typeArgs = savedScope, savedFn, savedPath, savedArgs
 	fi.checking = false
@@ -2058,6 +2086,7 @@ func (c *Checker) funcBody(fi *FuncInfo) {
 	}
 	c.block(fi.Decl.Body, false)
 	c.checkAliases(fi.Decl.Body)
+	c.settleEmptyReturns()
 	if fi.Type.Result == nil {
 		if onlyNull(c.fn.inferred) && fi.Name != "" && unicode.IsUpper(rune(fi.Name[0])) {
 			// A component that renders nothing, as a parallel route's
@@ -2070,6 +2099,31 @@ func (c *Checker) funcBody(fi *FuncInfo) {
 	if fi.Type.Result.Kind != KVoid && fi.Type.Result.Kind != KInvalid && !fi.Decl.Generator && !alwaysExits(fi.Decl.Body.Stmts) {
 		c.errorf(fi.Decl.Pos, "GODE_TYPE_002", "function %q must return a %s on every path", fi.Name, fi.Type.Result)
 	}
+}
+
+// settleEmptyReturns types the return [] of the function being checked,
+// whose result is inferred, as the array the other returns give, or as
+// [] alone (an error) when none does.
+func (c *Checker) settleEmptyReturns() {
+	fn := c.fn
+	if len(fn.emptyReturns) == 0 {
+		return
+	}
+	var arr *Type
+	for _, r := range fn.inferred {
+		if r.Kind == KArray && r.Elem != nil && r.Elem.Kind != KInvalid {
+			arr = r
+			break
+		}
+	}
+	for _, lit := range fn.emptyReturns {
+		if arr != nil {
+			c.want(lit, c.expr(lit, arr), arr)
+			continue
+		}
+		fn.inferred = append(fn.inferred, c.expr(lit, nil))
+	}
+	fn.emptyReturns = nil
 }
 
 // maybePromise is T of a function's result Promise<T>, or of Promise<T> |
@@ -2208,6 +2262,11 @@ func (c *Checker) propagate() {
 				}
 			}
 			valuesThrow = valuesThrow || arrow.Value && arrow.Panics
+		}
+		// A function of the program taken as a value ({ parse }) that
+		// throws is one.
+		for fi := range c.funcValues {
+			valuesThrow = valuesThrow || fi.Type.Throws && !fi.Type.Async
 		}
 		// A method that throws, of a class used as an interface it
 		// implements (a repository as its port), is a function value.
@@ -3137,6 +3196,11 @@ func (c *Checker) returnStmt(s *syntax.ReturnStmt) {
 	if fn.result == nil { // inferring an arrow's result
 		if s.Value == nil {
 			fn.inferred = append(fn.inferred, Void)
+			return
+		}
+		if lit, ok := s.Value.(*syntax.ArrayLit); ok && len(lit.Elems) == 0 && fn.hint == nil {
+			// return [] beside return [entry]: typed once they are.
+			fn.emptyReturns = append(fn.emptyReturns, lit)
 			return
 		}
 		mark := len(c.diags)
@@ -4790,6 +4854,18 @@ func (c *Checker) extendFields(st *Struct, td *syntax.TypeDecl, own []*Field) []
 	}
 	var fields []*Field
 	var first *Struct
+	for _, te := range td.Extends {
+		if te.Kind == syntax.TypeName && len(te.Args) == 0 {
+			if nt := c.named[te.Name]; nt != nil && nt.busy && nt.resolved != nil && nt.resolved.Kind == KStruct {
+				// It is being resolved, and names this interface: its
+				// properties come once it is.
+				if c.lateExtends == nil {
+					c.lateExtends = map[string][]lateExtend{}
+				}
+				c.lateExtends[te.Name] = append(c.lateExtends[te.Name], lateExtend{st, td, own})
+			}
+		}
+	}
 	for i, te := range td.Extends {
 		t := c.resolveType(te)
 		if i == 0 && t.Kind == KStruct && t.Struct.Name != "" && t.Struct.GoName != "" && !t.Struct.Variant && !t.Struct.External && t.Struct.Class == nil && len(t.Struct.Fields) > 0 {
@@ -4817,6 +4893,14 @@ func (c *Checker) extendFields(st *Struct, td *syntax.TypeDecl, own []*Field) []
 		}
 	}
 	return out
+}
+
+// lateExtend is an interface whose fields wait for those of an interface
+// it extends (Checker.lateExtends).
+type lateExtend struct {
+	st  *Struct
+	td  *syntax.TypeDecl
+	own []*Field
 }
 
 // mergeFields adds the properties more to base: a property base has

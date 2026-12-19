@@ -1,0 +1,71 @@
+package compiler_test
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// TestFunctionValueReadsLaterFiles: a module variable of one file holds a
+// function of a second ({ mark }) whose body reads a variable of its own
+// file and one of a third, checked after the first: the variables are
+// checked before the body.
+func TestFunctionValueReadsLaterFiles(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a Go program")
+	}
+	result := compileFiles(t, map[string]string{
+		"a_index.ts": `import { mark } from "./b_mark"
+export const tools = { mark }
+`,
+		"b_mark.ts": `import { key } from "./c_keys"
+const one = Number("1")
+export function mark(target: new (...args: any[]) => unknown): void {
+  Object.defineProperty(target, key, { value: one })
+}
+`,
+		"c_keys.ts": `export const key = Symbol.for("k")
+`,
+		"main.ts": `import { tools } from "./a_index"
+import { key } from "./c_keys"
+class A {}
+export function main(): void {
+  tools.mark(A)
+  console.log(typeof tools.mark, (A as unknown as Record<symbol, unknown>)[key])
+}
+`,
+	})
+	if result.Diagnostics.HasErrors() {
+		t.Fatal(result.Diagnostics.String())
+	}
+	// node: function 1
+	if got := string(buildAndRun(t, t.TempDir(), result)); got != "function 1\n" {
+		t.Errorf("output = %q, want %q", got, "function 1\n")
+	}
+}
+
+// TestWebAPIOutsideGonext: a program that is not a Next.js app makes and
+// reads Responses, a Request and URLs, with the Web API of gode's Next.js
+// library; main.out is Node's output.
+func TestWebAPIOutsideGonext(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a Go program")
+	}
+	src, err := os.ReadFile(filepath.Join("testdata", "webapi", "main.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _ := os.ReadFile(filepath.Join("testdata", "webapi", "main.out"))
+	result := compileFiles(t, map[string]string{"main.ts": string(src)})
+	if result.Diagnostics.HasErrors() {
+		t.Fatal(result.Diagnostics.String())
+	}
+	if strings.Contains(result.Go, "gonext") && strings.Contains(result.Go, "github.com/Gode-Ts/gonext") {
+		t.Error("the program imports gonext: it is not a Next.js app")
+	}
+	if got := buildAndRun(t, t.TempDir(), result); !bytes.Equal(got, want) {
+		t.Errorf("output differs\n--- node\n%s--- go\n%s", want, got)
+	}
+}

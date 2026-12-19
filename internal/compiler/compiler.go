@@ -214,8 +214,11 @@ func compileOnce(sources []sourceFile, cfg config.Config, srcDir string, npmDirs
 		gonextRoutes = routes
 		defer func() { unrename(result.Diagnostics, original) }()
 	}
-	if app != "" || usesNext(files) {
-		// The next modules and the Web API are TypeScript of their own.
+	localWeb := app == "" && !usesNext(files) && usesWeb(files)
+	if app != "" || usesNext(files) || localWeb {
+		// The next modules and the Web API are TypeScript of their own;
+		// a program that is not a Next.js app uses the Web API with no
+		// request to serve.
 		file, diags := syntax.Parse(filepath.Join(srcDir, check.NextFile), []byte(check.NextSource))
 		if diags.HasErrors() {
 			panic(fmt.Sprintf("the next library does not parse: %v", diags))
@@ -304,7 +307,7 @@ func compileOnce(sources []sourceFile, cfg config.Config, srcDir string, npmDirs
 			}
 		}
 	}()
-	goSrc, err := gen.Generate(files, info, gen.Options{Package: cfg.Package, Gonext: gonextRoutes})
+	goSrc, err := gen.Generate(files, info, gen.Options{Package: cfg.Package, Gonext: gonextRoutes, LocalWeb: localWeb})
 	if err != nil {
 		pos := diagnostics.Position{Line: 1, Column: 1}
 		result.Diagnostics = append(result.Diagnostics, diagnostics.Errorf(sources[0].path, pos, "GODE_CODEGEN_001", "internal compiler error: %v", err))

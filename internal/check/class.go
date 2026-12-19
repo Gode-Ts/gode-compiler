@@ -1316,13 +1316,20 @@ func (c *Checker) importedVarsFirst(v *syntax.VarStmt, busy map[*syntax.VarStmt]
 	if v.Value == nil {
 		return
 	}
-	syntax.Walk(v.Value, func(n any) bool {
+	c.varsFirst(v.Value, busy, false)
+}
+
+// varsFirst checks the module variables of other files that n reads, and
+// those declared before them in their files, if they are not yet; of its
+// own file too when sameFile (n is a function's body, checked early).
+func (c *Checker) varsFirst(n any, busy map[*syntax.VarStmt]bool, sameFile bool) {
+	syntax.Walk(n, func(n any) bool {
 		id, ok := n.(*syntax.Ident)
 		if !ok {
 			return true
 		}
 		top := c.topVars[id.Name]
-		if top == nil || top.done || busy[top.stmt] || top.path == c.path || c.module.syms[id.Name] != nil {
+		if top == nil || top.done || busy[top.stmt] || top.path == c.path && !sameFile || c.module.syms[id.Name] != nil {
 			return true
 		}
 		// Its file's variables up to it, in order.
@@ -1433,8 +1440,14 @@ func (ci *ClassInfo) Static(name string) *FuncInfo {
 }
 
 // implementedView reports whether t is an object type that classes
-// implement, whose value keeps the instance it was made of.
+// implement, whose value keeps the instance it was made of. An interface
+// of methods that instanceof asks of, as ZentraCqrsHandler that classes
+// implement without naming it, is made one: read from an unknown, it
+// keeps the instance.
 func implementedView(t *Type) bool {
+	if t.Kind == KStruct && t.Struct.Class == nil && !t.Struct.External && !t.Struct.Implemented && HasMethods(t) {
+		t.Struct.Implemented = true
+	}
 	return t.Kind == KStruct && t.Struct.Class == nil && t.Struct.Implemented
 }
 

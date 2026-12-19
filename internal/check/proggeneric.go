@@ -408,12 +408,20 @@ func (c *Checker) genericValue(pos syntax.Pos, tmpl *FuncInfo) *FuncInfo {
 			}
 			bind[tp.Name] = t
 		default:
-			return nil
+			// Nothing to tell it ({ getMetadata } of a generic
+			// getMetadata<T>): unknown, as TypeScript erases it.
+			bind[tp.Name] = Unknown
 		}
 	}
+	mark := len(c.diags)
 	inst := c.progInstance(pos, tmpl, bind)
 	if inst != nil {
 		c.funcResult(inst)
+	}
+	if len(c.diags) > mark {
+		// Its body does not check at these types: it can only be called.
+		c.diags = c.diags[:mark]
+		return nil
 	}
 	return inst
 }

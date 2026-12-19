@@ -22,10 +22,20 @@ type Options struct {
 	Package string
 	// Gonext lists the files of a Next.js app, for BuildGonextApp.
 	Gonext []GonextRoute
+	// LocalWeb marks a program that uses the Web API (Response,
+	// Request, Headers, URL) and is not a Next.js app: it serves no
+	// request, so the API's calls of gonext are gode's own.
+	LocalWeb bool
 }
 
 type gen struct {
-	subst map[syntax.Expr]substitute
+	// localWeb: the Web API's calls of gonext are gode's own (see
+	// Options.LocalWeb).
+	localWeb bool
+	// throwingNames are the Go names of the program's functions that
+	// throw (namedThrowing).
+	throwingNames map[string]bool
+	subst         map[syntax.Expr]substitute
 	// loops are the loops around the statement being written, innermost
 	// last: continue in a do...while jumps to its condition.
 	loops []*loopCtx
@@ -110,6 +120,7 @@ type fnState struct {
 // Generate writes the Go file for a checked program.
 func Generate(files []*syntax.File, info *check.Info, opts Options) (string, error) {
 	g := &gen{
+		localWeb:     opts.LocalWeb,
 		info:         info,
 		imports:      map[string]bool{},
 		helpers:      map[string]bool{},

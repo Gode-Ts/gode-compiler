@@ -63,7 +63,7 @@ func (g *gen) call(e *syntax.CallExpr) string {
 		fn, args := g.callParts(e)
 		return g.checkErr(fn+"("+args+")", ci.Func.Type)
 	case check.CallValue:
-		ft := g.typeOf(e.Fn).Func
+		ft := g.valueFunc(e.Fn, g.typeOf(e.Fn).Func)
 		f := g.expr(e.Fn)
 		args := g.argsOf(e.Args, ft)
 		if ft.Async {

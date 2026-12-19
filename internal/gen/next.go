@@ -15,6 +15,9 @@ const GonextPkg = "github.com/Gode-Ts/gonext"
 // nextCall writes a call of the gonext runtime: the request the program
 // reads by its handle.
 func (g *gen) nextCall(e *syntax.CallExpr, name string) string {
+	if g.localWeb {
+		return g.localWebCall(e, name)
+	}
 	g.use(GonextPkg)
 	if name == "__gonextSuspense" {
 		if arrow, ok := e.Args[2].(*syntax.ArrowFunc); ok {
@@ -184,4 +187,121 @@ func (g *gen) actionRef(e *syntax.CallExpr) string {
 		}
 	}
 	return "(" + head + " + " + strings.Join(parts, ` + "," + `) + ` + "]}")`
+}
+
+// localWebCall writes a call of the Web API's runtime in a program that
+// serves no request: a handle reads nothing, and a URL is parsed as
+// gonext parses it.
+func (g *gen) localWebCall(e *syntax.CallExpr, name string) string {
+	args := g.seq(len(e.Args), func(i int) string { return g.expr(e.Args[i]) })
+	switch name {
+	case "__gonextCtxHandle":
+		return "float64(-1)"
+	case "__gonextURL":
+		name = "__gonextURLPart"
+	case "__gonextReq", "__gonextHeader", "__gonextHeaderNames", "__gonextForm", "__gonextFormAll", "__gonextFormKeys",
+		"__gonextCookie", "__gonextCookieNames", "__gonextSetCookie", "__gonextSend", "__gonextQueryGet", "__gonextQueryAll", "__gonextQueryKeys":
+	default:
+		panic("gen: " + name + " outside a Next.js app")
+	}
+	g.helper("godeWeb")
+	return "godeWeb" + strings.TrimPrefix(name, "__gonext") + "(" + strings.Join(args, ", ") + ")"
+}
+
+func init() {
+	helperDefs["godeWeb"] = helperDef{imports: []string{"net/url", "strings"}, code: `
+// The Web API's runtime in a program that is not a Next.js app: it
+// serves no request, so a request's handle reads nothing; URLs and query
+// strings are parsed as gonext parses them.
+func godeWebReq(h float64, key string) string              { return "" }
+func godeWebHeader(h float64, name string) *string         { return nil }
+func godeWebHeaderNames(h float64) []string                { return nil }
+func godeWebForm(h float64, name string) *string           { return nil }
+func godeWebFormAll(h float64, name string) []string       { return nil }
+func godeWebFormKeys(h float64) []string                   { return nil }
+func godeWebCookie(h float64, name string) *string         { return nil }
+func godeWebCookieNames(h float64) []string                { return nil }
+func godeWebSend(h, status float64, headers []string, body string) {}
+func godeWebSetCookie(h float64, name, value string, maxAge float64, path string, httpOnly, secure bool, sameSite string) {
+}
+
+// godeWebURLPart reads a part of an absolute URL, or of one relative to
+// base: href, origin, protocol, host, hostname, port, pathname, search,
+// hash.
+func godeWebURLPart(raw, base, part string) string {
+	u, err := url.Parse(raw)
+	if err == nil && base != "" {
+		var b *url.URL
+		if b, err = url.Parse(base); err == nil {
+			u = b.ResolveReference(u)
+		}
+	}
+	if err != nil || u.Scheme == "" {
+		panic("gode: invalid URL " + raw)
+	}
+	switch part {
+	case "href":
+		return u.String()
+	case "origin":
+		return u.Scheme + "://" + u.Host
+	case "protocol":
+		return u.Scheme + ":"
+	case "host":
+		return u.Host
+	case "hostname":
+		return u.Hostname()
+	case "port":
+		return u.Port()
+	case "pathname":
+		if u.Path == "" {
+			return "/"
+		}
+		return u.EscapedPath()
+	case "search":
+		if u.RawQuery == "" {
+			return ""
+		}
+		return "?" + u.RawQuery
+	case "hash":
+		if u.Fragment == "" {
+			return ""
+		}
+		return "#" + u.EscapedFragment()
+	}
+	panic("gode: unknown URL part " + part)
+}
+
+// godeWebQueryGet reads a parameter of a query string, nil when it is not
+// there.
+func godeWebQueryGet(search, name string) *string {
+	vs, _ := url.ParseQuery(strings.TrimPrefix(search, "?"))
+	if v, ok := vs[name]; ok && len(v) > 0 {
+		return &v[0]
+	}
+	return nil
+}
+
+// godeWebQueryAll reads every value of a parameter of a query string.
+func godeWebQueryAll(search, name string) []string {
+	vs, _ := url.ParseQuery(strings.TrimPrefix(search, "?"))
+	return append([]string{}, vs[name]...)
+}
+
+// godeWebQueryKeys lists the parameters of a query string, in order, once
+// each.
+func godeWebQueryKeys(search string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, kv := range strings.Split(strings.TrimPrefix(search, "?"), "&") {
+		if kv == "" {
+			continue
+		}
+		k, _, _ := strings.Cut(kv, "=")
+		if k, err := url.QueryUnescape(k); err == nil && !seen[k] {
+			seen[k] = true
+			out = append(out, k)
+		}
+	}
+	return out
+}`}
 }

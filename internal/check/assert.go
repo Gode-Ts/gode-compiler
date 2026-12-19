@@ -105,6 +105,10 @@ func (c *Checker) assertExpr(e *syntax.AssertExpr, expected *Type) *Type {
 		// keys as { view: string; manage: string }, of a Record<string,
 		// string> filled by key: its entries read as the properties.
 		c.Info.Asserts[e] = "dynamic"
+	case x.Kind == KUnknown && NonNull(t).Kind == KCtor && AsFromUnknown(NonNull(t)):
+		// value as ZentraPageClass, a class type of properties: the
+		// class, as a type guard reads it.
+		c.Info.Asserts[e] = "dynamic"
 	case x.Kind == KUnknown || x.Kind == KOneOf:
 		if !jsonReadable(NonNull(t), map[*Struct]bool{}) {
 			c.errorf(e.Pos, "GODE_SUBSET_001", "an unknown value can be read as %s only when JSON can hold it", t)

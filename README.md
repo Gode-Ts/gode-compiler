@@ -44,7 +44,8 @@ Generated Go keeps TypeScript semantics where the languages differ:
   which gode holds as the primitive it is of.
 - `Partial<T>`, `Required<T>`, `Readonly<T>`, `Pick<T, "a" | "b">` and
   `Omit<T, "a">` of the program's object types; `interface B extends A,
-  Pick<C, "x">` (generic ones too) has their properties, then its own,
+  Pick<C, "x">` (generic ones too) has their properties, then its own
+  (also when `A`, through the types of its properties, names `B`),
   and its values are values of the first interface it extends, the same
   objects (Go embeds that struct): a `Person` passes as a `Named`, a
   `Person[]` as a new `Named[]` of the same objects, and setting a
@@ -301,7 +302,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
   `page.render(props)` calls the class's own, its arguments read as its
   parameters' types (an async one is awaited). A class, or any value,
   held as `unknown` is read as such a type by a type guard (`typeof v ===
-  "function" && "render" in v && typeof v.render === "function"`).
+  "function" && "render" in v && typeof v.render === "function"`), or
+  asserted as one (`value as ZentraPageClass`, an intersection of class
+  types and properties).
   Called as a function (`Reflect.apply(c, undefined, [props])`), a class
   throws Node's `TypeError`.
 - Class decorators, as TypeScript's `experimentalDecorators`: `@d`,
@@ -381,8 +384,8 @@ Generated Go keeps TypeScript semantics where the languages differ:
   an error's `message`, `name` and `cause`. Where `"summary" in error`
   holds, `error.summary` is the property of the subclasses that have it,
   an `unknown`.
-- Arrows kept as values (in variables, properties, Maps, parameters) may
-  throw, directly or through what they call: the error leaves them as a
+- Arrows and named functions kept as values (in variables, properties
+  as `{ parse }`, Maps, parameters) may throw, directly or through what they call: the error leaves them as a
   Go panic, and each call of a function value recovers it as an error
   that `try`/`catch` and the caller's error result carry on, as for the
   callbacks of built-in methods. Calls of a function kept in a property,
@@ -394,7 +397,11 @@ Generated Go keeps TypeScript semantics where the languages differ:
   the inference) or takes them as written, `f<number>(...)`, and calls the
   instance for those types: a copy of the function checked and written
   with them, so a constraint such as `T extends { id: string }` lets the
-  body read `x.id`. A generic function can only be called, not passed.
+  body read `x.id`. A generic function taken as a value (`{ getMeta,
+  first }`, as a package's index gathers its functions) is its instance
+  for its defaults or constraints, or `unknown` for a type parameter that
+  has none, as TypeScript erases it; when its body does not check at
+  those types it can only be called.
 - Checks narrow properties too: after `if (this.parent !== null)` or in
   `user.address ? user.address.city : ""`, `a.b` is not null until
   something assigns `a.b` or `a`.
@@ -533,6 +540,11 @@ Generated Go keeps TypeScript semantics where the languages differ:
   (`static readonly message = MESSAGE`).
 - Records spread into an object written without a type make a Record
   (`{ ...context, extra: 1 }`), and `cond ? { a: s } : record` is one.
+- An object written without a type may spread a choice of two object
+  literals (`{ id, ...(meta.source ? { source: meta.source } : {}) }`):
+  the properties of a branch are optional, and set only when it is
+  taken. `return []` beside `return [entry]`, and `cond ? [x] : []`, are
+  arrays of the other's type.
 - A plain object whose properties are all required and of type `T` can
   be passed or assigned where a `Record<string, T>` is expected. It is
   copied: changing the Record afterwards does not change the object.
@@ -987,6 +999,13 @@ Next.js:
   `new Response(body, init)`, `Response.redirect`). `request.json<T>()`,
   `text()`, `formData()`, `headers.get()`, `nextUrl.searchParams`,
   `cookies`.
+- The Web API is not only for apps: a program, or a package it imports,
+  that uses `Response`, `Request`, `Headers`, `URL`, `URLSearchParams` or
+  `FormData` gets the same classes, as Go of the program (no gonext). It
+  makes and reads responses (`new Response(JSON.stringify(e), { status:
+  404, headers })`, `Response.json`, `Response.redirect`,
+  `await response.text()`), requests and URLs; a program that declares or
+  imports one of these names keeps its own.
 - Server actions: the async functions a `"use server"` file exports, or
   whose body starts with `"use server"`. `<form action={create}>` posts the
   form to the action, which gets its `FormData`;
@@ -1499,13 +1518,18 @@ and no providers, and a handler passed as `options.handler`.
 `defineZentraPermissions` compiles from Zentra's own `permissions.ts`:
 `alertPermissions.keys.view` is typed by the keys of the permissions it
 was given.
+The domain decorators (`@ZentraAggregateRoot`, `@ZentraValueObject`,
+`@ZentraDomainRules` and their metadata readers) compile from Zentra's own
+`ddd-decorators.ts` and `helpers.ts`, whose `toApiErrorResponse` makes a
+Web `Response`.
 
 An exported const of a package file that the rest of it does not read,
 made of names and literals (an index's `export const all = { a, b } as
 const`), is compiled once the program uses it, with the files of the
-names it holds. A package's types may name the Web's `Request` and
-`Response`, values gode keeps and passes but does not read, and `typeof
-kinds` of `const kinds = ["page", "widget"] as const`.
+names it holds; the functions it holds are checked once the variables
+of other files they read are. A package's code may make and read the
+Web's `Request` and `Response` (see the Web API above), and its types
+name `typeof kinds` of `const kinds = ["page", "widget"] as const`.
 A file a package only re-exports (`export { a } from "./a"`, `export *
 from "./a"`) is read for the names it exports, and compiled once the
 program uses one of them, as a bundler leaves out what is not used: a

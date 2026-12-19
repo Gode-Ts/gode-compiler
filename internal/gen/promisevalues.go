@@ -36,7 +36,7 @@ func (g *gen) callFunc(f string, ft *check.Func, args []string) string {
 // callback calls the function argument a on x, of type xt (none when
 // xt is nil), and returns its value and type.
 func (g *gen) callback(a syntax.Expr, x string, xt *check.Type) (string, *check.Type) {
-	ft := g.typeOf(a).Func
+	ft := g.valueFunc(a, g.typeOf(a).Func)
 	f := g.expr(a)
 	if !isSimple(f) {
 		tmp := g.temp()

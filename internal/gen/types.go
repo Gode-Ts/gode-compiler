@@ -219,6 +219,11 @@ func (g *gen) convert(expr string, from, to *check.Type) string {
 		}
 		return "*new(" + g.goType(to) + ")"
 	}
+	if from.Kind == check.KFunc && to.Kind == check.KFunc && throwsAsPanic(from.Func) && !to.Func.NPMCallback && !to.Func.Async && g.namedThrowing(expr) {
+		// A function that throws, kept as a value ({ parse }): it throws
+		// as a panic, which the calls of values recover.
+		return g.panicking(expr, from.Func)
+	}
 	if out, ok := g.toUnknown(expr, from, to); ok {
 		return out
 	}
@@ -498,6 +503,49 @@ func (g *gen) panicking(f string, fn *check.Func) string {
 		return fmt.Sprintf("func(%s) {\nif err := %s; err != nil {\npanic(godeThrown{err})\n}\n}", strings.Join(params, ", "), call)
 	}
 	return fmt.Sprintf("func(%s) %s {\nr, err := %s\nif err != nil {\npanic(godeThrown{err})\n}\nreturn r\n}", strings.Join(params, ", "), g.goType(fn.Result), call)
+}
+
+// throwsAsPanic reports whether a function value of type fn that throws
+// does so as a panic: its Go function returns no error.
+func throwsAsPanic(fn *check.Func) bool {
+	return fn.Throws && !fn.Async && !fn.NPMCallback
+}
+
+// namedThrowing reports whether expr names a function of the program
+// that throws, whose Go function returns its error.
+func (g *gen) namedThrowing(expr string) bool {
+	if g.throwingNames == nil {
+		g.throwingNames = map[string]bool{}
+		for _, fi := range g.info.Funcs {
+			if fi.Owner == nil && throwsAsPanic(fi.Type) {
+				g.throwingNames[fi.GoName] = true
+				if impl, ok := g.impl[fi]; ok {
+					g.throwingNames[impl] = true
+				}
+			}
+		}
+	}
+	return g.throwingNames[expr]
+}
+
+// valueFunc is the type of the function e gives, as its Go function
+// returns: a function of the program named there returns its error,
+// any other value that throws does so as a panic.
+func (g *gen) valueFunc(e syntax.Expr, ft *check.Func) *check.Func {
+	if !throwsAsPanic(ft) {
+		return ft
+	}
+	if id, ok := e.(*syntax.Ident); ok {
+		if sym := g.info.Uses[id]; sym != nil && sym.Kind == check.SymFunc {
+			return ft
+		}
+	}
+	if _, ok := e.(*syntax.ArrowFunc); ok {
+		return ft
+	}
+	v := *ft
+	v.Throws = false
+	return &v
 }
 
 func paramTypes(g *gen, fn *check.Func) []string {

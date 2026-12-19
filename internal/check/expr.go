@@ -177,6 +177,21 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 			}
 			return c.expr(x, expected)
 		}
+		if expected == nil && isEmptyArray(e.Else) && !isEmptyArray(e.Then) {
+			// cond ? [x] : []: the empty array is the other's.
+			then := branch(e.Then, true)
+			if then.Kind == KArray {
+				expected = then
+			}
+			return c.unify(e.Pos, then, branch(e.Else, false), expected)
+		}
+		if expected == nil && isEmptyArray(e.Then) && !isEmptyArray(e.Else) {
+			otherwise := branch(e.Else, false)
+			if otherwise.Kind == KArray {
+				expected = otherwise
+			}
+			return c.unify(e.Pos, branch(e.Then, true), otherwise, expected)
+		}
 		then := branch(e.Then, true)
 		otherwise := branch(e.Else, false)
 		if expected == nil {
@@ -2046,6 +2061,7 @@ func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type
 		}
 	} else {
 		c.block(e.Body, false)
+		c.settleEmptyReturns()
 		if result == nil {
 			result = Void
 			for _, r := range c.fn.inferred {
@@ -2214,6 +2230,11 @@ func (c *Checker) spreadObject(e *syntax.ObjectLit) (*Type, bool) {
 			return Invalid, true
 		}
 	}
+	if t := c.condSpreadType(e); t != nil {
+		// { id, ...(source ? { source } : {}) }: an object type of its
+		// properties, those of a branch optional.
+		return c.structLiteral(e, t), true
+	}
 	// {...context, ...logContext} with a Record among the spreads: a
 	// Record of what they hold.
 	mark := len(c.diags)
@@ -2267,6 +2288,136 @@ func (c *Checker) spreadObject(e *syntax.ObjectLit) (*Type, bool) {
 		set(litField(p.Key, t))
 	}
 	return &Type{Kind: KStruct, Struct: st}, true
+}
+
+// condSpreadType is the object type of a literal of properties and
+// spreads of object literals, one at least a choice of two, as
+// ...(cond ? { a } : {}): a property of a branch is optional, unless
+// both set it. nil when the literal is not one.
+func (c *Checker) condSpreadType(e *syntax.ObjectLit) *Type {
+	plain := func(x syntax.Expr) *syntax.ObjectLit {
+		lit, ok := x.(*syntax.ObjectLit)
+		if !ok {
+			return nil
+		}
+		for _, p := range lit.Props {
+			if p.Spread || p.KeyExpr != nil || hasFunc(p.Value) {
+				return nil
+			}
+		}
+		return lit
+	}
+	choice := false
+	for _, p := range e.Props {
+		switch {
+		case p.KeyExpr != nil:
+			return nil
+		case !p.Spread:
+			if hasFunc(p.Value) {
+				return nil
+			}
+		case plain(p.Value) != nil:
+		default:
+			ce, ok := p.Value.(*syntax.CondExpr)
+			if !ok || plain(ce.Then) == nil || plain(ce.Else) == nil {
+				return nil
+			}
+			choice = true
+		}
+	}
+	if !choice {
+		return nil
+	}
+	// The types of the values, checked again as the literal's.
+	mark := len(c.diags)
+	defer func() { c.diags = c.diags[:mark] }()
+	st := &Struct{}
+	set := func(f *Field) {
+		for i, old := range st.Fields {
+			if old.Name == f.Name {
+				st.Fields[i] = f
+				return
+			}
+		}
+		st.Fields = append(st.Fields, f)
+	}
+	typeOf := func(x syntax.Expr) *Type {
+		t := c.expr(x, nil)
+		if t.Kind == KNull || t.Kind == KVoid || t.Kind == KInvalid {
+			return nil
+		}
+		return t
+	}
+	for _, p := range e.Props {
+		switch {
+		case !p.Spread:
+			t := typeOf(p.Value)
+			if t == nil {
+				return nil
+			}
+			set(litField(p.Key, t))
+		case plain(p.Value) != nil:
+			for _, q := range plain(p.Value).Props {
+				t := typeOf(q.Value)
+				if t == nil {
+					return nil
+				}
+				set(litField(q.Key, t))
+			}
+		default:
+			ce := p.Value.(*syntax.CondExpr)
+			c.truthy(ce.Cond)
+			then, els := plain(ce.Then), plain(ce.Else)
+			for i, lit := range []*syntax.ObjectLit{then, els} {
+				other := els
+				if i == 1 {
+					other = then
+				}
+				c.push()
+				for _, sym := range c.narrowing(ce.Cond, i == 0) {
+					c.scope.syms[sym.Name] = sym
+				}
+				for _, q := range lit.Props {
+					t := typeOf(q.Value)
+					if t == nil {
+						c.pop()
+						return nil
+					}
+					f := litField(q.Key, t)
+					inBoth := slices.ContainsFunc(other.Props, func(o *syntax.Prop) bool { return o.Key == q.Key })
+					if !inBoth {
+						f.Type, f.Optional = NonNull(f.Type), true
+					}
+					if i == 1 && inBoth {
+						continue
+					}
+					set(f)
+				}
+				c.pop()
+			}
+		}
+	}
+	return &Type{Kind: KStruct, Struct: st}
+}
+
+// isEmptyArray reports whether x is the literal [].
+func isEmptyArray(x syntax.Expr) bool {
+	lit, ok := x.(*syntax.ArrayLit)
+	return ok && len(lit.Elems) == 0
+}
+
+// hasFunc reports whether x holds a function literal, which is checked
+// once.
+func hasFunc(x syntax.Expr) bool {
+	found := false
+	syntax.Walk(x, func(n any) bool {
+		switch n.(type) {
+		case *syntax.ArrowFunc:
+			found = true
+		}
+		return !found
+	})
+	return found
 }
 
 func fieldNamed(st *Struct, name string) *Field {
