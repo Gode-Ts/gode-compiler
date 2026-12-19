@@ -57,6 +57,22 @@ func TestWorkspaceMatchesNode(t *testing.T) {
 // src/main.ts, with its npm packages bundled, and runs main.ts in Node.
 func runBesideNode(t *testing.T, node, app string, result compiler.Result) (got, want []byte) {
 	t.Helper()
+	got = buildAndRun(t, app, result)
+	main, _ := os.ReadFile(filepath.Join(app, "src", "main.ts"))
+	script := filepath.Join(app, "src", "main_node_test.ts")
+	os.WriteFile(script, append(main, []byte("\nmain()\n")...), 0o644)
+	defer os.Remove(script)
+	want, err := exec.Command(node, "--no-warnings", script).CombinedOutput()
+	if err != nil {
+		t.Fatalf("node: %v\n%s", err, want)
+	}
+	return got, want
+}
+
+// buildAndRun builds and runs the program result compiled from app's
+// src/main.ts, with its npm packages bundled: its output.
+func buildAndRun(t *testing.T, app string, result compiler.Result) []byte {
+	t.Helper()
 	bundle, err := npm.Bundle(result.NPMModules, app, gen.NPMGlobal, result.NPMPaths...)
 	if err != nil {
 		t.Fatal(err)
@@ -82,19 +98,11 @@ func runBesideNode(t *testing.T, node, app string, result compiler.Result) (got,
 		}
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
-	got, err = exec.Command(filepath.Join(root, "prog")).CombinedOutput()
+	got, err := exec.Command(filepath.Join(root, "prog")).CombinedOutput()
 	if err != nil {
 		t.Fatalf("go program: %v\n%s", err, got)
 	}
-	main, _ := os.ReadFile(filepath.Join(app, "src", "main.ts"))
-	script := filepath.Join(app, "src", "main_node_test.ts")
-	os.WriteFile(script, append(main, []byte("\nmain()\n")...), 0o644)
-	defer os.Remove(script)
-	want, err = exec.Command(node, "--no-warnings", script).CombinedOutput()
-	if err != nil {
-		t.Fatalf("node: %v\n%s", err, want)
-	}
-	return got, want
+	return got
 }
 
 // TestWorkspaceDiagnostics: errors in a workspace package are reported in

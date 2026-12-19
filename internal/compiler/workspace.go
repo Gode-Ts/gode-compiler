@@ -130,6 +130,7 @@ func nativeWorkspace(files []*syntax.File, cfg config.Config, srcDir string, npm
 	for len(queue) > 0 {
 		f := queue[0]
 		queue = queue[1:]
+		w.diags = append(w.diags, zentraFields(f)...)
 		added := w.rewrite(f)
 		queue = append(queue, added...)
 	}
@@ -535,6 +536,9 @@ func (w *workspace) load(pkg *workspacePkg, entry string) diagnostics.List {
 			continue
 		}
 		src, err := os.ReadFile(path)
+		if alt, ok := providedSource(pkg, path); ok {
+			src, err = alt, nil
+		}
 		if err != nil {
 			diags = append(diags, diagnostics.Errorf(path, diagnostics.Position{Line: 1, Column: 1}, "GODE_PARSE_001", "%s", err))
 			continue

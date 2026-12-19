@@ -72,6 +72,8 @@ func TestCheckReportsErrorsWithPositions(t *testing.T) {
 		"unknown compared to array":       {"function f(v: unknown, xs: number[]): boolean {\n  return v === xs\n}", "comparing unknown and number[] is always false"},
 		"decorator returns a class":       {"function D(t: unknown): unknown {\n  return t\n}\n@D\nclass C {}", "in.ts:4:2 GODE_SUBSET_001 error: a class decorator that returns a class is not supported yet"},
 		"decorator of another class":      {"function D(t: number): void {}\n@D\nclass C {}", "in.ts:2:2 GODE_TYPE_001 error: the decorator (t: number) => void does not take the class C"},
+		"decorator of a property":         {"function F(t: unknown, k: string): void {}\nclass C {\n  @F id!: string\n}", "in.ts:3:3 GODE_SUBSET_001 error: decorators of class properties are not supported"},
+		"decorator of a method":           {"function F(t: unknown, k: string): void {}\nclass C {\n  @F\n  m(): void {}\n}", "in.ts:4:3 GODE_SUBSET_001 error: decorators of methods are not supported"},
 		"decorator not a function":        {"const D = 1\n@D\nclass C {}", "in.ts:2:2 GODE_TYPE_001 error: a decorator is a function that takes the class, not number"},
 		"defineProperty of an object":     {"const k = Symbol(\"k\")\nfunction f(o: { a: number }): void {\n  Object.defineProperty(o, k, { value: 1 })\n}", "Object.defineProperty is supported on classes, keyed by a symbol, not on { a: number }"},
 		"computed key of a string":        {"const k = \"a\"\ntype T = { readonly prototype: object; [k]?: number }", "in.ts:2:40 GODE_TYPE_001 error: a property [k] is keyed by a const of a symbol"},

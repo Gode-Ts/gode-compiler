@@ -90,8 +90,6 @@ func TestParseDecorators(t *testing.T) {
 		t.Fatalf("constructor types: %#v %#v", p, q)
 	}
 	for src, want := range map[string]string{
-		"class C {\n  @F id!: string\n}\n":               "in.ts:2:3 GODE_SUBSET_001 error: unsupported decorator of a class member",
-		"class C {\n  @F m(): void {}\n}\n":              "in.ts:2:3 GODE_SUBSET_001 error: unsupported decorator of a class member",
 		"class C {\n  constructor(@F x: number) {}\n}\n": "in.ts:2:15 GODE_SUBSET_001 error: unsupported decorator of a parameter",
 	} {
 		_, diags := Parse("in.ts", []byte(src))

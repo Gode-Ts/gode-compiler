@@ -132,7 +132,7 @@ func (g *gen) structBody(st *check.Struct) string {
 		switch {
 		case f.Private:
 			tag = `json:"-"`
-		case st.Class != nil && f.Optional:
+		case st.Class != nil && f.Optional && !f.Unset:
 			// A property declared in a class is there, undefined, until
 			// it is set: console.log shows it.
 			tag += ` gode:"undef"`

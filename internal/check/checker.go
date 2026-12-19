@@ -516,6 +516,8 @@ type Checker struct {
 	genericClasses map[string]*genericClass
 	// classRefs are the classes used as values, by name.
 	classRefs map[string]*ClassRef
+	// fileVars are the module variables of each file, in order.
+	fileVars map[string][]*syntax.VarStmt
 	// anyArgs is set while the parameters of new (...) => T are
 	// resolved, which may be (...args: any[]).
 	anyArgs bool
@@ -750,11 +752,13 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 	c.nullChecked, c.truthChecked = nullCheckedNames(files)
 	c.collectModules(files)
 	c.topVars = map[string]*topVar{}
+	c.fileVars = map[string][]*syntax.VarStmt{}
 	c.topFuncs = map[string]topFunc{}
 	for _, f := range files {
 		for _, stmt := range f.Stmts {
 			if v, ok := stmt.(*syntax.VarStmt); ok && c.topVars[v.Name] == nil {
 				c.topVars[v.Name] = &topVar{stmt: v, path: f.Path}
+				c.fileVars[f.Path] = append(c.fileVars[f.Path], v)
 			}
 		}
 		for _, fd := range f.Funcs {
@@ -822,6 +826,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 				if top := c.topVars[v.Name]; top != nil && top.stmt == v && top.done {
 					continue // a schema typeof read before
 				}
+				c.importedVarsFirst(v, map[*syntax.VarStmt]bool{v: true})
 				c.moduleVar(v)
 			}
 		}
@@ -1549,6 +1554,13 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 		}
 		if nullable && undefOnly(te) {
 			return UndefOf(rest[0])
+		}
+		if nullable && nullOnly(te) {
+			if t := NullableOf(rest[0]); t.Kind == KNullable && !t.Undef {
+				cp := *t
+				cp.Null = true
+				return &cp
+			}
 		}
 		if nullable {
 			return NullableOf(rest[0])
@@ -4109,6 +4121,19 @@ func undefOnly(te *syntax.TypeExpr) bool {
 		undef = undef || m.Kind == syntax.TypeName && m.Name == "undefined"
 	}
 	return undef
+}
+
+// nullOnly reports whether the union te has null and not undefined (nor
+// void): T | null as written.
+func nullOnly(te *syntax.TypeExpr) bool {
+	null := false
+	for _, m := range te.Members {
+		if m.Kind == syntax.TypeName && (m.Name == "undefined" || m.Name == "void") {
+			return false
+		}
+		null = null || m.Kind == syntax.TypeName && m.Name == "null"
+	}
+	return null
 }
 
 func named0(name string) *syntax.TypeExpr { return &syntax.TypeExpr{Kind: syntax.TypeName, Name: name} }

@@ -389,7 +389,7 @@ func (c *Checker) infer(pos syntax.Pos, te *syntax.TypeExpr, t *Type, bind map[s
 			return
 		}
 		switch {
-		case (c.zodTypes[te.Name] == "ZodType" || c.zodTypes[te.Name] == "ZodSchema") && len(te.Args) >= 1 && IsZodSchema(t):
+		case (c.zodTypes[te.Name] == "ZodType" || c.zodTypes[te.Name] == "ZodSchema" || c.zodQualified(te.Name, "ZodType", "ZodSchema")) && len(te.Args) >= 1 && IsZodSchema(t):
 			// ZodType<T> against a schema: T is what it reads.
 			c.infer(pos, te.Args[0], t.Zod.Out, bind, vars)
 		case te.Name == "Array" && len(te.Args) == 1 && t.Kind == KArray:

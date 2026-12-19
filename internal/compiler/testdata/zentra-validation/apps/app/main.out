@@ -1,0 +1,85 @@
+tasks.create Buy milk (low) true true
+{ title: 'Buy milk', priority: 3, level: 'low', owner: null }
+Buy milk/3/-/nobody
+CreateTaskCommand {
+  __data: { title: 'Buy milk', priority: 3, level: 'low', owner: null }
+}
+{"__data":{"title":"Buy milk","priority":3,"level":"low","owner":null}}
+ZentraZodValidationError: Invalid input:
+- title: String must contain at least 1 character(s)
+- priority: Number must be greater than 0
+- level: Invalid enum value. Expected 'low' | 'high', received 'mid'
+- owner: Required
+Invalid input:
+- Required
+tasks.list {}
+{ search: 'milk', done: false }
+ScheduleAlertCommand {
+  __data: {
+    id: '9f1c2b3a-1d2e-4f5a-8b9c-0d1e2f3a4b5c',
+    at: 1970-01-02T00:00:00.000Z,
+    tags: [ 't' ],
+    owner: { name: 'Z' },
+    weights: { a: 2 },
+    retries: 1,
+    note: null,
+    urgent: true,
+    mode: 'a'
+  },
+  id: '9f1c2b3a-1d2e-4f5a-8b9c-0d1e2f3a4b5c',
+  at: 1970-01-02T00:00:00.000Z,
+  tags: [ 't' ],
+  owner: { name: 'Z' },
+  weights: { a: 2 },
+  retries: 1,
+  note: null,
+  urgent: true,
+  mode: 'a'
+}
+{"__data":{"id":"9f1c2b3a-1d2e-4f5a-8b9c-0d1e2f3a4b5c","at":"1970-01-02T00:00:00.000Z","tags":["t"],"owner":{"name":"Z"},"weights":{"a":2},"retries":1,"note":null,"urgent":true,"mode":"a"},"id":"9f1c2b3a-1d2e-4f5a-8b9c-0d1e2f3a4b5c","at":"1970-01-02T00:00:00.000Z","tags":["t"],"owner":{"name":"Z"},"weights":{"a":2},"retries":1,"note":null,"urgent":true,"mode":"a"}
+{
+  id: '9f1c2b3a-1d2e-4f5a-8b9c-0d1e2f3a4b5c',
+  at: 1970-01-02T00:00:00.000Z,
+  tags: [ 't' ],
+  owner: { name: 'Z' },
+  weights: { a: 2 },
+  retries: 1,
+  note: null,
+  urgent: true,
+  mode: 'a'
+}
+AlertEntity {
+  __data: {
+    tenantId: 't',
+    title: 'x',
+    active: false,
+    level: 1,
+    contact: 'a@b.co'
+  }
+} 1
+ok {"tenantId":"t1","title":"Hi","active":true,"level":1,"contact":"a@b.co"}
+err ZentraZodValidationError Invalid input:
+- tenantId: String must contain at least 1 character(s)
+- active: Expected boolean, received string
+- level: Number must be greater than 0
+- contact: Invalid email
+ok alerts.counts {"from":null,"to":null,"page":1,"pageSize":10}
+ok {"from":"2026-02-01T00:00:00.000Z","to":null,"page":2,"pageSize":10,"sort":"level"}
+err ZentraZodValidationError Invalid input:
+- from: from is after to
+err ZentraZodValidationError Invalid input:
+- from: Invalid date
+- pageSize: Invalid input
+- sort: Invalid enum value. Expected 'title' | 'level', received 'x'
+ok alerts.schedule 6f1c2b3a-1d2e-4f5a-8b9c-0d1e2f3a4b5c 2026-01-02T00:00:00.000Z 1970-01-01T00:00:00.000Z x+y Ana {} 2 none true b {"id":"6f1c2b3a-1d2e-4f5a-8b9c-0d1e2f3a4b5c","at":"2026-01-02T00:00:00.000Z","nextAt":"1970-01-01T00:00:00.000Z","tags":["x","y"],"owner":{"name":"Ana"},"weights":{},"retries":2,"note":null,"urgent":true,"mode":"b"}
+err Error too many retries
+err ZentraZodValidationError Invalid input:
+- id: Invalid uuid
+- at: Invalid date
+- tags.0: Expected string, received number
+- owner.name: Required
+- weights.w: Expected number, received string
+- retries: Number must be greater than or equal to 0
+- urgent: Expected boolean, received number
+- mode: Invalid enum value. Expected 'a' | 'b', received 'c'
+ok 8f1c2b3a-1d2e-4f5a-8b9c-0d1e2f3a4b5c 1767323045000 true {}

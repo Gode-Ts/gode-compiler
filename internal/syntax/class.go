@@ -45,6 +45,12 @@ type ClassField struct {
 	Private bool
 	// Default is the default value of a parameter property.
 	Default Expr
+	// Decorators are the property's @d, in the order written.
+	Decorators []Expr
+	// Unset marks a property that is not there until the program sets it,
+	// as one Object.assign copies: console.log leaves it out while it is
+	// undefined. gode sets it.
+	Unset bool
 }
 
 // ClassMethod is a method, getter, setter or the constructor.
@@ -65,6 +71,8 @@ type ClassMethod struct {
 	// TypeParams make a generic method, instantiated by each call as a
 	// generic function is.
 	TypeParams []*TypeParam
+	// Decorators are the method's @d, in the order written.
+	Decorators []Expr
 }
 
 // programClass reads a class declared by the program.
@@ -110,21 +118,28 @@ func (c *converter) programClass(n *tree_sitter.Node, exported bool) *ClassDecl 
 	if body == nil {
 		return cd
 	}
+	// The decorators of a method come before it in the class body.
+	var pending []Expr
 	for _, m := range namedChildren(body) {
 		switch m.Kind() {
 		case "comment", ";":
 		case "decorator":
-			c.unsupported(m, "decorator of a class member")
-		case "public_field_definition":
-			if ds := c.decorators(m); len(ds) > 0 {
-				c.unsupported(m, "decorator of a class member")
+			if inner := namedChildren(m); len(inner) == 1 {
+				pending = append(pending, c.expr(inner[0]))
+			} else {
+				c.unsupported(m, "decorator")
 			}
-			cd.Fields = append(cd.Fields, c.classField(m))
+			continue
+		case "public_field_definition":
+			f := c.classField(m)
+			f.Decorators = c.decorators(m)
+			cd.Fields = append(cd.Fields, f)
 		case "method_definition", "abstract_method_signature":
 			cm := c.classMethod(m)
 			if cm == nil {
 				continue
 			}
+			cm.Decorators, pending = pending, nil
 			if cm.Kind == "constructor" {
 				cd.Ctor = cm
 				continue

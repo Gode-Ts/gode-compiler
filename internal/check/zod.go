@@ -38,6 +38,9 @@ type ZodInfo struct {
 	Shape   []ZodField // of an object
 	OptIn   string     // "", "optional" or "defaulted": how a missing property reads
 	OptOut  bool       // the value may be undefined
+	// AnyOut marks z.ZodTypeAny, ZodType<any>: it passes as a schema of
+	// any type, as TypeScript's any does.
+	AnyOut bool
 }
 
 // ZodField is a property of an object schema.
@@ -163,7 +166,7 @@ func (c *Checker) zodTypeRef(te *syntax.TypeExpr, name string) *Type {
 		if name != "ZodTypeAny" && len(te.Args) > 0 {
 			out = c.resolveType(te.Args[0])
 		}
-		return zodSchema(&ZodInfo{Kind: "any", Out: out, In: Unknown})
+		return zodSchema(&ZodInfo{Kind: "any", Out: out, In: Unknown, AnyOut: name == "ZodTypeAny"})
 	case "RefinementCtx":
 		return LibType(LibZodCtx)
 	case "ParseParams":
@@ -253,11 +256,11 @@ func (Zod) Call(c *Checker, e *syntax.CallExpr, recv *Type, method string) (*Typ
 		t = c.zodFactory(e, method)
 	case LibZodCoerce:
 		switch method {
-		case "string", "number", "boolean":
+		case "string", "number", "boolean", "date":
 			c.zodArgs(e, method, 0)
-			t = zodSchema(&ZodInfo{Kind: method, Out: map[string]*Type{"string": String, "number": Number, "boolean": Bool}[method], In: Unknown})
+			t = zodSchema(&ZodInfo{Kind: method, Out: map[string]*Type{"string": String, "number": Number, "boolean": Bool, "date": DateT}[method], In: Unknown})
 		default:
-			c.errorf(e.Pos, "GODE_SUBSET_001", "z.coerce.%s is not supported; gode coerces string, number and boolean", method)
+			c.errorf(e.Pos, "GODE_SUBSET_001", "z.coerce.%s is not supported; gode coerces string, number, boolean and date", method)
 			t = Invalid
 		}
 	case LibZodError:
@@ -755,8 +758,10 @@ func (c *Checker) zodCtxCall(e *syntax.CallExpr, method string) *Type {
 		case p.Key == "path":
 			want := ArrayOf(primUnion([]*Type{String, Number}, false))
 			c.want(p.Value, c.expr(p.Value, want), want)
+		case p.Key == "fatal":
+			c.want(p.Value, c.expr(p.Value, Bool), Bool)
 		default:
-			c.errorf(p.Pos, "GODE_SUBSET_001", "issue property %q is not supported; gode reads code, message and path", p.Key)
+			c.errorf(p.Pos, "GODE_SUBSET_001", "issue property %q is not supported; gode reads code, message, path and fatal", p.Key)
 		}
 	}
 	return Void
@@ -868,6 +873,16 @@ func (c *Checker) zodMethod(e *syntax.CallExpr, s *Type, method string) *Type {
 		if len(e.Args) == 2 {
 			c.zodMessage(e.Args[1], true)
 		}
+		cp := *z
+		return zodSchema(&cp)
+	case "superRefine":
+		if len(e.Args) != 1 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "superRefine takes a function")
+			c.args(e.Args)
+			return s
+		}
+		fn := &Type{Kind: KFunc, Func: &Func{Params: []*Type{z.Out, LibType(LibZodCtx)}, Names: []string{"v", "ctx"}, Result: Void}}
+		c.want(e.Args[0], c.expr(e.Args[0], fn), fn)
 		cp := *z
 		return zodSchema(&cp)
 	case "transform":
@@ -1137,6 +1152,13 @@ func (c *Checker) zodRoot(name string) (string, bool) {
 		return "", false
 	}
 	return name[i+1:], true
+}
+
+// zodQualified reports whether name is z.Name of zod's z, Name one of
+// names.
+func (c *Checker) zodQualified(name string, names ...string) bool {
+	root, ok := c.zodRoot(name)
+	return ok && slices.Contains(names, root)
 }
 
 // ZodLiteral is the value of z.literal(x) as Go writes it.

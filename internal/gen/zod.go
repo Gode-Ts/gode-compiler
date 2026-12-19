@@ -45,13 +45,33 @@ func godeZMsg(s string) *string { return &s }
 	helperDefs["godeZNullHook"] = helperDef{deps: []string{"godeZod", "godeNull"}, code: `
 var godeZNullSet = func() bool { godeZNull = godeNull; return true }()
 `}
-	helperDefs["godeZDateHook"] = helperDef{deps: []string{"godeZod", "godeDate"}, code: `
+	helperDefs["godeZDateHook"] = helperDef{imports: []string{"math"}, deps: []string{"godeZod", "godeDate"}, code: `
 var godeZDateSet = func() bool {
 	godeZDateMS = func(v any) (float64, bool) {
 		if d, ok := v.(*godeDate); ok && d != nil {
 			return d.ms, true
 		}
 		return 0, false
+	}
+	godeZToDate = func(v any) any {
+		switch x := v.(type) {
+		case *godeDate:
+			if x != nil {
+				return godeDateCopy(x)
+			}
+		case string:
+			return godeDateStr(x)
+		case float64:
+			return godeDateMs(x)
+		case bool:
+			if x {
+				return godeDateMs(1)
+			}
+			return godeDateMs(0)
+		case nil:
+			return godeDateMs(0) // new Date(null)
+		}
+		return godeDateMs(math.NaN())
 	}
 	return true
 }()
@@ -261,12 +281,17 @@ func (g *gen) zodCallOf(e *syntax.CallExpr, ci *check.CallInfo) string {
 			return "godeZPrettify(" + arg(0) + ")"
 		}
 	case "coerce":
+		if method == "date" {
+			g.helper("godeZDateHook")
+		}
 		return fmt.Sprintf("godeZCoerce(%q, %s)", method, g.zodMsg(e, 0))
 	case "ctx":
 		lit := e.Args[0].(*syntax.ObjectLit)
-		code, msg, path := `"custom"`, `""`, "nil"
+		code, msg, path, fatal := `"custom"`, `""`, "nil", "false"
 		for _, p := range lit.Props {
 			switch p.Key {
+			case "fatal":
+				fatal = g.expr(p.Value)
 			case "code":
 				code = g.expr(p.Value)
 			case "message":
@@ -275,7 +300,7 @@ func (g *gen) zodCallOf(e *syntax.CallExpr, ci *check.CallInfo) string {
 				path = g.convert(g.expr(p.Value), g.typeOf(p.Value), check.ArrayOf(check.Unknown))
 			}
 		}
-		return fmt.Sprintf("%s.AddIssue(%s, %s, %s)", recv(), code, msg, path)
+		return fmt.Sprintf("%s.AddIssue(%s, %s, %s, %s)", recv(), code, msg, path, fatal)
 	case "e":
 		return g.zodAs("godeZFlatten("+recv()+")", g.typeOf(e))
 	case "s":
@@ -406,6 +431,8 @@ func (g *gen) zodMethod(e *syntax.CallExpr, method string, recv func() string, a
 			return g.zodOpt(e.Args[1], name)
 		}
 		return call("Refine", fmt.Sprintf("func(v any) bool { return %s(%s) }", paren(fn), g.zodAs("v", out)), opts("message"), opts("path"), opts("abort"))
+	case "superRefine":
+		return call("SuperRefine", fmt.Sprintf("func(v any, ctx *godeZCtx) { %s(%s, ctx) }", paren(g.zodFn(e, 0)), g.zodAs("v", out)))
 	case "transform":
 		if ft := g.typeOf(e.Args[0]).Func; len(ft.Params) == 2 {
 			return call("TransformCtx", fmt.Sprintf("func(v any, ctx *godeZCtx) any { return %s(%s, ctx) }", paren(g.zodFn(e, 0)), g.zodAs("v", out)))

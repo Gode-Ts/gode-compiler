@@ -53,9 +53,14 @@ type godeZCtx struct {
 	iss []*godeZIss
 }
 
-// AddIssue adds an issue of a code and a message, at a path.
-func (c *godeZCtx) AddIssue(code, message string, path []any) {
-	c.iss = append(c.iss, &godeZIss{code: code, props: godeZProps("code", code), path: path, cont: 1, own: &message, def: message})
+// AddIssue adds an issue of a code and a message, at a path: a fatal one
+// stops the checks after it.
+func (c *godeZCtx) AddIssue(code, message string, path []any, fatal bool) {
+	cont := int8(1)
+	if fatal {
+		cont = -1
+	}
+	c.iss = append(c.iss, &godeZIss{code: code, props: godeZProps("code", code), path: path, cont: cont, own: &message, def: message})
 }
 
 // godeZObj is an object the runtime makes, with its keys in order.
@@ -238,6 +243,7 @@ type godeZCheck struct {
 	test      func(string) bool
 	tx        func(any) any
 	refine    func(any) bool
+	sref      func(any, *godeZCtx)
 	path      []any
 	msg       *string
 	abort     bool
@@ -283,6 +289,10 @@ func godeZNew(kind string, msg *string) *godeZod { return &godeZod{kind: kind, m
 func godeZCoerce(kind string, msg *string) *godeZod {
 	return &godeZod{kind: kind, msg: msg, coerce: true}
 }
+
+// godeZToDate is new Date(v) of the program, for z.coerce.date(): the
+// program sets it when it has dates.
+var godeZToDate = func(v any) any { return v }
 
 func godeZLiteral(msg *string, values ...any) *godeZod {
 	return &godeZod{kind: "literal", msg: msg, values: values}
@@ -391,6 +401,11 @@ func godeZDate(msg *string) *godeZod { return &godeZod{kind: "date", msg: msg} }
 // options.
 func (s *godeZod) Refine(f func(any) bool, msg *string, path []any, abort bool) *godeZod {
 	return s.with(&godeZCheck{kind: "refine", refine: f, msg: msg, path: path, abort: abort})
+}
+
+// SuperRefine is superRefine((v, ctx) => ...): the issues ctx adds.
+func (s *godeZod) SuperRefine(f func(any, *godeZCtx)) *godeZod {
+	return s.with(&godeZCheck{kind: "super_refine", sref: f})
 }
 
 // MinLength, MaxLength, Length check strings and arrays.
@@ -731,6 +746,9 @@ func (s *godeZod) parse(v any, iss *[]*godeZIss) any {
 		}
 	case "unknown", "any":
 	case "date":
+		if s.coerce {
+			v = godeZToDate(v)
+		}
 		ms, ok := godeZDateMS(v)
 		switch {
 		case !ok:
@@ -940,7 +958,9 @@ func (s *godeZod) object(v any, iss *[]*godeZIss) any {
 			}
 			*iss = append(*iss, godeZPrefix(f.key, sub)...)
 		}
-		if !present && optin == "" {
+		if !present && optin == "" && !s.v3 {
+			// zod 4 wants the key; zod 3 reads it as undefined, as the
+			// schema does.
 			if len(sub) == 0 {
 				*iss = append(*iss, &godeZIss{code: "invalid_type", props: godeZProps("code", "invalid_type", "expected", "nonoptional"),
 					path: []any{f.key}, def: "Invalid input: expected nonoptional, received undefined"})
@@ -1175,6 +1195,10 @@ func (ch *godeZCheck) run(v any, iss *[]*godeZIss) any {
 		i := ch.issue("custom", godeZProps("code", "custom"), "Invalid input")
 		i.path = slices.Clone(ch.path)
 		*iss = append(*iss, i)
+	case "super_refine":
+		ctx := &godeZCtx{}
+		ch.sref(godeZOut(v), ctx)
+		*iss = append(*iss, ctx.iss...)
 	}
 	return v
 }

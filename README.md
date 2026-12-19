@@ -295,9 +295,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
   a function that takes the class (a class type, as above) and returns
   nothing; the factories run in the order written, then the decorators,
   the last one first, once the class is made, before anything reads it.
-  Decorators of members and parameters, and one that returns a class,
-  are not supported yet. Node does not run decorators: the tests compare
-  with `tsx`.
+  Decorators of members (but Zentra's validation decorators, below) and
+  parameters, and one that returns a class, are not supported yet. Node
+  does not run decorators: the tests compare with `tsx`.
 - Iterable classes: a generator method `*[Symbol.iterator]()` makes
   instances work in `for...of`, spreads, `Array.from` and `yield*`.
   `static { ... }` blocks run once the module's variables are set;
@@ -1133,7 +1133,8 @@ value)`, a `Record<string, T>`, its keys read by the key schema; zod 3's
 `z.record(value)` too), `union` (also of `z.string()`
 and `z.date()`, a `string | Date`), `unknown`, `any`, `null`,
 `undefined`, `preprocess`, the formats `email`, `url`, `uuid`, `guid` and
-`ipv4`, and `z.coerce.string/number/boolean`. Strings take `min`, `max`,
+`ipv4`, and `z.coerce.string/number/boolean/date` (`date` reads its
+input as `new Date(input)` does). Strings take `min`, `max`,
 `length`, `nonempty`, `regex`, `includes`, `startsWith`, `endsWith`,
 `lowercase`, `uppercase`, `trim`, `toLowerCase`, `toUpperCase`, and
 `datetime` (with `offset`); numbers
@@ -1142,15 +1143,18 @@ and `z.date()`, a `string | Date`), `unknown`, `any`, `null`,
 `nonempty`; objects `strict`, `passthrough`, `strip`, `extend`, `pick`,
 `omit`, `partial`. Every schema takes `optional`, `nullable`, `nullish`,
 `default`, `array`, `or`, `refine` (with `message`, `path`, `abort`),
-`transform` (also `(value, ctx) => ...`, whose `ctx.addIssue({ code,
-message, path })` fails the value, and which returns `z.NEVER` then),
+`superRefine((value, ctx) => ...)`, whose `ctx.addIssue` adds the
+issues, `transform` (also `(value, ctx) => ...`, whose `ctx.addIssue({
+code, message, path, fatal })` fails the value, a `fatal` one skipping
+the refinements after it, and which returns `z.NEVER` then),
 `pipe`, `parse` and `safeParse`. A message is a string or `{ message }`.
 `z.infer`, `z.output` and `z.input` of `typeof Schema` name the types;
 `e instanceof z.ZodError` tells the error apart in a `catch`.
 
 Schemas pass to functions through zod's types, imported by name:
 `ZodType<T>` (or `ZodSchema<T>`) is any schema that reads a `T`,
-`ZodTypeAny` any schema, and `output<S>`, `input<S>` and `infer<S>` what a
+`ZodTypeAny` any schema (`ZodType<any>`, which passes as a `ZodType<T>`
+of any `T`, as in TypeScript), and `output<S>`, `input<S>` and `infer<S>` what a
 schema `S` reads, so a generic `parse<S extends ZodTypeAny>(schema: S):
 output<S>` gives each call the type of its schema. `schema as unknown as
 ZodType<string>` reads a schema as one of that type.
@@ -1160,7 +1164,8 @@ schemas, with zod 3's issues (`invalid_string`, `invalid_enum_value`,
 `invalid_literal`, `invalid_date`) and messages ("Required", "Expected
 string, received number", "String must contain at least 3
 character(s)"), and a union that reports its first option that read the
-input's type. A program may import both, as a package of zod 3 in a
+input's type; an object reads a key its input does not have as
+`undefined`, as its schema does (`z.unknown()` takes it). A program may import both, as a package of zod 3 in a
 program of zod 4: each schema has the issues of the zod whose `z` made
 it, and the schemas made from it (`.optional()`, `.min()`, `.array()`)
 too, also when a package of the workspace passes zod 3's `z` on and the
@@ -1174,8 +1179,9 @@ messages and paths. A generic `S extends StandardSchemaV1` inferred from
 a schema reads what the schema does (`S["~standard"]["types"]`).
 
 Not supported: the async methods, `z.tuple`, discriminated
-unions, `superRefine`, messages written as functions, and the issue
-properties of `ctx.addIssue` other than `code`, `message` and `path`.
+unions, messages written as functions, and the issue
+properties of `ctx.addIssue` other than `code`, `message`, `path` and
+`fatal`.
 `null` and `undefined` are told apart (`parse(undefined)` reports
 "received undefined", `optional()` takes `undefined` and not `null`).
 `url()` checks a scheme,
@@ -1350,6 +1356,40 @@ with no goja, and so do `@zentra-os/logs` (pino),
 inboxes, event registry, envelopes and unit of work) and
 `@zentra-os/cqrs` (its command and query handler bases,
 `ValidatedInput`), as Node runs them.
+
+The validation decorators of `@zentra-os/decorators` (from
+`@zentra-os/decorators/validation`, or from the package's index) compile
+too, with no goja, as `tsx` runs them:
+
+```ts
+@ZentraCommand("tasks.create")
+export class CreateTaskCommand extends ValidatedCommand<CreateTaskInput> {
+  @RequiredText title!: string
+  @Optional @DateField() dueAt?: Date
+  @EnumField(["low", "high"]) level!: string
+}
+const made = CreateTaskCommand.create(input) // Result<CreateTaskCommand, Error>
+```
+
+They change a class as the program runs, which Go does not, so gode
+reads them where the program writes them, and compiles its own
+`validation.ts` for the package's (the schemas, `create` and the errors
+are Zentra's). A `@ZentraCommand`, `@ZentraQuery` or `@ZentraEntity`
+class gets the zod 3 schema of its properties' decorators (`@RequiredText`,
+`@Id`, `@ZodEmail`, `@BooleanField`, `@DateField` with its options,
+`@Page`, `@PageSize`, `@PositiveInt`, `@NonNegativeInt`, `@OptionalText`,
+`@NullableText`, `@SortField`, `@EnumField`, `@ArrayField`,
+`@ObjectField`, `@RecordField`, `@ZodSchema`, with `@Optional` and
+`@Nullable`), and of `@Refine`; `static create(input)` parses the input
+(`input ?? {}` for a query) and gives a `ZentraZodValidationError` of its
+issues, or the instance, whose `toPrimitives()` (and a command's
+`toEntity()`, `commandName`; a query's `queryName`) is the data read.
+`@PostProcess()` copies the data onto the instance and runs
+`afterCreate()`; `@FactoryMethod` changes nothing. Such a class has no
+constructor and no property but those its decorators read (and static
+ones); `ValidatedCommand<T>`'s `T` is the data's own shape (a type of
+fewer properties is not supported yet). A property typed `T | null |
+undefined` reads `undefined` as `null`, as gode holds both in one value.
 A generic function that is never called
 is never checked, signature included, so a package's unused generic
 helpers do not keep it from compiling. `GODE_LINKED_ERRORS=1`

@@ -83,6 +83,9 @@ type Type struct {
 	// null: T | undefined, an optional field or parameter, x?.y, find().
 	// console.log prints it so.
 	Undef bool
+	// Null marks a KNullable written T | null: null, and not undefined,
+	// is what it holds when it holds no T.
+	Null bool
 	// Rx is what is known of a KRegExp made from a literal.
 	Rx *RxInfo
 	// Match marks the string array of a RegExp match, which also has
@@ -244,6 +247,8 @@ type Field struct {
 	Private  bool
 	Type     *Type
 	Optional bool
+	// Unset marks a class property that is not there until it is set.
+	Unset bool
 	// Literal is the string of a property typed as a string literal,
 	// kind: "circle", which can tell apart the members of a union.
 	Literal string
@@ -587,8 +592,9 @@ func Assignable(src, dst *Type) bool {
 		return (src.Lib == dst.Lib || dst.Either) && (!src.Either || dst.Either) && resultAssignable(src, dst)
 	}
 	if src.Kind == KLib && dst.Kind == KLib && src.Zod != nil && dst.Zod != nil && src.Lib == dst.Lib {
-		// A schema passes as a ZodType of what it reads, or ZodTypeAny.
-		return dst.Zod.Out.Kind == KUnknown || Assignable(src.Zod.Out, dst.Zod.Out)
+		// A schema passes as a ZodType of what it reads, or ZodTypeAny;
+		// a ZodTypeAny, ZodType<any>, as any.
+		return dst.Zod.Out.Kind == KUnknown || src.Zod.AnyOut || Assignable(src.Zod.Out, dst.Zod.Out)
 	}
 	if zodStandard(src, dst) {
 		// A zod schema where a Standard Schema is read.

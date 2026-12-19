@@ -425,6 +425,16 @@ func (c *Checker) defineProperty(e *syntax.CallExpr) *Type {
 // class with, called as JavaScript does once the class is made, the last
 // one first; what d gives is not read.
 func (c *Checker) classDecorators(cd *syntax.ClassDecl) {
+	for _, f := range cd.Fields {
+		if len(f.Decorators) > 0 {
+			c.errorf(f.Pos, "GODE_SUBSET_001", "decorators of class properties are not supported, but the validation decorators of @zentra-os/decorators on a @ZentraCommand, @ZentraQuery or @ZentraEntity class")
+		}
+	}
+	for _, m := range append([]*syntax.ClassMethod{cd.Ctor}, cd.Methods...) {
+		if m != nil && len(m.Decorators) > 0 {
+			c.errorf(m.Pos, "GODE_SUBSET_001", "decorators of methods are not supported, but @FactoryMethod of @zentra-os/decorators/validation")
+		}
+	}
 	if len(cd.Decorators) == 0 {
 		return
 	}

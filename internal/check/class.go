@@ -354,7 +354,7 @@ func (c *Checker) programClassMembers(ci *ClassInfo, cd *syntax.ClassDecl) {
 			c.errorf(fd.Pos, "GODE_TYPE_001", "property %q needs a type annotation", fd.Name)
 			t = Invalid
 		}
-		ci.Struct.Fields = append(ci.Struct.Fields, &Field{Name: fd.Name, GoName: fieldGoName(fd.Name), Type: t, Optional: fd.Optional, Private: fd.Private})
+		ci.Struct.Fields = append(ci.Struct.Fields, &Field{Name: fd.Name, GoName: fieldGoName(fd.Name), Type: t, Optional: fd.Optional, Private: fd.Private, Unset: fd.Unset})
 	}
 	method := func(m *syntax.ClassMethod, name, goName string) *FuncInfo {
 		decl := &syntax.FuncDecl{Pos: m.Pos, Name: name, Async: m.Async, Params: m.Params, Result: m.Result, Body: m.Body, Generator: m.Generator}
@@ -1275,6 +1275,46 @@ func (ci *ClassInfo) JSName() string {
 		return ci.Written
 	}
 	return ci.Name
+}
+
+// importedVarsFirst checks the module variables of other files that v's
+// value reads before v, as JavaScript runs a module's imports before it:
+// a package's const read by the program's, or by another package's.
+func (c *Checker) importedVarsFirst(v *syntax.VarStmt, busy map[*syntax.VarStmt]bool) {
+	if v.Value == nil {
+		return
+	}
+	syntax.Walk(v.Value, func(n any) bool {
+		id, ok := n.(*syntax.Ident)
+		if !ok {
+			return true
+		}
+		top := c.topVars[id.Name]
+		if top == nil || top.done || busy[top.stmt] || top.path == c.path || c.module.syms[id.Name] != nil {
+			return true
+		}
+		// Its file's variables up to it, in order.
+		for _, w := range c.fileVars[top.path] {
+			wt := c.topVars[w.Name]
+			if wt == nil || wt.stmt != w || wt.done || busy[w] {
+				if w == top.stmt {
+					break
+				}
+				continue
+			}
+			busy[w] = true
+			savedPath, savedScope, savedFn := c.path, c.scope, c.fn
+			c.path, c.scope, c.fn = top.path, c.module, nil
+			c.importedVarsFirst(w, busy)
+			c.moduleVar(w)
+			c.path, c.scope, c.fn = savedPath, savedScope, savedFn
+			wt.done = true
+			if w == top.stmt {
+				break
+			}
+		}
+		return true
+	})
 }
 
 // declareLiteralConsts declares, before the static fields, the top-level

@@ -1,0 +1,11 @@
+ok {"from":"2026-01-01T00:00:00.000Z","to":"2026-02-01T00:00:00.000Z"}
+custom@from: from is after to | custom@: empty label
+invalid_date@from: Invalid date
+custom@from: from is after to
+invalid_date@from: Invalid date | invalid_date@to: Invalid date
+ok "a"
+custom@: empty stamp
+invalid_union@: Invalid input
+ok {"stamp":null}
+ok {"any":1,"stamp":"x"}
+invalid_union@stamp: Invalid input

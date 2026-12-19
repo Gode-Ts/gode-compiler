@@ -1551,9 +1551,7 @@ func (c *Checker) object(e *syntax.ObjectLit, expected *Type) *Type {
 			continue
 		}
 		seen[p.Key] = true
-		// A property that may be undefined is left out of JSON, as
-		// JSON.stringify does.
-		st.Fields = append(st.Fields, &Field{Name: p.Key, GoName: exportedField(p.Key), Type: NonNull(t), Optional: t.Kind == KNullable})
+		st.Fields = append(st.Fields, litField(p.Key, t))
 	}
 	return &Type{Kind: KStruct, Struct: st}
 }
@@ -2199,7 +2197,7 @@ func (c *Checker) spreadObject(e *syntax.ObjectLit) (*Type, bool) {
 			c.errorf(p.Pos, "GODE_TYPE_001", "cannot infer the type of %q; annotate the object", p.Key)
 			t = Invalid
 		}
-		set(&Field{Name: p.Key, GoName: exportedField(p.Key), Type: NonNull(t), Optional: t.Kind == KNullable})
+		set(litField(p.Key, t))
 	}
 	return &Type{Kind: KStruct, Struct: st}, true
 }
@@ -2486,4 +2484,14 @@ func isPathName(e syntax.Expr) bool {
 		return !e.Optional && isPathName(e.X) && isPlainValue(e.Index)
 	}
 	return false
+}
+
+// litField is the property key: t of an object literal. One that may be
+// undefined is left out of JSON, as JSON.stringify does; one written
+// T | null is there, null.
+func litField(key string, t *Type) *Field {
+	if t.Kind == KNullable && t.Null && !t.Undef {
+		return &Field{Name: key, GoName: exportedField(key), Type: t}
+	}
+	return &Field{Name: key, GoName: exportedField(key), Type: NonNull(t), Optional: t.Kind == KNullable}
 }

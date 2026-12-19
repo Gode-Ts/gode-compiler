@@ -832,7 +832,7 @@ func (g *gen) localVar(v *syntax.VarStmt, simple bool) {
 		g.line("%s = %s", sym.GoName, g.valueAs(v.Value, t))
 	} else if v.Value == nil {
 		g.line("var %s %s", sym.GoName, g.goType(t))
-	} else if _, isNull := v.Value.(*syntax.NullLit); isNull && !simple {
+	} else if _, isNull := v.Value.(*syntax.NullLit); isNull && !simple && t.Kind != check.KUnknown {
 		g.line("var %s %s", sym.GoName, g.goType(t))
 	} else if call := g.directCall(v.Value, t); call != "" {
 		g.line("%s, err := %s", sym.GoName, call)
