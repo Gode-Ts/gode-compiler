@@ -156,6 +156,10 @@ func (c *converter) programClass(n *tree_sitter.Node, exported bool) *ClassDecl 
 			}
 			cd.Methods = append(cd.Methods, &ClassMethod{Pos: c.pos(m), Name: fmt.Sprintf("#godeStatic%d", statics), Kind: "method", Static: true, StaticBlock: true,
 				Result: &TypeExpr{Pos: c.pos(m), Kind: TypeName, Name: "void"}, Body: c.block(body)})
+		case "method_signature":
+			// An overload, m(a: A): X; before the method that implements
+			// them all, whose signature is the one read.
+			pending = nil
 		case "index_signature":
 			c.unsupported(m, "index signature in a class")
 		default:

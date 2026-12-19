@@ -372,3 +372,55 @@ func TestWorkspaceLibraryNames(t *testing.T) {
 		t.Errorf("no zod 3 schema:\n%s", result.Go)
 	}
 }
+
+// TestWorkspaceReExportsOnDemand: a file a package only re-exports is
+// compiled once the program uses one of its names, as a bundler leaves
+// out what is not used; one that does something when it loads is
+// compiled when its re-export is, as JavaScript runs it then. The output
+// is Node's.
+func TestWorkspaceReExportsOnDemand(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a Go program")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	ws := t.TempDir()
+	write := func(name, content string) {
+		p := filepath.Join(ws, name)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("pnpm-workspace.yaml", "packages:\n  - \"apps/*\"\n  - \"packages/*\"\n")
+	write("packages/lib/package.json", `{"name": "@w/lib", "type": "module", "exports": "./src/index.ts"}`)
+	write("packages/lib/src/index.ts", "export { greet } from \"./greet.ts\"\nexport { Bag } from \"./bag.ts\"\nexport * from \"./effect.ts\"\n")
+	write("packages/lib/src/greet.ts", "import { prefix } from \"./prefix.ts\"\nexport function greet(name: string): string {\n  return prefix + name\n}\n")
+	write("packages/lib/src/prefix.ts", "export const prefix = \"hi \"\n")
+	// gode does not compile a class with an index signature; the program
+	// does not use Bag.
+	write("packages/lib/src/bag.ts", "export class Bag {\n  [key: string]: unknown\n}\n")
+	write("packages/lib/src/effect.ts", "console.log(\"effect loaded\")\nexport const effect = 1\n")
+	write("apps/app/package.json", `{"name": "app", "type": "module"}`)
+	write("apps/app/src/main.ts", "import { greet } from \"@w/lib\"\n\nexport function main(): void {\n  console.log(greet(\"ana\"))\n}\n")
+	os.MkdirAll(filepath.Join(ws, "apps/app/node_modules/@w"), 0o755)
+	os.Symlink("../../../../packages/lib", filepath.Join(ws, "apps/app/node_modules/@w/lib"))
+	app := filepath.Join(ws, "apps/app")
+	cfg := config.Default().WithPackage("main")
+	cfg.NPMRoot = app
+	result := compiler.CompileDir(filepath.Join(app, "src"), cfg)
+	if result.Diagnostics.HasErrors() {
+		t.Fatal(result.Diagnostics.String())
+	}
+	for _, f := range result.Workspace {
+		if strings.HasSuffix(f, "bag.ts") {
+			t.Errorf("bag.ts, which the program does not use, is compiled: %q", result.Workspace)
+		}
+	}
+	got, want := runBesideNode(t, node, app, result)
+	if !bytes.Equal(got, want) {
+		t.Errorf("output differs\n--- node\n%s--- go\n%s", want, got)
+	}
+}

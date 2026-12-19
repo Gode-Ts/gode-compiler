@@ -222,8 +222,8 @@ Generated Go keeps TypeScript semantics where the languages differ:
   `TArgs` as the tuple of `fn`'s parameters, `[]` included.
 - Overload signatures before a function's implementation
   (`function f(x: number): T` ... `function f(x: number, y?: number): T
-  { ... }`): TypeScript has checked the calls against them, and gode
-  compiles the implementation.
+  { ... }`), and before a method's: TypeScript has checked the calls
+  against them, and gode compiles the implementation.
 - Default parameter values (`greeting = "Hello"`, `end = start + 5`,
   `opts: Options = { ... }`) in functions, methods, constructors and
   arrows kept as values: callers may leave the parameter out or pass
@@ -301,7 +301,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
 - Iterable classes: a generator method `*[Symbol.iterator]()` makes
   instances work in `for...of`, spreads, `Array.from` and `yield*`.
   `static { ... }` blocks run once the module's variables are set;
-  `void 0` is `undefined`; `for...of` over a string walks its code points.
+  `void 0` is `undefined`, and `void f()` runs `f` for what it does,
+  its promise, if it gives one, not awaited; `import("./types").T` is
+  `T`; `for...of` over a string walks its code points.
 - `{ [key]: value }` in a `Record<string, T>` literal (a number key is
   written as a string); `xs[i] = v` past the end of an array kept in a
   variable or property makes it longer, as in JavaScript (the elements
@@ -1390,6 +1392,14 @@ constructor and no property but those its decorators read (and static
 ones); `ValidatedCommand<T>`'s `T` is the data's own shape (a type of
 fewer properties is not supported yet). A property typed `T | null |
 undefined` reads `undefined` as `null`, as gode holds both in one value.
+A file a package only re-exports (`export { a } from "./a"`, `export *
+from "./a"`) is read for the names it exports, and compiled once the
+program uses one of them, as a bundler leaves out what is not used: a
+package's index can re-export what gode does not compile yet, and the
+program still compiles the parts it imports. A re-exported file that does
+something when it loads (a statement that is not a declaration, a class
+with decorators) is compiled with the file that re-exports it, as
+JavaScript runs it then.
 A generic function that is never called
 is never checked, signature included, so a package's unused generic
 helpers do not keep it from compiling. `GODE_LINKED_ERRORS=1`

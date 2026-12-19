@@ -98,3 +98,18 @@ func TestParseDecorators(t *testing.T) {
 		}
 	}
 }
+
+// TestParseImportType: import("./types").X is X, as a program's files
+// share their names; one of a package is not supported.
+func TestParseImportType(t *testing.T) {
+	f, diags := Parse("in.ts", []byte("export function isX(v: unknown): v is import(\"./types\").X {\n  return v !== null\n}\n"))
+	if diags.HasErrors() {
+		t.Fatal(diags.String())
+	}
+	if got := f.Funcs[0].Result; got == nil || got.Name != "X" && (got.Elem == nil || got.Elem.Name != "X") {
+		t.Errorf("result type = %+v, want X", got)
+	}
+	if _, diags := Parse("in.ts", []byte("let v: import(\"pkg\").X\n")); !diags.HasErrors() {
+		t.Error("import(\"pkg\").X should not be supported")
+	}
+}

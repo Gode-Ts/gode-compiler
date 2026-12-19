@@ -41,7 +41,11 @@ type workspacePkg struct {
 	// workspace.
 	linked bool
 	files  []*syntax.File
-	byPath map[string]*syntax.File
+	byPath map[string]*syntax.File // the files compiled, by path
+	// parsed are the files read, by path: those compiled, and those only
+	// re-exported (export { a } from "./a"), read for the names they
+	// export, which are compiled once the program uses one of them.
+	parsed map[string]*parsedFile
 	// names are the package's top-level names, suffixed, by the names
 	// written.
 	names   map[string]string
@@ -49,11 +53,62 @@ type workspacePkg struct {
 }
 
 // exportRef is what a package exports under a name: a name of the
-// program, suffixed, or a name of an npm package it passes on.
+// program, suffixed, declared in file, or a name of an npm package it
+// passes on.
 type exportRef struct {
 	local     string
+	file      string
 	npmSource string
 	npmName   string
+}
+
+// parsedFile is a file of a package, read.
+type parsedFile struct {
+	f     *syntax.File
+	diags diagnostics.List
+}
+
+// parse reads the package's file path, once.
+func (pkg *workspacePkg) parse(path string) *parsedFile {
+	if pf := pkg.parsed[path]; pf != nil {
+		return pf
+	}
+	if pkg.parsed == nil {
+		pkg.parsed = map[string]*parsedFile{}
+	}
+	pf := &parsedFile{}
+	pkg.parsed[path] = pf
+	src, err := os.ReadFile(path)
+	if alt, ok := providedSource(pkg, path); ok {
+		src, err = alt, nil
+	}
+	if err != nil {
+		pf.diags = diagnostics.List{diagnostics.Errorf(path, diagnostics.Position{Line: 1, Column: 1}, "GODE_PARSE_001", "%s", err)}
+		return pf
+	}
+	pf.f, pf.diags = syntax.Parse(path, src)
+	return pf
+}
+
+// effects reports whether loading f does something: a statement that is
+// not a declaration, or a class with decorators. Such a file is compiled
+// when a file compiled re-exports it, as JavaScript runs it then.
+func effects(f *syntax.File) bool {
+	for _, s := range f.Stmts {
+		if _, ok := s.(*syntax.VarStmt); !ok {
+			return true
+		}
+	}
+	for _, cd := range f.Classes {
+		if len(cd.Decorators) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func relativeSource(s string) bool {
+	return strings.HasPrefix(s, "./") || strings.HasPrefix(s, "../")
 }
 
 type workspace struct {
@@ -178,6 +233,27 @@ func (w *workspace) rewrite(f *syntax.File) []*syntax.File {
 			continue
 		}
 		table := pkg.exportsOf(entry, map[string]bool{})
+		// The files that declare the names imported, compiled now if
+		// they were only re-exported.
+		var missing []string
+		names := imp.Names
+		if imp.Default != "" {
+			names = append(append([]string(nil), names...), "default")
+		}
+		for _, n := range names {
+			if ref, ok := table[n]; ok && ref.file != "" && pkg.byPath[ref.file] == nil {
+				missing = append(missing, ref.file)
+			}
+		}
+		if len(missing) > 0 {
+			before := len(pkg.files)
+			w.diags = append(w.diags, w.load(pkg, missing...)...)
+			if len(pkg.files) > before {
+				w.rename(pkg, before)
+				added = append(added, pkg.files[before:]...)
+			}
+			table = pkg.exportsOf(entry, map[string]bool{})
+		}
 		bind := func(name, as string) {
 			ref, ok := table[name]
 			if !ok {
@@ -525,9 +601,9 @@ func leaves(raw json.RawMessage) []string {
 
 // load parses entry and the files of the package it reaches by relative
 // imports and re-exports.
-func (w *workspace) load(pkg *workspacePkg, entry string) diagnostics.List {
+func (w *workspace) load(pkg *workspacePkg, entries ...string) diagnostics.List {
 	var diags diagnostics.List
-	queue := []string{entry}
+	queue := append([]string(nil), entries...)
 	var loaded []*syntax.File
 	for len(queue) > 0 {
 		path := queue[0]
@@ -535,16 +611,9 @@ func (w *workspace) load(pkg *workspacePkg, entry string) diagnostics.List {
 		if pkg.byPath[path] != nil {
 			continue
 		}
-		src, err := os.ReadFile(path)
-		if alt, ok := providedSource(pkg, path); ok {
-			src, err = alt, nil
-		}
-		if err != nil {
-			diags = append(diags, diagnostics.Errorf(path, diagnostics.Position{Line: 1, Column: 1}, "GODE_PARSE_001", "%s", err))
-			continue
-		}
-		f, d := syntax.Parse(path, src)
-		diags = append(diags, d...)
+		pf := pkg.parse(path)
+		diags = append(diags, pf.diags...)
+		f := pf.f
 		if f == nil {
 			continue
 		}
@@ -554,24 +623,51 @@ func (w *workspace) load(pkg *workspacePkg, entry string) diagnostics.List {
 		pkg.byPath[path] = f
 		pkg.files = append(pkg.files, f)
 		loaded = append(loaded, f)
-		var sources []string
+		// What the file imports is compiled: the file, and those that
+		// declare the names it imports from it. What it only re-exports
+		// is read, and compiled once a name of it is used.
 		for _, imp := range f.Imports {
-			sources = append(sources, imp.Source)
-		}
-		for _, re := range f.ReExports {
-			sources = append(sources, re.Source)
-		}
-		for _, s := range sources {
-			if !strings.HasPrefix(s, "./") && !strings.HasPrefix(s, "../") {
+			if !relativeSource(imp.Source) {
 				continue
 			}
-			if next := sourcePath(filepath.Join(filepath.Dir(path), s)); next != "" {
+			next := sourcePath(filepath.Join(filepath.Dir(path), imp.Source))
+			if next == "" {
+				diags = append(diags, diagnostics.Errorf(path, diagnostics.Position{Line: 1, Column: 1}, "GODE_BIND_003", "cannot find %q, imported by %s", imp.Source, path))
+				continue
+			}
+			queue = append(queue, next)
+			if imp.Namespace != "" {
+				queue = append(queue, pkg.reExported(next, map[string]bool{})...)
+				continue
+			}
+			names := imp.Names
+			if imp.Default != "" {
+				names = append(append([]string(nil), names...), "default")
+			}
+			table := pkg.exportsOf(next, map[string]bool{})
+			for _, n := range names {
+				if ref, ok := table[n]; ok && ref.file != "" {
+					queue = append(queue, ref.file)
+				}
+			}
+		}
+		for _, re := range f.ReExports {
+			if !relativeSource(re.Source) {
+				continue
+			}
+			next := sourcePath(filepath.Join(filepath.Dir(path), re.Source))
+			if next == "" {
+				diags = append(diags, diagnostics.Errorf(path, diagnostics.Position{Line: 1, Column: 1}, "GODE_BIND_003", "cannot find %q, imported by %s", re.Source, path))
+				continue
+			}
+			if t := pkg.parse(next); t.f == nil || effects(t.f) {
 				queue = append(queue, next)
-			} else {
-				diags = append(diags, diagnostics.Errorf(path, diagnostics.Position{Line: 1, Column: 1}, "GODE_BIND_003", "cannot find %q, imported by %s", s, path))
 			}
 		}
 	}
+	// The tables of names read before the files were compiled are read
+	// again.
+	pkg.exports = map[string]map[string]exportRef{}
 	if d := defaultImports(loaded, pkg.dir); len(d) > 0 {
 		diags = append(diags, d...)
 	}
@@ -633,7 +729,10 @@ func (pkg *workspacePkg) exportsOf(path string, seen map[string]bool) map[string
 		return t
 	}
 	out := map[string]exportRef{}
-	f := pkg.byPath[path]
+	var f *syntax.File
+	if path != "" {
+		f = pkg.parse(path).f
+	}
 	if f == nil || seen[path] {
 		return out
 	}
@@ -648,38 +747,38 @@ func (pkg *workspacePkg) exportsOf(path string, seen map[string]bool) map[string
 	unsuffixed := func(n string) string { return strings.TrimSuffix(n, pkg.suffix) }
 	for _, fd := range f.Funcs {
 		if fd.Exported {
-			out[unsuffixed(fd.Name)] = exportRef{local: fd.Name}
+			out[unsuffixed(fd.Name)] = exportRef{local: fd.Name, file: path}
 		}
 	}
 	for _, td := range f.Types {
 		if td.Exported {
-			out[unsuffixed(td.Name)] = exportRef{local: td.Name}
+			out[unsuffixed(td.Name)] = exportRef{local: td.Name, file: path}
 		}
 	}
 	for _, cd := range f.Classes {
 		if cd.Exported {
-			out[unsuffixed(cd.Name)] = exportRef{local: cd.Name}
+			out[unsuffixed(cd.Name)] = exportRef{local: cd.Name, file: path}
 		}
 	}
 	for _, ed := range f.Enums {
 		if ed.Exported {
-			out[unsuffixed(ed.Name)] = exportRef{local: ed.Name}
+			out[unsuffixed(ed.Name)] = exportRef{local: ed.Name, file: path}
 		}
 	}
 	for _, s := range f.Stmts {
 		if v, ok := s.(*syntax.VarStmt); ok && v.Exported {
 			if v.Name != "" {
-				out[unsuffixed(v.Name)] = exportRef{local: v.Name}
+				out[unsuffixed(v.Name)] = exportRef{local: v.Name, file: path}
 			}
 			for _, n := range v.Names {
 				if n != "" {
-					out[unsuffixed(n)] = exportRef{local: n}
+					out[unsuffixed(n)] = exportRef{local: n, file: path}
 				}
 			}
 		}
 	}
 	if f.DefaultExport != "" {
-		out["default"] = exportRef{local: f.DefaultExport}
+		out["default"] = exportRef{local: f.DefaultExport, file: path}
 	}
 	imported := map[string]exportRef{}
 	for _, imp := range f.Imports {
@@ -691,6 +790,19 @@ func (pkg *workspacePkg) exportsOf(path string, seen map[string]bool) map[string
 				}
 				imported[as] = exportRef{npmSource: imp.Source, npmName: n}
 			}
+		} else if relativeSource(imp.Source) {
+			// import { a } from "./a"; export { a }: a is a's.
+			target := sourcePath(filepath.Join(filepath.Dir(path), imp.Source))
+			table := pkg.exportsOf(target, seen)
+			for i, n := range imp.Names {
+				as := n
+				if i < len(imp.Locals) {
+					as = imp.Locals[i]
+				}
+				if ref, ok := table[n]; ok {
+					imported[as] = ref
+				}
+			}
 		}
 	}
 	for _, re := range f.ReExports {
@@ -700,7 +812,7 @@ func (pkg *workspacePkg) exportsOf(path string, seen map[string]bool) map[string
 			for i, n := range re.Names {
 				ref, ok := imported[n]
 				if !ok {
-					ref = exportRef{local: suffixed(n)}
+					ref = exportRef{local: suffixed(n), file: path}
 				}
 				out[re.As[i]] = ref
 			}
@@ -721,7 +833,7 @@ func (pkg *workspacePkg) exportsOf(path string, seen map[string]bool) map[string
 				if v, ok := table[n]; ok {
 					out[re.As[i]] = v
 				} else {
-					out[re.As[i]] = exportRef{local: suffixed(n)}
+					out[re.As[i]] = exportRef{local: suffixed(n), file: target}
 				}
 			}
 		default:
@@ -732,6 +844,25 @@ func (pkg *workspacePkg) exportsOf(path string, seen map[string]bool) map[string
 		}
 	}
 	pkg.exports[path] = out
+	return out
+}
+
+// reExported are the files path re-exports, and those they do, for
+// import * as ns, which reads them all.
+func (pkg *workspacePkg) reExported(path string, seen map[string]bool) []string {
+	f := pkg.parse(path).f
+	if f == nil || seen[path] {
+		return nil
+	}
+	seen[path] = true
+	var out []string
+	for _, re := range f.ReExports {
+		if relativeSource(re.Source) {
+			if t := sourcePath(filepath.Join(filepath.Dir(path), re.Source)); t != "" {
+				out = append(append(out, t), pkg.reExported(t, seen)...)
+			}
+		}
+	}
 	return out
 }
 

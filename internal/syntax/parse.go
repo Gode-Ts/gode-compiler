@@ -915,6 +915,19 @@ func (c *converter) typeExpr(n *tree_sitter.Node) *TypeExpr {
 		if parts := namedChildren(n); len(parts) == 1 {
 			return &TypeExpr{Pos: pos, Kind: TypeName, Name: "keyof", Args: []*TypeExpr{c.typeExpr(parts[0])}}
 		}
+	case "member_expression":
+		// import("./types").X: X, as the files of a program, and of a
+		// package, share their names.
+		obj, prop := n.ChildByFieldName("object"), n.ChildByFieldName("property")
+		if obj != nil && prop != nil && obj.Kind() == "call_expression" {
+			if fn := obj.ChildByFieldName("function"); fn != nil && fn.Kind() == "import" {
+				if args := namedChildren(obj.ChildByFieldName("arguments")); len(args) == 1 && args[0].Kind() == "string" {
+					if src := strings.Trim(c.text(args[0]), "\"'"); strings.HasPrefix(src, "./") || strings.HasPrefix(src, "../") {
+						return &TypeExpr{Pos: pos, Kind: TypeName, Name: c.text(prop)}
+					}
+				}
+			}
+		}
 	case "nested_type_identifier":
 		// Intl.NumberFormat, React.ReactNode: the checker knows the ones
 		// it supports.
@@ -1567,7 +1580,8 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 			case "number", "string", "true", "false", "null", "undefined":
 				return &NullLit{Pos: pos, Undefined: true}
 			}
-			c.unsupported(n, "operator "+op)
+			// void f(): f(), its value dropped, as x as void is.
+			return &AssertExpr{Pos: pos, X: c.expr(n.ChildByFieldName("argument")), Op: "as", Type: &TypeExpr{Pos: pos, Kind: TypeName, Name: "void"}}
 		default:
 			c.unsupported(n, "operator "+op)
 		}

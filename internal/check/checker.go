@@ -2466,6 +2466,15 @@ func (c *Checker) stmt(s syntax.Stmt) {
 			c.yield(y)
 			break
 		}
+		if as, ok := s.X.(*syntax.AssertExpr); ok && as.Op == "as" && as.Type != nil && as.Type.Kind == syntax.TypeName && as.Type.Name == "void" {
+			// void f(): f, for what it does; its promise, if it gives
+			// one, dropped.
+			if call, ok := as.X.(*syntax.CallExpr); ok {
+				c.promiseOK[call] = true
+			}
+			c.expr(s.X, nil)
+			break
+		}
 		t := c.expr(s.X, nil)
 		if u, ok := s.X.(*syntax.UnaryExpr); ok && u.Op == "delete" {
 			break
