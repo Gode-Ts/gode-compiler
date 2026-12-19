@@ -195,4 +195,23 @@ func (c *godeClass) GodeClassValue() string {
 // GodeNoJSON: JSON leaves it out, as a function.
 func (c *godeClass) GodeNoJSON() {}
 `}
+	helperDefs["godeSymbolGet"] = helperDef{imports: []string{"fmt"}, deps: []string{"godeClass"}, code: `
+// godeSymbolGet is (v as Record<symbol, T>)[key]: what Object.defineProperty
+// gave a class under key, undefined (T's zero value) for anything else.
+func godeSymbolGet[T any](v any, key *godeSymbol) T {
+	var zero T
+	c := godeClassOf(v)
+	if c == nil {
+		return zero
+	}
+	p := c.props[key]
+	if p == nil || p.value == nil {
+		return zero
+	}
+	if t, ok := p.value.(T); ok {
+		return t
+	}
+	panic(fmt.Sprintf("gode: %s[%s] holds a %T, read as a %T", c.name, key, p.value, zero))
+}
+`}
 }

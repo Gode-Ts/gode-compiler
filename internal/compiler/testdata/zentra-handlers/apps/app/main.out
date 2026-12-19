@@ -1,3 +1,4 @@
+alerts.view alerts.manage {"moduleId":"alerts","moduleLabel":"Alertas","permissions":[{"key":"alerts.view","description":"Ver alertas"},{"key":"alerts.manage","description":"Gestionar alertas"}]}
 a1 Disk
 ZentraZodValidationError
 db down

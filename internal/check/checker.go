@@ -1342,9 +1342,14 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 		if c.typeModule != "" {
 			return c.mappedType(te)
 		}
-		// The program's: an error where it is used, as a generic type
-		// that is never instantiated is never read.
-		c.errorf(te.Pos, "GODE_SUBSET_001", "mapped types are not supported yet")
+		// The program's, once the keys it maps are known, as { [K in
+		// keyof T]: T[K]["key"] } of a generic type instantiated: an error
+		// where it is used otherwise, as a generic type that is never
+		// instantiated is never read.
+		if t := c.mappedType(te); t.Kind == KStruct {
+			return t
+		}
+		c.errorf(te.Pos, "GODE_SUBSET_001", "mapped types are not supported yet, but over keyof of an object type")
 		return Invalid
 	case syntax.TypeQuery:
 		if c.typeModule == "" {
@@ -1711,6 +1716,15 @@ func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 			return Invalid
 		}
 		return ArrayOf(c.resolveType(te.Args[0]))
+	case "ClassDecorator":
+		// A decorator of a class, as (target) => defineMetadata(target,
+		// key, value): a function of the class that gives nothing (a
+		// decorator that gives a class is not supported).
+		if !arity(0) {
+			return Invalid
+		}
+		target := &Type{Kind: KCtor, Func: &Func{Params: []*Type{ArrayOf(Unknown)}, Rest: true, Result: Unknown}, Abstract: true, Struct: &Struct{}}
+		return &Type{Kind: KFunc, Func: &Func{Params: []*Type{target}, Result: Void}}
 	case "PropertyKey":
 		// string | number | symbol: gode has no symbols.
 		return primUnion([]*Type{String, Number}, false)
@@ -1740,8 +1754,15 @@ func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 		if !arity(2) {
 			return Invalid
 		}
-		if key := c.resolveType(te.Args[0]); key.Kind != KString && key.Kind != KUnknown {
-			c.errorf(te.Pos, "GODE_TYPE_001", "Record keys must be string")
+		key := c.resolveType(te.Args[0])
+		if key.Kind == KSymbol {
+			// Record<symbol, M>, as a class read for the metadata
+			// Object.defineProperty gave it under a symbol: the object
+			// itself, read by symbol.
+			return &Type{Kind: KRecord, Key: SymbolT, Elem: c.resolveType(te.Args[1])}
+		}
+		if key.Kind != KString && key.Kind != KUnknown {
+			c.errorf(te.Pos, "GODE_TYPE_001", "Record keys must be string or symbol")
 		}
 		return RecordOf(c.resolveType(te.Args[1]))
 	case "Promise":

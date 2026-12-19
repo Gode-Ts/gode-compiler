@@ -98,6 +98,13 @@ func (c *Checker) assertExpr(e *syntax.AssertExpr, expected *Type) *Type {
 		// dependency as RepositoryPort: the object, an instance of a
 		// class that implements it, or an object of its members.
 		c.Info.Asserts[e] = "dynamic"
+	case (x.Kind == KUnknown || x.Kind == KClassRef || x.Kind == KCtor) && IsSymbolRecord(t):
+		// target as Record<symbol, M>: the object itself.
+		c.Info.Asserts[e] = "same"
+	case x.Kind == KRecord && t.Kind == KStruct && t.Struct.Class == nil && !t.Struct.External && recordFields(x.Elem, t.Struct) && jsonReadable(t, map[*Struct]bool{}):
+		// keys as { view: string; manage: string }, of a Record<string,
+		// string> filled by key: its entries read as the properties.
+		c.Info.Asserts[e] = "dynamic"
 	case x.Kind == KUnknown || x.Kind == KOneOf:
 		if !jsonReadable(NonNull(t), map[*Struct]bool{}) {
 			c.errorf(e.Pos, "GODE_SUBSET_001", "an unknown value can be read as %s only when JSON can hold it", t)
@@ -135,4 +142,15 @@ func allOptional(st *Struct) bool {
 		}
 	}
 	return true
+}
+
+// recordFields reports whether each property of an object type may be
+// an entry of a Record of elem.
+func recordFields(elem *Type, st *Struct) bool {
+	for _, f := range st.Fields {
+		if !Assignable(elem, NonNull(f.Type)) {
+			return false
+		}
+	}
+	return len(st.Fields) > 0
 }

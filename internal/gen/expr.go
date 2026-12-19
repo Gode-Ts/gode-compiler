@@ -1671,6 +1671,10 @@ func (g *gen) index(e *syntax.IndexExpr) string {
 func (g *gen) indexOn(x string, xt *check.Type, e *syntax.IndexExpr) string {
 	switch check.NonNull(xt).Kind {
 	case check.KRecord:
+		if check.IsSymbolRecord(check.NonNull(xt)) {
+			g.helper("godeSymbolGet")
+			return fmt.Sprintf("godeSymbolGet[%s](%s, %s)", g.goType(check.NonNull(xt).Elem), x, g.expr(e.Index))
+		}
 		return fmt.Sprintf("%s.Get(%s)", x, g.expr(e.Index))
 	case check.KTuple:
 		return fmt.Sprintf("%s.V%d", x, int(e.Index.(*syntax.NumberLit).Value))

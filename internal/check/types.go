@@ -419,6 +419,9 @@ func (t *Type) str(seen map[*Struct]bool) string {
 		}
 		return t.Elem.str(seen) + "[]"
 	case KRecord:
+		if IsSymbolRecord(t) {
+			return "Record<symbol, " + t.Elem.str(seen) + ">"
+		}
 		return "Record<string, " + t.Elem.str(seen) + ">"
 	case KMap:
 		return "Map<" + t.Key.str(seen) + ", " + t.Elem.str(seen) + ">"
@@ -882,4 +885,10 @@ func subset(xs, of []string) bool {
 		}
 	}
 	return true
+}
+
+// IsSymbolRecord reports whether t is Record<symbol, M>: an object read
+// for what it holds under symbols, which Go holds as the object.
+func IsSymbolRecord(t *Type) bool {
+	return t.Kind == KRecord && t.Key != nil && t.Key.Kind == KSymbol
 }

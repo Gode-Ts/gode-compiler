@@ -1,6 +1,6 @@
 // Zentra's handler runtime: handlers resolved with their providers, their
 // input parsed as the class they handle, audited when @Audited.
-import { type AuditEventEntry, type AuditEventPublisher, configureZentraAuditRuntimeDefaults, ZentraHandlerRuntime, ZentraQueryHandler } from "@zentra-os/decorators"
+import { type AuditEventEntry, type AuditEventPublisher, configureZentraAuditRuntimeDefaults, defineZentraPermissions, ZentraHandlerRuntime, ZentraQueryHandler } from "@zentra-os/decorators"
 import { ValidatedQuery, ZentraQuery } from "@zentra-os/decorators/validation"
 import { okAsync, type ResultAsync } from "@zentra-os/result"
 import { alertProviders, alertRepositoryToken, CreateAlertCommandHandler, type AlertRepositoryPort, ListAlertQuery, ListAlertQueryHandler } from "./alerts"
@@ -63,7 +63,17 @@ const factoryProviders = [
   { provide: clockToken, useFactory: () => ({ now: () => "dusk" }) },
 ] as const
 
+export const alertPermissions = defineZentraPermissions({
+  moduleId: "alerts",
+  moduleLabel: "Alertas",
+  permissions: {
+    view: { key: "alerts.view", description: "Ver alertas" },
+    manage: { key: "alerts.manage", description: "Gestionar alertas" },
+  },
+})
+
 export async function main(): Promise<void> {
+  console.log(alertPermissions.keys.view, alertPermissions.keys.manage, JSON.stringify(alertPermissions.catalog))
   const a = await ZentraHandlerRuntime.run(CreateAlertCommandHandler, { tenantId: "t1", title: "Disk", severity: "high", active: true }, { providers: alertProviders, auditPublisher })
   console.log(a.isOk() ? a.value.id + " " + a.value.title : a.error.message)
   const b = await ZentraHandlerRuntime.run(CreateAlertCommandHandler, { tenantId: "t1", title: "", severity: "low", active: true }, { providers: alertProviders })

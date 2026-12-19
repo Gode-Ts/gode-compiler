@@ -47,6 +47,9 @@ func (g *gen) goType(t *check.Type) string {
 	case check.KIter:
 		return "func() (" + g.goType(t.Elem) + ", bool)"
 	case check.KRecord:
+		if check.IsSymbolRecord(t) {
+			return "any"
+		}
 		g.helper("godeRecord")
 		return "*godeRecord[" + g.goType(t.Elem) + "]"
 	case check.KStruct:

@@ -30,10 +30,17 @@ export function main(): void { console.log("ok") }
 `); diags != "" {
 		t.Fatalf("unexpected errors:\n%s", diags)
 	}
-	diags := checkLibs(t, `
+	// A mapped type over the keys of an object type is that object type's.
+	if diags := checkLibs(t, `
 type Frozen<T> = { readonly [K in keyof T]: T[K] }
-type Unwrap<T> = T extends Promise<infer U> ? U : T
 export const a: Frozen<{ x: number }> = { x: 1 }
+`); diags != "" {
+		t.Fatalf("unexpected errors:\n%s", diags)
+	}
+	diags := checkLibs(t, `
+type Scores = { [K in string]: number }
+type Unwrap<T> = T extends Promise<infer U> ? U : T
+export const a: Scores = {}
 export const b: Unwrap<Promise<string>> = "s"
 `)
 	for _, want := range []string{"mapped types are not supported yet", "conditional types are not supported yet"} {

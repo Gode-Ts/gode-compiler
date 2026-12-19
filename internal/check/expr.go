@@ -1022,6 +1022,12 @@ func (c *Checker) indexOf(e *syntax.IndexExpr, x *Type) *Type {
 		c.Info.Types[e.Index] = Number
 		return x.Members[int(n.Value)]
 	case KRecord:
+		if IsSymbolRecord(x) {
+			// metadata[key]: what the object holds under the symbol,
+			// undefined if nothing.
+			c.want(e.Index, c.expr(e.Index, SymbolT), SymbolT)
+			return x.Elem
+		}
 		c.want(e.Index, c.expr(e.Index, String), String)
 		return x.Elem
 	case KString:

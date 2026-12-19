@@ -301,6 +301,11 @@ Generated Go keeps TypeScript semantics where the languages differ:
   a function that takes the class (a class type, as above) and returns
   nothing; the factories run in the order written, then the decorators,
   the last one first, once the class is made, before anything reads it.
+  A factory may return a `ClassDecorator` (`return (target) =>
+  defineMetadata(target, key, metadata)`), and the class, passed as an
+  `object`, reads back what it was given under a symbol as `(target as
+  Record<symbol, M | undefined>)[key]`: `undefined` for a class, or any
+  other value, that has nothing there.
   Decorators of members (but Zentra's validation decorators, below) and
   parameters, and one that returns a class, are not supported yet. Node
   does not run decorators: the tests compare with `tsx`.
@@ -1382,8 +1387,8 @@ stay npm packages; an app outside any workspace that links one compiles it
 too.
 
 A linked package was written for Node, not for gode, and may use what gode
-does not compile yet (mapped and conditional types the program uses, as
-its own types). Then it runs
+does not compile yet (conditional types the program uses, as its own
+types, or mapped types but over the keys of an object type). Then it runs
 in goja, as it did before, and a warning (`GODE_BIND_006`) names the
 package and its first error; the program is compiled again without it,
 and the packages only it imported are not compiled either. Zentra's
@@ -1473,6 +1478,9 @@ audit's `include`/`exclude` (a top-level name works), a `useFactory`
 with named `inject` (its values are passed in the inject's order), a
 destructured constructor or factory, building a handler with parameters
 and no providers, and a handler passed as `options.handler`.
+`defineZentraPermissions` compiles from Zentra's own `permissions.ts`:
+`alertPermissions.keys.view` is typed by the keys of the permissions it
+was given.
 
 An exported const of a package file that the rest of it does not read,
 made of names and literals (an index's `export const all = { a, b } as
@@ -1523,7 +1531,10 @@ left out, a rest parameter takes up to four arguments, and in parameters a
 union keeps the members of its first kind (`options?: Options | string`
 takes `Options`), and a function beside them. `Exclude`/`Extract` over literal unions, `X[keyof X]`,
 `X["k"]`, interfaces that extend others, intersections (`A & B`),
-`Omit`/`Pick`/`Partial`/`Required`, mapped types (`{ [K in keyof X]?: ... }`),
+`Omit`/`Pick`/`Partial`/`Required`, mapped types (`{ [K in keyof X]?: ... }`, also
+the program's own, as `{ readonly [K in keyof TKeys]: TKeys[K]["key"] }` of
+a generic function's argument, an object type of its keys; a `Record<string,
+string>` filled by key passes `as` one),
 `Parameters<F>`/`ReturnType<F>`, tuples as rest parameters and generic types
 instantiated with their defaults are expanded. Tuples are kept as results,
 parameters and elements (lodash's `partition` returns `[T[], T[]]`,
