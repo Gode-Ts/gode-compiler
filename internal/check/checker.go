@@ -1480,6 +1480,11 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 				}
 			}
 		}
+		if c.typeModule == "" && len(rest) > 1 && slices.ContainsFunc(rest, func(t *Type) bool { return t.Kind == KUnknown && len(t.Members) == 0 }) {
+			// Result<T, Error> | T of T unknown: unknown, as TypeScript
+			// reads it.
+			return Unknown
+		}
 		if c.typeModule != "" && fn == nil && len(rest) > 1 && discriminatedStructs(rest) {
 			// { ok: true; data: T } | { ok: false; error: E } in the
 			// declarations of a package: a union of object types, as in
@@ -1606,10 +1611,12 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 			fn.Names = append(fn.Names, p.Name)
 			fn.Rest = p.Rest
 		}
-		if r := te.Result; r != nil && r.Kind == syntax.TypeName && r.Name == "Promise" && len(r.Args) == 1 {
-			// () => Promise<T>: an async function.
+		if r := maybePromise(te.Result); r != nil {
+			// () => Promise<T>: an async function; so is () => Promise<T>
+			// | void, which may also return without a promise.
 			fn.Async = true
-			fn.Result = c.resolveType(r.Args[0])
+			fn.MaybeSync = te.Result.Kind == syntax.TypeUnion
+			fn.Result = c.resolveType(r)
 		} else {
 			fn.Result = c.resolveType(te.Result)
 		}
@@ -2037,6 +2044,35 @@ func (c *Checker) funcBody(fi *FuncInfo) {
 	if fi.Type.Result.Kind != KVoid && fi.Type.Result.Kind != KInvalid && !fi.Decl.Generator && !alwaysExits(fi.Decl.Body.Stmts) {
 		c.errorf(fi.Decl.Pos, "GODE_TYPE_002", "function %q must return a %s on every path", fi.Name, fi.Type.Result)
 	}
+}
+
+// maybePromise is T of a function's result Promise<T>, or of Promise<T> |
+// void (Promise<void> | void of a publisher that may finish at once);
+// nil for another.
+func maybePromise(r *syntax.TypeExpr) *syntax.TypeExpr {
+	if r == nil {
+		return nil
+	}
+	if r.Kind == syntax.TypeName && r.Name == "Promise" && len(r.Args) == 1 {
+		return r.Args[0]
+	}
+	if r.Kind != syntax.TypeUnion {
+		return nil
+	}
+	var inner *syntax.TypeExpr
+	for _, m := range r.Members {
+		switch {
+		case m.Kind == syntax.TypeName && m.Name == "Promise" && len(m.Args) == 1 && inner == nil:
+			inner = m.Args[0]
+		case m.Kind == syntax.TypeName && (m.Name == "void" || m.Name == "undefined") && len(m.Args) == 0:
+		default:
+			return nil
+		}
+	}
+	if inner == nil || inner.Kind != syntax.TypeName || inner.Name != "void" && inner.Name != "undefined" {
+		return nil
+	}
+	return inner
 }
 
 func onlyNull(returns []*Type) bool {
@@ -3075,9 +3111,17 @@ func (c *Checker) returnStmt(s *syntax.ReturnStmt) {
 	if fn.result == nil { // inferring an arrow's result
 		if s.Value == nil {
 			fn.inferred = append(fn.inferred, Void)
-		} else {
-			fn.inferred = append(fn.inferred, c.expr(s.Value, fn.hint))
+			return
 		}
+		mark := len(c.diags)
+		t := c.expr(s.Value, fn.hint)
+		if fn.async && IsResultAsync(t) && len(c.diags) == mark {
+			// return r of a ResultAsync r, in an async function: what it
+			// resolves to, its Result, as of return err(e) beside it.
+			s.Value = &syntax.AwaitExpr{Pos: s.Value.ExprPos(), X: s.Value}
+			t = c.expr(s.Value, fn.hint)
+		}
+		fn.inferred = append(fn.inferred, t)
 		return
 	}
 	if s.Value == nil {
@@ -3306,6 +3350,22 @@ func (c *Checker) narrowing(cond syntax.Expr, want bool) []*Symbol {
 		if lit, ok := e.X.(*syntax.StringLit); ok && e.Op == "in" {
 			// "isErr" in value, of a union: the members with it, or not.
 			if id, ok := e.Y.(*syntax.Ident); ok {
+				if sym := c.scope.lookup(id.Name); sym != nil && narrowable(sym) && IsMixedUnion(sym.Type) {
+					// "isErr" in value, of ResultLike<T> | T[]: the object
+					// types with it, or the rest.
+					if has, lacks := mixedPresenceSplit(sym.Type, lit.Value); has != nil {
+						view := *sym
+						view.Type = unionOf(lacks)
+						if want {
+							view.Type = unionOf(has)
+						}
+						view.NarrowedFrom = sym
+						if sym.NarrowedFrom != nil {
+							view.NarrowedFrom = sym.NarrowedFrom
+						}
+						return []*Symbol{&view}
+					}
+				}
 				if sym := c.scope.lookup(id.Name); sym != nil && narrowable(sym) && IsObjectUnion(sym.Type) {
 					if has, lacks := presenceSplit(sym.Type, lit.Value); has != nil && (len(has) > 1 || len(lacks) > 1) {
 						view := *sym

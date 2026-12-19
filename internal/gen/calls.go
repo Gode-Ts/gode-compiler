@@ -594,7 +594,12 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 		return mathCall("IsNaN")
 	case "Array.isArray":
 		x := arg(0)
-		switch g.typeOf(e.Args[0]).Kind {
+		at := g.typeOf(e.Args[0])
+		if at.Kind == check.KNullable && (at.Elem.Kind == check.KOneOf || at.Elem.Kind == check.KUnknown) {
+			// An optional property of a union: nil where missing.
+			at = at.Elem
+		}
+		switch at.Kind {
 		case check.KArray:
 			g.line("_ = %s", x)
 			return "true"

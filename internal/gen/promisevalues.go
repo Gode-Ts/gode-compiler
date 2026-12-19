@@ -108,9 +108,13 @@ func (g *gen) promiseCall(e *syntax.CallExpr, ci *check.CallInfo) string {
 		}
 		g.line("if %s != nil {", errVar)
 		v, vt := g.callback(e.Args[0], errVar, check.ErrorT)
-		if out != "" {
+		switch {
+		case out != "":
 			g.line("%s = %s", out, g.convert(v, vt, t))
-		} else if v != "" {
+		case v != "" && vt != nil && vt.Kind == check.KVoid:
+			// A callback that returns nothing: its call.
+			g.line("%s", v)
+		case v != "":
 			g.line("_ = %s", v)
 		}
 		g.line("}")

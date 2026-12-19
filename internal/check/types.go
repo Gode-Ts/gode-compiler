@@ -264,10 +264,13 @@ type Field struct {
 
 // Func is a function signature.
 type Func struct {
-	Params []*Type
-	Names  []string
-	Result *Type // KVoid when nothing is returned
-	Async  bool
+	// MaybeSync marks an async function of Promise<void> | void, which
+	// a function returning nothing passes as.
+	MaybeSync bool
+	Params    []*Type
+	Names     []string
+	Result    *Type // KVoid when nothing is returned
+	Async     bool
 	// Throws is set for functions that can raise an error; in Go they return
 	// an extra error value. Async functions always return one.
 	Throws bool
@@ -698,6 +701,9 @@ func Assignable(src, dst *Type) bool {
 	if src.Kind == KFunc && dst.Kind == KFunc && FewerParams(src.Func, dst.Func) {
 		return true
 	}
+	if src.Kind == KFunc && dst.Kind == KFunc && SyncAsAsync(src.Func, dst.Func) {
+		return true
+	}
 	if src.Kind == KFunc && dst.Kind == KFunc && resultFuncFits(src.Func, dst.Func) {
 		// () => okAsync(1) as () => ResultAsync<number, Error>: Go holds
 		// every Result alike, so the function is the same.
@@ -825,6 +831,20 @@ func RecordFields(st *Struct, elem *Type) bool {
 // FewerParams reports a function src that can stand for dst taking fewer
 // parameters, the first ones of dst, as TypeScript allows; its result is
 // dst's or dropped where dst returns nothing.
+// SyncAsAsync reports whether src, a function returning nothing, passes
+// as dst, of a result Promise<void> | void: it finishes at once.
+func SyncAsAsync(src, dst *Func) bool {
+	if !dst.Async || !dst.MaybeSync || src.Async || src.NPMCallback || src.Rest || dst.Rest || len(src.Params) > len(dst.Params) || src.Result.Kind != KVoid {
+		return false
+	}
+	for i, p := range src.Params {
+		if !Identical(p, dst.Params[i]) {
+			return false
+		}
+	}
+	return true
+}
+
 func FewerParams(src, dst *Func) bool {
 	if len(src.Params) >= len(dst.Params) || src.Rest || dst.Rest || src.Async != dst.Async ||
 		src.NPMCallback || dst.NPMCallback || src.Guard != nil {

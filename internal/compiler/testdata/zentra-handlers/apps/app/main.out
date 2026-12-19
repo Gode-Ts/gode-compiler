@@ -1,0 +1,13 @@
+a1 Disk
+ZentraZodValidationError
+db down
+a2
+alerts.create-alert t1 null zentra-handler-runtime true - {"tenantId":"t1","title":"Disk","active":true}
+alerts.create-alert t9 u1 test false db down {"tenantId":"t2","title":"boom","active":true}
+alerts.create-alert t0 null alerts.create-alert true - {"tenantId":"t2","title":"Net","active":false}
+a1,a2
+Net
+at noon
+at dusk
+ZentraProviderNotFoundError: Zentra provider "alerts.clock" was not found
+ZentraNamedInjectOrderError: Named inject order for "MisorderedHandler" must match its positional parameters. Use { repository, clock } or a destructured constructor/factory; received { clock, repository }.

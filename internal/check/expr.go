@@ -468,6 +468,11 @@ func (c *Checker) unify(pos syntax.Pos, a, b, expected *Type) *Type {
 		return b
 	case isNeverT(b):
 		return a
+	case a.Kind == KOneOf && Assignable(b, a):
+		// c ? token : "-", of a string | symbol: the union.
+		return a
+	case b.Kind == KOneOf && Assignable(a, b):
+		return b
 	case IsResultLike(a) && IsResultLike(b):
 		// ok ? ok(v) : err(e): a Result of both.
 		if t, ok := joinResultTypes(a, b); ok {
@@ -1435,6 +1440,11 @@ func (c *Checker) oneOf(e syntax.Expr, t *Type) {
 	o := NonNull(t)
 	src := c.expr(e, o)
 	if src.Kind == KNull && t.Kind == KNullable {
+		return
+	}
+	if src.Kind == KNullable && t.Kind == KNullable && src.Elem.Kind == KOneOf && Assignable(src.Elem, o) {
+		// inject: options?.inject, of an optional property: missing
+		// where options is.
 		return
 	}
 	if OneOfMember(src, o) == nil && !(src.Kind == KOneOf && Assignable(src, o)) {

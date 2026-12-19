@@ -982,7 +982,7 @@ func (c *Checker) holdableInterface(te *syntax.TypeExpr, seen map[string]bool) b
 			return false
 		}
 	}
-	return !mentionsPromise(nt.decl.Type)
+	return true
 }
 
 func mentionsPromise(te *syntax.TypeExpr) bool {
@@ -1029,7 +1029,16 @@ func (c *Checker) checkImplements() {
 				switch {
 				case m.Method != nil:
 					got := &Type{Kind: KFunc, Func: m.Method.Type}
-					if m.Method.Type.Throws || m.Method.Type.Async || NonNull(want).Kind != KFunc || !Identical(got, NonNull(want)) {
+					bad := m.Method.Type.Throws || m.Method.Type.Async
+					if m.Method.Type.Async && NonNull(want).Kind == KFunc && NonNull(want).Func.Async {
+						// An async method, of a method returning a promise:
+						// Go's, of a context, its result and an error, both.
+						fn := *m.Method.Type
+						fn.Throws = NonNull(want).Func.Throws
+						got = &Type{Kind: KFunc, Func: &fn}
+						bad = false
+					}
+					if bad || NonNull(want).Kind != KFunc || !Identical(got, NonNull(want)) {
 						c.errorf(pos, "GODE_SUBSET_001", "%s.%s cannot be %s's %s: it is %s, not %s; a method there must have the same type and not throw", ci.Name, f.Name, t, f.Name, got, want)
 					}
 				case m.Field != nil:

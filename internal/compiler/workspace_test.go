@@ -84,7 +84,9 @@ func buildAndRun(t *testing.T, app string, result compiler.Result) []byte {
 		}
 	}
 	write("go.mod", "module run\n\ngo 1.22\n\nrequire "+npm.GojaModule+" "+npm.GojaVersion+"\n")
-	if strings.Contains(result.Go, "func Main() error") {
+	if strings.Contains(result.Go, "func Main(ctx context.Context) error") {
+		write("main.go", result.Go+"\nfunc main() {\nif err := Main(context.Background()); err != nil {\npanic(err)\n}\n}\n")
+	} else if strings.Contains(result.Go, "func Main() error") {
 		write("main.go", result.Go+"\nfunc main() {\nif err := Main(); err != nil {\npanic(err)\n}\n}\n")
 	} else {
 		write("main.go", result.Go+"\nfunc main() { Main() }\n")

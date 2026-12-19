@@ -1717,9 +1717,48 @@ func godeObjectAs[T any](v any) *T {
 		key := godeFieldKey(f)
 		if sv, ok := keys[key]; ok && sv.Type().AssignableTo(f.Type) {
 			dst.Field(i).Set(sv)
+			continue
+		}
+		if f.Type.Kind() == reflect.Func && key != "" {
+			// A method of the instance, as toPrimitives of a class:
+			// called with what the field's function takes, its results
+			// read as the field's.
+			if m := rv.MethodByName(strings.ToUpper(key[:1]) + key[1:]); m.IsValid() && godeFuncFits(m.Type(), f.Type) {
+				ft := f.Type
+				dst.Field(i).Set(reflect.MakeFunc(ft, func(args []reflect.Value) []reflect.Value {
+					res := m.Call(args)
+					out := make([]reflect.Value, ft.NumOut())
+					for j := range out {
+						out[j] = reflect.New(ft.Out(j)).Elem()
+						if res[j].IsValid() && !(res[j].Kind() == reflect.Interface && res[j].IsNil()) {
+							out[j].Set(res[j])
+						}
+					}
+					return out
+				}))
+			}
 		}
 	}
 	return out
+}
+
+// godeFuncFits reports whether a method of type m may be called as a
+// function of type f: the same parameters, and results f's hold.
+func godeFuncFits(m, f reflect.Type) bool {
+	if m.NumIn() != f.NumIn() || m.NumOut() != f.NumOut() || m.IsVariadic() != f.IsVariadic() {
+		return false
+	}
+	for i := 0; i < m.NumIn(); i++ {
+		if m.In(i) != f.In(i) {
+			return false
+		}
+	}
+	for i := 0; i < m.NumOut(); i++ {
+		if !m.Out(i).AssignableTo(f.Out(i)) {
+			return false
+		}
+	}
+	return true
 }
 
 // godeFieldKey is the property name of a Go field of an object.

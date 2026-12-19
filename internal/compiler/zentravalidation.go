@@ -34,8 +34,9 @@ func providedSource(pkg *workspacePkg, path string) ([]byte, bool) {
 	if pkg.name != zentraDecorators {
 		return nil, false
 	}
-	if rel, err := filepath.Rel(pkg.dir, path); err == nil && filepath.ToSlash(rel) == "src/validation.ts" {
-		return zentraValidationSource, true
+	if rel, err := filepath.Rel(pkg.dir, path); err == nil {
+		src, ok := zentraProvided[filepath.ToSlash(rel)]
+		return src, ok
 	}
 	return nil, false
 }
@@ -360,6 +361,7 @@ func zentraClass(f *syntax.File, cd *syntax.ClassDecl, names map[string]string) 
 		fmt.Fprintf(&b, "  get queryName(): string {\n    return %s\n  }\n", arg(label))
 	}
 	fmt.Fprintf(&b, "  toPrimitives(): %s {\n    return this.__data\n  }\n", data)
+
 	if kind == "ZentraCommand" {
 		entity := data
 		if len(cd.ExtendsArgs) == 1 {

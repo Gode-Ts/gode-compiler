@@ -205,10 +205,12 @@ Generated Go keeps TypeScript semantics where the languages differ:
   whose properties are copies; `console.log` and `JSON.stringify` write
   the instance. Since they are copies, the properties `Shape` has must not
   be set once the instance is made (the compiler says where one is), and
-  must not come from getters. Interfaces with async methods are left to
-  TypeScript, and a class passes only as interfaces it names. Its methods
-  may throw, as a repository over a database does: a service holding the
-  interface as its port catches what they throw.
+  must not come from getters. A class passes only as interfaces it
+  names, those with async methods included (`async save(r): Promise<Row>`
+  for `save(r): Promise<Row>`), also when it is read from `unknown` (`dep
+  as RowStore`, as a DI container gives it). Its methods may throw, as a
+  repository over a database does: a service holding the interface as its
+  port catches what they throw.
 - `f?.(x)` and `obj.onDone?.(x)` call a function that may be undefined,
   giving `undefined` when it is; `console.log` writes a function kept in
   a property as `[Function: name]`.
@@ -568,7 +570,10 @@ Generated Go keeps TypeScript semantics where the languages differ:
   can be made, in functions that are not async too (`function logged(fn)
   { return async (n) => ... }`); they are called with `await`. A function
   type returning `Promise<T>`, as `(n: number) => Promise<number>`, is an
-  async function: an async arrow or an async function passes as one. A
+  async function: an async arrow or an async function passes as one.
+  `() => Promise<void> | void`, as a publisher's `publish` that may or may
+  not wait, takes an async function or one returning nothing, and is
+  awaited. A
   Go function value of it takes the `context.Context` of its caller
   first, so it runs in the context of the code that calls it (its locks
   of module state included), wherever it was made.
@@ -907,8 +912,16 @@ An `unknown` read as an object type with methods (`dependency as
 RepositoryPort`) is the object, an instance of a class that implements
 it, or another object, of the members the type names; `Reflect.construct
 (Repo, deps)` of a class makes an instance of the `unknown` arguments,
-each read as the constructor's parameter. `symbol.toString()` is
-`Symbol(description)`.
+each read as the constructor's parameter. An object type of no name
+(`input as { toPrimitives?: () => unknown }`) reads the same, its
+functions the object's methods. `X | unknown` is `unknown`.
+`"isErr" in value` also narrows a union of object types and arrays (an
+object type that declares the property, or the others), and an optional
+property of such a union takes `options?.inject` (the union or
+`undefined`); `Array.isArray` of one tells its arrays. An async function
+may return a `ResultAsync` where its other returns give a `Result`
+(`return err(e)` and `return okAsync(v)`): it is awaited.
+`symbol.toString()` is `Symbol(description)`.
 
 Not supported yet: generic arrows, `any`, unions of other
 types besides `T | null`, primitive unions, literal unions,
@@ -1416,6 +1429,51 @@ constructor and no property but those its decorators read (and static
 ones); `ValidatedCommand<T>`'s `T` is the data's own shape (a type of
 fewer properties is not supported yet). A property typed `T | null |
 undefined` reads `undefined` as `null`, as gode holds both in one value.
+Zentra's handler runtime compiles the same way, with no goja:
+
+```ts
+@ZentraRepository(alertRepositoryToken)
+export class AlertRepositoryAdapter implements AlertRepositoryPort { ... }
+
+@ZentraCommandHandler({ handles: CreateAlertCommand, id: "alerts.create-alert",
+  inject: { repository: alertRepositoryToken } })
+@Audited("alerts.create-alert", { command: { exclude: ["severity"] } })
+export class CreateAlertCommandHandler extends ZentraCommandHandlerBase<CreateAlertCommand, AlertRecord> {
+  constructor(private readonly repository: AlertRepositoryPort) { super() }
+  ...
+}
+
+export const alertProviders = [AlertRepositoryAdapter, CreateAlertCommandHandler] as const
+const made = await ZentraHandlerRuntime.run(CreateAlertCommandHandler, input,
+  { providers: alertProviders, auditPublisher }) // Result<AlertRecord, Error>
+```
+
+gode compiles its own `decorators.ts`, `di-resolution.ts` and
+`handler-runtime.ts` for the package's (its errors, tokens, metadata keys
+and audit defaults are Zentra's). Where Zentra reads a class as the
+program runs, gode writes what it reads into the program: a handler's
+options get how to parse its input as the class it `handles`, how to run
+it, and how to build it from its constructor's parameters by name; a
+`@ZentraRepository`, `@ZentraAdapter`, `@ZentraStorage` or
+`@ZentraPublisher` class gets how to build it; a const named
+`...providers` (or `...Providers`) is a list of
+`ZentraProviderRegistration`; and `ZentraHandlerRuntime.run(Handler,
+...)` returns `ResultAsync<R, Error>` of the handler's own `R` (from
+`ZentraCommandHandlerBase<C, R>`, `ZentraQueryHandlerBase<Q, R>` or the
+`Result` its `execute` returns). `run` resolves the handler's providers
+(classes, `useClass`, `useValue`, `useFactory`, typed tokens, strings,
+symbols, singletons and transient ones; an `inject` array or a named one,
+whose names must follow the constructor's parameters, as in Zentra),
+parses its input, runs it in a `ZentraLogService.run` with Zentra's log
+context and, for an `@Audited` handler, publishes its audit entry (with
+`auditContext` and `auditPublisher` or the defaults of
+`configureZentraAuditRuntimeDefaults`, and `ZENTRA_AUDIT_SOURCE`,
+`ZENTRA_AUDIT_DEFAULT_TENANT_ID`). Not supported yet: dotted paths in an
+audit's `include`/`exclude` (a top-level name works), a `useFactory`
+with named `inject` (its values are passed in the inject's order), a
+destructured constructor or factory, building a handler with parameters
+and no providers, and a handler passed as `options.handler`.
+
 An exported const of a package file that the rest of it does not read,
 made of names and literals (an index's `export const all = { a, b } as
 const`), is compiled once the program uses it, with the files of the

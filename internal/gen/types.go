@@ -240,6 +240,9 @@ func (g *gen) convert(expr string, from, to *check.Type) string {
 	if f, t := check.NonNull(from), check.NonNull(to); f.Kind == check.KFunc && t.Kind == check.KFunc && !check.Identical(f, t) && check.FewerParams(f.Func, t.Func) {
 		return g.fewerParams(expr, f.Func, t)
 	}
+	if f, t := check.NonNull(from), check.NonNull(to); f.Kind == check.KFunc && t.Kind == check.KFunc && check.SyncAsAsync(f.Func, t.Func) {
+		return g.syncAsAsync(expr, f.Func, t)
+	}
 	if from.Kind == check.KStruct && to.Kind == check.KRecord && check.RecordFields(from.Struct, to.Elem) {
 		// A plain object read as a Record: a copy of its properties.
 		keys := make([]string, len(from.Struct.Fields))
@@ -574,6 +577,11 @@ func (g *gen) interfaceFromAny(st *check.Struct) string {
 		}
 	}
 	g.helper("godeObjectAs")
+	if st.GoName == "" {
+		// An object type of no name, as { toPrimitives?: () => unknown }:
+		// what v has of it.
+		return "godeObjectAs[" + strings.TrimPrefix(g.goType(&check.Type{Kind: check.KStruct, Struct: st}), "*") + "]"
+	}
 	name := "godeFromAny" + st.GoName
 	if g.adapters == nil {
 		g.adapters = map[string]bool{}
@@ -588,6 +596,24 @@ func (g *gen) interfaceFromAny(st *check.Struct) string {
 	}
 	g.encoderSrc.WriteString(fmt.Sprintf("\n// %s reads v as a %s: one, or an instance of a class that implements\n// it.\nfunc %s(v any) *%s {\nswitch x := v.(type) {\ncase *%s:\nreturn x\n%s\n}\nreturn godeObjectAs[%s](v)\n}\n", name, st.Name, name, st.GoName, st.GoName, strings.Join(cases, "\n"), st.GoName))
 	return name
+}
+
+// syncAsAsync writes a function returning nothing as one of a result
+// Promise<void> | void: it runs, and the promise is settled.
+func (g *gen) syncAsAsync(expr string, from *check.Func, to *check.Type) string {
+	params := []string{"ctx context.Context"}
+	var args []string
+	for i, p := range to.Func.Params {
+		params = append(params, fmt.Sprintf("p%d %s", i, g.goType(p)))
+		if i < len(from.Params) {
+			args = append(args, fmt.Sprintf("p%d", i))
+		}
+	}
+	body := "f(" + strings.Join(args, ", ") + ")\nreturn nil"
+	if from.Throws {
+		body = "return f(" + strings.Join(args, ", ") + ")"
+	}
+	return fmt.Sprintf("func(f %s) %s {\nif f == nil {\nreturn nil\n}\nreturn func(%s) error {\n%s\n}\n}(%s)", g.goType(&check.Type{Kind: check.KFunc, Func: from}), g.goType(to), strings.Join(params, ", "), body, expr)
 }
 
 // fewerParams writes a function taking fewer parameters as one of type

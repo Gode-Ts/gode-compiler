@@ -448,13 +448,17 @@ func nativeWorkspace(files []*syntax.File, cfg config.Config, srcDir string, npm
 	}
 	w := &workspace{root: root, cfg: cfg, srcDir: srcDir, byDir: map[string]*workspacePkg{}, used: map[string]bool{}, original: map[string]string{}, npm: npm, asked: map[string]bool{}}
 	queue := append([]*syntax.File(nil), files...)
+	handlers := map[string]bool{}
+	var runs []zentraRunCall
 	for len(queue) > 0 {
 		f := queue[0]
 		queue = queue[1:]
 		w.diags = append(w.diags, zentraFields(f)...)
+		runs = append(runs, zentraHandlers(f, handlers)...)
 		added := w.rewrite(f)
 		queue = append(queue, added...)
 	}
+	zentraRunCalls(runs, handlers)
 	out := nativePackages{files: files, diags: w.diags, npm: w.asked}
 	if len(w.pkgs) == 0 {
 		return out

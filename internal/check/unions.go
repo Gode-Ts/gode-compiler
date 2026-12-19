@@ -230,6 +230,23 @@ func presenceSplit(t *Type, name string) (has, lacks []*Type) {
 	return has, lacks
 }
 
+// mixedPresenceSplit splits the members of t, a mixed union, by whether
+// they may have the property name: the object types that declare it, or
+// the rest; nil when none or all do.
+func mixedPresenceSplit(t *Type, name string) (has, lacks []*Type) {
+	for _, m := range t.Members {
+		if m.Kind == KStruct && classOf(m) == nil && fieldOf(m.Struct, name) != nil {
+			has = append(has, m)
+		} else {
+			lacks = append(lacks, m)
+		}
+	}
+	if len(has) == 0 || len(lacks) == 0 {
+		return nil, nil
+	}
+	return has, lacks
+}
+
 // UniqueProp is the property only the member m of the union t has, which
 // "useClass" in provider tells it apart by, or "".
 func UniqueProp(t, m *Type) string {
