@@ -534,7 +534,7 @@ func (c *Checker) globalCall(e *syntax.CallExpr, name string) *Type {
 	case "String":
 		t := one()
 		c.noteStringer(e.Pos, t)
-		if !isPrintable(t) && t.Kind != KError && t.Kind != KSymbol && t.Kind != KUnknown && NonNull(t).Kind != KNumber && NonNull(t).Kind != KString && NonNull(t).Kind != KBool {
+		if !isPrintable(t) && t.Kind != KError && t.Kind != KSymbol && t.Kind != KUnknown && !IsMixedUnion(t) && NonNull(t).Kind != KNumber && NonNull(t).Kind != KString && NonNull(t).Kind != KBool {
 			c.errorf(e.Pos, "GODE_TYPE_002", "String() of a %s is not supported", t)
 		}
 		return String

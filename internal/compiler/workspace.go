@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 
@@ -50,6 +51,9 @@ type workspacePkg struct {
 	// written.
 	names   map[string]string
 	exports map[string]map[string]exportRef // by entry file
+	// woken are the dormant consts woken in files renamed before, to
+	// rename.
+	woken []*syntax.VarStmt
 }
 
 // exportRef is what a package exports under a name: a name of the
@@ -60,12 +64,22 @@ type exportRef struct {
 	file      string
 	npmSource string
 	npmName   string
+	// dormant marks a const of the file that is compiled once used.
+	dormant bool
 }
 
 // parsedFile is a file of a package, read.
 type parsedFile struct {
 	f     *syntax.File
 	diags diagnostics.List
+	// dormant are the exported consts of the file the rest of it does
+	// not use, of values made of names and literals, as an index's
+	// export const all = { a, b }: compiled once the program uses one,
+	// with the files of the names it holds, as a bundler leaves out
+	// what is not used. imports are the file's imports as written.
+	dormant map[string]*syntax.VarStmt
+	imports []*syntax.Import
+	used    map[string]bool // the names the file's compiled part reads
 }
 
 // parse reads the package's file path, once.
@@ -87,7 +101,259 @@ func (pkg *workspacePkg) parse(path string) *parsedFile {
 		return pf
 	}
 	pf.f, pf.diags = syntax.Parse(path, src)
+	if pf.f != nil && !pf.diags.HasErrors() {
+		pf.sleep()
+	}
 	return pf
+}
+
+// sleep sets apart the file's dormant consts, and the names it imports
+// only for them.
+func (pf *parsedFile) sleep() {
+	f := pf.f
+	var kept []syntax.Stmt
+	dormant := map[string]*syntax.VarStmt{}
+	for _, s := range f.Stmts {
+		if v, ok := s.(*syntax.VarStmt); ok && v.Exported && v.Const && v.Name != "" && pureValue(v.Value) {
+			dormant[v.Name] = v
+			continue
+		}
+		kept = append(kept, s)
+	}
+	if len(dormant) == 0 {
+		return
+	}
+	bare := map[string]bool{}
+	for _, imp := range f.Imports {
+		if !relativeSource(imp.Source) {
+			for i, n := range imp.Names {
+				if i < len(imp.Locals) {
+					n = imp.Locals[i]
+				}
+				bare[n] = true
+			}
+			bare[imp.Default], bare[imp.Namespace] = true, true
+		}
+	}
+	for n, v := range dormant {
+		for k := range namesUsed(v) {
+			if bare[k] {
+				// It holds a name of a package: kept, as the file's
+				// imports of packages are bound with the file.
+				delete(dormant, n)
+				kept = append(kept, v)
+				break
+			}
+		}
+	}
+	// A const the rest of the file reads stays.
+	rest := &syntax.File{Stmts: kept, Funcs: f.Funcs, Classes: f.Classes, Types: f.Types, Enums: f.Enums, ReExports: f.ReExports}
+	used := namesUsed(rest)
+	for changed := true; changed; {
+		changed = false
+		for n, v := range dormant {
+			if used[n] {
+				delete(dormant, n)
+				kept = append(kept, v)
+				for k := range namesUsed(v) {
+					used[k] = true
+				}
+				changed = true
+			}
+		}
+	}
+	if len(dormant) == 0 {
+		return
+	}
+	if f.DefaultExport != "" {
+		used[f.DefaultExport] = true
+	}
+	// Keep the statements in their order.
+	order := kept[:0:0]
+	for _, s := range f.Stmts {
+		if v, ok := s.(*syntax.VarStmt); ok && dormant[v.Name] == v {
+			continue
+		}
+		order = append(order, s)
+	}
+	pf.dormant, pf.imports, pf.used = dormant, f.Imports, used
+	f.Stmts = order
+	f.Imports = pf.importsUsed()
+}
+
+// importsUsed are the file's imports of the names its compiled part
+// reads.
+func (pf *parsedFile) importsUsed() []*syntax.Import {
+	used := pf.used
+	var imports []*syntax.Import
+	for _, imp := range pf.imports {
+		if imp.Namespace != "" || imp.Default != "" || len(imp.Names) == 0 {
+			imports = append(imports, imp)
+			continue
+		}
+		cp := *imp
+		cp.Names, cp.Locals = nil, nil
+		for i, n := range imp.Names {
+			as := n
+			if i < len(imp.Locals) {
+				as = imp.Locals[i]
+			}
+			if used[as] {
+				cp.Names = append(cp.Names, n)
+				cp.Locals = append(cp.Locals, as)
+			}
+		}
+		if len(cp.Names) > 0 {
+			imports = append(imports, &cp)
+		}
+	}
+	return imports
+}
+
+// wake compiles the dormant const name of the file path: back among its
+// statements, with its imports. The files that declare what it imports
+// are returned, to load.
+func (pkg *workspacePkg) wake(path, name string) []string {
+	pf := pkg.parse(path)
+	v := pf.dormant[name]
+	if v == nil {
+		return nil
+	}
+	delete(pf.dormant, name)
+	pf.f.Stmts = append(pf.f.Stmts, v)
+	added := map[string]bool{}
+	for k := range namesUsed(v) {
+		if !pf.used[k] {
+			pf.used[k] = true
+			added[k] = true
+		}
+	}
+	pf.f.Imports = pf.importsUsed()
+	if pkg.byPath[path] != nil {
+		pkg.woken = append(pkg.woken, v)
+	}
+	var targets []string
+	for _, imp := range pf.imports {
+		if !relativeSource(imp.Source) {
+			continue
+		}
+		next := sourcePath(filepath.Join(filepath.Dir(path), imp.Source))
+		if next == "" {
+			continue
+		}
+		table := pkg.exportsOf(next, map[string]bool{})
+		for i, n := range imp.Names {
+			as := n
+			if i < len(imp.Locals) {
+				as = imp.Locals[i]
+			}
+			if !added[as] {
+				continue
+			}
+			targets = append(targets, next)
+			if ref, ok := table[n]; ok && ref.file != "" {
+				if ref.dormant {
+					targets = append(targets, pkg.wake(ref.file, n)...)
+				}
+				targets = append(targets, ref.file)
+			}
+		}
+	}
+	pkg.exports = map[string]map[string]exportRef{}
+	return targets
+}
+
+// pureValue reports whether making e does nothing but make it: an
+// object or array literal of names, literals and such literals.
+func pureValue(e syntax.Expr) bool {
+	switch e := e.(type) {
+	case *syntax.ObjectLit:
+		for _, p := range e.Props {
+			if p.KeyExpr != nil || !pureLeaf(p.Value) {
+				return false
+			}
+		}
+		return true
+	case *syntax.ArrayLit:
+		for _, x := range e.Elems {
+			if !pureLeaf(x) {
+				return false
+			}
+		}
+		return true
+	case *syntax.AssertExpr:
+		return (e.Op == "as" || e.Op == "const" || e.Op == "satisfies") && pureValue(e.X)
+	}
+	return false
+}
+
+func pureLeaf(e syntax.Expr) bool {
+	switch e := e.(type) {
+	case *syntax.Ident, *syntax.StringLit, *syntax.NumberLit, *syntax.BoolLit, *syntax.NullLit:
+		return true
+	case *syntax.SpreadExpr:
+		_, ok := e.X.(*syntax.Ident)
+		return ok
+	}
+	return pureValue(e)
+}
+
+// namesUsed are the names n reads: of values and of types, and of
+// export { a } of a file's own names.
+func namesUsed(n any) map[string]bool {
+	out := map[string]bool{}
+	seen := map[uintptr]bool{}
+	var walk func(v reflect.Value)
+	walk = func(v reflect.Value) {
+		switch v.Kind() {
+		case reflect.Interface:
+			if !v.IsNil() {
+				walk(v.Elem())
+			}
+		case reflect.Pointer:
+			if v.IsNil() || seen[v.Pointer()] {
+				return
+			}
+			seen[v.Pointer()] = true
+			switch x := v.Interface().(type) {
+			case *syntax.Ident:
+				out[x.Name] = true
+			case *syntax.TypeExpr:
+				if x.Kind == syntax.TypeName || x.Kind == syntax.TypeQuery {
+					out[x.Name] = true
+				}
+			case *syntax.Field:
+				if x.Computed {
+					out[x.Name] = true
+				}
+			case *syntax.NewExpr:
+				out[x.Name] = true
+			case *syntax.JSXElement:
+				out[x.Tag] = true
+			case *syntax.ClassDecl:
+				out[x.Extends] = true
+			case *syntax.ReExport:
+				if x.Source == "" {
+					for _, n := range x.Names {
+						out[n] = true
+					}
+				}
+			}
+			walk(v.Elem())
+		case reflect.Struct:
+			for i := 0; i < v.NumField(); i++ {
+				if v.Type().Field(i).IsExported() {
+					walk(v.Field(i))
+				}
+			}
+		case reflect.Slice:
+			for i := 0; i < v.Len(); i++ {
+				walk(v.Index(i))
+			}
+		}
+	}
+	walk(reflect.ValueOf(n))
+	return out
 }
 
 // effects reports whether loading f does something: a statement that is
@@ -241,9 +507,16 @@ func (w *workspace) rewrite(f *syntax.File) []*syntax.File {
 			names = append(append([]string(nil), names...), "default")
 		}
 		for _, n := range names {
-			if ref, ok := table[n]; ok && ref.file != "" && pkg.byPath[ref.file] == nil {
+			ref, ok := table[n]
+			if ok && ref.dormant {
+				missing = append(missing, pkg.wake(ref.file, n)...)
+			}
+			if ok && ref.file != "" && pkg.byPath[ref.file] == nil {
 				missing = append(missing, ref.file)
 			}
+		}
+		if len(pkg.woken) > 0 {
+			w.rename(pkg, len(pkg.files))
 		}
 		if len(missing) > 0 {
 			before := len(pkg.files)
@@ -647,6 +920,9 @@ func (w *workspace) load(pkg *workspacePkg, entries ...string) diagnostics.List 
 			table := pkg.exportsOf(next, map[string]bool{})
 			for _, n := range names {
 				if ref, ok := table[n]; ok && ref.file != "" {
+					if ref.dormant {
+						queue = append(queue, pkg.wake(ref.file, n)...)
+					}
 					queue = append(queue, ref.file)
 				}
 			}
@@ -709,6 +985,22 @@ func (w *workspace) rename(pkg *workspacePkg, from int) {
 			}
 		}
 	}
+	for _, v := range pkg.woken {
+		// A const woken in a file renamed before: its name, and the
+		// names it reads.
+		if _, ok := pkg.names[v.Name]; !ok {
+			pkg.names[v.Name] = v.Name + pkg.suffix
+			fresh[v.Name] = v.Name + pkg.suffix
+			w.original[v.Name+pkg.suffix] = v.Name
+		}
+	}
+	woken := pkg.woken
+	pkg.woken = nil
+	defer func() {
+		for _, v := range woken {
+			renameWith(&syntax.File{Stmts: []syntax.Stmt{v}}, pkg.names)
+		}
+	}()
 	// Files loaded before see the new names too (a subpath's file may
 	// declare what an earlier one only re-exported).
 	for i, f := range pkg.files {
@@ -776,6 +1068,9 @@ func (pkg *workspacePkg) exportsOf(path string, seen map[string]bool) map[string
 				}
 			}
 		}
+	}
+	for n := range pkg.parse(path).dormant {
+		out[n] = exportRef{local: n + pkg.suffix, file: path, dormant: true}
 	}
 	if f.DefaultExport != "" {
 		out["default"] = exportRef{local: f.DefaultExport, file: path}

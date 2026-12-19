@@ -779,6 +779,11 @@ func renameWith(f *syntax.File, names map[string]string) {
 				if n.Kind == syntax.TypeName || n.Kind == syntax.TypeQuery {
 					re(&n.Name)
 				}
+			case *syntax.Field:
+				if n.Computed {
+					// [metaKey]?: Meta, keyed by the const's symbol.
+					re(&n.Name)
+				}
 			case *syntax.FuncDecl:
 				re(&n.Name)
 			case *syntax.Param:

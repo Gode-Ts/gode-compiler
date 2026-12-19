@@ -401,6 +401,9 @@ func (g *gen) asFromUnknown(x string, t *check.Type) string {
 		// An instance of the class or of one under it.
 		return fmt.Sprintf("func() *%s {\nif c, ok := (%s).(godeIs%s); ok {\nreturn c.godeAs%s()\n}\nreturn nil\n}()", ci.GoName, x, ci.GoName, ci.GoName)
 	}
+	if u := check.NonNull(t); check.HasMethods(u) || u.Kind == check.KStruct && u.Struct.Class == nil && !u.Struct.External && !check.JSONReadable(u) {
+		return g.interfaceFromAny(u.Struct) + "(" + x + ")"
+	}
 	g.helper("godeAs")
 	return fmt.Sprintf("godeAs[%s](%s)", g.goType(t), x)
 }
@@ -510,6 +513,10 @@ func (g *gen) strOf(x string, t *check.Type) string {
 			recv = paren(x) + ".godeSelf.(" + virtName(m) + ")"
 		}
 		return g.checkErr(recv+"."+m.GoName+"()", m.Type)
+	}
+	if check.IsMixedUnion(t) {
+		g.helper("godeStrPrim")
+		return "godeStrPrim(" + x + ")"
 	}
 	switch t.Kind {
 	case check.KUnknown:
@@ -1727,13 +1734,20 @@ func (g *gen) inOp(e *syntax.BinaryExpr) string {
 		return fmt.Sprintf("godeRecordHas(%s, %s)", v[1], g.strOf(v[0], g.typeOf(e.X)))
 	}
 	name := e.X.(*syntax.StringLit).Value
-	if check.IsObjectUnion(ot) {
+	if ot.Kind == check.KUnknown {
+		g.helper("godeHasProp")
+		return fmt.Sprintf("godeHasProp(%s, %q)", v[1], name)
+	}
+	if check.IsObjectUnion(ot) || check.IsMixedUnion(ot) {
 		// Whether the member it holds has the property.
 		u := g.temp()
 		var b strings.Builder
 		fmt.Fprintf(&b, "func() bool {\nswitch %s := %s.(type) {\n", u, v[1])
 		used := false
 		for _, m := range ot.Members {
+			if m.Kind != check.KStruct {
+				continue
+			}
 			var f *check.Field
 			for _, mf := range m.Struct.Fields {
 				if mf.Name == name && !mf.Private {

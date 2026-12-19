@@ -1062,6 +1062,24 @@ func (c *Checker) typeQuery(te *syntax.TypeExpr) *Type {
 		c.errorf(te.Pos, "GODE_BIND_002", "typeof %s: no variable %s", te.Name, te.Name)
 		return Invalid
 	}
+	if a, ok := top.stmt.Value.(*syntax.AssertExpr); ok && a.Op == "const" {
+		// typeof kinds, of const kinds = ["page", "widget"] as const: an
+		// array of those strings.
+		if arr, ok := a.X.(*syntax.ArrayLit); ok && len(arr.Elems) > 0 {
+			var keys []string
+			for _, x := range arr.Elems {
+				lit, ok := x.(*syntax.StringLit)
+				if !ok {
+					keys = nil
+					break
+				}
+				keys = append(keys, lit.Value)
+			}
+			if keys != nil {
+				return ArrayOf(KeysOf(keys...))
+			}
+		}
+	}
 	if !c.isZodExpr(top.stmt.Value) {
 		c.errorf(te.Pos, "GODE_TYPE_001", "typeof is supported of a zod schema declared at the top level, or of a variable in scope; give %s a type", te.Name)
 		return Invalid

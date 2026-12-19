@@ -424,3 +424,62 @@ func TestWorkspaceReExportsOnDemand(t *testing.T) {
 		t.Errorf("output differs\n--- node\n%s--- go\n%s", want, got)
 	}
 }
+
+// TestWorkspaceDormantConsts: an index's export const all = { a, b } as
+// const compiles the files of a and b only once the program uses it; the
+// package's types read the Web's Request, typeof a const array, and
+// properties keyed by a const symbol of another file.
+func TestWorkspaceDormantConsts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a Go program")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	for _, useAll := range []bool{false, true} {
+		ws := t.TempDir()
+		write := func(name, content string) {
+			p := filepath.Join(ws, name)
+			os.MkdirAll(filepath.Dir(p), 0o755)
+			if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write("pnpm-workspace.yaml", "packages:\n  - \"apps/*\"\n  - \"packages/*\"\n")
+		write("packages/lib/package.json", `{"name": "@w/lib", "type": "module", "exports": "./src/index.ts"}`)
+		write("packages/lib/src/index.ts", "import { greet } from \"./greet.ts\"\nimport { Bag } from \"./bag.ts\"\nexport { greet } from \"./greet.ts\"\nexport type { Ctx, Kind, Tagged } from \"./types.ts\"\nexport { metaKey } from \"./keys.ts\"\n\nexport const all = { greet, Bag, id: \"lib\" } as const\n")
+		write("packages/lib/src/greet.ts", "export function greet(name: string): string {\n  return \"hi \" + name\n}\n")
+		write("packages/lib/src/keys.ts", "export const metaKey = Symbol.for(\"lib/meta\")\n")
+		write("packages/lib/src/types.ts", "import type { metaKey } from \"./keys.ts\"\n\nexport const kinds = [\"page\", \"widget\"] as const\nexport type Kind = (typeof kinds)[number]\nexport interface Ctx {\n  readonly request?: Request\n  readonly kind: Kind\n}\nexport type Tagged = (new (...args: any[]) => unknown) & { readonly [metaKey]?: string }\n")
+		// gode does not compile a class with an index signature: only all
+		// uses Bag.
+		write("packages/lib/src/bag.ts", "export class Bag {\n  [key: string]: unknown\n}\n")
+		main := "import { greet, metaKey, type Ctx, type Tagged } from \"@w/lib\"\n\nclass Page {}\n\nexport function main(): void {\n  const ctx: Ctx = { kind: \"page\" }\n  const c: Tagged = Page\n  Object.defineProperty(c, metaKey, { value: \"meta\" })\n  console.log(greet(\"ana\"), ctx.kind, c[metaKey])\n}\n"
+		if useAll {
+			main = "import { all } from \"@w/lib\"\n\nexport function main(): void {\n  console.log(all.greet(\"ana\"), all.id)\n}\n"
+		}
+		write("apps/app/package.json", `{"name": "app", "type": "module"}`)
+		write("apps/app/src/main.ts", main)
+		os.MkdirAll(filepath.Join(ws, "apps/app/node_modules/@w"), 0o755)
+		os.Symlink("../../../../packages/lib", filepath.Join(ws, "apps/app/node_modules/@w/lib"))
+		app := filepath.Join(ws, "apps/app")
+		cfg := config.Default().WithPackage("main")
+		cfg.NPMRoot = app
+		result := compiler.CompileDir(filepath.Join(app, "src"), cfg)
+		if useAll {
+			// all holds Bag: its file is compiled, and gode reports it.
+			if !strings.Contains(result.Diagnostics.String(), "bag.ts") {
+				t.Errorf("all.Bag: want bag.ts compiled, got:\n%s", result.Diagnostics.String())
+			}
+			continue
+		}
+		if result.Diagnostics.HasErrors() {
+			t.Fatal(result.Diagnostics.String())
+		}
+		got, want := runBesideNode(t, node, app, result)
+		if !bytes.Equal(got, want) {
+			t.Errorf("output differs\n--- node\n%s--- go\n%s", want, got)
+		}
+	}
+}

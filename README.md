@@ -89,7 +89,11 @@ Generated Go keeps TypeScript semantics where the languages differ:
   issues?: undefined } | { issues: Issue[] }`: `if (r.issues)` (of an
   object or array property), `r.issues !== undefined` and their negations
   narrow `r`; `r.issues` reads `undefined` on the other member; an object
-  literal is the member whose property it has.
+  literal is the member whose property it has. Of more members, each with
+  a property only it has (`{ provide; useClass } | { provide; useFactory }
+  | { provide; useValue }`), `"useValue" in p` narrows to the members
+  that have it, or to the others; an optional property of type `never`
+  (`exclude?: never`) is one a member has not.
 - An object with more properties may be passed where an object type with
   fewer is expected (`update(input)` of a `Fence & { reason: string }`
   where a `Fence` is read), when the properties of one or the other are
@@ -886,6 +890,26 @@ which `t.kind` then tells apart as in any discriminated union. `value
 instanceof Date` narrows to the Date where it holds and to the rest where
 it does not, and tells a Date apart in an `unknown` too.
 
+The members may also be a symbol, a class type, a function and an array,
+each one of its kind, as a DI container's `type Token = string | symbol |
+(abstract new (...args: any[]) => unknown) | TypedToken`, `type Inject =
+readonly Token[] | Record<string, Token>`, `type Registration =
+ProviderClass | ClassProvider | FactoryProvider | ValueProvider`, `((id:
+string) => string) | Record<string, string>` and `Result<T[], Error> |
+T[]`. `typeof x === "symbol"` and `=== "function"`, `Array.isArray(x)`,
+`"key" in x` and a type guard (`isTypedToken(token)`, of an `unknown`
+parameter: the members it takes, or the others) narrow a name or a
+property path; such a union is a Map key, and `String(x)` writes it as
+JavaScript does. `"key" in value` of an `unknown` tells whether it is an
+object with the property.
+
+An `unknown` read as an object type with methods (`dependency as
+RepositoryPort`) is the object, an instance of a class that implements
+it, or another object, of the members the type names; `Reflect.construct
+(Repo, deps)` of a class makes an instance of the `unknown` arguments,
+each read as the constructor's parameter. `symbol.toString()` is
+`Symbol(description)`.
+
 Not supported yet: generic arrows, `any`, unions of other
 types besides `T | null`, primitive unions, literal unions,
 discriminated unions and their mixes with primitives, and
@@ -1392,6 +1416,12 @@ constructor and no property but those its decorators read (and static
 ones); `ValidatedCommand<T>`'s `T` is the data's own shape (a type of
 fewer properties is not supported yet). A property typed `T | null |
 undefined` reads `undefined` as `null`, as gode holds both in one value.
+An exported const of a package file that the rest of it does not read,
+made of names and literals (an index's `export const all = { a, b } as
+const`), is compiled once the program uses it, with the files of the
+names it holds. A package's types may name the Web's `Request` and
+`Response`, values gode keeps and passes but does not read, and `typeof
+kinds` of `const kinds = ["page", "widget"] as const`.
 A file a package only re-exports (`export { a } from "./a"`, `export *
 from "./a"`) is read for the names it exports, and compiled once the
 program uses one of them, as a bundler leaves out what is not used: a

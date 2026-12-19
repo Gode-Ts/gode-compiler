@@ -94,7 +94,7 @@ func (c *Checker) checkUnions() {
 	saved := c.path
 	defer func() { c.path = saved }()
 	for _, u := range c.unions {
-		if Discriminant(u.t) == "" && PresenceProp(u.t) == "" {
+		if Discriminant(u.t) == "" && PresenceProp(u.t) == "" && !presenceTold(u.t) {
 			c.path = u.path
 			c.errorf(u.pos, "GODE_TYPE_001", "the members of %s need a property with a different string literal type in each, as kind: \"a\", or, of two, one that only one has, to tell them apart", u.t)
 		}
@@ -190,11 +190,70 @@ func presenceOf(t *Type, name string) (has, lacks *Type) {
 		if f == nil || f.Optional || f.Type.Kind == KNull || f.Type.Kind == KNullable || f.Type.Kind == KUnknown || f.Type.Kind == KInvalid {
 			continue
 		}
-		if g := fieldOf(b.Struct, name); g == nil || g.Type.Kind == KNull {
+		if g := fieldOf(b.Struct, name); g == nil || g.Type.Kind == KNull || g.Type.Kind == KVoid {
+			// Missing, or exclude?: never, never there.
 			return a, b
 		}
 	}
 	return nil, nil
+}
+
+// presenceSplit splits the members of a union of object types, none of
+// them told apart by a literal property, by the property name: has,
+// where it is required and not null, and lacks, where it is missing or
+// undefined, as "useValue" in provider tells them. nil when name does
+// not, as on a member where it is optional.
+func presenceSplit(t *Type, name string) (has, lacks []*Type) {
+	if !IsObjectUnion(t) || Discriminant(t) != "" {
+		return nil, nil
+	}
+	for _, m := range t.Members {
+		f := fieldOf(m.Struct, name)
+		switch {
+		case f == nil || f.Type.Kind == KNull || f.Type.Kind == KVoid:
+			lacks = append(lacks, m)
+		case f.Optional || f.Type.Kind == KNullable || f.Type.Kind == KUnknown || f.Type.Kind == KInvalid:
+			if f.Type.Kind == KUnknown && !f.Optional {
+				// useValue: unknown, of { provide; useValue }: there,
+				// whatever it holds.
+				has = append(has, m)
+				continue
+			}
+			return nil, nil
+		default:
+			has = append(has, m)
+		}
+	}
+	if len(has) == 0 || len(lacks) == 0 {
+		return nil, nil
+	}
+	return has, lacks
+}
+
+// UniqueProp is the property only the member m of the union t has, which
+// "useClass" in provider tells it apart by, or "".
+func UniqueProp(t, m *Type) string {
+	for _, f := range m.Struct.Fields {
+		if has, _ := presenceSplit(t, f.Name); len(has) == 1 && has[0] == m {
+			return f.Name
+		}
+	}
+	return ""
+}
+
+// presenceTold reports whether each member of the union t has a property
+// only it has, as { provide; useClass } | { provide; useFactory } |
+// { provide; useValue }.
+func presenceTold(t *Type) bool {
+	if !IsObjectUnion(t) || len(t.Members) < 3 {
+		return false
+	}
+	for _, m := range t.Members {
+		if UniqueProp(t, m) == "" {
+			return false
+		}
+	}
+	return true
 }
 
 // PresenceProp is a property that tells apart the members of the union t
@@ -422,14 +481,27 @@ func (c *Checker) switchUnion(s *syntax.SwitchStmt) [][]*Symbol {
 // holds it as any, and typeof x === "number" picks the primitives or
 // the objects. nil when members has anything else.
 func (c *Checker) mixedUnion(pos syntax.Pos, members []*Type) *Type {
-	var prims, objs []*Type
+	var prims, objs, classes []*Type
+	arrays := 0
 	for _, m := range members {
 		switch m.Kind {
-		case KString, KNumber, KBool:
+		case KString, KNumber, KBool, KSymbol:
 			p := &Type{Kind: m.Kind}
 			if !slices.ContainsFunc(prims, func(q *Type) bool { return q.Kind == m.Kind }) {
 				prims = append(prims, p)
 			}
+		case KCtor, KFunc:
+			// string | (new (...args: any[]) => unknown): typeof tells
+			// the class, or the function, apart: one of them.
+			if len(classes) > 0 {
+				return nil
+			}
+			classes = append(classes, m)
+		case KArray:
+			// readonly Token[] | Record<string, Token>: Array.isArray
+			// tells the array apart.
+			arrays++
+			objs = append(objs, m)
 		case KStruct:
 			if m.Struct.External {
 				return nil
@@ -454,6 +526,10 @@ func (c *Checker) mixedUnion(pos syntax.Pos, members []*Type) *Type {
 		// Result<Task, Error> | Task: a Result and object types, which
 		// it stands apart from as any value from a Result.
 		rest := slices.Delete(slices.Clone(objs), results, results+1)
+		if len(rest) == 1 && rest[0].Kind == KArray {
+			// Result<T[], Error> | T[]: a Result, or the array.
+			return &Type{Kind: KOneOf, Members: append(rest, objs[results])}
+		}
 		if slices.ContainsFunc(rest, func(o *Type) bool { return o.Kind != KStruct }) {
 			return nil
 		}
@@ -465,19 +541,31 @@ func (c *Checker) mixedUnion(pos syntax.Pos, members []*Type) *Type {
 		}
 		return &Type{Kind: KOneOf, Members: append(rest, objs[results])}
 	}
-	if len(prims) == 0 || len(objs) == 0 {
+	if arrays > 1 || len(classes) > 0 && results >= 0 {
 		return nil
 	}
-	if len(objs) > 1 && slices.ContainsFunc(objs, func(o *Type) bool { return o.Kind == KRecord || o.Kind == KDate || o.Kind == KLib }) {
+	plain := slices.DeleteFunc(slices.Clone(objs), func(o *Type) bool { return o.Kind == KArray })
+	// Members typeof, then Array.isArray, tell apart: of two kinds at
+	// least.
+	kinds := len(prims) + len(classes) + arrays
+	if len(plain) > 0 {
+		kinds++
+	}
+	if kinds < 2 {
 		return nil
 	}
-	if len(objs) > 1 {
-		if !c.objectUnion(objs) {
+	if len(plain) > 1 && slices.ContainsFunc(plain, func(o *Type) bool { return o.Kind == KRecord || o.Kind == KDate || o.Kind == KLib }) {
+		return nil
+	}
+	if len(plain) > 1 {
+		if !c.objectUnion(plain) {
 			return nil
 		}
-		c.newUnion(pos, objs)
+		c.newUnion(pos, plain)
 	}
-	return &Type{Kind: KOneOf, Members: append(prims, objs...)}
+	t := &Type{Kind: KOneOf, Members: append(append(prims, classes...), objs...)}
+	t.ReadFunc = len(classes) > 0 && classes[0].Kind == KFunc
+	return t
 }
 
 // IsMixedUnion reports whether t is a union of primitives and object
@@ -486,11 +574,19 @@ func IsMixedUnion(t *Type) bool {
 	if t.Kind != KOneOf || IsObjectUnion(t) {
 		return false
 	}
-	prim, obj, result := false, false, false
+	prim, obj, result, class, arr := false, false, false, false, false
 	for _, m := range t.Members {
 		switch m.Kind {
-		case KString, KNumber, KBool:
+		case KString, KNumber, KBool, KSymbol:
 			prim = true
+		case KCtor, KFunc:
+			if m.Kind == KFunc && !t.ReadFunc {
+				// A callback of a package's options: set, not read.
+				return false
+			}
+			class = true
+		case KArray:
+			arr = true
 		case KRecord, KDate:
 			obj = true
 		case KLib:
@@ -507,7 +603,7 @@ func IsMixedUnion(t *Type) bool {
 			return false
 		}
 	}
-	return prim && (obj || result) || result && obj
+	return prim && (obj || result || class || arr) || result && (obj || arr) || class && (obj || arr) || arr && obj
 }
 
 // ObjectPart is the object types of a mixed union, as a union of them,
@@ -530,7 +626,9 @@ func unionOf(ts []*Type) *Type {
 	if len(ts) == 1 {
 		return ts[0]
 	}
-	allPrim := !slices.ContainsFunc(ts, func(t *Type) bool { return t.Kind == KStruct || t.Kind == KRecord })
+	allPrim := !slices.ContainsFunc(ts, func(t *Type) bool {
+		return t.Kind == KStruct || t.Kind == KRecord || t.Kind == KSymbol || t.Kind == KCtor || t.Kind == KArray || t.Kind == KDate || t.Kind == KLib
+	})
 	if allPrim {
 		return &Type{Kind: KUnknown, Members: ts}
 	}
@@ -548,7 +646,7 @@ func typeofNarrowed(t *Type, name string, eq bool) *Type {
 	var in []*Type
 	for _, m := range u.Members {
 		got := typeofName(m)
-		if m.Kind == KStruct || m.Kind == KRecord || m.Kind == KDate {
+		if m.Kind == KStruct || m.Kind == KRecord || m.Kind == KDate || m.Kind == KArray || m.Kind == KLib {
 			got = "object"
 		}
 		if (got == name) == eq {

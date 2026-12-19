@@ -1022,7 +1022,7 @@ func godeTruthyAny(v any) bool {
 	return true
 }`},
 
-	"godeTypeof": {code: `
+	"godeTypeof": {imports: []string{"reflect"}, code: `
 func godeTypeof(v any) string {
 	switch v.(type) {
 	case nil:
@@ -1033,6 +1033,13 @@ func godeTypeof(v any) string {
 		return "number"
 	case string:
 		return "string"
+	case interface{ GodeSym() string }:
+		return "symbol"
+	case interface{ GodeClassValue() string }:
+		return "function"
+	}
+	if reflect.ValueOf(v).Kind() == reflect.Func {
+		return "function"
 	}
 	return "object"
 }`},
@@ -1647,6 +1654,83 @@ type godeResult struct {
 	ok bool
 	v  any
 	e  any
+}`},
+
+	"godeHasProp": {imports: []string{"reflect", "strings"}, deps: []string{"godeObjectAs"}, code: `
+// godeHasProp is key in v of an unknown v: an object with the property,
+// there when it may be missing.
+func godeHasProp(v any, key string) bool {
+	rv := reflect.ValueOf(v)
+	if !rv.IsValid() {
+		return false
+	}
+	if rv.Kind() == reflect.Map && rv.Type().Key().Kind() == reflect.String {
+		return rv.MapIndex(reflect.ValueOf(key).Convert(rv.Type().Key())).IsValid()
+	}
+	if rv.Kind() != reflect.Pointer || rv.IsNil() || rv.Elem().Kind() != reflect.Struct {
+		return false
+	}
+	st := rv.Elem()
+	for i := 0; i < st.NumField(); i++ {
+		f := st.Type().Field(i)
+		if !f.IsExported() || godeFieldKey(f) != key {
+			continue
+		}
+		fv := st.Field(i)
+		switch fv.Kind() {
+		case reflect.Pointer, reflect.Interface, reflect.Func:
+			// Missing, of an optional property; null, of a required one.
+			gt := f.Tag.Get("gode")
+			return !fv.IsNil() || strings.Contains(gt, "undef") || !strings.Contains(f.Tag.Get("json"), "omitempty") && !strings.Contains(gt, "opt")
+		}
+		return true
+	}
+	return false
+}`},
+
+	"godeObjectAs": {imports: []string{"reflect", "strings"}, code: `
+// godeObjectAs is v, an object of another type, as a *T of the
+// properties T names that v has, of their types; nil if v is not an
+// object.
+func godeObjectAs[T any](v any) *T {
+	rv := reflect.ValueOf(v)
+	if !rv.IsValid() || rv.Kind() != reflect.Pointer || rv.IsNil() || rv.Elem().Kind() != reflect.Struct {
+		return nil
+	}
+	src := rv.Elem()
+	keys := map[string]reflect.Value{}
+	for i := 0; i < src.NumField(); i++ {
+		f := src.Type().Field(i)
+		if !f.IsExported() {
+			continue
+		}
+		key := godeFieldKey(f)
+		keys[key] = src.Field(i)
+	}
+	out := new(T)
+	dst := reflect.ValueOf(out).Elem()
+	for i := 0; i < dst.NumField(); i++ {
+		f := dst.Type().Field(i)
+		if !f.IsExported() {
+			continue
+		}
+		key := godeFieldKey(f)
+		if sv, ok := keys[key]; ok && sv.Type().AssignableTo(f.Type) {
+			dst.Field(i).Set(sv)
+		}
+	}
+	return out
+}
+
+// godeFieldKey is the property name of a Go field of an object.
+func godeFieldKey(f reflect.StructField) string {
+	if key := f.Tag.Get("godekey"); key != "" {
+		return key
+	}
+	if key, _, _ := strings.Cut(f.Tag.Get("json"), ","); key != "" && key != "-" {
+		return key
+	}
+	return f.Name
 }`},
 
 	"godeAsOr": {code: `
@@ -2883,6 +2967,8 @@ func godeStrPrim(v any) string {
 		return "null"
 	case error:
 		return godeErrString(v)
+	case interface{ GodeSym() string }:
+		return v.GodeSym()
 	}
 	if r := reflect.ValueOf(v); r.Kind() == reflect.Slice {
 		parts := make([]string, r.Len())

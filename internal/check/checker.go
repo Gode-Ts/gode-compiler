@@ -431,6 +431,9 @@ func (c *Checker) jsonParse(e *syntax.CallExpr) *Type {
 }
 
 // jsonReadable reports whether JSON can be decoded as t.
+// JSONReadable reports whether JSON can hold a value of t.
+func JSONReadable(t *Type) bool { return jsonReadable(t, map[*Struct]bool{}) }
+
 func jsonReadable(t *Type, seen map[*Struct]bool) bool {
 	switch t.Kind {
 	case KNumber, KString, KBool, KUnknown, KDate:
@@ -1519,6 +1522,16 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 		if len(rest) == 0 {
 			return Null
 		}
+		if len(rest) > 1 && fn != nil && !fn.Func.NPMCallback && c.typeModule == "" {
+			// ((id: string) => string) | Record<string, string>: typeof
+			// tells the function apart.
+			if t := c.mixedUnion(te.Pos, rest); t != nil {
+				if nullable {
+					return NullableOf(t)
+				}
+				return t
+			}
+		}
 		if len(rest) > 1 && fn == nil && c.objectUnion(rest) {
 			t := c.newUnion(te.Pos, rest)
 			if nullable {
@@ -1536,11 +1549,14 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 			if t := primUnion(rest, nullable); t != nil {
 				return t
 			}
-			if t := c.mixedUnion(te.Pos, rest); t != nil {
-				if nullable {
-					return NullableOf(t)
+			// A union that holds itself is JSON's, or none (below).
+			if selfRef := c.unionAlias != nil && c.unionAlias.decl.Type == te && c.unionAlias.selfRef; !selfRef {
+				if t := c.mixedUnion(te.Pos, rest); t != nil {
+					if nullable {
+						return NullableOf(t)
+					}
+					return t
 				}
-				return t
 			}
 		}
 		if len(rest) > 1 && fn == nil && c.unionAlias != nil && c.unionAlias.decl.Type == te && c.unionAlias.selfRef && jsonShaped(rest) {
@@ -1803,9 +1819,18 @@ func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 			return t
 		}
 	}
+	if webOpaque[te.Name] && len(te.Args) == 0 {
+		// request: Request, of a fetch handler's context: a value the
+		// program keeps and passes, not one gode reads.
+		return Unknown
+	}
 	c.errorf(te.Pos, "GODE_BIND_002", "unknown type %q", te.Name)
 	return Invalid
 }
+
+// webOpaque are the types of the Web's fetch API, Request and Response,
+// which a declaration may name for a value it only passes on.
+var webOpaque = map[string]bool{"Request": true, "Response": true}
 
 // ---- functions ----
 
@@ -3266,9 +3291,14 @@ func (c *Checker) narrowing(cond syntax.Expr, want bool) []*Symbol {
 			return c.narrowing(id, want)
 		}
 	case *syntax.CallExpr:
-		if m, ok := e.Fn.(*syntax.MemberExpr); ok && want && len(e.Args) == 1 && m.Name == "isArray" {
+		if m, ok := e.Fn.(*syntax.MemberExpr); ok && len(e.Args) == 1 && m.Name == "isArray" {
 			if id, ok := m.X.(*syntax.Ident); ok && id.Name == "Array" {
-				return c.narrowIsArray(e.Args[0])
+				if v := c.narrowIsArrayUnion(e.Args[0], want); v != nil {
+					return v
+				}
+				if want {
+					return c.narrowIsArray(e.Args[0])
+				}
 			}
 		}
 		return c.narrowGuard(e, want)
@@ -3277,6 +3307,18 @@ func (c *Checker) narrowing(cond syntax.Expr, want bool) []*Symbol {
 			// "isErr" in value, of a union: the members with it, or not.
 			if id, ok := e.Y.(*syntax.Ident); ok {
 				if sym := c.scope.lookup(id.Name); sym != nil && narrowable(sym) && IsObjectUnion(sym.Type) {
+					if has, lacks := presenceSplit(sym.Type, lit.Value); has != nil && (len(has) > 1 || len(lacks) > 1) {
+						view := *sym
+						view.Type = unionOf(lacks)
+						if want {
+							view.Type = unionOf(has)
+						}
+						view.NarrowedFrom = sym
+						if sym.NarrowedFrom != nil {
+							view.NarrowedFrom = sym.NarrowedFrom
+						}
+						return []*Symbol{&view}
+					}
 					if has, lacks := presenceOf(sym.Type, lit.Value); has != nil {
 						view := *sym
 						view.Type = lacks
@@ -3515,6 +3557,10 @@ func typeofName(t *Type) string {
 		return "number"
 	case KBool:
 		return "boolean"
+	case KSymbol:
+		return "symbol"
+	case KCtor, KClassRef, KFunc:
+		return "function"
 	case KNull:
 		return "object"
 	}
@@ -3611,6 +3657,17 @@ func (c *Checker) narrowGuard(e *syntax.CallExpr, want bool) []*Symbol {
 	if g.Param >= len(e.Args) {
 		return nil
 	}
+	if m, ok := e.Args[g.Param].(*syntax.MemberExpr); ok {
+		// isNamedInject(provider.inject), of a union: the members the
+		// guard takes, or the others.
+		if key, mt := PathKey(m), c.Info.Types[m]; key != "" && mt != nil && IsMixedUnion(mt) {
+			if t := guardSplit(mt, g.Type, want); t != nil {
+				orig := &Symbol{Name: key, Kind: SymLocal, Type: mt}
+				return []*Symbol{{Name: key, Kind: SymLocal, Type: t, NarrowedFrom: orig}}
+			}
+			return nil
+		}
+	}
 	if m, ok := e.Args[g.Param].(*syntax.MemberExpr); ok && want {
 		// isRecord(value.data): the property, as the guard says.
 		return c.narrowUnknownPath(m, g.Type)
@@ -3633,6 +3690,15 @@ func (c *Checker) narrowGuard(e *syntax.CallExpr, want bool) []*Symbol {
 		return []*Symbol{&v}
 	}
 	gt, t := g.Type, sym.Type
+	if IsMixedUnion(t) && narrowable(sym) {
+		// isTypedToken(token), of string | symbol | TypedToken: the
+		// members the guard's type takes where it holds, the others
+		// where it does not.
+		if n := guardSplit(t, gt, want); n != nil {
+			return view(n)
+		}
+		return nil
+	}
 	switch {
 	case t.Kind == KUnknown && want && narrowable(sym):
 		// Go asserts the value's type: only the primitives, which an
@@ -3660,6 +3726,27 @@ func (c *Checker) narrowGuard(e *syntax.CallExpr, want bool) []*Symbol {
 	return nil
 }
 
+// guardSplit is the union u where a guard of type gt holds (want) or
+// does not: the members gt takes, or the others; nil when that is all or
+// none of them.
+func guardSplit(u, gt *Type, want bool) *Type {
+	var in, out []*Type
+	for _, m := range u.Members {
+		if Assignable(m, gt) {
+			in = append(in, m)
+		} else {
+			out = append(out, m)
+		}
+	}
+	if len(in) == 0 || len(out) == 0 {
+		return nil
+	}
+	if want {
+		return unionOf(in)
+	}
+	return unionOf(out)
+}
+
 // AsFromUnknown reports a type an unknown can be narrowed to besides the
 // primitives, which Go reads with godeAs: a Record, an array or a plain
 // object type, as isRecord(value): value is Record<string, unknown> says.
@@ -3682,6 +3769,60 @@ func (c *Checker) narrowUnknownPath(m *syntax.MemberExpr, t *Type) []*Symbol {
 	}
 	orig := &Symbol{Name: key, Kind: SymLocal, Type: mt}
 	return []*Symbol{{Name: key, Kind: SymLocal, Type: t, NarrowedFrom: orig}}
+}
+
+// narrowIsArrayUnion narrows x, a name or property of a union with an
+// array member, as readonly Token[] | Record<string, Token>: to the
+// array where Array.isArray(x) holds (want), to the others where not.
+func (c *Checker) narrowIsArrayUnion(x syntax.Expr, want bool) []*Symbol {
+	split := func(t *Type) *Type {
+		if !IsMixedUnion(t) {
+			return nil
+		}
+		var in, out []*Type
+		for _, m := range t.Members {
+			if m.Kind == KArray {
+				in = append(in, m)
+			} else {
+				out = append(out, m)
+			}
+		}
+		if len(in) == 0 || len(out) == 0 {
+			return nil
+		}
+		if want {
+			return unionOf(in)
+		}
+		return unionOf(out)
+	}
+	switch x := x.(type) {
+	case *syntax.Ident:
+		sym := c.scope.lookup(x.Name)
+		if sym == nil || !narrowable(sym) {
+			return nil
+		}
+		t := split(sym.Type)
+		if t == nil {
+			return nil
+		}
+		view := *sym
+		view.Type = t
+		view.NarrowedFrom = sym
+		if sym.NarrowedFrom != nil {
+			view.NarrowedFrom = sym.NarrowedFrom
+		}
+		return []*Symbol{&view}
+	case *syntax.MemberExpr:
+		key, mt := PathKey(x), c.Info.Types[x]
+		if key == "" || mt == nil {
+			return nil
+		}
+		if t := split(mt); t != nil {
+			orig := &Symbol{Name: key, Kind: SymLocal, Type: mt}
+			return []*Symbol{{Name: key, Kind: SymLocal, Type: t, NarrowedFrom: orig}}
+		}
+	}
+	return nil
 }
 
 // narrowIsArray narrows an unknown x, or property, to unknown[] where

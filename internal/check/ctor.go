@@ -287,6 +287,9 @@ type CtorNew struct {
 	X    syntax.Expr
 	Args []syntax.Expr
 	Fn   *FuncInfo
+	// Ref is the class X names, Reflect.construct(Repo, args), and As
+	// the class type it passes as, of its constructor.
+	Ref, As *Type
 }
 
 // newCtor types new c(...) of c a class type.
@@ -324,6 +327,15 @@ func (c *Checker) ctorNew(pos syntax.Pos, cn *CtorNew) *Type {
 		c.errorf(pos, "GODE_TYPE_002", format, args...)
 		c.args(cn.Args)
 		return Invalid
+	}
+	if t.Kind == KClassRef && t.Ref.Class != nil {
+		// Reflect.construct(Repo, deps): new Repo(...deps), each read
+		// as the constructor's parameter, as TypeScript types the
+		// arguments any.
+		ci := t.Ref.Class
+		cn.Ref = t
+		t = &Type{Kind: KCtor, Func: &Func{Params: []*Type{ArrayOf(Unknown)}, Names: []string{"args"}, Rest: true, Result: ci.Type}, Abstract: ci.Abstract, Struct: &Struct{}}
+		cn.As = t
 	}
 	switch {
 	case t.Kind == KInvalid:

@@ -9,10 +9,21 @@ import "github.com/Gode-Ts/gode-compiler/internal/syntax"
 // keyOK reports whether Go can compare t as a Map key or Set element does.
 func keyOK(t *Type) bool {
 	switch t.Kind {
-	case KString, KNumber, KBool, KDate, KHandle, KInvalid:
+	case KString, KNumber, KBool, KDate, KHandle, KInvalid, KSymbol, KCtor, KClassRef:
 		return true
 	case KStruct:
 		return !t.Struct.External
+	case KOneOf:
+		// string | symbol | a class type: each by value or identity.
+		if !IsMixedUnion(t) && !IsObjectUnion(t) {
+			return false
+		}
+		for _, m := range t.Members {
+			if !keyOK(m) {
+				return false
+			}
+		}
+		return true
 	}
 	return false
 }

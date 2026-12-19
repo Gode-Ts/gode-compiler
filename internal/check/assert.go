@@ -90,6 +90,14 @@ func (c *Checker) assertExpr(e *syntax.AssertExpr, expected *Type) *Type {
 	case t.Kind == KVoid:
 		// x as void, as a generic T bound to void reads it: nothing.
 		c.Info.Asserts[e] = "same"
+	case x.Kind == KUnknown && IsMixedUnion(NonNull(t)):
+		// token as string | symbol | ProviderClass: Go holds both as
+		// an any.
+		c.Info.Asserts[e] = "same"
+	case (x.Kind == KUnknown || x.Kind == KOneOf) && (HasMethods(NonNull(t)) || AsFromUnknown(NonNull(t)) && NonNull(t).Kind == KStruct && !jsonReadable(NonNull(t), map[*Struct]bool{})):
+		// dependency as RepositoryPort: the object, an instance of a
+		// class that implements it, or an object of its members.
+		c.Info.Asserts[e] = "dynamic"
 	case x.Kind == KUnknown || x.Kind == KOneOf:
 		if !jsonReadable(NonNull(t), map[*Struct]bool{}) {
 			c.errorf(e.Pos, "GODE_SUBSET_001", "an unknown value can be read as %s only when JSON can hold it", t)
@@ -101,6 +109,21 @@ func (c *Checker) assertExpr(e *syntax.AssertExpr, expected *Type) *Type {
 		return t
 	}
 	return t
+}
+
+// HasMethods reports whether t is an object type of the program (not a
+// class's) with a method or a property that holds a function, as a port
+// classes implement: what no JSON holds.
+func HasMethods(t *Type) bool {
+	if t.Kind != KStruct || t.Struct.Class != nil || t.Struct.External {
+		return false
+	}
+	for _, f := range t.Struct.Fields {
+		if NonNull(f.Type).Kind == KFunc {
+			return true
+		}
+	}
+	return false
 }
 
 // allOptional reports an object type whose properties may all be missing,

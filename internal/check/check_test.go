@@ -382,7 +382,7 @@ export function main(): void {
 		t.Fatalf("unexpected diagnostics:\n%s", diags)
 	}
 	for _, c := range []struct{ src, want string }{
-		{"type Mixed = string | number[]\nexport const m: Mixed = \"a\"\n", "union types are only supported"},
+		{"type Mixed = string[] | number[]\nexport const m: Mixed = [\"a\"]\n", "union types are only supported"},
 		{"type Tree = string | Tree[] | Date\nexport const t: Tree = \"a\"\n", "union types are only supported"},
 		{"type Two = string & number\nexport const x: Two = 1 as Two\n", "intersections are only supported"},
 		{"type B = string & string[]\nexport const x: B = \"a\" as B\n", "intersections are only supported"},

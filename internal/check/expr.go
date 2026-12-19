@@ -1107,6 +1107,13 @@ func (c *Checker) methodCall(e *syntax.CallExpr, fn *syntax.MemberExpr, recv *Ty
 		case KGo:
 			c.noAwait(e, awaited)
 			return c.goMethodCall(e, fn, recv)
+		case KSymbol:
+			if fn.Name == "toString" && len(e.Args) == 0 {
+				// symbol.toString(): Symbol(description).
+				c.Info.Calls[e] = &CallInfo{Kind: CallBuiltin, Builtin: "symbol.toString", Recv: recv}
+				return String
+			}
+			c.errorf(fn.Pos, "GODE_SUBSET_001", "method %s() on %s is not supported", fn.Name, recv)
 		case KIter:
 			if fn.Name == "next" && len(e.Args) == 0 {
 				// it.next(): { value, done }; value is the element.
@@ -1351,6 +1358,21 @@ func oneOfExpected(e syntax.Expr, t *Type) *Type {
 				return o
 			}
 			t = o
+		}
+		if u := NonNull(t); presenceTold(u) {
+			// { provide, useClass }: the member only useClass is on.
+			for _, m := range u.Members {
+				prop := UniqueProp(u, m)
+				for _, p := range e.Props {
+					if p.Spread || p.KeyExpr != nil {
+						return t
+					}
+					if p.Key == prop {
+						return m
+					}
+				}
+			}
+			return t
 		}
 		if prop := PresenceProp(NonNull(t)); prop != "" {
 			// { issues } or { value }: the member that has the property
@@ -1936,6 +1958,8 @@ func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type
 			fn.Params = append(fn.Params, p)
 			fn.Names = append(fn.Names, "_")
 		}
+		// () => x where (...deps) => x is expected: the rest, unused.
+		fn.Rest = want.Rest
 	}
 	var result *Type
 	switch {
@@ -2223,8 +2247,9 @@ func (c *Checker) inOp(e *syntax.BinaryExpr) {
 	if k.Kind != KString && k.Kind != KNumber && k.Kind != KInvalid {
 		c.errorf(e.X.ExprPos(), "GODE_TYPE_002", "the key of in must be a string or a number, got %s", k)
 	}
-	if _, ok := e.X.(*syntax.StringLit); ok && IsObjectUnion(o) {
-		// "isErr" in value, of a union: whether value is a member with it.
+	if _, ok := e.X.(*syntax.StringLit); ok && (IsObjectUnion(o) || IsMixedUnion(o) || o.Kind == KUnknown) {
+		// "isErr" in value, of a union: whether value is a member with
+		// it; of an unknown, an object with the property.
 		return
 	}
 	switch o.Kind {

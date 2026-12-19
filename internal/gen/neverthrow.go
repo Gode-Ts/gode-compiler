@@ -2,6 +2,7 @@ package gen
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/Gode-Ts/gode-compiler/internal/check"
@@ -40,8 +41,8 @@ func (g *gen) fromAny(x string, t *check.Type) string {
 		return g.asFromUnknown(x, t)
 	}
 	if t.Kind == check.KStruct && t.Struct.Class == nil && !t.Struct.External {
-		if f := g.interfaceFromAny(t.Struct); f != "" {
-			return f + "(" + x + ")"
+		if check.HasMethods(t) || slices.ContainsFunc(g.info.Classes, func(ci *check.ClassInfo) bool { return ci.Struct != nil && ci.Implements(t.Struct) }) {
+			return g.interfaceFromAny(t.Struct) + "(" + x + ")"
 		}
 	}
 	g.helper("godeAsOr")

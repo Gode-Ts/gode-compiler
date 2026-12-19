@@ -106,6 +106,10 @@ type Type struct {
 	// Abstract marks a KCtor of abstract new (...) => T, which a class
 	// passes as, abstract or not, and new does not make.
 	Abstract bool
+	// ReadFunc marks a union of the program with a function member, as
+	// ((id: string) => string) | Record<string, string>, which typeof
+	// tells apart: the program reads it.
+	ReadFunc bool
 }
 
 // ClassRef is a class of the program as a value: a function to

@@ -564,8 +564,8 @@ func (g *gen) adapter(ci *check.ClassInfo, st *check.Struct) string {
 
 // interfaceFromAny is the function that reads an any as the interface
 // st, an object type classes implement: the object, or an instance of
-// one of the classes, as the object of its members it passes as. It is
-// "" when no class implements st.
+// one of the classes, as the object of its members it passes as, or
+// another object, of its members st names.
 func (g *gen) interfaceFromAny(st *check.Struct) string {
 	var impls []*check.ClassInfo
 	for _, ci := range g.info.Classes {
@@ -573,9 +573,7 @@ func (g *gen) interfaceFromAny(st *check.Struct) string {
 			impls = append(impls, ci)
 		}
 	}
-	if len(impls) == 0 {
-		return ""
-	}
+	g.helper("godeObjectAs")
 	name := "godeFromAny" + st.GoName
 	if g.adapters == nil {
 		g.adapters = map[string]bool{}
@@ -588,7 +586,7 @@ func (g *gen) interfaceFromAny(st *check.Struct) string {
 	for i, ci := range impls {
 		cases[i] = fmt.Sprintf("case *%s:\nreturn %s(x)", ci.GoName, g.adapter(ci, st))
 	}
-	g.encoderSrc.WriteString(fmt.Sprintf("\n// %s reads v as a %s: one, or an instance of a class that implements\n// it.\nfunc %s(v any) *%s {\nswitch x := v.(type) {\ncase *%s:\nreturn x\n%s\n}\nreturn nil\n}\n", name, st.Name, name, st.GoName, st.GoName, strings.Join(cases, "\n")))
+	g.encoderSrc.WriteString(fmt.Sprintf("\n// %s reads v as a %s: one, or an instance of a class that implements\n// it.\nfunc %s(v any) *%s {\nswitch x := v.(type) {\ncase *%s:\nreturn x\n%s\n}\nreturn godeObjectAs[%s](v)\n}\n", name, st.Name, name, st.GoName, st.GoName, strings.Join(cases, "\n"), st.GoName))
 	return name
 }
 

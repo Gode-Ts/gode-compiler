@@ -86,6 +86,9 @@ func (g *gen) withFn(fn *fnState, f func()) {
 // args): the class's new on the arguments, each an any.
 func (g *gen) ctorNew(cn *check.CtorNew) string {
 	x := g.expr(cn.X)
+	if cn.Ref != nil {
+		x = g.toCtor(x, cn.Ref, cn.As)
+	}
 	fn := cn.Fn.Type
 	param := func(i int) *check.Type {
 		switch {

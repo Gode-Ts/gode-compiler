@@ -322,6 +322,8 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 	case name == "string.at":
 		v := g.seq(2, func(i int) string { return g.expr([]syntax.Expr{e.Fn.(*syntax.MemberExpr).X, e.Args[0]}[i]) })
 		return g.atMethod(v[0], v[1], check.String, g.typeOf(e))
+	case name == "symbol.toString":
+		return paren(g.expr(e.Fn.(*syntax.MemberExpr).X)) + ".String()"
 	case name == "iter.self":
 		return g.expr(e.Fn.(*syntax.IndexExpr).X)
 	case name == "iter.next":
@@ -596,7 +598,7 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 		case check.KArray:
 			g.line("_ = %s", x)
 			return "true"
-		case check.KUnknown:
+		case check.KUnknown, check.KOneOf:
 			g.helper("godeIsArray")
 			return "godeIsArray(" + x + ")"
 		}
