@@ -2,6 +2,7 @@ package gen
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -215,6 +216,10 @@ func (g *gen) convert(expr string, from, to *check.Type) string {
 	if out, ok := g.toUnknown(expr, from, to); ok {
 		return out
 	}
+	if check.ResultAsObject(check.NonNull(from), check.NonNull(to)) && (from.Kind != check.KNullable || to.Kind == check.KNullable) {
+		// A Result, or none (nil, as Go holds a Result | undefined).
+		return g.resultObject(expr, check.NonNull(from), check.NonNull(to))
+	}
 	if check.IsZodSchema(from) && check.StandardOf(check.NonNull(to)) != nil {
 		return g.zodStandard(expr, from, check.NonNull(to))
 	}
@@ -299,6 +304,21 @@ func (g *gen) convert(expr string, from, to *check.Type) string {
 	if fc, tc := check.ClassOf(from), check.ClassOf(to); fc != nil && tc != nil && fc != tc {
 		// An instance used as one of a class it extends.
 		return paren(expr) + ".godeTo" + tc.GoName + "()"
+	}
+	if o, f := check.NonNull(to), check.NonNull(from); o.Kind == check.KOneOf && f.Kind == check.KOneOf {
+		// string | Result<string, Error> as string | { isErr(): boolean;
+		// value?: string }: the Result it may hold, as that object.
+		for _, rm := range f.Members {
+			if !check.IsResultLike(rm) || slices.ContainsFunc(o.Members, check.IsResultLike) {
+				continue
+			}
+			for _, om := range o.Members {
+				if check.ResultAsObject(rm, om) {
+					g.helper("godeResult")
+					return fmt.Sprintf("func() any {\nv := any(%s)\nif r, ok := v.(*godeResult); ok {\nreturn %s\n}\nreturn v\n}()", expr, g.resultObject("r", rm, om))
+				}
+			}
+		}
 	}
 	if o := check.NonNull(to); o.Kind == check.KOneOf {
 		// Go holds the member the value is set as.

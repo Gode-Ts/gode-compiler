@@ -90,6 +90,10 @@ type Type struct {
 	Zod *ZodInfo
 	// Ref is the class of a KClassRef.
 	Ref *ClassRef
+	// Either marks a ResultAsync that stands for Result<T, E> |
+	// ResultAsync<T, E> (| a Promise of them), which Go holds alike: a
+	// Result passes as one, and it is read as a ResultAsync.
+	Either bool
 }
 
 // ClassRef is a class of the program as a value: a function to
@@ -454,7 +458,11 @@ func (t *Type) str(seen map[*Struct]bool) string {
 			if IsResultAsync(t) {
 				name = "ResultAsync"
 			}
-			return name + "<" + t.Members[0].str(seen) + ", " + t.Members[1].str(seen) + ">"
+			args := "<" + t.Members[0].str(seen) + ", " + t.Members[1].str(seen) + ">"
+			if t.Either {
+				return "Result" + args + " | ResultAsync" + args
+			}
+			return name + args
 		}
 		return t.Lib
 	case KHandle:
@@ -517,7 +525,7 @@ func Identical(a, b *Type) bool {
 		return true
 	case KLib:
 		if IsResultLike(a) && IsResultLike(b) {
-			return a.Lib == b.Lib && Identical(a.Members[0], b.Members[0]) && Identical(a.Members[1], b.Members[1])
+			return a.Lib == b.Lib && a.Either == b.Either && Identical(a.Members[0], b.Members[0]) && Identical(a.Members[1], b.Members[1])
 		}
 		if a.Zod != nil && b.Zod != nil && a.Lib == b.Lib {
 			return Identical(a.Zod.Out, b.Zod.Out)
@@ -547,8 +555,9 @@ func Assignable(src, dst *Type) bool {
 		return true
 	}
 	if IsResultLike(src) && IsResultLike(dst) {
-		// A Result does not pass as a ResultAsync, nor one as the other.
-		return src.Lib == dst.Lib && resultAssignable(src, dst)
+		// A Result does not pass as a ResultAsync, nor one as the other,
+		// but either passes as Result | ResultAsync.
+		return (src.Lib == dst.Lib || dst.Either) && (!src.Either || dst.Either) && resultAssignable(src, dst)
 	}
 	if src.Kind == KLib && dst.Kind == KLib && src.Zod != nil && dst.Zod != nil && src.Lib == dst.Lib {
 		// A schema passes as a ZodType of what it reads, or ZodTypeAny.
@@ -556,6 +565,10 @@ func Assignable(src, dst *Type) bool {
 	}
 	if zodStandard(src, dst) {
 		// A zod schema where a Standard Schema is read.
+		return true
+	}
+	if ResultAsObject(src, dst) {
+		// A Result where an object of its members is read.
 		return true
 	}
 	if IsHTML(dst) && src.Kind == KNull {

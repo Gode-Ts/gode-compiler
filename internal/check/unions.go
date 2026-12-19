@@ -439,14 +439,36 @@ func (c *Checker) mixedUnion(pos syntax.Pos, members []*Type) *Type {
 			// string | Record<string, unknown>, string | Date: the one
 			// object type of the union.
 			objs = append(objs, m)
+		case KLib:
+			// string | Result<string, Error>: a Result is the one.
+			if !IsResultLike(m) {
+				return nil
+			}
+			objs = append(objs, m)
 		default:
 			return nil
 		}
 	}
+	results := slices.IndexFunc(objs, IsResultLike)
+	if results >= 0 && len(prims) == 0 && len(objs) > 1 {
+		// Result<Task, Error> | Task: a Result and object types, which
+		// it stands apart from as any value from a Result.
+		rest := slices.Delete(slices.Clone(objs), results, results+1)
+		if slices.ContainsFunc(rest, func(o *Type) bool { return o.Kind != KStruct }) {
+			return nil
+		}
+		if len(rest) > 1 {
+			if !c.objectUnion(rest) {
+				return nil
+			}
+			c.newUnion(pos, rest)
+		}
+		return &Type{Kind: KOneOf, Members: append(rest, objs[results])}
+	}
 	if len(prims) == 0 || len(objs) == 0 {
 		return nil
 	}
-	if len(objs) > 1 && slices.ContainsFunc(objs, func(o *Type) bool { return o.Kind == KRecord || o.Kind == KDate }) {
+	if len(objs) > 1 && slices.ContainsFunc(objs, func(o *Type) bool { return o.Kind == KRecord || o.Kind == KDate || o.Kind == KLib }) {
 		return nil
 	}
 	if len(objs) > 1 {
@@ -464,13 +486,18 @@ func IsMixedUnion(t *Type) bool {
 	if t.Kind != KOneOf || IsObjectUnion(t) {
 		return false
 	}
-	prim, obj := false, false
+	prim, obj, result := false, false, false
 	for _, m := range t.Members {
 		switch m.Kind {
 		case KString, KNumber, KBool:
 			prim = true
 		case KRecord, KDate:
 			obj = true
+		case KLib:
+			if !IsResultLike(m) {
+				return false
+			}
+			result = true
 		case KStruct:
 			if m.Struct.External {
 				return false
@@ -480,7 +507,7 @@ func IsMixedUnion(t *Type) bool {
 			return false
 		}
 	}
-	return prim && obj
+	return prim && (obj || result) || result && obj
 }
 
 // ObjectPart is the object types of a mixed union, as a union of them,

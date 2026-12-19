@@ -1068,9 +1068,9 @@ func (g *gen) unary(e *syntax.UnaryExpr) string {
 			g.helper("godeTypeof")
 			return "godeTypeof(" + x + ")"
 		}
-		if !isSimple(x) {
-			g.line("_ = %s", x)
-		}
+		// x is read, as JavaScript does: a variable only typeof reads is
+		// used.
+		g.line("_ = %s", x)
 		return strconv.Quote(typeofName(t))
 	}
 	panic("gen: unexpected unary operator " + e.Op)
@@ -1713,6 +1713,35 @@ func (g *gen) inOp(e *syntax.BinaryExpr) string {
 		return fmt.Sprintf("godeRecordHas(%s, %s)", v[1], g.strOf(v[0], g.typeOf(e.X)))
 	}
 	name := e.X.(*syntax.StringLit).Value
+	if check.IsObjectUnion(ot) {
+		// Whether the member it holds has the property.
+		u := g.temp()
+		var b strings.Builder
+		fmt.Fprintf(&b, "func() bool {\nswitch %s := %s.(type) {\n", u, v[1])
+		used := false
+		for _, m := range ot.Members {
+			var f *check.Field
+			for _, mf := range m.Struct.Fields {
+				if mf.Name == name && !mf.Private {
+					f = mf
+				}
+			}
+			switch {
+			case f == nil:
+				continue
+			case f.Optional || f.Type.Kind == check.KNullable && f.Type.Undef:
+				fmt.Fprintf(&b, "case %s:\nreturn %s.%s != nil\n", g.goType(m), u, f.GoName)
+				used = true
+			default:
+				fmt.Fprintf(&b, "case %s:\nreturn true\n", g.goType(m))
+			}
+		}
+		if !used {
+			fmt.Fprintf(&b, "default:\n_ = %s\n", u)
+		}
+		b.WriteString("}\nreturn false\n}()")
+		return b.String()
+	}
 	for _, f := range ot.Struct.Fields {
 		if f.Name != name || f.Private {
 			continue

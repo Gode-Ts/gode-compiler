@@ -808,7 +808,12 @@ func (c *Checker) namespaceCall(e *syntax.CallExpr, ns, method string) *Type {
 			if call, ok := e.Args[0].(*syntax.CallExpr); ok {
 				c.promiseOK[call] = true
 			}
-			return c.expr(e.Args[0], nil)
+			t := c.expr(e.Args[0], nil)
+			if IsResultAsync(t) {
+				// A ResultAsync is a promise of its Result.
+				return ResultOf(ResultValue(t), ResultError(t))
+			}
+			return t
 		}
 		c.errorf(e.Pos, "GODE_TYPE_002", "Promise.resolve takes one argument")
 		c.args(e.Args)

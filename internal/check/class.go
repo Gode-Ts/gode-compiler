@@ -574,7 +574,7 @@ func (c *Checker) linkOverrides() {
 			c.path = ci.path
 			c.funcResult(base)
 			c.funcResult(fi)
-			if !Identical(&Type{Kind: KFunc, Func: fi.Type}, &Type{Kind: KFunc, Func: base.Type}) {
+			if !Identical(&Type{Kind: KFunc, Func: fi.Type}, &Type{Kind: KFunc, Func: base.Type}) && !resultOverride(fi.Type, base.Type) {
 				c.errorf(fi.Decl.Pos, "GODE_TYPE_002", "%s must have the type of %s, which it overrides: %s", fi.Name, base.Name, &Type{Kind: KFunc, Func: base.Type})
 				continue
 			}
@@ -1331,4 +1331,20 @@ func (c *Checker) classRef(name string) *Type {
 	c.classRefs[name] = r
 	c.Info.ClassRefs = append(c.Info.ClassRefs, r)
 	return r.typ
+}
+
+// resultOverride reports whether a method of type over may override one
+// of type base that it differs from only in its Result: one that passes
+// as base's (Result<string, never> for Result<string, Error> |
+// ResultAsync<string, Error>), which Go holds as it holds base's.
+func resultOverride(over, base *Func) bool {
+	if over.Async != base.Async || over.Rest != base.Rest || len(over.Params) != len(base.Params) || !IsResultLike(over.Result) || !IsResultLike(base.Result) {
+		return false
+	}
+	for i := range over.Params {
+		if !Identical(over.Params[i], base.Params[i]) {
+			return false
+		}
+	}
+	return Assignable(over.Result, base.Result)
 }

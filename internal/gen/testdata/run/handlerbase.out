@@ -1,0 +1,8 @@
+t1 Buy bread
+empty title
+1
+true
+boom
+Read
+String must contain at least 1 character(s)
+tasks.create ok | tasks.create failed: empty title | tasks.ping ok | tasks.ping ok | tasks.ping failed: boom

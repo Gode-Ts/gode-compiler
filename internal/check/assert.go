@@ -87,6 +87,9 @@ func (c *Checker) assertExpr(e *syntax.AssertExpr, expected *Type) *Type {
 		// cause as { type?: unknown }, as Partial<ZentraError>: a view
 		// of the error's properties, each there or not.
 		c.Info.Asserts[e] = "view"
+	case t.Kind == KVoid:
+		// x as void, as a generic T bound to void reads it: nothing.
+		c.Info.Asserts[e] = "same"
 	case x.Kind == KUnknown || x.Kind == KOneOf:
 		if !jsonReadable(NonNull(t), map[*Struct]bool{}) {
 			c.errorf(e.Pos, "GODE_SUBSET_001", "an unknown value can be read as %s only when JSON can hold it", t)

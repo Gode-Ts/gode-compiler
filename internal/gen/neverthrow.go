@@ -119,7 +119,15 @@ func (g *gen) resultCall(e *syntax.CallExpr, ci *check.CallInfo) string {
 			g.line("_ = %s", arg)
 		}
 		// A callback that throws, as one that rejects, fails the call.
-		return g.callFunc(paren(f), ft, args), ft.Result
+		call := g.callFunc(paren(f), ft, args)
+		if ft.Result.Kind == check.KVoid {
+			// It returns nothing: called for what it does.
+			if call != "" {
+				g.line("%s", call)
+			}
+			return "nil", check.Void
+		}
+		return call, ft.Result
 	}
 	switch method {
 	case "isOk":
@@ -151,6 +159,10 @@ func (g *gen) resultCall(e *syntax.CallExpr, ci *check.CallInfo) string {
 		v, ut := apply(0, r+"."+field, p)
 		switch method {
 		case "map":
+			if ut.Kind == check.KVoid {
+				g.line("%s = &godeResult{ok: true}", out)
+				break
+			}
 			g.line("%s = &godeResult{ok: true, v: %s}", out, g.toAny(v, ut))
 		case "mapErr":
 			g.line("%s = &godeResult{e: %s}", out, g.toAny(v, ut))
@@ -161,6 +173,20 @@ func (g *gen) resultCall(e *syntax.CallExpr, ci *check.CallInfo) string {
 		return out
 	case "match":
 		t := g.typeOf(e)
+		if t.Kind == check.KVoid {
+			// Both return nothing: each is called for what it does.
+			drop := func(v string, t *check.Type) {
+				if t.Kind != check.KVoid && v != "" && v != "nil" {
+					g.line("_ = %s", v) // a callback that raises: never
+				}
+			}
+			g.line("if %s.ok {", r)
+			drop(apply(0, r+".v", vt))
+			g.line("} else {")
+			drop(apply(1, r+".e", et))
+			g.line("}")
+			return ""
+		}
 		out := g.temp()
 		g.line("var %s %s", out, g.goType(t))
 		g.line("if %s.ok {", r)
@@ -173,4 +199,39 @@ func (g *gen) resultCall(e *syntax.CallExpr, ci *check.CallInfo) string {
 		return out
 	}
 	panic("gen: neverthrow method " + method)
+}
+
+// resultObject is the Result expr as the object type to, which reads its
+// members: value or error, the one it has, and isOk() and isErr().
+func (g *gen) resultObject(expr string, from, to *check.Type) string {
+	lit := strings.TrimPrefix(g.goType(to), "*")
+	var b strings.Builder
+	fmt.Fprintf(&b, "func() %s {\nr := %s\nif r == nil {\nreturn nil\n}\no := &%s{}\n", g.goType(to), expr, lit)
+	for _, f := range to.Struct.Fields {
+		slot := f.Type
+		if f.Optional {
+			slot = check.NullableOf(f.Type)
+		}
+		switch f.Name {
+		case "value", "error":
+			t, cond := check.ResultValue(from), "r.ok"
+			if f.Name == "error" {
+				t, cond = check.ResultError(from), "!r.ok"
+			}
+			if t.Kind == check.KVoid || t.Kind == check.KLib && t.Lib == check.LibNever {
+				continue // undefined
+			}
+			field := "r.v"
+			if f.Name == "error" {
+				field = "r.e"
+			}
+			fmt.Fprintf(&b, "if %s {\no.%s = %s\n}\n", cond, f.GoName, g.convert(g.fromAny(field, t), t, slot))
+		case "isOk":
+			fmt.Fprintf(&b, "o.%s = func() bool { return r.ok }\n", f.GoName)
+		case "isErr":
+			fmt.Fprintf(&b, "o.%s = func() bool { return !r.ok }\n", f.GoName)
+		}
+	}
+	b.WriteString("return o\n}()")
+	return b.String()
 }

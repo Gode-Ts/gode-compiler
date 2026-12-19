@@ -2216,6 +2216,10 @@ func (c *Checker) inOp(e *syntax.BinaryExpr) {
 	if k.Kind != KString && k.Kind != KNumber && k.Kind != KInvalid {
 		c.errorf(e.X.ExprPos(), "GODE_TYPE_002", "the key of in must be a string or a number, got %s", k)
 	}
+	if _, ok := e.X.(*syntax.StringLit); ok && IsObjectUnion(o) {
+		// "isErr" in value, of a union: whether value is a member with it.
+		return
+	}
 	switch o.Kind {
 	case KRecord, KInvalid:
 		return

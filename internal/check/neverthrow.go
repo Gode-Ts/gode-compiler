@@ -1,6 +1,8 @@
 package check
 
 import (
+	"slices"
+
 	"github.com/Gode-Ts/gode-compiler/internal/syntax"
 )
 
@@ -175,6 +177,18 @@ func (c *Checker) resultFn(e *syntax.CallExpr, name string) *Type {
 		return Invalid
 	}
 	c.Info.Calls[e] = &CallInfo{Kind: CallLib, Builtin: "neverthrow." + name}
+	if len(e.TypeArgs) == 2 {
+		// ok<T, E>(v): the Result written.
+		expected = ResultOf(c.resolveType(e.TypeArgs[0]), c.resolveType(e.TypeArgs[1]))
+	}
+	if expected != nil && IsMixedUnion(NonNull(expected)) {
+		// string | Result<string, Error>: the Result.
+		for _, m := range NonNull(expected).Members {
+			if IsResultLike(m) {
+				expected = m
+			}
+		}
+	}
 	if expected != nil && IsResultLike(expected) {
 		// ok gives a Result, okAsync a ResultAsync, of the types expected.
 		expected = resultLike(async, ResultValue(expected), ResultError(expected))
@@ -247,6 +261,15 @@ func (c *Checker) resultMethod(e *syntax.CallExpr, recv *Type, method string) *T
 		c.noteCall(e.Pos, c.valueCallee)
 		want := &Type{Kind: KFunc, Func: &Func{Params: []*Type{p}, Names: []string{"v"}}}
 		ft := c.expr(arg, want)
+		if ft.Kind == KFunc && ft.Func.Result != nil && ft.Func.Result.Kind == KVoid && (method == "map" || method == "match") {
+			// map(() => { log() }): a Result of nothing, as of a
+			// Result<void> read by (value) => value.
+			if ft.Func.Async {
+				c.errorf(arg.ExprPos(), "GODE_SUBSET_001", "async callbacks of %s are not supported", method)
+				return Invalid
+			}
+			return Void
+		}
 		if ft.Kind != KFunc || ft.Func.Result == nil || ft.Func.Result.Kind == KVoid {
 			if ft.Kind != KInvalid {
 				c.errorf(arg.ExprPos(), "GODE_TYPE_002", "%s needs a function that returns a value", method)
@@ -508,4 +531,65 @@ func resultFuncFits(src, dst *Func) bool {
 		}
 	}
 	return src.Result.Lib == dst.Result.Lib && resultAssignable(src.Result, dst.Result)
+}
+
+// resultEither is the union of Results and ResultAsyncs of one value and
+// error type, Result<T, E> | ResultAsync<T, E>, which Go holds alike: a
+// ResultAsync that a Result passes as. Nil when ts are not such.
+func resultEither(ts []*Type) *Type {
+	for _, t := range ts {
+		if !IsResultLike(t) || !Identical(ResultValue(t), ResultValue(ts[0])) || !Identical(ResultError(t), ResultError(ts[0])) {
+			return nil
+		}
+	}
+	t := ResultAsyncOf(ResultValue(ts[0]), ResultError(ts[0]))
+	t.Either = true
+	return t
+}
+
+// ResultAsObject reports whether a Result<T, E> passes as the object type
+// dst, which reads of it only what a Result has: value?, error?, isOk()
+// and isErr(), as a duck-typed "result-like" does. Go copies the Result
+// into it.
+func ResultAsObject(src, dst *Type) bool {
+	if !IsResultLike(src) || IsResultAsync(src) && !src.Either || dst.Kind != KStruct || dst.Struct.Class != nil || dst.Struct.External || len(dst.Struct.Fields) == 0 {
+		return false
+	}
+	for _, f := range dst.Struct.Fields {
+		switch f.Name {
+		case "value", "error":
+			from := ResultValue(src)
+			if f.Name == "error" {
+				from = ResultError(src)
+			}
+			to := NonNull(f.Type)
+			if !f.Optional && f.Type.Kind != KNullable && f.Type.Kind != KUnknown {
+				return false // undefined on one of the two
+			}
+			if !isNeverT(from) && to.Kind != KUnknown && !Assignable(from, to) {
+				return false
+			}
+		case "isOk", "isErr":
+			if f.Type.Kind != KFunc || len(f.Type.Func.Params) != 0 || f.Type.Func.Result.Kind != KBool {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// coveredResults drops from a union's members the Results another member,
+// an object type a Result passes as, stands for: Result<T> | { isErr():
+// boolean; value?: T } is that object type.
+func coveredResults(ms []*Type) []*Type {
+	out := ms[:0:0]
+	for _, m := range ms {
+		if IsResultLike(m) && slices.ContainsFunc(ms, func(o *Type) bool { return ResultAsObject(m, o) }) {
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
 }

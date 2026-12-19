@@ -1192,8 +1192,36 @@ const renamed = await repo
 
 `ResultAsync.fromPromise(p, toError)` holds what the promise `p` resolves
 to, or `toError` of the error it raises; `fromSafePromise(p)` one that
-raises none. Async callbacks (`map(async (v) => ...)`), `fromThrowable`,
-`safeTry` and `combine` are not supported yet.
+raises none; `Promise.resolve(r)` of a `ResultAsync` is its `Result`.
+`ok<T, E>(v)` and `err<T, E>(e)` are of the types written. `map` and
+`match` may take callbacks that return nothing (`map(() => log())`, or
+`(value) => value` of a `Result<void>`): a `Result<void>`, or nothing.
+Async callbacks (`map(async (v) => ...)`), `fromThrowable`, `safeTry`
+and `combine` are not supported yet.
+
+Results in unions, as TypeScript holds them:
+
+- `Result<T, E> | ResultAsync<T, E>`, also with a `Promise` of them
+  (`type HandlerResult<T> = Result<T, Error> | ResultAsync<T, Error> |
+  Promise<...>`), is one type, which Go holds as it holds either: a
+  `Result` or a `ResultAsync` passes as it, and it reads as a
+  `ResultAsync`. A method that returns one may be overridden by one that
+  returns a `Result` that passes as it (`handle() { return ok(1) }`).
+- A `Result` passes where an object type of its members is read (`{
+  error?: E; isErr(): boolean; value?: T }`, a "result-like"): Go copies
+  the one it holds into it. In a union the object stands for the
+  `Result` too.
+- `Result<T, E> | T`, `T` a primitive or an object type, is a union Go
+  holds as `any`: `typeof x === "object"`, `"isErr" in x` (whether the
+  member it holds has the property, which narrows the union) and
+  `x as T` read it. `T | void` is `T | undefined`, and `T | never` is
+  `T`.
+- A generic function's `T` is inferred through unions as TypeScript
+  infers it: each member of the argument against the member of the
+  parameter that takes it (a `Result` a `Result`, an object the object
+  type with its properties), the rest a bare `T`; through a `Promise`
+  of a union and a generic alias of a union (`ResultLike<T>`); and from
+  a zod schema passed as a `ZodType<T>`.
 
 `import { randomUUID } from "node:crypto"` is Go's `crypto/rand`: a
 random UUID of version 4. `import { isDeepStrictEqual } from "node:util"`
@@ -1296,8 +1324,10 @@ and the packages only it imported are not compiled either. Zentra's
 `@zentra-os/domain-primitives` compile, with the `@zentra-os/result`
 (neverthrow, zod 3), `@zentra-os/zod-primitives` and `uuid` it imports,
 with no goja, and so do `@zentra-os/logs` (pino),
-`@zentra-os/standard-schema` and `@zentra-os/integration-events` (its
-inboxes, event registry, envelopes and unit of work), as Node runs them.
+`@zentra-os/standard-schema`, `@zentra-os/integration-events` (its
+inboxes, event registry, envelopes and unit of work) and
+`@zentra-os/cqrs` (its command and query handler bases,
+`ValidatedInput`), as Node runs them.
 A generic function that is never called
 is never checked, signature included, so a package's unused generic
 helpers do not keep it from compiling. `GODE_LINKED_ERRORS=1`

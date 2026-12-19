@@ -389,6 +389,9 @@ func (c *Checker) infer(pos syntax.Pos, te *syntax.TypeExpr, t *Type, bind map[s
 			return
 		}
 		switch {
+		case (c.zodTypes[te.Name] == "ZodType" || c.zodTypes[te.Name] == "ZodSchema") && len(te.Args) >= 1 && IsZodSchema(t):
+			// ZodType<T> against a schema: T is what it reads.
+			c.infer(pos, te.Args[0], t.Zod.Out, bind, vars)
 		case te.Name == "Array" && len(te.Args) == 1 && t.Kind == KArray:
 			c.infer(pos, te.Args[0], t.Elem, bind, vars)
 		case iterName(te.Name) && len(te.Args) >= 1 && (t.Kind == KIter || t.Kind == KArray || t.Kind == KSet):
@@ -430,16 +433,53 @@ func (c *Checker) infer(pos syntax.Pos, te *syntax.TypeExpr, t *Type, bind map[s
 		}
 	case syntax.TypeUnion:
 		t = NonNull(t)
-		var candidates []*syntax.TypeExpr
-		for _, m := range te.Members {
-			if !(m.Kind == syntax.TypeName && (m.Name == "null" || m.Name == "undefined")) {
-				candidates = append(candidates, m)
+		candidates := c.unionCandidates(te, 0)
+		if IsMixedUnion(t) || IsObjectUnion(t) {
+			// A union against a union, as TypeScript infers: each member
+			// of the argument against the member of the parameter that
+			// takes it; the rest are a bare type parameter, T of
+			// ResultLike<T> | T against { isErr(): boolean } | Task.
+			var rest []*Type
+			for _, m := range t.Members {
+				if mt := c.unionTaker(candidates, m, vars); mt != nil {
+					c.infer(pos, mt, m, bind, vars)
+				} else {
+					rest = append(rest, m)
+				}
+			}
+			if len(rest) == 0 {
+				return
+			}
+			for _, m := range candidates {
+				if m.Kind == syntax.TypeName && vars[m.Name] && len(m.Args) == 0 {
+					switch {
+					case len(rest) == 1:
+						c.infer(pos, m, rest[0], bind, vars)
+					case len(rest) == len(t.Members):
+						c.infer(pos, m, t, bind, vars)
+					default:
+						for _, r := range rest {
+							c.infer(pos, m, r, bind, vars)
+						}
+					}
+					return
+				}
+			}
+			return
+		}
+		if IsResultLike(t) {
+			for _, m := range candidates {
+				if m.Kind == syntax.TypeName && c.resultTypes[m.Name] != "" && len(m.Args) == 2 {
+					c.infer(pos, m, t, bind, vars)
+					return
+				}
 			}
 		}
 		// The member whose shape matches the argument, else a bare type
-		// parameter.
+		// parameter. An object type matches an object only if the object
+		// has each property it needs.
 		for _, m := range candidates {
-			if shapeOf(m) != "" && shapeOf(m) == kindShape(t) {
+			if shapeOf(m) != "" && shapeOf(m) == kindShape(t) && hasRequired(m, t) {
 				c.infer(pos, m, t, bind, vars)
 				return
 			}
@@ -520,6 +560,13 @@ func (c *Checker) inferGeneric(pos syntax.Pos, te *syntax.TypeExpr, t *Type, bin
 		return
 	}
 	decl := nt.decl.Type
+	if decl != nil && decl.Kind == syntax.TypeUnion && !nt.decl.Handle && c.inferDepth <= 8 {
+		// An alias of a union, HandlerResult<T>: as the union it stands for.
+		c.inferDepth++
+		defer func() { c.inferDepth-- }()
+		c.infer(pos, &syntax.TypeExpr{Pos: te.Pos, Kind: syntax.TypeUnion, Members: c.unionCandidates(&syntax.TypeExpr{Kind: syntax.TypeUnion, Members: []*syntax.TypeExpr{te}}, 0)}, t, bind, vars)
+		return
+	}
 	if t.Kind != KStruct || nt.decl.Handle || decl == nil || decl.Kind != syntax.TypeObject || c.inferDepth > 8 {
 		return
 	}
@@ -575,6 +622,92 @@ func substList(ts []*syntax.TypeExpr, sub map[string]*syntax.TypeExpr) []*syntax
 		out[i] = substTypeExpr(t, sub)
 	}
 	return out
+}
+
+// unionCandidates are the members of the union te an argument may match,
+// null and undefined left out: those of a Promise<A | B> of it, and of a
+// generic alias of a union (ResultLike<T>), with its arguments.
+func (c *Checker) unionCandidates(te *syntax.TypeExpr, depth int) []*syntax.TypeExpr {
+	var out []*syntax.TypeExpr
+	for _, m := range te.Members {
+		switch {
+		case m.Kind == syntax.TypeName && (m.Name == "null" || m.Name == "undefined"):
+			continue
+		case depth < 4 && m.Kind == syntax.TypeName && m.Name == "Promise" && len(m.Args) == 1:
+			arg := m.Args[0]
+			if arg.Kind == syntax.TypeUnion {
+				out = append(out, c.unionCandidates(arg, depth+1)...)
+			} else {
+				out = append(out, arg)
+			}
+			continue
+		case depth < 4 && m.Kind == syntax.TypeName && len(m.Args) > 0 && c.inferIn == "":
+			if nt := c.named[m.Name]; nt != nil && nt.decl.Type != nil && nt.decl.Type.Kind == syntax.TypeUnion && len(nt.decl.TypeParams) >= len(m.Args) {
+				sub := map[string]*syntax.TypeExpr{}
+				for i, tp := range nt.decl.TypeParams {
+					switch {
+					case i < len(m.Args):
+						sub[tp.Name] = m.Args[i]
+					case tp.Default != nil:
+						sub[tp.Name] = tp.Default
+					}
+				}
+				out = append(out, c.unionCandidates(substTypeExpr(nt.decl.Type, sub), depth+1)...)
+				continue
+			}
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+// unionTaker is the member of a union parameter, not a bare type
+// parameter, that the argument member t matches: a Result for a Result, an
+// object type for an object that has what it requires, a shape for a
+// shape. nil for none.
+func (c *Checker) unionTaker(candidates []*syntax.TypeExpr, t *Type, vars map[string]bool) *syntax.TypeExpr {
+	for _, m := range candidates {
+		switch {
+		case m.Kind == syntax.TypeName && vars[m.Name] && len(m.Args) == 0:
+			continue
+		case IsResultLike(t):
+			if m.Kind == syntax.TypeName && c.resultTypes[m.Name] != "" && len(m.Args) == 2 {
+				return m
+			}
+		case shapeOf(m) != "" && shapeOf(m) == kindShape(t) && hasRequired(m, t):
+			if m.Kind == syntax.TypeObject && t.Kind == KStruct && !hasAll(t, m) {
+				continue // Task against { isErr(): boolean }: not that
+			}
+			return m
+		}
+	}
+	return nil
+}
+
+// hasAll reports whether t, an object, has a property of each name the
+// object type te lists, optional ones too: { error?, isErr(), value? } is
+// taken by an object of those, not by any object.
+func hasAll(t *Type, te *syntax.TypeExpr) bool {
+	for _, f := range t.Struct.Fields {
+		if !slices.ContainsFunc(te.Fields, func(g *syntax.Field) bool { return g.Name == f.Name }) {
+			return false
+		}
+	}
+	return true
+}
+
+// hasRequired reports whether t, an object, has the properties the object
+// type te requires; other shapes match by shape alone.
+func hasRequired(te *syntax.TypeExpr, t *Type) bool {
+	if te.Kind != syntax.TypeObject || t.Kind != KStruct {
+		return true
+	}
+	for _, f := range te.Fields {
+		if !f.Optional && fieldOf(t.Struct, f.Name) == nil {
+			return false
+		}
+	}
+	return true
 }
 
 func shapeOf(te *syntax.TypeExpr) string {

@@ -870,6 +870,17 @@ func (g *gen) exprStmt(e syntax.Expr) {
 	if aw, ok := e.(*syntax.AwaitExpr); ok {
 		e = aw.X
 	}
+	if as, ok := e.(*syntax.AssertExpr); ok && g.typeOf(e).Kind == check.KVoid {
+		// x as void: x, read for what it does.
+		e = as.X
+	}
+	if t := g.typeOf(e); t.Kind == check.KLib && t.Lib == check.LibNever {
+		// Promise.reject(err): it raises; it has no value to drop.
+		if v := g.expr(e); v != "" && v != "nil" {
+			g.line("_ = %s", v)
+		}
+		return
+	}
 	if n, ok := e.(*syntax.NewExpr); ok && g.info.Sleeps[n] != nil {
 		// await new Promise((r) => setTimeout(r, ms))
 		sleep := "godeSleep"

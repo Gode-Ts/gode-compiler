@@ -1388,13 +1388,21 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 				nullable = true
 				continue
 			}
+			if m.Kind == syntax.TypeName && m.Name == "never" && len(m.Args) == 0 && c.typeArgs["never"] == nil {
+				continue // T | never is T
+			}
 			if m.Kind == syntax.TypeFunc && fn == nil && c.typeModule != "" {
 				fn = c.resolveType(m)
 				continue
 			}
 			t := c.resolveType(m)
-			if t == never {
-				continue // a member a conditional type drops
+			if t == never || isNeverT(t) {
+				continue // a member a conditional type drops, or never
+			}
+			if t.Kind == KVoid {
+				// T | void: T, or undefined.
+				nullable = true
+				continue
 			}
 			if t.Kind == KNull || t.Kind == KNullable {
 				// T | TNullish, resolved: null as written.
@@ -1465,6 +1473,9 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 		if fn != nil {
 			rest = append(rest, fn)
 		}
+		if len(rest) > 1 {
+			rest = coveredResults(rest)
+		}
 		if len(rest) == 0 {
 			return Null
 		}
@@ -1476,6 +1487,12 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 			return t
 		}
 		if len(rest) > 1 && fn == nil {
+			if t := resultEither(rest); t != nil {
+				if nullable {
+					return NullableOf(t)
+				}
+				return t
+			}
 			if t := primUnion(rest, nullable); t != nil {
 				return t
 			}
@@ -2987,7 +3004,7 @@ func (c *Checker) returnStmt(s *syntax.ReturnStmt) {
 	if fn.result.Kind == KVoid {
 		// `return res.json(...)` in a handler returns nothing useful; allow
 		// returning a void call so early returns read naturally.
-		if t := c.expr(s.Value, nil); t.Kind != KVoid && t.Kind != KInvalid && !s.Body {
+		if t := c.expr(s.Value, nil); t.Kind != KVoid && t.Kind != KInvalid && !isNeverT(t) && !s.Body {
 			c.errorf(s.Pos, "GODE_TYPE_002", "this function returns nothing, but the return has a %s", t)
 		}
 		return
@@ -3196,6 +3213,25 @@ func (c *Checker) narrowing(cond syntax.Expr, want bool) []*Symbol {
 		}
 		return c.narrowGuard(e, want)
 	case *syntax.BinaryExpr:
+		if lit, ok := e.X.(*syntax.StringLit); ok && e.Op == "in" {
+			// "isErr" in value, of a union: the members with it, or not.
+			if id, ok := e.Y.(*syntax.Ident); ok {
+				if sym := c.scope.lookup(id.Name); sym != nil && narrowable(sym) && IsObjectUnion(sym.Type) {
+					if has, lacks := presenceOf(sym.Type, lit.Value); has != nil {
+						view := *sym
+						view.Type = lacks
+						if want {
+							view.Type = has
+						}
+						view.NarrowedFrom = sym
+						if sym.NarrowedFrom != nil {
+							view.NarrowedFrom = sym.NarrowedFrom
+						}
+						return []*Symbol{&view}
+					}
+				}
+			}
+		}
 		if lit, ok := e.X.(*syntax.StringLit); ok && e.Op == "in" && want {
 			// "summary" in error, of an AppError whose JobError has a
 			// summary: error.summary is there, an unknown.
