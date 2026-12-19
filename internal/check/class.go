@@ -33,6 +33,9 @@ type ClassInfo struct {
 	Methods map[string]*FuncInfo
 	Getters map[string]*FuncInfo
 	Setters map[string]*FuncInfo
+	// Statics are its static methods by name (not generic ones), which
+	// the class as a value holds.
+	Statics map[string]*FuncInfo
 	// Parent is the class it extends, and Children the classes that
 	// extend it.
 	Parent   *ClassInfo
@@ -421,6 +424,11 @@ func (c *Checker) programClassMembers(ci *ClassInfo, cd *syntax.ClassDecl) {
 			fi := method(m, display, ci.GoName+"_"+names.Exported(goLocal(m.Name)))
 			if m.StaticBlock {
 				c.Info.StaticInits = append(c.Info.StaticInits, fi)
+			} else if m.Kind == "method" {
+				if ci.Statics == nil {
+					ci.Statics = map[string]*FuncInfo{}
+				}
+				ci.Statics[m.Name] = fi
 			}
 			c.funcs[display] = fi
 			c.module.syms[display] = &Symbol{Name: display, GoName: fi.GoName, Kind: SymFunc, Type: &Type{Kind: KFunc, Func: fi.Type}, Const: true, Func: fi}
@@ -683,6 +691,17 @@ func (c *Checker) instanceOf(e *syntax.BinaryExpr) *Type {
 		c.Info.NarrowTypes[e] = DateT
 		return Bool
 	}
+	if gc := c.genericClasses[id.Name]; ok && gc != nil {
+		if sym := c.scope.lookup(id.Name); sym != nil && sym.Kind == SymClass {
+			// handler instanceof ZentraCommandHandlerBase, of a generic
+			// class: an instance of any of its instances.
+			if !instanceOfOperand(x) {
+				c.errorf(e.Pos, "GODE_SUBSET_001", "instanceof needs an instance of a class of the program on the left, not %s", x)
+			}
+			c.Info.InstanceOfGeneric[e] = gc
+			return Bool
+		}
+	}
 	var ci *ClassInfo
 	if ok {
 		ci = c.classes[id.Name]
@@ -702,6 +721,10 @@ func (c *Checker) instanceOf(e *syntax.BinaryExpr) *Type {
 		c.Info.InstanceOf[e] = ci
 	case x.Kind == KUnknown && len(x.Members) == 0:
 		// failure(error: unknown) { if (error instanceof DomainError) ... }
+		c.Info.InstanceOf[e] = ci
+	case from == nil && implementedView(x):
+		// handler instanceof CreateTaskHandler, of a port a class
+		// implements: the instance it was made of.
 		c.Info.InstanceOf[e] = ci
 	case from == nil:
 		c.errorf(e.Pos, "GODE_SUBSET_001", "instanceof needs an instance of a class of the program on the left, not %s", x)
@@ -1396,4 +1419,28 @@ func resultOverride(over, base *Func) bool {
 		}
 	}
 	return Assignable(over.Result, base.Result)
+}
+
+// Static is the static method name of the class, or of a class it
+// extends, as JavaScript reads it on the class; nil if there is none.
+func (ci *ClassInfo) Static(name string) *FuncInfo {
+	for k := ci; k != nil; k = k.Parent {
+		if f := k.Statics[name]; f != nil {
+			return f
+		}
+	}
+	return nil
+}
+
+// implementedView reports whether t is an object type that classes
+// implement, whose value keeps the instance it was made of.
+func implementedView(t *Type) bool {
+	return t.Kind == KStruct && t.Struct.Class == nil && t.Struct.Implemented
+}
+
+// instanceOfOperand reports whether x instanceof a class may be asked of
+// t: an unknown, an instance, or a port a class implements.
+func instanceOfOperand(t *Type) bool {
+	t = NonNull(t)
+	return t.Kind == KUnknown || t.Kind == KInvalid || t.Kind == KError || classOf(t) != nil || implementedView(t)
 }

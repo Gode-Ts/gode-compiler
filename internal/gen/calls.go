@@ -657,6 +657,15 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 		return g.defineProperty(e)
 	case "Reflect.construct":
 		return g.ctorNew(g.info.CtorCalls[e])
+	case "Reflect.apply":
+		fn := g.expr(e.Args[0])
+		if this := g.expr(e.Args[1]); !isSimple(this) {
+			g.line("_ = %s", this)
+		}
+		elems := e.Args[2].(*syntax.ArrayLit).Elems
+		args := g.seq(len(elems), func(i int) string { return g.toAny(g.expr(elems[i]), g.typeOf(elems[i])) })
+		g.helper("godeDynCall")
+		return g.checkErr(fmt.Sprintf("godeDynCall(%s, %s, []any{%s})", g.ctx(), fn, strings.Join(args, ", ")), &check.Func{Result: check.Unknown, Throws: true})
 	case "Object.groupBy", "Map.groupBy":
 		xs := arg(0)
 		arrow := e.Args[1].(*syntax.ArrowFunc)

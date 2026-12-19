@@ -2,6 +2,7 @@ package gen
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -176,6 +177,7 @@ func (g *gen) defineProperty(e *syntax.CallExpr) string {
 func (g *gen) classRef(r *check.ClassRef) {
 	g.helper("godeClass")
 	made := fmt.Sprintf("&godeClass{name: %s, extends: %s}", strconv.Quote(r.JSName()), strconv.Quote(r.JSExtends()))
+	defer g.classStatics(r)
 	if len(r.Decorators) == 0 {
 		g.line("var %s = %s", r.GoName, made)
 		return
@@ -194,4 +196,34 @@ func (g *gen) classRef(r *check.ClassRef) {
 		}
 	})
 	g.line("var %s = godeDecorate(%s, func(c *godeClass) {\n%s})", r.GoName, made, body)
+}
+
+// classStatics gives the class r as a value its static methods, and
+// those of the classes it extends, which a class type or an unknown
+// reads by name. They are set when the program starts, as a static
+// method may read the class.
+func (g *gen) classStatics(r *check.ClassRef) {
+	if r.Class == nil {
+		return
+	}
+	seen := map[string]bool{}
+	var entries []string
+	for k := r.Class; k != nil; k = k.Parent {
+		names := make([]string, 0, len(k.Statics))
+		for name := range k.Statics {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			if seen[name] {
+				continue
+			}
+			seen[name] = true
+			entries = append(entries, fmt.Sprintf("%q: %s", name, k.Statics[name].GoName))
+		}
+	}
+	if len(entries) == 0 {
+		return
+	}
+	g.line("func init() {\n%s.statics = map[string]any{%s}\n}", r.GoName, strings.Join(entries, ", "))
 }

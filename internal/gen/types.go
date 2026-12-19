@@ -597,7 +597,13 @@ func (g *gen) interfaceFromAny(st *check.Struct) string {
 	for i, ci := range impls {
 		cases[i] = fmt.Sprintf("case *%s:\nreturn %s(x)", ci.GoName, g.adapter(ci, st))
 	}
-	g.encoderSrc.WriteString(fmt.Sprintf("\n// %s reads v as a %s: one, or an instance of a class that implements\n// it.\nfunc %s(v any) *%s {\nswitch x := v.(type) {\ncase *%s:\nreturn x\n%s\n}\nreturn godeObjectAs[%s](v)\n}\n", name, st.Name, name, st.GoName, st.GoName, strings.Join(cases, "\n"), st.GoName))
+	fallback := fmt.Sprintf("return godeObjectAs[%s](v)", st.GoName)
+	if st.Implemented {
+		// Another object, of the members st names: it keeps v, as
+		// instanceof and console.log read the instance.
+		fallback = fmt.Sprintf("o := godeObjectAs[%s](v)\nif o != nil {\no.godeSrc = v\n}\nreturn o", st.GoName)
+	}
+	g.encoderSrc.WriteString(fmt.Sprintf("\n// %s reads v as a %s: one, or an instance of a class that implements\n// it.\nfunc %s(v any) *%s {\nswitch x := v.(type) {\ncase *%s:\nreturn x\n%s\n}\n%s\n}\n", name, st.Name, name, st.GoName, st.GoName, strings.Join(cases, "\n"), fallback))
 	return name
 }
 

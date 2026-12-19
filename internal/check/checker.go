@@ -326,6 +326,10 @@ type Info struct {
 	Supers map[*syntax.CallExpr]*FuncInfo
 	// InstanceOf maps x instanceof C to C.
 	InstanceOf map[*syntax.BinaryExpr]*ClassInfo
+	// InstanceOfGeneric maps x instanceof G, of a generic class G, to G:
+	// x is an instance of one of its instances, as ClassInfo.InstanceOf
+	// tells.
+	InstanceOfGeneric map[*syntax.BinaryExpr]any
 	// Escapes maps return, break and continue statements inside try
 	// blocks they leave to the number of those blocks.
 	Escapes map[syntax.Stmt]int
@@ -696,39 +700,40 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 		promiseOK:    map[*syntax.CallExpr]bool{},
 		promiseCalls: map[*syntax.CallExpr]bool{},
 		Info: &Info{
-			Types:        map[syntax.Expr]*Type{},
-			Uses:         map[*syntax.Ident]*Symbol{},
-			Defs:         map[syntax.Stmt][]*Symbol{},
-			Calls:        map[*syntax.CallExpr]*CallInfo{},
-			Members:      map[*syntax.MemberExpr]*MemberInfo{},
-			Asserts:      map[*syntax.AssertExpr]string{},
-			LitSpreads:   map[syntax.Expr]bool{},
-			Arrows:       map[*syntax.ArrowFunc]*ArrowInfo{},
-			Parallel:     map[*syntax.VarStmt]bool{},
-			PromiseAll:   map[*syntax.CallExpr]*PromiseAllInfo{},
-			Sleeps:       map[*syntax.NewExpr]syntax.Expr{},
-			BoxedAssign:  map[*syntax.AssignStmt]bool{},
-			Labels:       map[*syntax.LabeledStmt]LabelUse{},
-			WriteBacks:   map[*syntax.CallExpr]*syntax.CallExpr{},
-			CondLogic:    map[*syntax.BinaryExpr]bool{},
-			ErrorNames:   map[*syntax.BinaryExpr]string{},
-			NarrowTypes:  map[*syntax.BinaryExpr]*Type{},
-			Lookups:      map[syntax.Expr]bool{},
-			Hoists:       map[*syntax.ArrowFunc]*Hoist{},
-			DynCalls:     map[*syntax.CallExpr]*DynCall{},
-			DateFormats:  map[syntax.Expr]*DateFormat{},
-			JSX:          map[*syntax.JSXElement]*JSXInfo{},
-			Actions:      map[*syntax.JSXAttr]*ActionInfo{},
-			SelfRefs:     map[*syntax.VarStmt]bool{},
-			IndexMembers: map[*syntax.IndexExpr]*syntax.MemberExpr{},
-			News:         map[*syntax.NewExpr]*FuncInfo{},
-			CtorNews:     map[*syntax.NewExpr]*CtorNew{},
-			CtorCalls:    map[*syntax.CallExpr]*CtorNew{},
-			GoNews:       map[*syntax.NewExpr]*Type{},
-			Supers:       map[*syntax.CallExpr]*FuncInfo{},
-			InstanceOf:   map[*syntax.BinaryExpr]*ClassInfo{},
-			ErrorSupers:  map[*syntax.CallExpr]bool{},
-			Escapes:      map[syntax.Stmt]int{},
+			Types:             map[syntax.Expr]*Type{},
+			Uses:              map[*syntax.Ident]*Symbol{},
+			Defs:              map[syntax.Stmt][]*Symbol{},
+			Calls:             map[*syntax.CallExpr]*CallInfo{},
+			Members:           map[*syntax.MemberExpr]*MemberInfo{},
+			Asserts:           map[*syntax.AssertExpr]string{},
+			LitSpreads:        map[syntax.Expr]bool{},
+			Arrows:            map[*syntax.ArrowFunc]*ArrowInfo{},
+			Parallel:          map[*syntax.VarStmt]bool{},
+			PromiseAll:        map[*syntax.CallExpr]*PromiseAllInfo{},
+			Sleeps:            map[*syntax.NewExpr]syntax.Expr{},
+			BoxedAssign:       map[*syntax.AssignStmt]bool{},
+			Labels:            map[*syntax.LabeledStmt]LabelUse{},
+			WriteBacks:        map[*syntax.CallExpr]*syntax.CallExpr{},
+			CondLogic:         map[*syntax.BinaryExpr]bool{},
+			ErrorNames:        map[*syntax.BinaryExpr]string{},
+			NarrowTypes:       map[*syntax.BinaryExpr]*Type{},
+			Lookups:           map[syntax.Expr]bool{},
+			Hoists:            map[*syntax.ArrowFunc]*Hoist{},
+			DynCalls:          map[*syntax.CallExpr]*DynCall{},
+			DateFormats:       map[syntax.Expr]*DateFormat{},
+			JSX:               map[*syntax.JSXElement]*JSXInfo{},
+			Actions:           map[*syntax.JSXAttr]*ActionInfo{},
+			SelfRefs:          map[*syntax.VarStmt]bool{},
+			IndexMembers:      map[*syntax.IndexExpr]*syntax.MemberExpr{},
+			News:              map[*syntax.NewExpr]*FuncInfo{},
+			CtorNews:          map[*syntax.NewExpr]*CtorNew{},
+			CtorCalls:         map[*syntax.CallExpr]*CtorNew{},
+			GoNews:            map[*syntax.NewExpr]*Type{},
+			Supers:            map[*syntax.CallExpr]*FuncInfo{},
+			InstanceOf:        map[*syntax.BinaryExpr]*ClassInfo{},
+			InstanceOfGeneric: map[*syntax.BinaryExpr]any{},
+			ErrorSupers:       map[*syntax.CallExpr]bool{},
+			Escapes:           map[syntax.Stmt]int{},
 		},
 		named:          map[string]*namedType{},
 		classes:        map[string]*ClassInfo{},
@@ -3421,6 +3426,11 @@ func (c *Checker) narrowing(cond syntax.Expr, want bool) []*Symbol {
 			if key, t := PathKey(e.Y), c.Info.Types[e.Y]; key != "" && t != nil && t.Kind == KStruct && classOf(t) != nil && fieldNamed(t.Struct, lit.Value) == nil {
 				return []*Symbol{{Name: key + "." + lit.Value, Kind: SymLocal, Type: Unknown, InKey: true}}
 			}
+			// "execute" in value, of an unknown value: value.execute is
+			// there, an unknown, as TypeScript reads it.
+			if key, t := PathKey(e.Y), c.Info.Types[e.Y]; key != "" && t != nil && t.Kind == KUnknown {
+				return []*Symbol{{Name: key + "." + lit.Value, Kind: SymLocal, Type: Unknown, InKey: true}}
+			}
 		}
 		if e.Op == "instanceof" && !want {
 			// value instanceof Date fails: of string | Date, a string.
@@ -3835,6 +3845,10 @@ func AsFromUnknown(t *Type) bool {
 	switch t.Kind {
 	case KRecord, KArray:
 		return true
+	case KCtor:
+		// isRenderable(value): a class, as a class type that names its
+		// static methods.
+		return t.Func == nil || t.Abstract
 	case KStruct:
 		return t.Struct.Class == nil && !t.Struct.External
 	}

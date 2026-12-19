@@ -295,7 +295,15 @@ Generated Go keeps TypeScript semantics where the languages differ:
   `c.name`, `c[metaKey]`, `===` (the same class, of any class type),
   `typeof c` (`"function"`), and `Object.defineProperty(c, metaKey, {
   value, configurable })`, which throws a `TypeError` for a key defined
-  before, not configurable, as Node does.
+  before, not configurable, as Node does. A class type may name static
+  methods (`{ readonly name: string; render: (props: Props) => string }`,
+  or `render?: unknown`): a class with them passes as one, and
+  `page.render(props)` calls the class's own, its arguments read as its
+  parameters' types (an async one is awaited). A class, or any value,
+  held as `unknown` is read as such a type by a type guard (`typeof v ===
+  "function" && "render" in v && typeof v.render === "function"`).
+  Called as a function (`Reflect.apply(c, undefined, [props])`), a class
+  throws Node's `TypeError`.
 - Class decorators, as TypeScript's `experimentalDecorators`: `@d`,
   `@factory(options)` and several, on a class or `export class`. Each is
   a function that takes the class (a class type, as above) and returns
@@ -926,6 +934,16 @@ property of such a union takes `options?.inject` (the union or
 `undefined`); `Array.isArray` of one tells its arrays. An async function
 may return a `ResultAsync` where its other returns give a `Result`
 (`return err(e)` and `return okAsync(v)`): it is awaited.
+`"execute" in value` of an `unknown` makes `value.execute` an `unknown`:
+an object's property, its method bound to it, a class's static method,
+a Record's entry, or `undefined`. `Reflect.apply(fn, undefined, [a, b])`
+calls a function held as `unknown` with arguments read as its
+parameters' types (one that does not fit is read through JSON), what it
+gives an `unknown`; `await` of a call that gives an `unknown` is what it
+gives. `x instanceof C` also takes a value of an interface a class
+implements (the instance it was made of) and a generic class
+(`handler instanceof ZentraCommandHandlerBase`: an instance of any of
+its instances, or of a class under one).
 `symbol.toString()` is `Symbol(description)`.
 
 Not supported yet: generic arrows, `any`, unions of other

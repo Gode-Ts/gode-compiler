@@ -397,6 +397,11 @@ func (g *gen) ident(e *syntax.Ident) string {
 // the value itself when Go holds it as t, a copy otherwise (a struct of the
 // program as a Record, a parsed object as a struct).
 func (g *gen) asFromUnknown(x string, t *check.Type) string {
+	if check.NonNull(t).Kind == check.KCtor {
+		// A class, read through a class type: nil if it is not one.
+		g.helper("godeClass")
+		return "godeCtorOf(" + x + ")"
+	}
 	if ci := check.ClassOf(check.NonNull(t)); ci != nil && ci.Hierarchy() {
 		// An instance of the class or of one under it.
 		return fmt.Sprintf("func() *%s {\nif c, ok := (%s).(godeIs%s); ok {\nreturn c.godeAs%s()\n}\nreturn nil\n}()", ci.GoName, x, ci.GoName, ci.GoName)
@@ -708,6 +713,14 @@ func (g *gen) binary(e *syntax.BinaryExpr) string {
 				return fmt.Sprintf("%s != nil && godeErrName(%s) == %q", x, g.convert(x, xt, check.ErrorT), name)
 			}
 			return fmt.Sprintf("godeErrName(%s) == %q", g.convert(x, xt, check.ErrorT), name)
+		}
+		if gc := g.info.InstanceOfGeneric[e]; gc != nil {
+			// x instanceof G of a generic class: of one of its instances.
+			return g.instanceOfAny(g.instanceSrc(x, xt), func(ci *check.ClassInfo) bool { return ci.InstanceOf(gc) })
+		}
+		if xt.Kind == check.KStruct && check.ClassOf(xt) == nil && xt.Struct.Implemented && ci != nil {
+			// handler instanceof C of a port: the instance it was made of.
+			return g.instanceOfAny(g.instanceSrc(x, xt), func(k *check.ClassInfo) bool { return k == ci })
 		}
 		if xt.Kind == check.KUnknown {
 			// An unknown is one where Go holds one.
@@ -1262,6 +1275,19 @@ func (g *gen) memberOn(x string, e *syntax.MemberExpr) string {
 		return g.fromGo(paren(x)+"."+info.GoField.Name(), info.GoField.Type())
 	}
 	switch info.Builtin {
+	case "unknown.prop":
+		// value.execute where "execute" in value held.
+		g.helper("godeGetProp")
+		return "godeGetProp(" + x + ", " + strconv.Quote(e.Name) + ")"
+	case "ctor.static":
+		// page.render of a class type: the class's static method.
+		g.helper("godeGetProp")
+		v := "godeGetProp(" + x + ", " + strconv.Quote(e.Name) + ")"
+		if ft := info.Field.Type; ft.Kind == check.KFunc {
+			g.helper("godeFuncAs")
+			return "godeFuncAs[" + g.goType(ft) + "](" + v + ")"
+		}
+		return g.fromAny(v, info.Field.Type)
 	case "classref.name":
 		return paren(x) + ".name"
 	case "ctor.name":
@@ -1867,4 +1893,37 @@ func fieldOf(st *check.Struct, name string) *check.Field {
 		}
 	}
 	return nil
+}
+
+// instanceSrc is x, of type xt, as the any instanceof reads: the instance
+// a port was made of, or the value.
+func (g *gen) instanceSrc(x string, xt *check.Type) string {
+	if t := check.NonNull(xt); t.Kind == check.KStruct && check.ClassOf(t) == nil && t.Struct.Implemented {
+		return paren(x) + ".GodeSelf()"
+	}
+	return "any(" + x + ")"
+}
+
+// instanceOfAny writes whether v, an any, is an instance of a class that
+// is picks, or of one under it.
+func (g *gen) instanceOfAny(v string, is func(*check.ClassInfo) bool) string {
+	var checks []string
+	tmp := g.temp()
+	g.line("%s := %s", tmp, v)
+	g.helper("godeInstOf")
+	for _, ci := range g.info.Classes {
+		if !is(ci) {
+			continue
+		}
+		if ci.Hierarchy() {
+			checks = append(checks, "godeInstOf[godeIs"+ci.GoName+"]("+tmp+")")
+		} else {
+			checks = append(checks, "godeInstOf[*"+ci.GoName+"]("+tmp+")")
+		}
+	}
+	if len(checks) == 0 {
+		g.line("_ = %s", tmp)
+		return "false"
+	}
+	return strings.Join(checks, " || ")
 }

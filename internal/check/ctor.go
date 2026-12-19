@@ -211,6 +211,13 @@ func ctorAssignable(src, dst *Type) bool {
 					return false
 				}
 			case f.Name == "prototype" || f.Optional:
+			case ci != nil && ci.Static(f.Name) != nil:
+				// render: (props) => string, of a class with static
+				// render(props): string.
+				st := ci.Static(f.Name)
+				if f.Type.Kind != KUnknown && !Assignable(&Type{Kind: KFunc, Func: st.Type}, f.Type) {
+					return false
+				}
 			default:
 				return false
 			}
@@ -256,6 +263,15 @@ func (c *Checker) ctorMember(e *syntax.MemberExpr, x *Type) *Type {
 	if e.Name == "name" {
 		c.Info.Members[e] = &MemberInfo{Builtin: "ctor.name"}
 		return String
+	}
+	if f := fieldOf(x.Struct, e.Name); f != nil && e.Name != "prototype" {
+		// page.render of a class type that names it: the class's
+		// static method, read as the property's type.
+		c.Info.Members[e] = &MemberInfo{Builtin: "ctor.static", Field: f}
+		if f.Optional {
+			return UndefOf(f.Type)
+		}
+		return f.Type
 	}
 	c.errorf(e.Pos, "GODE_SUBSET_001", "%s of a class type is not supported: a class as a value has its name, and its properties keyed by a symbol, c[key]", e.Name)
 	return Invalid

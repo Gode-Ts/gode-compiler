@@ -295,3 +295,9 @@ func (c *Checker) genericMethod(ci *ClassInfo, m *syntax.ClassMethod, display st
 	}
 	return fi
 }
+
+// InstanceOf reports whether ci is an instance of the generic class g of
+// Info.InstanceOfGeneric.
+func (ci *ClassInfo) InstanceOf(g any) bool {
+	return ci.generic != nil && any(ci.generic) == g
+}

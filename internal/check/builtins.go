@@ -637,6 +637,30 @@ func (c *Checker) namespaceCall(e *syntax.CallExpr, ns, method string) *Type {
 		return c.defineProperty(e)
 	case "Reflect.construct":
 		return c.reflectConstruct(e)
+	case "Reflect.apply":
+		// Reflect.apply(fn, undefined, [props]) of a function held as
+		// unknown: called with the arguments, each read as its
+		// parameter's type; what it gives is unknown, and it may throw.
+		if len(e.Args) != 3 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "Reflect.apply takes the function, this and the arguments")
+			c.args(e.Args)
+			return Invalid
+		}
+		if ft := c.expr(e.Args[0], nil); ft.Kind != KUnknown && ft.Kind != KFunc && ft.Kind != KInvalid {
+			c.errorf(e.Args[0].ExprPos(), "GODE_TYPE_002", "Reflect.apply calls a function, not %s", ft)
+		}
+		c.expr(e.Args[1], nil)
+		lit, ok := e.Args[2].(*syntax.ArrayLit)
+		if !ok || slices.ContainsFunc(lit.Elems, isSpread) {
+			c.errorf(e.Args[2].ExprPos(), "GODE_SUBSET_001", "Reflect.apply takes its arguments as an array literal, as [props]")
+			c.expr(e.Args[2], nil)
+			return Invalid
+		}
+		for _, el := range lit.Elems {
+			c.expr(el, nil)
+		}
+		c.markThrow(e.Pos)
+		return Unknown
 	case "Object.freeze":
 		// The object, as it is: gode does not stop later changes.
 		if len(e.Args) != 1 {

@@ -684,6 +684,15 @@ func (c *Checker) member(e *syntax.MemberExpr) *Type {
 }
 
 func (c *Checker) memberOf(e *syntax.MemberExpr, x *Type) *Type {
+	if x.Kind == KUnknown {
+		if key := PathKey(e); key != "" {
+			if sym := c.scope.lookup(key); sym != nil && sym.InKey {
+				// value.execute where "execute" in value held.
+				c.Info.Members[e] = &MemberInfo{Builtin: "unknown.prop"}
+				return Unknown
+			}
+		}
+	}
 	switch x.Kind {
 	case KHandle:
 		return c.handleProperty(e, x.Class)
@@ -1157,6 +1166,20 @@ func (c *Checker) methodCall(e *syntax.CallExpr, fn *syntax.MemberExpr, recv *Ty
 				}
 			}
 			c.errorf(fn.Pos, "GODE_SUBSET_001", "method %s() on %s is not supported", fn.Name, recv)
+		case KCtor:
+			if f := fieldOf(recv.Struct, fn.Name); f != nil && NonNull(f.Type).Kind == KFunc {
+				// page.render(props): the static method of the class a
+				// class type names.
+				t := c.narrowedMember(fn, c.memberOf(fn, recv))
+				c.Info.Types[fn] = t
+				if t.Kind == KFunc {
+					return c.valueCall(e, t, awaited)
+				}
+				c.errorf(fn.Pos, "GODE_TYPE_002", "%s may be undefined; check it first or call it with ?.()", describe(fn))
+				c.args(e.Args)
+				return Invalid
+			}
+			c.errorf(fn.Pos, "GODE_SUBSET_001", "method %s() on %s is not supported", fn.Name, recv)
 		case KRecord:
 			if recv.Elem.Kind == KFunc {
 				// handlers.save(x): a function kept in a Record.
@@ -1246,6 +1269,10 @@ func (c *Checker) awaitCall(call *syntax.CallExpr) *Type {
 	case IsResultAsync(t):
 		return ResultOf(ResultValue(t), ResultError(t))
 	case c.awaitable[call]:
+		return t
+	case pending && t.Kind == KUnknown:
+		// await of a call that gives an unknown, as Promise<unknown> |
+		// unknown: what it gives, as gode settles what it awaits.
 		return t
 	case pending:
 		c.errorf(call.Pos, "GODE_TYPE_002", "%s", msg)

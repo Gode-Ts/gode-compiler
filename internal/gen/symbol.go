@@ -72,6 +72,26 @@ type godeClass struct {
 	props map[any]*godeClassProp
 	// ctors are the class as each class type it passes as.
 	ctors map[string]*godeCtor
+	// statics are its static methods, and those of the classes it
+	// extends, by name.
+	statics map[string]any
+}
+
+// GodeStatic is the static method key of the class, as c.render reads it.
+func (c *godeClass) GodeStatic(key string) (any, bool) {
+	if key == "name" {
+		return c.name, true
+	}
+	f, ok := c.statics[key]
+	return f, ok
+}
+
+// GodeStatic is the static method key of the class.
+func (c *godeCtor) GodeStatic(key string) (any, bool) {
+	if c == nil {
+		return nil, false
+	}
+	return c.class.GodeStatic(key)
 }
 
 type godeClassProp struct {
@@ -94,6 +114,18 @@ type godeCtor struct {
 
 func (c *godeCtor) GodeClassValue() string { return c.class.GodeClassValue() }
 func (c *godeCtor) GodeNoJSON()            {}
+
+// godeCtorOf is v, a class held as unknown, as a class type that reads
+// its static methods; nil if v is not a class.
+func godeCtorOf(v any) *godeCtor {
+	switch c := v.(type) {
+	case *godeCtor:
+		return c
+	case *godeClass:
+		return godeCtorFor(c, "", nil)
+	}
+	return nil
+}
 
 // godeArgAt is the i-th of the arguments a, undefined (nil) past them.
 func godeArgAt(a []any, i int) any {

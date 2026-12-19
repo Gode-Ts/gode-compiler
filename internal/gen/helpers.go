@@ -1660,6 +1660,14 @@ type godeResult struct {
 // godeHasProp is key in v of an unknown v: an object with the property,
 // there when it may be missing.
 func godeHasProp(v any, key string) bool {
+	if s, ok := v.(interface{ GodeStatic(string) (any, bool) }); ok {
+		// A class: its name, or a static method.
+		_, has := s.GodeStatic(key)
+		return has
+	}
+	if r, ok := v.(interface{ HasAny(string) bool }); ok {
+		return r.HasAny(key)
+	}
 	rv := reflect.ValueOf(v)
 	if !rv.IsValid() {
 		return false
@@ -1685,7 +1693,8 @@ func godeHasProp(v any, key string) bool {
 		}
 		return true
 	}
-	return false
+	// A method of the instance, as "execute" in handler.
+	return key != "" && rv.MethodByName(strings.ToUpper(key[:1])+key[1:]).IsValid()
 }`},
 
 	"godeObjectAs": {imports: []string{"reflect", "strings"}, code: `
@@ -1838,6 +1847,12 @@ func (r *godeRecord[T]) Get(k string) T {
 
 // GetAny is Get for console.log, which reads records of every type.
 func (r *godeRecord[T]) GetAny(k string) any { return r.Get(k) }
+
+// HasAny is k in r, for a record held as unknown.
+func (r *godeRecord[T]) HasAny(k string) bool {
+	_, ok := r.Lookup(k)
+	return ok
+}
 
 func (r *godeRecord[T]) Lookup(k string) (T, bool) {
 	if r != nil {
