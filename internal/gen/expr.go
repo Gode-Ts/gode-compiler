@@ -324,6 +324,10 @@ func (g *gen) ident(e *syntax.Ident) string {
 	if sym == nil {
 		panic("gen: unresolved identifier " + e.Name)
 	}
+	if sym.Kind == check.SymClass {
+		// The class as a value.
+		return g.typeOf(e).Ref.GoName
+	}
 	if sym.Kind == check.SymGlobalConst {
 		g.use("math")
 		return sym.GoName
@@ -519,7 +523,7 @@ func (g *gen) strOf(x string, t *check.Type) string {
 	case check.KError:
 		g.helper("godeErrString")
 		return "godeErrString(" + x + ")"
-	case check.KDate, check.KRegExp:
+	case check.KDate, check.KRegExp, check.KSymbol:
 		return paren(x) + ".String()"
 	case check.KMap, check.KSet:
 		// "" + m is [object Map].
@@ -1089,7 +1093,9 @@ func typeofName(t *check.Type) string {
 		return "string"
 	case check.KBool:
 		return "boolean"
-	case check.KFunc:
+	case check.KSymbol:
+		return "symbol"
+	case check.KFunc, check.KClassRef:
 		return "function"
 	}
 	return "object"
@@ -1216,6 +1222,10 @@ func (g *gen) memberType(e *syntax.MemberExpr) *check.Type {
 		return check.Unknown
 	case info.Builtin == "match.groups":
 		return check.UndefOf(check.MatchGroups)
+	case info.Builtin == "symbol.description":
+		return check.UndefOf(check.String)
+	case info.Builtin == "classref.name":
+		return check.String
 	}
 	return check.NonNull(g.typeOf(e))
 }
@@ -1236,6 +1246,10 @@ func (g *gen) memberOn(x string, e *syntax.MemberExpr) string {
 		return g.fromGo(paren(x)+"."+info.GoField.Name(), info.GoField.Type())
 	}
 	switch info.Builtin {
+	case "classref.name":
+		return paren(x) + ".name"
+	case "symbol.description":
+		return paren(x) + ".Description()"
 	case "string.length":
 		g.helper("godeStrLen")
 		return "godeStrLen(" + x + ")"

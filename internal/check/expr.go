@@ -57,7 +57,10 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 		case SymNPMObject:
 			c.errorf(e.Pos, "GODE_SUBSET_001", "%s can only be used to call its methods, as %s.method(...)", e.Name, e.Name)
 			return Invalid
-		case SymNPMClass, SymClass:
+		case SymClass:
+			// The class as a value.
+			return c.classRef(e.Name)
+		case SymNPMClass:
 			c.errorf(e.Pos, "GODE_SUBSET_001", "class %s can only be used as new %s(...)", e.Name, e.Name)
 			return Invalid
 		case SymFunc:
@@ -746,6 +749,20 @@ func (c *Checker) memberOf(e *syntax.MemberExpr, x *Type) *Type {
 		c.notCalled(e, arrayMethods[e.Name])
 	case KRegExp:
 		return c.regexpMember(e)
+	case KClassRef:
+		if e.Name == "name" {
+			c.Info.Members[e] = &MemberInfo{Builtin: "classref.name"}
+			return String
+		}
+		c.errorf(e.Pos, "GODE_SUBSET_001", "%s.%s is not supported: a class used as a value has its name; call its static members on the class itself", x.Ref.Name, e.Name)
+		return Invalid
+	case KSymbol:
+		if e.Name == "description" {
+			c.Info.Members[e] = &MemberInfo{Builtin: "symbol.description"}
+			return UndefOf(String)
+		}
+		c.errorf(e.Pos, "GODE_SUBSET_001", "symbol.%s is not supported: a symbol has its description, and String(symbol) writes it", e.Name)
+		return Invalid
 	case KTuple:
 		if e.Name == "length" {
 			c.Info.Members[e] = &MemberInfo{Builtin: "tuple.length"}
@@ -2355,7 +2372,7 @@ func (c *Checker) symbolIterator(e *syntax.CallExpr) (*Type, bool) {
 	if !ok || m.Name != "iterator" {
 		return nil, false
 	}
-	if id, ok := m.X.(*syntax.Ident); !ok || id.Name != "Symbol" || c.scope.lookup("Symbol") != nil {
+	if id, ok := m.X.(*syntax.Ident); !ok || id.Name != "Symbol" || !c.globalSymbol() {
 		return nil, false
 	}
 	t := c.expr(ix.X, nil)

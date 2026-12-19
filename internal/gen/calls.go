@@ -391,6 +391,18 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 		return g.nextCall(e, name)
 	}
 	switch name {
+	case "Symbol":
+		g.helper("godeSymbol")
+		if len(e.Args) == 0 {
+			return "godeSymbolNew(\"\", false)"
+		}
+		return "godeSymbolNew(" + arg(0) + ", true)"
+	case "Symbol.for":
+		g.helper("godeSymbol")
+		return "godeSymbolFor(" + arg(0) + ")"
+	case "Symbol.keyFor":
+		g.helper("godeSymbol")
+		return paren(arg(0)) + ".KeyFor()"
 	case "String":
 		return g.str(e.Args[0])
 	case "Number":

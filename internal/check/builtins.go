@@ -16,7 +16,7 @@ func universe() *scope {
 	for _, ns := range []string{"Math", "JSON", "console", "Object", "Date", "Promise", "performance", "Array", "Map"} {
 		s.syms[ns] = &Symbol{Name: ns, Kind: SymNamespace, Type: Invalid, Const: true}
 	}
-	for _, fn := range []string{"String", "Number", "Boolean", "parseInt", "parseFloat", "isNaN", "isFinite",
+	for _, fn := range []string{"String", "Number", "Boolean", "Symbol", "parseInt", "parseFloat", "isNaN", "isFinite",
 		"encodeURIComponent", "encodeURI", "decodeURIComponent", "decodeURI", "structuredClone",
 		"__godeSqliteOpen", "__godeSqliteExec", "__godeSqliteRun", "__godeSqliteRows",
 		"__godePinoBase", "__godePinoBindings", "__godePinoWrite"} {
@@ -33,7 +33,7 @@ func universe() *scope {
 // isNamespace reports whether sym, named name, is used as name.member:
 // Math, JSON, ... and Number, also a function.
 func isNamespace(sym *Symbol, name string) bool {
-	return sym != nil && (sym.Kind == SymNamespace || sym.Kind == SymGlobalFunc && (name == "Number" || name == "String"))
+	return sym != nil && (sym.Kind == SymNamespace || sym.Kind == SymGlobalFunc && (name == "Number" || name == "String" || name == "Symbol"))
 }
 
 // mathFuncs are the Math functions of one number besides those with a
@@ -522,10 +522,19 @@ func (c *Checker) globalCall(e *syntax.CallExpr, name string) *Type {
 			c.errorf(e.Pos, "GODE_SUBSET_001", "structuredClone of %s is not supported: it copies data, not functions or class instances", t)
 		}
 		return t
+	case "Symbol":
+		// Symbol() or Symbol(description): a new symbol.
+		if len(e.Args) > 1 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "Symbol takes at most one argument")
+		}
+		for _, a := range e.Args {
+			c.want(a, c.expr(a, String), String)
+		}
+		return SymbolT
 	case "String":
 		t := one()
 		c.noteStringer(e.Pos, t)
-		if !isPrintable(t) && t.Kind != KError && t.Kind != KUnknown && NonNull(t).Kind != KNumber && NonNull(t).Kind != KString && NonNull(t).Kind != KBool {
+		if !isPrintable(t) && t.Kind != KError && t.Kind != KSymbol && t.Kind != KUnknown && NonNull(t).Kind != KNumber && NonNull(t).Kind != KString && NonNull(t).Kind != KBool {
 			c.errorf(e.Pos, "GODE_TYPE_002", "String() of a %s is not supported", t)
 		}
 		return String
@@ -591,6 +600,19 @@ func (c *Checker) namespaceCall(e *syntax.CallExpr, ns, method string) *Type {
 		return Number
 	}
 	switch key {
+	case "Symbol.for", "Symbol.keyFor":
+		// The symbol the registry keeps for a key, and the key of one.
+		want, got := String, SymbolT
+		if key == "Symbol.keyFor" {
+			want, got = SymbolT, UndefOf(String)
+		}
+		if len(e.Args) != 1 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "%s takes one argument", key)
+			c.args(e.Args)
+			return got
+		}
+		c.want(e.Args[0], c.expr(e.Args[0], want), want)
+		return got
 	case "Math.floor", "Math.ceil", "Math.round", "Math.trunc", "Math.abs", "Math.sqrt", "Math.sign", "Math.log", "Math.exp":
 		return numbers(1, 1)
 	case "Math.min", "Math.max", "Math.hypot":
@@ -1163,4 +1185,11 @@ func cloneable(t *Type, seen map[*Struct]bool) bool {
 		return true
 	}
 	return false
+}
+
+// globalSymbol reports whether Symbol is JavaScript's, not a name of the
+// program's.
+func (c *Checker) globalSymbol() bool {
+	sym := c.scope.lookup("Symbol")
+	return sym == nil || sym.Kind == SymGlobalFunc
 }

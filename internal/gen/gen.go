@@ -168,6 +168,14 @@ func Generate(files []*syntax.File, info *check.Info, opts Options) (string, err
 	if len(info.ModuleVars) > 0 {
 		g.line("")
 	}
+	for _, r := range info.ClassRefs {
+		// A class used as a value: one for the class.
+		g.helper("godeClass")
+		g.line("var %s = &godeClass{name: %s, extends: %s}", r.GoName, strconv.Quote(r.JSName()), strconv.Quote(r.JSExtends()))
+	}
+	if len(info.ClassRefs) > 0 {
+		g.line("")
+	}
 	for _, fi := range info.StaticInits {
 		// static { ... } of a class.
 		if fi.Type.Throws {

@@ -1,0 +1,9 @@
+true false true
+Symbol(@app/metadata) Symbol(local) Symbol()
+@app/metadata local undefined
+@app/metadata undefined
+symbol
+Symbol(@app/metadata)
+{ name: 'a', tag: Symbol(local) }
+2 true
+{"name":"a"} [null]

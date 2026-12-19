@@ -276,6 +276,16 @@ func compileOnce(sources []sourceFile, cfg config.Config, srcDir string, npmDirs
 			}
 		}
 	}
+	for _, r := range info.ClassRefs {
+		for _, names := range []map[string]string{wsNames, gonextOriginal} {
+			if written, ok := names[r.Name]; ok {
+				r.Written = written
+			}
+			if written, ok := names[r.Extends]; ok {
+				r.ExtendsWritten = written
+			}
+		}
+	}
 	if diags.HasErrors() && !cfg.EmitOnError {
 		return result, linked, asked
 	}

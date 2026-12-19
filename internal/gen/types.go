@@ -28,6 +28,12 @@ func (g *gen) goType(t *check.Type) string {
 	case check.KRegExp:
 		g.helper("godeRegExp")
 		return "*godeRegExp"
+	case check.KSymbol:
+		g.helper("godeSymbol")
+		return "*godeSymbol"
+	case check.KClassRef:
+		g.helper("godeClass")
+		return "*godeClass"
 	case check.KArray:
 		return "[]" + g.goType(t.Elem)
 	case check.KTuple:

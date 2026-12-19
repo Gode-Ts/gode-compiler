@@ -225,12 +225,14 @@ type MemberInfo struct {
 
 // Info is everything the emitter needs to know about a checked program.
 type Info struct {
-	Types   map[syntax.Expr]*Type
-	Uses    map[*syntax.Ident]*Symbol
-	Defs    map[syntax.Stmt][]*Symbol // VarStmt, ForOfStmt and TryStmt (catch name)
-	Calls   map[*syntax.CallExpr]*CallInfo
-	Members map[*syntax.MemberExpr]*MemberInfo
-	Arrows  map[*syntax.ArrowFunc]*ArrowInfo
+	// ClassRefs are the classes the program uses as values.
+	ClassRefs []*ClassRef
+	Types     map[syntax.Expr]*Type
+	Uses      map[*syntax.Ident]*Symbol
+	Defs      map[syntax.Stmt][]*Symbol // VarStmt, ForOfStmt and TryStmt (catch name)
+	Calls     map[*syntax.CallExpr]*CallInfo
+	Members   map[*syntax.MemberExpr]*MemberInfo
+	Arrows    map[*syntax.ArrowFunc]*ArrowInfo
 	// Asserts says how each x as T converts x: "same" (x is a T),
 	// "nonnull" (x! or x as T, with x a T | null), or "dynamic" (an
 	// unknown read as T).
@@ -508,6 +510,8 @@ type Checker struct {
 	// genericClasses are the generic classes of the program, whose
 	// instances pendingClasses lists until their bodies are checked.
 	genericClasses map[string]*genericClass
+	// classRefs are the classes used as values, by name.
+	classRefs map[string]*ClassRef
 	// methodInstIDs numbers the instances of a generic method across the
 	// classes that declare it again, so an override's instance has the
 	// Go name of the one it overrides.
@@ -777,6 +781,9 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 		c.path = f.Path
 		for _, cd := range f.Classes {
 			c.programClassMembers(c.classes[cd.Name], cd)
+			if gc := c.genericClasses[cd.Name]; gc != nil && gc.decl == cd {
+				c.genericStatics(gc)
+			}
 		}
 	}
 	c.classOverrides()
@@ -1576,6 +1583,8 @@ func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 		return String
 	case "boolean":
 		return Bool
+	case "symbol":
+		return SymbolT
 	case "void":
 		return Void
 	case "null", "undefined":

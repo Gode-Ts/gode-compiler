@@ -197,19 +197,6 @@ func (c *Checker) declareClasses(files []*syntax.File) {
 				c.errorf(cd.Pos, "GODE_BIND_001", "duplicate symbol %q", cd.Name)
 				continue
 			}
-			if len(cd.TypeParams) > 0 {
-				c.declareGenericClass(f.Path, cd)
-				continue
-			}
-			ci := &ClassInfo{Name: cd.Name, GoName: c.typeGoName(cd.Name), Decl: cd, path: f.Path,
-				Methods: map[string]*FuncInfo{}, Getters: map[string]*FuncInfo{}, Setters: map[string]*FuncInfo{}}
-			ci.Struct = &Struct{Name: cd.Name, GoName: ci.GoName, Class: ci}
-			ci.Type = &Type{Kind: KStruct, Struct: ci.Struct}
-			c.classes[cd.Name] = ci
-			c.module.syms[cd.Name] = &Symbol{Name: cd.Name, GoName: ci.GoName, Kind: SymClass, Type: Invalid, Const: true}
-			c.Info.Structs = append(c.Info.Structs, ci.Struct)
-			c.Info.Classes = append(c.Info.Classes, ci)
-			ci.Abstract = cd.Abstract
 			set := map[string]bool{}
 			for _, fd := range cd.Fields {
 				if fd.Static {
@@ -225,6 +212,45 @@ func (c *Checker) declareClasses(files []*syntax.File) {
 				}
 			}
 			statics[cd.Name] = set
+			if len(cd.TypeParams) > 0 {
+				c.declareGenericClass(f.Path, cd)
+				continue
+			}
+			ci := &ClassInfo{Name: cd.Name, GoName: c.typeGoName(cd.Name), Decl: cd, path: f.Path,
+				Methods: map[string]*FuncInfo{}, Getters: map[string]*FuncInfo{}, Setters: map[string]*FuncInfo{}}
+			ci.Struct = &Struct{Name: cd.Name, GoName: ci.GoName, Class: ci}
+			ci.Type = &Type{Kind: KStruct, Struct: ci.Struct}
+			c.classes[cd.Name] = ci
+			c.module.syms[cd.Name] = &Symbol{Name: cd.Name, GoName: ci.GoName, Kind: SymClass, Type: Invalid, Const: true}
+			c.Info.Structs = append(c.Info.Structs, ci.Struct)
+			c.Info.Classes = append(c.Info.Classes, ci)
+			ci.Abstract = cd.Abstract
+		}
+	}
+	// Class.member is written as the name it is declared as before any
+	// instance of a generic class copies the declaration.
+	rewrite := func(e syntax.Expr) syntax.Expr {
+		if m, ok := e.(*syntax.MemberExpr); ok && !m.Optional {
+			if id, ok := m.X.(*syntax.Ident); ok && statics[id.Name][m.Name] {
+				name := &syntax.Ident{Pos: m.Pos, Name: id.Name + "." + m.Name}
+				if staticGets[name.Name] {
+					// A static getter: a call of it.
+					return &syntax.CallExpr{Pos: m.Pos, Fn: name}
+				}
+				return name
+			}
+		}
+		return e
+	}
+	for _, f := range files {
+		for _, fd := range f.Funcs {
+			syntax.Rewrite(fd, rewrite)
+		}
+		for _, s := range f.Stmts {
+			syntax.Rewrite(s, rewrite)
+		}
+		for _, cd := range f.Classes {
+			syntax.Rewrite(cd, rewrite)
 		}
 	}
 	for _, ci := range c.Info.Classes {
@@ -260,30 +286,6 @@ func (c *Checker) declareClasses(files []*syntax.File) {
 		}
 		ci.Parent = p
 		p.Children = append(p.Children, ci)
-	}
-	rewrite := func(e syntax.Expr) syntax.Expr {
-		if m, ok := e.(*syntax.MemberExpr); ok && !m.Optional {
-			if id, ok := m.X.(*syntax.Ident); ok && statics[id.Name][m.Name] {
-				name := &syntax.Ident{Pos: m.Pos, Name: id.Name + "." + m.Name}
-				if staticGets[name.Name] {
-					// A static getter: a call of it.
-					return &syntax.CallExpr{Pos: m.Pos, Fn: name}
-				}
-				return name
-			}
-		}
-		return e
-	}
-	for _, f := range files {
-		for _, fd := range f.Funcs {
-			syntax.Rewrite(fd, rewrite)
-		}
-		for _, s := range f.Stmts {
-			syntax.Rewrite(s, rewrite)
-		}
-		for _, cd := range f.Classes {
-			syntax.Rewrite(cd, rewrite)
-		}
 	}
 }
 
@@ -715,8 +717,12 @@ func (c *Checker) instanceOf(e *syntax.BinaryExpr) *Type {
 // variables named C.x, in order.
 func (c *Checker) staticFields(f *syntax.File) {
 	for _, cd := range f.Classes {
-		ci := c.classes[cd.Name]
-		if ci == nil || ci.Decl != cd {
+		goName := ""
+		if ci := c.classes[cd.Name]; ci != nil && ci.Decl == cd {
+			goName = ci.GoName
+		} else if gc := c.genericClasses[cd.Name]; gc != nil && gc.decl == cd {
+			goName = gc.goName
+		} else {
 			continue
 		}
 		for _, fd := range cd.Fields {
@@ -729,7 +735,7 @@ func (c *Checker) staticFields(f *syntax.File) {
 			}
 			c.moduleVar(&syntax.VarStmt{Pos: fd.Pos, Name: name, Type: fd.Type, Value: fd.Value, Const: fd.Readonly})
 			if sym := c.module.syms[name]; sym != nil {
-				sym.GoName = "mod" + ci.GoName + "_" + names.Exported(goLocal(fd.Name))
+				sym.GoName = "mod" + goName + "_" + names.Exported(goLocal(fd.Name))
 			}
 		}
 	}
@@ -1300,4 +1306,29 @@ func (c *Checker) declareLiteralConsts(e syntax.Expr) {
 		top.done = true
 		return true
 	})
+}
+
+// classRef is the class name as a value, typeof name: one for each class,
+// generic ones too, as JavaScript has one function for Box<T>.
+func (c *Checker) classRef(name string) *Type {
+	if r := c.classRefs[name]; r != nil {
+		return r.typ
+	}
+	var decl *syntax.ClassDecl
+	goName := ""
+	if ci := c.classes[name]; ci != nil {
+		decl, goName = ci.Decl, ci.GoName
+	} else if gc := c.genericClasses[name]; gc != nil {
+		decl, goName = gc.decl, gc.goName
+	} else {
+		return Invalid
+	}
+	r := &ClassRef{Name: name, GoName: "godeClass" + goName, Extends: decl.Extends}
+	r.typ = &Type{Kind: KClassRef, Ref: r}
+	if c.classRefs == nil {
+		c.classRefs = map[string]*ClassRef{}
+	}
+	c.classRefs[name] = r
+	c.Info.ClassRefs = append(c.Info.ClassRefs, r)
+	return r.typ
 }

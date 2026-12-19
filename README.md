@@ -267,6 +267,15 @@ Generated Go keeps TypeScript semantics where the languages differ:
   property path or an index): a copy of the member `s` holds, with
   properties every member requires, of one type, set; it keeps the
   union's type.
+- Symbols: `Symbol("d")`, `Symbol.for(key)` (the registry's, the same
+  for a key), `Symbol.keyFor`, `description`, `String(symbol)`, `typeof`,
+  `===`; console.log writes `Symbol(d)` and JSON leaves them out, as Node
+  does. A symbol cannot be a property key, but for `[Symbol.iterator]`.
+- A class of the program as a value (`{ handler: OrderHandler }`,
+  `typeof OrderHandler` as a type): it is passed, compared and has its
+  `name`; console.log writes `[class OrderHandler extends Handler]` and
+  JSON leaves it out. `new` and static members are used on the class
+  itself, not on such a value.
 - Iterable classes: a generator method `*[Symbol.iterator]()` makes
   instances work in `for...of`, spreads, `Array.from` and `yield*`.
   `static { ... }` blocks run once the module's variables are set;
@@ -293,7 +302,8 @@ Generated Go keeps TypeScript semantics where the languages differ:
   class may extend a class of the program, `Error` (`class JobError<T>
   extends AppError`) or an instance of another generic class (`class
   NamedHandler<T extends Named, R> extends Handler<T, R>`: each instance
-  extends that instance); a generic class cannot have static members yet.
+  extends that instance). Its static members are the class's, once, as
+  TypeScript has them (`ValidatedInput.create(schema, x)`, `Box.made`).
   What gode does not compile in a function's body, as a class declared
   there, is an error only where the function is checked: a generic
   function that is never called need not compile. Methods may be generic (`map<U>(f: (v: T) =>

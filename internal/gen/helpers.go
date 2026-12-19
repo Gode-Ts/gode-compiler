@@ -1301,6 +1301,9 @@ func godeJSONValue(b []byte, v reflect.Value) []byte {
 			}
 		}
 	}
+	if godeJSONSymbol(v) {
+		return append(b, "null"...) // a symbol in an array
+	}
 	if v.CanInterface() {
 		switch x := v.Interface().(type) {
 		case interface{ GodeToJSON() any }:
@@ -1313,8 +1316,8 @@ func godeJSONValue(b []byte, v reflect.Value) []byte {
 				if undef != nil && undef.GodeUndef(k) {
 					continue
 				}
-				if x.GetAny(k) == nil {
-					continue // undefined in an unknown
+				if x.GetAny(k) == nil || godeJSONSymbol(reflect.ValueOf(x.GetAny(k))) {
+					continue // undefined in an unknown, or a symbol
 				}
 				if !first {
 					b = append(b, ',')
@@ -1388,6 +1391,19 @@ func godeJSONValue(b []byte, v reflect.Value) []byte {
 	return append(b, "null"...)
 }
 
+// godeJSONSymbol reports a symbol or a class, which JSON writes as it
+// writes a function: not at all in an object, null in an array.
+func godeJSONSymbol(v reflect.Value) bool {
+	for v.IsValid() && v.Kind() == reflect.Interface && !v.IsNil() {
+		v = v.Elem()
+	}
+	if !v.IsValid() || v.Kind() != reflect.Pointer || v.IsNil() || !v.CanInterface() {
+		return false
+	}
+	_, ok := v.Interface().(interface{ GodeNoJSON() })
+	return ok
+}
+
 func godeJSONStruct(b []byte, s reflect.Value) []byte {
 	b = append(b, '{')
 	first := true
@@ -1429,6 +1445,9 @@ func godeJSONFields(b []byte, s reflect.Value, first *bool) []byte {
 		}
 		if fv.Kind() == reflect.Interface && fv.NumMethod() == 0 && fv.IsNil() {
 			continue // an unknown that is undefined
+		}
+		if godeJSONSymbol(fv) {
+			continue // a symbol, which JSON leaves out
 		}
 		if !*first {
 			b = append(b, ',')

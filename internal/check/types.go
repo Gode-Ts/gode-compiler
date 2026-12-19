@@ -51,6 +51,12 @@ const (
 	// KGo is a value of a Go package the program imports as "go:path",
 	// of the Go type GoT: used through its methods and fields.
 	KGo
+	// KSymbol is a JavaScript symbol (*godeSymbol), Symbol("d") or
+	// Symbol.for("key"): told apart by identity.
+	KSymbol
+	// KClassRef is a class of the program used as a value, typeof C, as
+	// { handler: OrderHandler }: Ref names it.
+	KClassRef
 )
 
 // Type is a TypeScript type the compiler understands.
@@ -82,6 +88,36 @@ type Type struct {
 	GoT types.Type
 	// Zod is what a zod schema reads, for a KLib of zod.
 	Zod *ZodInfo
+	// Ref is the class of a KClassRef.
+	Ref *ClassRef
+}
+
+// ClassRef is a class of the program as a value: a function to
+// JavaScript, which the program passes, compares and reads the name of.
+type ClassRef struct {
+	Name    string // as declared in the program
+	GoName  string // the Go variable that stands for it
+	Extends string // the class it extends, as declared, or ""
+	// Written and ExtendsWritten are the names JavaScript knows them
+	// by, when the program renamed them (a workspace package's).
+	Written, ExtendsWritten string
+	typ                     *Type
+}
+
+// JSName is the class's name in JavaScript.
+func (r *ClassRef) JSName() string {
+	if r.Written != "" {
+		return r.Written
+	}
+	return r.Name
+}
+
+// JSExtends is the name of the class it extends in JavaScript.
+func (r *ClassRef) JSExtends() string {
+	if r.ExtendsWritten != "" {
+		return r.ExtendsWritten
+	}
+	return r.Extends
 }
 
 // UndefOf is t | undefined.
@@ -282,7 +318,7 @@ func NonNull(t *Type) *Type {
 // itself, so t | null needs no extra pointer.
 func (t *Type) IsReference() bool {
 	switch t.Kind {
-	case KArray, KRecord, KFunc, KUnknown, KError, KLib, KHandle, KOneOf, KTuple, KDate, KMap, KSet, KIter, KRegExp:
+	case KArray, KRecord, KFunc, KUnknown, KError, KLib, KHandle, KOneOf, KTuple, KDate, KMap, KSet, KIter, KRegExp, KSymbol, KClassRef:
 		return true
 	case KStruct:
 		return !t.Struct.External
@@ -408,6 +444,10 @@ func (t *Type) str(seen map[*Struct]bool) string {
 		return "Date"
 	case KRegExp:
 		return "RegExp"
+	case KSymbol:
+		return "symbol"
+	case KClassRef:
+		return "typeof " + t.Ref.Name
 	case KLib:
 		if IsResultLike(t) {
 			name := "Result"
@@ -443,6 +483,8 @@ func Identical(a, b *Type) bool {
 		return false
 	}
 	switch a.Kind {
+	case KClassRef:
+		return a.Ref == b.Ref
 	case KUnknown:
 		return Assignable(a, b) && Assignable(b, a) && len(a.Members) == len(b.Members)
 	case KArray, KRecord, KNullable, KSet, KIter:

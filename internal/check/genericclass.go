@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/Gode-Ts/gode-compiler/internal/names"
 	"github.com/Gode-Ts/gode-compiler/internal/syntax"
 )
 
@@ -23,15 +24,55 @@ func (c *Checker) declareGenericClass(path string, cd *syntax.ClassDecl) {
 	gc := &genericClass{decl: cd, path: path, goName: c.typeGoName(cd.Name), insts: map[string]*ClassInfo{}}
 	c.genericClasses[cd.Name] = gc
 	c.module.syms[cd.Name] = &Symbol{Name: cd.Name, GoName: gc.goName, Kind: SymClass, Type: Invalid, Const: true}
-	for _, f := range cd.Fields {
-		if f.Static {
-			c.errorf(f.Pos, "GODE_SUBSET_001", "a generic class cannot have static members yet")
-		}
-	}
+}
+
+// genericStatics declares the static methods of a generic class, which its
+// type parameters do not reach: they are the class's once, as a class's
+// that is not generic are, and read Box.made, not Box<T>.made. The static
+// fields are declared with the others.
+func (c *Checker) genericStatics(gc *genericClass) {
+	cd := gc.decl
+	seen := map[string]bool{}
 	for _, m := range cd.Methods {
-		if m.Static {
-			c.errorf(m.Pos, "GODE_SUBSET_001", "a generic class cannot have static members yet")
+		if !m.Static {
+			continue
 		}
+		key := m.Kind + " " + m.Name
+		if seen[key] {
+			c.errorf(m.Pos, "GODE_BIND_001", "duplicate member %q", m.Name)
+			continue
+		}
+		seen[key] = true
+		display := cd.Name + "." + m.Name
+		goName := gc.goName + "_" + names.Exported(goLocal(m.Name))
+		switch {
+		case m.Kind == "set":
+			c.errorf(m.Pos, "GODE_SUBSET_001", "static setters are not supported")
+			continue
+		case m.Kind == "get" && len(m.Params) != 0:
+			c.errorf(m.Pos, "GODE_TYPE_002", "a getter takes no parameters")
+			continue
+		case m.Generator:
+			c.errorf(m.Pos, "GODE_SUBSET_001", "a static generator of a generic class is not supported")
+			continue
+		case m.Body == nil:
+			c.errorf(m.Pos, "GODE_SUBSET_001", "method %q needs a body", m.Name)
+			continue
+		case len(m.TypeParams) > 0 && !m.StaticBlock && m.Kind == "method":
+			fd := &syntax.FuncDecl{Pos: m.Pos, Name: display, Async: m.Async, Params: m.Params, Result: m.Result, Body: m.Body, TypeParams: m.TypeParams}
+			c.declareGenericAs(fd, goName)
+			continue
+		}
+		decl := &syntax.FuncDecl{Pos: m.Pos, Name: display, Async: m.Async, Params: m.Params, Result: m.Result, Body: m.Body}
+		fi := &FuncInfo{Decl: decl, Name: display, GoName: goName, path: gc.path}
+		fi.Type = c.signature(m.Pos, display, m.Params, m.Result, m.Async, false)
+		c.params(fi, m.Params)
+		c.Info.Funcs = append(c.Info.Funcs, fi)
+		if m.StaticBlock {
+			c.Info.StaticInits = append(c.Info.StaticInits, fi)
+		}
+		c.funcs[display] = fi
+		c.module.syms[display] = &Symbol{Name: display, GoName: fi.GoName, Kind: SymFunc, Type: &Type{Kind: KFunc, Func: fi.Type}, Const: true, Func: fi}
 	}
 }
 

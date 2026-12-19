@@ -1,0 +1,9 @@
+{
+  id: 'registry',
+  Handler: [class Handler],
+  Hello: [class Hello extends Handler]
+}
+Hello Plain function true
+{"id":"registry"} [null]
+true { kind: [class Hello extends Handler], label: 'x' }
+hola ana

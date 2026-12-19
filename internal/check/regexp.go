@@ -20,6 +20,9 @@ type RxInfo struct {
 // RegExpT is a RegExp of unknown pattern.
 var RegExpT = &Type{Kind: KRegExp}
 
+// SymbolT is a symbol.
+var SymbolT = &Type{Kind: KSymbol}
+
 // MatchArray is RegExpExecArray: the strings of a match, with index,
 // input and groups.
 var MatchArray = &Type{Kind: KArray, Elem: String, Match: true}
