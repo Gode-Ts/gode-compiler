@@ -136,6 +136,9 @@ func (g *gen) promiseCall(e *syntax.CallExpr, ci *check.CallInfo) string {
 // ResultAsync.fromSafePromise(p).
 func (g *gen) resultAsyncStatic(e *syntax.CallExpr, ci *check.CallInfo) string {
 	g.helper("godeResult")
+	if ci.Builtin == "neverthrow.ResultAsync.combine" {
+		return g.resultCombine(e)
+	}
 	vt := g.typeOf(e.Args[0])
 	errVar, val := g.caught(e.Args[0])
 	out := g.temp()
@@ -151,6 +154,61 @@ func (g *gen) resultAsyncStatic(e *syntax.CallExpr, ci *check.CallInfo) string {
 		v, t := g.callback(e.Args[1], errVar, check.ErrorT)
 		g.line("%s = &godeResult{e: %s}", out, g.toAny(v, t))
 	}
+	g.line("}")
+	return out
+}
+
+// resultCombine is ResultAsync.combine([a, b]) and combine(rs): each
+// Result in order, its promise's error raised, then the first error of
+// them or the values.
+func (g *gen) resultCombine(e *syntax.CallExpr) string {
+	arg := e.Args[0]
+	if a, ok := arg.(*syntax.AssertExpr); ok && a.Op == "const" {
+		arg = a.X
+	}
+	vt := check.ResultValue(g.typeOf(e))
+	out := g.temp()
+	if lit, ok := arg.(*syntax.ArrayLit); ok {
+		rs := make([]string, len(lit.Elems))
+		for i, el := range lit.Elems {
+			errVar, val := g.caught(el)
+			g.line("if %s != nil {", errVar)
+			g.fail(errVar)
+			g.line("}")
+			rs[i] = val
+		}
+		g.line("var %s *godeResult", out)
+		g.line("switch {")
+		for _, r := range rs {
+			g.line("case !%s.ok:", r)
+			g.line("%s = %s", out, r)
+		}
+		g.line("default:")
+		elems := make([]string, len(rs))
+		for i, r := range rs {
+			elems[i] = g.fromAny(r+".v", vt.Members[i])
+		}
+		g.line("%s = &godeResult{ok: true, v: %s}", out, g.toAny(g.tupleLit(elems, vt), vt))
+		g.line("}")
+		return out
+	}
+	errVar, list := g.caught(arg)
+	g.line("if %s != nil {", errVar)
+	g.fail(errVar)
+	g.line("}")
+	g.line("%s := &godeResult{ok: true}", out)
+	vals := g.temp()
+	g.line("%s := %s{}", vals, g.goType(vt))
+	r := g.temp()
+	g.line("for _, %s := range %s {", r, list)
+	g.line("if !%s.ok {", r)
+	g.line("%s = %s", out, r)
+	g.line("break")
+	g.line("}")
+	g.line("%s = append(%s, %s)", vals, vals, g.fromAny(r+".v", vt.Elem))
+	g.line("}")
+	g.line("if %s.ok {", out)
+	g.line("%s.v = %s", out, g.toAny(vals, vt))
 	g.line("}")
 	return out
 }

@@ -496,11 +496,14 @@ func resultAssignable(src, dst *Type) bool {
 // what p resolves to, or of f of the error p raises, and
 // ResultAsync.fromSafePromise(p), of a p that raises none.
 func (c *Checker) resultAsyncStatic(e *syntax.CallExpr, method string) *Type {
+	if method == "combine" {
+		return c.resultCombine(e)
+	}
 	want := 2
 	if method == "fromSafePromise" {
 		want = 1
 	} else if method != "fromPromise" {
-		c.errorf(e.Pos, "GODE_SUBSET_001", "ResultAsync.%s is not supported; gode supports fromPromise and fromSafePromise", method)
+		c.errorf(e.Pos, "GODE_SUBSET_001", "ResultAsync.%s is not supported; gode supports fromPromise, fromSafePromise and combine", method)
 		c.args(e.Args)
 		return Invalid
 	}
@@ -549,6 +552,75 @@ func (c *Checker) resultAsyncStatic(e *syntax.CallExpr, method string) *Type {
 		c.errorf(e.Args[1].ExprPos(), "GODE_TYPE_002", "fromPromise: %s is not assignable to %s", ft.Func.Result, et)
 	}
 	return ResultAsyncOf(vt, et)
+}
+
+// resultCombine checks ResultAsync.combine([a, b]) (as const or not), a
+// ResultAsync of the tuple of their values, and ResultAsync.combine(rs) of
+// an array, of the array of them: the first error, in their order.
+func (c *Checker) resultCombine(e *syntax.CallExpr) *Type {
+	if len(e.Args) != 1 {
+		c.errorf(e.Pos, "GODE_TYPE_002", "ResultAsync.combine takes an array of Results")
+		c.args(e.Args)
+		return Invalid
+	}
+	arg := e.Args[0]
+	if a, ok := arg.(*syntax.AssertExpr); ok && a.Op == "const" {
+		arg = a.X
+	}
+	var et *Type
+	unify := func(pos syntax.Pos, t *Type) bool {
+		switch {
+		case t.Kind == KLib && t.Lib == LibNever:
+		case et == nil || et.Kind == KLib && et.Lib == LibNever:
+			et = t
+		case Identical(t, et) || Assignable(t, et):
+		case Assignable(et, t):
+			et = t
+		default:
+			c.errorf(pos, "GODE_SUBSET_001", "ResultAsync.combine of Results of different errors, %s and %s, is not supported", et, t)
+			return false
+		}
+		return true
+	}
+	c.Info.Calls[e] = &CallInfo{Kind: CallLib, Builtin: "neverthrow.ResultAsync.combine"}
+	// A ResultAsync's promise may raise, and so the combination.
+	c.markThrow(e.Pos)
+	if lit, ok := arg.(*syntax.ArrayLit); ok {
+		vals := make([]*Type, len(lit.Elems))
+		for i, el := range lit.Elems {
+			if _, spread := el.(*syntax.SpreadExpr); spread {
+				c.errorf(el.ExprPos(), "GODE_SUBSET_001", "ResultAsync.combine of a spread is not supported; name the Results")
+				return Invalid
+			}
+			if call, ok := el.(*syntax.CallExpr); ok {
+				c.promiseOK[call] = true
+			}
+			t := c.expr(el, nil)
+			if !IsResultLike(t) {
+				if t.Kind != KInvalid {
+					c.errorf(el.ExprPos(), "GODE_TYPE_002", "ResultAsync.combine needs Results, got %s", t)
+				}
+				return Invalid
+			}
+			vals[i] = ResultValue(t)
+			if !unify(el.ExprPos(), ResultError(t)) {
+				return Invalid
+			}
+		}
+		if et == nil {
+			et = Never
+		}
+		return ResultAsyncOf(TupleOf(vals...), et)
+	}
+	t := c.expr(arg, nil)
+	if t.Kind != KArray || !IsResultLike(t.Elem) {
+		if t.Kind != KInvalid {
+			c.errorf(arg.ExprPos(), "GODE_TYPE_002", "ResultAsync.combine needs an array of Results, got %s", t)
+		}
+		return Invalid
+	}
+	unify(arg.ExprPos(), ResultError(t.Elem))
+	return ResultAsyncOf(&Type{Kind: KArray, Elem: ResultValue(t.Elem)}, et)
 }
 
 // resultFuncFits reports whether a function returning a Result passes as

@@ -1456,7 +1456,10 @@ const renamed = await repo
 
 `ResultAsync.fromPromise(p, toError)` holds what the promise `p` resolves
 to, or `toError` of the error it raises; `fromSafePromise(p)` one that
-raises none; `Promise.resolve(r)` of a `ResultAsync` is its `Result`.
+raises none; `ResultAsync.combine([a, b] as const)` the tuple of their
+values, or the first error in their order (`combine(rs)` of an array,
+the array of them; the Results must have one error type); and
+`Promise.resolve(r)` of a `ResultAsync` is its `Result`.
 `ok<T, E>(v)` and `err<T, E>(e)` are of the types written. `map` and
 `match` may take callbacks that return nothing (`map(() => log())`, or
 `(value) => value` of a `Result<void>`): a `Result<void>`, or nothing.
