@@ -100,7 +100,8 @@ func TestParseDecorators(t *testing.T) {
 }
 
 // TestParseImportType: import("./types").X is X, as a program's files
-// share their names; one of a package is not supported.
+// share their names; one of a package, import("pkg").X<T>, is X, which an
+// import of the file names.
 func TestParseImportType(t *testing.T) {
 	f, diags := Parse("in.ts", []byte("export function isX(v: unknown): v is import(\"./types\").X {\n  return v !== null\n}\n"))
 	if diags.HasErrors() {
@@ -109,7 +110,18 @@ func TestParseImportType(t *testing.T) {
 	if got := f.Funcs[0].Result; got == nil || got.Name != "X" && (got.Elem == nil || got.Elem.Name != "X") {
 		t.Errorf("result type = %+v, want X", got)
 	}
-	if _, diags := Parse("in.ts", []byte("let v: import(\"pkg\").X\n")); !diags.HasErrors() {
-		t.Error("import(\"pkg\").X should not be supported")
+	f, diags = Parse("in.ts", []byte("let v: import(\"pkg\").Box<\n  string\n>\n"))
+	if diags.HasErrors() {
+		t.Fatal(diags.String())
+	}
+	found := false
+	for _, imp := range f.Imports {
+		found = found || imp.Source == "pkg" && len(imp.Names) == 1 && imp.Names[0] == "Box"
+	}
+	if !found {
+		t.Errorf("imports = %+v, want Box of pkg", f.Imports)
+	}
+	if v, ok := f.Stmts[0].(*VarStmt); !ok || v.Type == nil || v.Type.Name != "Box" || len(v.Type.Args) != 1 || v.Pos.Line != 1 {
+		t.Errorf("v = %+v, want Box<string> at line 1", f.Stmts[0])
 	}
 }

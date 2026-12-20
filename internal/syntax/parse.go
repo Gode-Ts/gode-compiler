@@ -2,6 +2,7 @@ package syntax
 
 import (
 	"fmt"
+	"math/big"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -21,6 +22,7 @@ var (
 // are reported as diagnostics at their position; parsing continues so one run
 // reports every problem in the file.
 func Parse(path string, src []byte) (*File, diagnostics.List) {
+	src = rewriteImportTypes(src)
 	p := tree_sitter.NewParser()
 	defer p.Close()
 	lang := tsLanguage
@@ -1144,6 +1146,9 @@ func (c *converter) typeExpr(n *tree_sitter.Node) *TypeExpr {
 			}
 		}
 		return t
+	case "template_literal_type":
+		// `${Namespace}.list`: a string.
+		return &TypeExpr{Pos: pos, Kind: TypeName, Name: "string"}
 	case "literal_type":
 		inner := namedChildren(n)
 		if len(inner) == 1 {
@@ -1222,6 +1227,20 @@ func (c *converter) objectType(n *tree_sitter.Node) *TypeExpr {
 				c.unsupported(n, "mapped type")
 			}
 			return t
+		}
+	}
+	if len(members) > 1 && !c.decl {
+		// { name: string; [key: string]: string | number }: each property
+		// is one of the index's, as TypeScript requires, so the object is
+		// a Record of them.
+		for _, m := range members {
+			if m.Kind() != "index_signature" || hasMappedClause(m) {
+				continue
+			}
+			if key := m.ChildByFieldName("index_type"); key != nil && c.text(key) == "string" {
+				members = []*tree_sitter.Node{m}
+				break
+			}
 		}
 	}
 	if len(members) == 1 && members[0].Kind() == "index_signature" {
@@ -1713,6 +1732,15 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 	case "true", "false":
 		return &BoolLit{Pos: pos, Value: n.Kind() == "true"}
 	case "number":
+		if text := c.text(n); strings.HasSuffix(text, "n") && !strings.HasPrefix(text, "0x") && !strings.HasPrefix(text, "0X") || strings.HasSuffix(text, "n") && len(text) > 2 && strings.HasPrefix(strings.ToLower(text), "0x") {
+			// 2n, 0xffn: a bigint.
+			digits := strings.ReplaceAll(strings.TrimSuffix(text, "n"), "_", "")
+			if v, ok := new(big.Int).SetString(digits, 0); ok {
+				return &NumberLit{Pos: pos, Text: v.String(), BigInt: true}
+			}
+			c.errorf(n, "GODE_PARSE_001", "invalid bigint %q", text)
+			return &NumberLit{Pos: pos, Text: "0", BigInt: true}
+		}
 		value, ok := parseNumber(c.text(n))
 		if !ok {
 			c.errorf(n, "GODE_PARSE_001", "invalid number %q", c.text(n))
@@ -2200,7 +2228,7 @@ func tagTypeArgs(src []byte) ([]byte, map[uint]string) {
 	args := map[uint]string{}
 	for _, i := range openingBackticks(src) {
 		j := i - 1
-		for j >= 0 && (src[j] == ' ' || src[j] == '\t') {
+		for j >= 0 && (src[j] == ' ' || src[j] == '\t' || src[j] == '\n' || src[j] == '\r') {
 			j--
 		}
 		if j < 0 || src[j] != '>' {
@@ -2226,7 +2254,7 @@ func tagTypeArgs(src []byte) ([]byte, map[uint]string) {
 				if braces <= 0 {
 					k = -1
 				}
-			case '`', '\n':
+			case '`':
 				k = -1
 			}
 			if depth == 0 || k < 0 {

@@ -183,3 +183,44 @@ func TestPrismaClient(t *testing.T) {
 		t.Errorf("output differs from Prisma's\n--- prisma\n%s--- gode\n%s", want, got)
 	}
 }
+
+// TestImportTypes: import("./x").T types, generic ones too, and export
+// type * from.
+func TestImportTypes(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a Go program")
+	}
+	result := compiler.CompileDir(filepath.Join("testdata", "importtypes", "src"), config.Default().WithPackage("main"))
+	if result.Diagnostics.HasErrors() {
+		t.Fatal(result.Diagnostics.String())
+	}
+	if got, want := string(buildAndRun(t, t.TempDir(), result)), "sq:9 a 1 9\n"; got != want {
+		t.Errorf("output: %q, want %q", got, want)
+	}
+}
+
+// TestGonextReachable: a Next.js app compiles the files it serves, not a
+// script beside them that starts it under tsx.
+func TestGonextReachable(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, src string) {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("app/page.tsx", "import { greeting } from \"@/src/lib/greeting\"\n\nexport default function Page() {\n  return <p>{greeting()}</p>\n}\n")
+	write("src/lib/greeting.ts", "export function greeting(): string {\n  return \"hola\"\n}\n")
+	// What gode does not compile, which no page imports.
+	write("src/runtime/run-app.ts", "const here = import.meta.url\nconsole.log(here)\n")
+	result := compiler.CompileDir(dir, config.Default().WithPackage("app"))
+	if result.Diagnostics.HasErrors() {
+		t.Fatal(result.Diagnostics.String())
+	}
+	if !strings.Contains(result.Go, "hola") {
+		t.Errorf("the page's import is not compiled")
+	}
+}

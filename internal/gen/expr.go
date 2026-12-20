@@ -135,6 +135,10 @@ func (g *gen) expr(e syntax.Expr) string {
 	if s, ok := g.subst[e]; ok && s.code != "" {
 		return s.code
 	}
+	if lit, ok := e.(*syntax.NumberLit); ok && lit.BigInt {
+		g.helper("godeBig")
+		return "godeBigLit(" + strconv.Quote(lit.Text) + ")"
+	}
 	if v, ok := constNumber(e); ok {
 		return g.number(v)
 	}
@@ -445,6 +449,9 @@ func (g *gen) asFromUnknown(x string, t *check.Type) string {
 func constNumber(e syntax.Expr) (float64, bool) {
 	switch e := e.(type) {
 	case *syntax.NumberLit:
+		if e.BigInt {
+			return 0, false
+		}
 		return e.Value, true
 	case *syntax.UnaryExpr:
 		x, ok := constNumber(e.X)
@@ -562,7 +569,7 @@ func (g *gen) strOf(x string, t *check.Type) string {
 	case check.KError:
 		g.helper("godeErrString")
 		return "godeErrString(" + x + ")"
-	case check.KDate, check.KRegExp, check.KSymbol:
+	case check.KDate, check.KRegExp, check.KSymbol, check.KBigInt:
 		return paren(x) + ".String()"
 	case check.KMap, check.KSet:
 		// "" + m is [object Map].
@@ -701,6 +708,9 @@ func (g *gen) operand(parent string, e syntax.Expr, right bool) string {
 
 func (g *gen) binary(e *syntax.BinaryExpr) string {
 	t := g.typeOf(e)
+	if s, ok := g.bigBinary(e); ok {
+		return s
+	}
 	switch e.Op {
 	case "in":
 		return g.inOp(e)
@@ -1083,6 +1093,10 @@ func (g *gen) unary(e *syntax.UnaryExpr) string {
 		}
 		return "!" + paren(c)
 	case "-":
+		if check.IsBigInt(g.typeOf(e.X)) {
+			g.helper("godeBig")
+			return "godeBigNeg(" + g.expr(e.X) + ")"
+		}
 		return "-" + paren(g.expr(e.X))
 	case "~":
 		g.helper("godeI32")
@@ -1151,6 +1165,8 @@ func typeofName(t *check.Type) string {
 		return "boolean"
 	case check.KSymbol:
 		return "symbol"
+	case check.KBigInt:
+		return "bigint"
 	case check.KFunc, check.KClassRef, check.KCtor:
 		return "function"
 	}

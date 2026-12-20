@@ -322,7 +322,7 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 	case name == "string.at":
 		v := g.seq(2, func(i int) string { return g.expr([]syntax.Expr{e.Fn.(*syntax.MemberExpr).X, e.Args[0]}[i]) })
 		return g.atMethod(v[0], v[1], check.String, g.typeOf(e))
-	case name == "symbol.toString":
+	case name == "symbol.toString", name == "bigint.toString":
 		return paren(g.expr(e.Fn.(*syntax.MemberExpr).X)) + ".String()"
 	case name == "iter.self":
 		return g.expr(e.Fn.(*syntax.IndexExpr).X)
@@ -407,7 +407,24 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 		return paren(arg(0)) + ".KeyFor()"
 	case "String":
 		return g.str(e.Args[0])
+	case "BigInt":
+		g.helper("godeBig")
+		at := g.typeOf(e.Args[0])
+		switch at.Kind {
+		case check.KBigInt:
+			return arg(0)
+		case check.KBool:
+			g.helper("godeBoolNum")
+			return "godeBigOfInt(int64(godeBoolNum(" + arg(0) + ")))"
+		case check.KString:
+			return g.checkErr("godeBigParse("+arg(0)+")", &check.Func{Result: check.BigIntT, Throws: true})
+		}
+		return g.checkErr("godeBigOf("+arg(0)+")", &check.Func{Result: check.BigIntT, Throws: true})
 	case "Number":
+		if at := g.typeOf(e.Args[0]); check.IsBigInt(check.NonNull(at)) {
+			g.helper("godeBig")
+			return "godeBigNum(" + arg(0) + ")"
+		}
 		x := arg(0)
 		if at := g.typeOf(e.Args[0]); at.Kind == check.KNullable {
 			// Missing: NaN when undefined, 0 when null.

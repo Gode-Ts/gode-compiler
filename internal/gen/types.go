@@ -32,6 +32,9 @@ func (g *gen) goType(t *check.Type) string {
 	case check.KSymbol:
 		g.helper("godeSymbol")
 		return "*godeSymbol"
+	case check.KBigInt:
+		g.helper("godeBig")
+		return "*godeBig"
 	case check.KClassRef:
 		g.helper("godeClass")
 		return "*godeClass"

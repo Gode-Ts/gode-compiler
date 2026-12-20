@@ -63,6 +63,8 @@ const (
 	// holds the properties the type reads of the class, as its name or
 	// one keyed by a symbol, [key]?: M. Go holds one as a *godeCtor.
 	KCtor
+	// KBigInt is a JavaScript bigint (*godeBig), as 2n or BigInt(x).
+	KBigInt
 )
 
 // Type is a TypeScript type the compiler understands.
@@ -361,7 +363,7 @@ func NonNull(t *Type) *Type {
 // itself, so t | null needs no extra pointer.
 func (t *Type) IsReference() bool {
 	switch t.Kind {
-	case KArray, KRecord, KFunc, KUnknown, KError, KLib, KHandle, KOneOf, KTuple, KDate, KMap, KSet, KIter, KRegExp, KSymbol, KClassRef, KCtor:
+	case KArray, KRecord, KFunc, KUnknown, KError, KLib, KHandle, KOneOf, KTuple, KDate, KMap, KSet, KIter, KRegExp, KSymbol, KClassRef, KCtor, KBigInt:
 		return true
 	case KStruct:
 		return !t.Struct.External
@@ -492,6 +494,8 @@ func (t *Type) str(seen map[*Struct]bool) string {
 		return "RegExp"
 	case KSymbol:
 		return "symbol"
+	case KBigInt:
+		return "bigint"
 	case KClassRef:
 		return "typeof " + t.Ref.Name
 	case KCtor:

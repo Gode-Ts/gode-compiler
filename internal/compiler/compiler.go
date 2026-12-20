@@ -64,6 +64,12 @@ func CompileDir(path string, cfg config.Config) Result {
 	if err != nil {
 		return Result{Diagnostics: diagnostics.List{diagnostics.Errorf(path, diagnostics.Position{Line: 1, Column: 1}, "GODE_PARSE_001", "%s", err)}}
 	}
+	if cfg.Framework == "gonext" || cfg.Framework == "" {
+		if app := appDir(path); app != "" {
+			// A Next.js app: the files it serves.
+			files = reachableFiles(path, app, files)
+		}
+	}
 	var sources []sourceFile
 	for _, file := range files {
 		src, err := os.ReadFile(file)

@@ -442,6 +442,8 @@ type (
 		Pos   Pos
 		Text  string
 		Value float64
+		// BigInt marks a bigint literal, 2n: Text holds its digits.
+		BigInt bool
 	}
 	StringLit struct {
 		Pos   Pos

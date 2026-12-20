@@ -1028,6 +1028,20 @@ func (g *gen) assign(s *syntax.AssignStmt) {
 		g.line("%s = godePtr(%s)", target, value)
 		return
 	}
+	if targetType.Kind == check.KBigInt && s.Op != "=" {
+		// total += x: a new bigint.
+		g.helper("godeBig")
+		op := strings.TrimSuffix(s.Op, "=")
+		value := g.expr(s.Value)
+		switch op {
+		case "/", "%", "**":
+			call := g.checkErr("godeBigDiv("+quoteOp(op)+", "+target+", "+value+")", &check.Func{Result: check.BigIntT, Throws: true})
+			g.line("%s = %s", target, call)
+		default:
+			g.line("%s = godeBigOp(%s, %s, %s)", target, quoteOp(op), target, value)
+		}
+		return
+	}
 	switch s.Op {
 	case "=":
 		g.line("%s = %s", target, g.valueAs(s.Value, targetType))

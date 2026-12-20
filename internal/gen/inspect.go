@@ -104,6 +104,8 @@ func (c *godeInspector) value(v reflect.Value, depth int) string {
 			return x.GodeRx()
 		case interface{ GodeSym() string }:
 			return x.GodeSym()
+		case interface{ GodeBig() string }:
+			return x.GodeBig()
 		case interface{ GodeClassValue() string }:
 			return x.GodeClassValue()
 		case godeEntrier:

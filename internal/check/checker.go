@@ -1740,6 +1740,8 @@ func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 		return Bool
 	case "symbol":
 		return SymbolT
+	case "bigint":
+		return BigIntT
 	case "void":
 		return Void
 	case "null", "undefined":
@@ -3213,6 +3215,16 @@ func (c *Checker) assignStmt(s *syntax.AssignStmt) {
 		}
 		fallthrough
 	default:
+		if target.Kind == KBigInt && value.Kind == KBigInt {
+			// total += line: bigints.
+			switch s.Op {
+			case "/=", "%=", "**=":
+				c.markThrow(s.Pos)
+			case ">>>=":
+				c.errorf(s.Pos, "GODE_TYPE_002", "BigInts have no unsigned right shift, use >> instead")
+			}
+			return
+		}
 		if target.Kind != KNumber && target.Kind != KInvalid || value.Kind != KNumber && value.Kind != KInvalid {
 			c.errorf(s.Pos, "GODE_TYPE_002", "operator %s needs numbers, got %s and %s", s.Op, target, value)
 		}

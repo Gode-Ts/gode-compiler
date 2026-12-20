@@ -489,6 +489,20 @@ Generated Go keeps TypeScript semantics where the languages differ:
   `import * as ns from "./lib/db"` reads its names as `ns.listTasks`,
   `new ns.Store()`, `x instanceof ns.DbError` and `ns.Row` as a type, as
   long as `ns` is not used as a value of its own.
+- `bigint`: literals (`2n`, `0xffn`, `1_000n`), `+ - * / % **`, the
+  bitwise operators, `+=` and the others, comparisons (with numbers too),
+  `===`, `-b`, `BigInt(n)` of a number, string or boolean, `Number(b)`,
+  `String(b)`, `b.toString()`, templates, `typeof` (`"bigint"`) and
+  `console.log` (`12n`). A division by zero, a negative exponent and
+  `BigInt(1.5)` throw Node's `RangeError`, `BigInt("x")` its
+  `SyntaxError`. Go holds one as a `math/big` integer.
+- An object type of properties and an index signature,
+  `{ name: string; [key: string]: string | number }`, is a
+  `Record<string, string | number>`, as each property is one of the
+  index's; a template literal type, `` `${N}.list` ``, is a `string`.
+- `import("./types").Row` and `import("pkg").Box<T>` as types, and
+  `export type * from "./types"`. Type arguments of a tagged template,
+  ``db.$queryRaw<Row[]>`...` ``, may span lines.
 - `process`: `process.env.NAME` (a `Record<string, string | undefined>` of
   the environment, read when the program starts), `process.argv`,
   `process.cwd()`, `process.exit(code)`, `process.exitCode`,
@@ -1016,7 +1030,10 @@ async callbacks of built-in methods other than in `Promise.all(xs.map(...))`.
 A program with a Next.js App Router `app/` folder (under the source
 folder, or its `src/`) compiles to a Next.js app served by
 github.com/Gode-Ts/gonext, a Go runtime. The files are written as in
-Next.js:
+Next.js. As Next.js builds, gode compiles the files the app serves: those
+under `app/`, the `middleware` (or `proxy`) and `instrumentation` files,
+and the files they import (relative or `@/`), not the others beside them,
+as a script that starts the server under tsx.
 
 - `page.tsx`, `layout.tsx` (nested), `not-found.tsx` and `route.ts`, in
   folders that make the routes: `[id]`, `[...slug]`, `[[...slug]]`,

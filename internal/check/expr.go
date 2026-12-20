@@ -91,6 +91,9 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 		}
 		return sym.Type
 	case *syntax.NumberLit:
+		if e.BigInt {
+			return BigIntT
+		}
 		return Number
 	case *syntax.StringLit:
 		if expected != nil && NonNull(expected).Kind == KString && NonNull(expected).Keys != nil {
@@ -161,6 +164,9 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 			c.truthyType(e.X.ExprPos(), x)
 			return Bool
 		case "-", "~":
+			if x.Kind == KBigInt {
+				return BigIntT
+			}
 			c.want(e.X, x, Number)
 			return Number
 		case "+":
@@ -420,7 +426,7 @@ func (c *Checker) want(e syntax.Expr, got, want *Type) {
 
 func isPrintable(t *Type) bool {
 	switch t.Kind {
-	case KNumber, KString, KBool, KInvalid, KRegExp, KError:
+	case KNumber, KString, KBool, KInvalid, KRegExp, KError, KBigInt:
 		return true
 	case KUnknown:
 		return len(t.Members) > 0 // string | number
@@ -608,6 +614,11 @@ func (c *Checker) binary(e *syntax.BinaryExpr, expected *Type) *Type {
 			return Bool
 		}
 		return Invalid
+	}
+	if x.Kind == KBigInt || y.Kind == KBigInt {
+		if t, ok := c.bigBinary(e, x, y); ok {
+			return t
+		}
 	}
 	switch e.Op {
 	case "+":
@@ -1159,6 +1170,13 @@ func (c *Checker) methodCall(e *syntax.CallExpr, fn *syntax.MemberExpr, recv *Ty
 		case KGo:
 			c.noAwait(e, awaited)
 			return c.goMethodCall(e, fn, recv)
+		case KBigInt:
+			if (fn.Name == "toString" || fn.Name == "toLocaleString") && len(e.Args) == 0 {
+				// b.toString(): its digits.
+				c.Info.Calls[e] = &CallInfo{Kind: CallBuiltin, Builtin: "bigint.toString", Recv: recv}
+				return String
+			}
+			c.errorf(fn.Pos, "GODE_SUBSET_001", "method %s() on %s is not supported", fn.Name, recv)
 		case KSymbol:
 			if fn.Name == "toString" && len(e.Args) == 0 {
 				// symbol.toString(): Symbol(description).

@@ -16,7 +16,7 @@ func universe() *scope {
 	for _, ns := range []string{"Math", "JSON", "console", "Object", "Date", "Promise", "performance", "Array", "Map", "Reflect"} {
 		s.syms[ns] = &Symbol{Name: ns, Kind: SymNamespace, Type: Invalid, Const: true}
 	}
-	for _, fn := range []string{"String", "Number", "Boolean", "Symbol", "parseInt", "parseFloat", "isNaN", "isFinite",
+	for _, fn := range []string{"String", "Number", "Boolean", "Symbol", "BigInt", "parseInt", "parseFloat", "isNaN", "isFinite",
 		"encodeURIComponent", "encodeURI", "decodeURIComponent", "decodeURI", "structuredClone",
 		"__godeSqliteOpen", "__godeSqliteExec", "__godeSqliteRun", "__godeSqliteRows",
 		"__godePinoBase", "__godePinoBindings", "__godePinoWrite",
@@ -543,6 +543,17 @@ func (c *Checker) globalCall(e *syntax.CallExpr, name string) *Type {
 			c.want(a, c.expr(a, String), String)
 		}
 		return SymbolT
+	case "BigInt":
+		// BigInt(n), BigInt("12"): RangeError or SyntaxError where it
+		// is not an integer.
+		t := one()
+		if t.Kind != KNumber && t.Kind != KString && t.Kind != KBigInt && t.Kind != KBool && t.Kind != KInvalid {
+			c.errorf(e.Pos, "GODE_TYPE_002", "BigInt() needs a number, string, boolean or bigint, got %s", t)
+		}
+		if t.Kind != KBigInt {
+			c.markThrow(e.Pos)
+		}
+		return BigIntT
 	case "String":
 		t := one()
 		c.noteStringer(e.Pos, t)
@@ -554,6 +565,10 @@ func (c *Checker) globalCall(e *syntax.CallExpr, name string) *Type {
 		t := one()
 		if u := NonNull(t); t.Kind == KNullable && (u.Kind == KString || u.Kind == KNumber || u.Kind == KBool) {
 			// Number(match[1]): NaN where it is undefined, 0 where null.
+			return Number
+		}
+		if u := NonNull(t); u.Kind == KBigInt {
+			// Number(b), Number(b ?? 0n): its value, the nearest number.
 			return Number
 		}
 		if t.Kind != KString && t.Kind != KNumber && t.Kind != KBool && t.Kind != KInvalid {
