@@ -1132,6 +1132,7 @@ func (w *workspace) rename(pkg *workspacePkg, from int) {
 		for n := range own {
 			mine[n] = true
 		}
+		var passedOn []*syntax.Import
 		for _, imp := range f.Imports {
 			if !relativeSource(imp.Source) || imp.Namespace != "" {
 				continue
@@ -1141,22 +1142,36 @@ func (w *workspace) rename(pkg *workspacePkg, from int) {
 				continue
 			}
 			table := pkg.exportsOf(target, map[string]bool{})
-			bind := func(n, as string) {
-				if ref, ok := table[n]; ok && ref.npmSource == "" && ref.local != "" && !mine[as] {
+			bind := func(n, as string) bool {
+				ref, ok := table[n]
+				if ok && ref.npmSource != "" && !mine[as] {
+					// A name the file re-exports from another package (a
+					// port's names for a framework's types): the file
+					// imports it from there.
+					passedOn = append(passedOn, &syntax.Import{Pos: imp.Pos, Names: []string{ref.npmName}, Locals: []string{as}, Source: ref.npmSource, TypeOnly: imp.TypeOnly})
+					return false
+				}
+				if ok && ref.local != "" && !mine[as] {
 					own[as] = ref.local
 				}
+				return true
 			}
-			if imp.Default != "" {
-				bind("default", imp.Default)
+			if imp.Default != "" && !bind("default", imp.Default) {
+				imp.Default = ""
 			}
+			var names, locals []string
 			for k, n := range imp.Names {
 				as := n
 				if k < len(imp.Locals) {
 					as = imp.Locals[k]
 				}
-				bind(n, as)
+				if bind(n, as) {
+					names, locals = append(names, n), append(locals, as)
+				}
 			}
+			imp.Names, imp.Locals = names, locals
 		}
+		f.Imports = append(f.Imports, passedOn...)
 	}
 	for _, v := range pkg.woken {
 		// A const woken in a file renamed before: its name, and the
@@ -1173,7 +1188,15 @@ func (w *workspace) rename(pkg *workspacePkg, from int) {
 	pkg.woken = nil
 	defer func() {
 		for _, v := range woken {
-			renameWith(&syntax.File{Stmts: []syntax.Stmt{v}}, pkg.fileNames(pkg.fileMaps[pkg.wokenFrom[v]]))
+			path := pkg.wokenFrom[v]
+			names := pkg.fileNames(pkg.fileMaps[path])
+			// Its own name, which another file of the package may declare
+			// too: the file's (once: the files renamed above may have
+			// renamed it).
+			if n := pkg.writtenName(v.Name); n == v.Name {
+				names[n] = pkg.nameFor(path, n)
+			}
+			renameWith(&syntax.File{Stmts: []syntax.Stmt{v}}, names)
 		}
 	}()
 	// Files loaded before see the new names too (a subpath's file may

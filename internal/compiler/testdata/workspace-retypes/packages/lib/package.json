@@ -1,0 +1,1 @@
+{ "name": "@pt/lib", "version": "1.0.0", "type": "module", "exports": { ".": "./src/index.ts" }, "dependencies": { "@pt/core": "workspace:*" } }

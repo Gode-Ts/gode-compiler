@@ -199,6 +199,50 @@ func TestImportTypes(t *testing.T) {
 	}
 }
 
+// TestWorkspaceReTypes: types re-exported under other names, by a file of
+// the program and by a package's port passing on another package's
+// types (export type { TransactionContext as TenantTransactionContext }
+// from "@pt/core"), and a package's file importing those its port passes
+// on.
+func TestWorkspaceReTypes(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a Go program")
+	}
+	app, _ := filepath.Abs(filepath.Join("testdata", "workspace-retypes", "apps", "app"))
+	cfg := config.Default().WithPackage("main")
+	cfg.NPMRoot = app
+	result := compiler.CompileDir(filepath.Join(app, "src"), cfg)
+	if result.Diagnostics.HasErrors() {
+		t.Fatal(result.Diagnostics.String())
+	}
+	got := buildAndRun(t, t.TempDir(), result)
+	want, _ := os.ReadFile(filepath.Join(app, "main.out"))
+	if string(got) != string(want) {
+		t.Errorf("output differs\n--- node\n%s--- go\n%s", want, got)
+	}
+}
+
+// TestWorkspaceDormantClash: a const of literals two files of a package
+// export (routeIds of a module and of its public contract), compiled once
+// the program imports it: by its file's name.
+func TestWorkspaceDormantClash(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a Go program")
+	}
+	app, _ := filepath.Abs(filepath.Join("testdata", "workspace-dormant-clash", "apps", "app"))
+	cfg := config.Default().WithPackage("main")
+	cfg.NPMRoot = app
+	result := compiler.CompileDir(filepath.Join(app, "src"), cfg)
+	if result.Diagnostics.HasErrors() {
+		t.Fatal(result.Diagnostics.String())
+	}
+	got := buildAndRun(t, t.TempDir(), result)
+	want, _ := os.ReadFile(filepath.Join(app, "main.out"))
+	if string(got) != string(want) {
+		t.Errorf("output differs\n--- node\n%s--- go\n%s", want, got)
+	}
+}
+
 // TestGonextReachable: a Next.js app compiles the files it serves, not a
 // script beside them that starts it under tsx.
 func TestGonextReachable(t *testing.T) {

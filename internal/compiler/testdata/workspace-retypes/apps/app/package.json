@@ -1,0 +1,1 @@
+{"name":"app","private":true,"type":"module","dependencies":{"@pt/lib":"workspace:*","@pt/core":"workspace:*"}}

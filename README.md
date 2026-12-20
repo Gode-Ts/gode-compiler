@@ -489,7 +489,12 @@ Generated Go keeps TypeScript semantics where the languages differ:
   missing or null (it used to keep the value as it was).
 - The files of a program import each other by name,
   `import { listTasks } from "./lib/db"`: they share one namespace, so an
-  import may not rename a name, and a file has no default import.
+  import may not rename a name, and a file has no default import. A type
+  may be re-exported under another name (`export type { Ctx as
+  TenantCtx } from "./ctx"`, also of a package): it is an alias of it.
+  A package's file imports what another of its files re-exports from a
+  third package, and a const of literals two of its files export
+  (`routeIds`) is each file's own.
   `import * as ns from "./lib/db"` reads its names as `ns.listTasks`,
   `new ns.Store()`, `x instanceof ns.DbError` and `ns.Row` as a type, as
   long as `ns` is not used as a value of its own.

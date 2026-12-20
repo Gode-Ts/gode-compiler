@@ -1,0 +1,1 @@
+{ "name": "@pd/core", "version": "1.0.0", "type": "module", "exports": { ".": "./index.ts", "./public-contract": "./public-contract.ts", "./module": "./zentra.module.ts" } }

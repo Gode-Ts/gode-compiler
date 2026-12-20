@@ -64,6 +64,7 @@ func Parse(path string, src []byte) (*File, diagnostics.List) {
 	patternParams(file)
 	directives(file)
 	file.Types = append(file.Types, c.local...)
+	typeReExports(file)
 	c.dynamicImports(file)
 	c.globalVars(file)
 	ResolveNamespaceImports(file)
@@ -2808,4 +2809,64 @@ func usesThis(n *tree_sitter.Node) bool {
 func isIdent(e Expr, n string) bool {
 	id, ok := e.(*Ident)
 	return ok && id.Name == n
+}
+
+// typeReExports writes the types a file re-exports under other names,
+// export type { Ctx as TenantCtx } from "./ctx", as aliases of its own:
+// type TenantCtx = Ctx, of Ctx imported. The files of a program share
+// their names, which a renamed export would not.
+func typeReExports(f *File) {
+	kept := f.ReExports[:0]
+	for _, re := range f.ReExports {
+		if !re.TypeOnly || re.All {
+			kept = append(kept, re)
+			continue
+		}
+		var names, as []string
+		for i, n := range re.Names {
+			if re.As[i] == n || re.As[i] == "default" {
+				names, as = append(names, n), append(as, re.As[i])
+				continue
+			}
+			local := n
+			if re.Source != "" {
+				local = importedAs(f, n, re.Source)
+				if local == "" {
+					// A package's type, by a name of the file's own; a
+					// file's of the program, by its name, which the
+					// program's files share.
+					local = n
+					if !strings.HasPrefix(re.Source, ".") {
+						local = fmt.Sprintf("%s__reexport%d", n, len(f.Imports)+1)
+					}
+					f.Imports = append(f.Imports, &Import{Pos: re.Pos, Names: []string{n}, Locals: []string{local}, Source: re.Source, TypeOnly: true})
+				}
+			}
+			f.Types = append(f.Types, &TypeDecl{Pos: re.Pos, Name: re.As[i], Exported: true,
+				Type: &TypeExpr{Pos: re.Pos, Kind: TypeName, Name: local}})
+		}
+		if len(names) > 0 {
+			re.Names, re.As = names, as
+			kept = append(kept, re)
+		}
+	}
+	f.ReExports = kept
+}
+
+// importedAs is the name f imports name of source by, if it does.
+func importedAs(f *File, name, source string) string {
+	for _, imp := range f.Imports {
+		if imp.Source != source {
+			continue
+		}
+		for i, n := range imp.Names {
+			if n == name {
+				if i < len(imp.Locals) && imp.Locals[i] != "" {
+					return imp.Locals[i]
+				}
+				return n
+			}
+		}
+	}
+	return ""
 }
