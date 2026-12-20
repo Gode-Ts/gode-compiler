@@ -1339,6 +1339,11 @@ const r = Task.safeParse(JSON.parse(body))
 if (!r.success) return r.error.flatten().fieldErrors.title?.[0]
 ```
 
+A schema may read another, as itself or through a const object of
+schemas and functions (`zp.requiredText` of `export const zp = {
+requiredText, page } as const`, as a package of primitives exports
+them), and may be written `schema as unknown as ZodType<string>`.
+
 Supported: `string`, `number`, `int`, `boolean`, `date`, `literal`,
 `enum` (of strings written in place, or of a `string[]`), `array`,
 `object` (`strictObject`, `looseObject`), `record` (`z.record(z.string(),

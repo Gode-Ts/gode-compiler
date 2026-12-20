@@ -1185,15 +1185,73 @@ func (c *Checker) declareSchema(top *topVar, pos syntax.Pos) bool {
 	defer func() { top.busy = false }()
 	ok := true
 	zodIdents(top.stmt.Value, func(name string) {
-		if dep := c.topVars[name]; dep != nil && dep != top && dep.stmt.Value != nil && c.isZodExpr(dep.stmt.Value) {
-			ok = c.declareSchema(dep, pos) && ok
+		dep := c.topVars[name]
+		if dep == nil || dep == top || dep.stmt.Value == nil {
+			return
 		}
+		if c.isZodExpr(dep.stmt.Value) {
+			ok = c.declareSchema(dep, pos) && ok
+			return
+		}
+		ok = c.declareSchemaObject(dep, pos) && ok
 	})
 	savedPath, savedScope, savedFn := c.path, c.scope, c.fn
 	c.path, c.scope, c.fn = top.path, c.module, nil
 	c.moduleVar(top.stmt)
 	c.path, c.scope, c.fn = savedPath, savedScope, savedFn
 	top.done = true
+	return ok
+}
+
+// declareSchemaObject declares a const of an object of names a schema
+// reads, as zp of zp.requiredText, export const zp = { requiredText, id }
+// as const: first the schemas it holds. A const of anything else is left
+// for the module's variables.
+func (c *Checker) declareSchemaObject(dep *topVar, pos syntax.Pos) bool {
+	if dep.done || dep.busy || !dep.stmt.Const {
+		return true
+	}
+	value := dep.stmt.Value
+	if a, ok := value.(*syntax.AssertExpr); ok && a.Op == "const" {
+		value = a.X
+	}
+	obj, isObj := value.(*syntax.ObjectLit)
+	if !isObj {
+		return true
+	}
+	// Of schemas and functions only: anything else is the module's
+	// variables', read in their order.
+	for _, p := range obj.Props {
+		id, isIdent := p.Value.(*syntax.Ident)
+		if !isIdent || p.Spread {
+			return true
+		}
+		if c.module.syms[id.Name] != nil {
+			continue
+		}
+		if _, fn := c.topFuncs[id.Name]; fn {
+			continue
+		}
+		if d := c.topVars[id.Name]; d == nil || d.stmt.Value == nil || !c.isZodExpr(d.stmt.Value) {
+			return true
+		}
+	}
+	ok := true
+	dep.busy = true
+	for _, p := range obj.Props {
+		name := p.Value.(*syntax.Ident).Name
+		if d := c.topVars[name]; d != nil && d != dep && d.stmt.Value != nil && c.isZodExpr(d.stmt.Value) {
+			ok = c.declareSchema(d, pos) && ok
+		} else {
+			c.declareEarly(name)
+		}
+	}
+	dep.busy = false
+	savedPath, savedScope, savedFn := c.path, c.scope, c.fn
+	c.path, c.scope, c.fn = dep.path, c.module, nil
+	c.moduleVar(dep.stmt)
+	c.path, c.scope, c.fn = savedPath, savedScope, savedFn
+	dep.done = true
 	return ok
 }
 
@@ -1231,6 +1289,9 @@ func (c *Checker) isZodExpr(e syntax.Expr) bool {
 			e = f.X
 		case *syntax.CallExpr:
 			e = f.Fn
+		case *syntax.AssertExpr:
+			// z.union(...).refine(...) as unknown as ZodType<string>.
+			e = f.X
 		default:
 			return false
 		}
