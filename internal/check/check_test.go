@@ -89,6 +89,8 @@ func TestCheckReportsErrorsWithPositions(t *testing.T) {
 		"call before const":               {"function f(): number {\n  const r = g()\n  const g = (): number => 1\n  return r\n}", `in.ts:2:13 GODE_BIND_005 error: "g"`},
 		"use before destructuring":        {"function f(): number {\n  const s = a\n  const [a, b] = pair()\n  return s + b\n}\nfunction pair(): [number, number] {\n  return [1, 2]\n}", `in.ts:2:13 GODE_BIND_005 error: "a"`},
 		"closure before its var":          {"function f(): number {\n  const g = (): number => later * 2\n  const later = 4\n  return g()\n}", `in.ts:2:27 GODE_SUBSET_001 error: "later" is declared after this function`},
+		"ever deeper instances":           {"function grow<T>(x: T, n: number): number {\n  if (n === 0) return 0\n  return 1 + grow([x], n - 1)\n}\nfunction f(): number {\n  return grow(\"a\", 3)\n}", "in.ts:3:14 GODE_SUBSET_001 error: grow has too many instances"},
+		"ever more instances":             {"function wrap<T>(x: T, n: number): number {\n  if (n === 0) return 0\n  return 1 + wrap({ inner: x }, n - 1)\n}\nfunction f(): number {\n  return wrap(\"a\", 3)\n}", "in.ts:3:14 GODE_SUBSET_001 error: wrap has too many instances"},
 		"unknown name":                    {"function f(): number {\n  return y\n}", `in.ts:2:10 GODE_BIND_002 error: unknown name "y"`},
 		"nullable access":                 {"type U = { n?: string }\nfunction f(u: U): number {\n  return u.n.length\n}", "in.ts:3:10 GODE_TYPE_002 error: u.n may be null"},
 		"missing property":                {"type U = { a: string, b: number }\nfunction f(): U {\n  return { a: \"x\" }\n}", `property "b" is missing in U`},

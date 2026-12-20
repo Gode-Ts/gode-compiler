@@ -380,7 +380,11 @@ Generated Go keeps TypeScript semantics where the languages differ:
   function that is never called need not compile. Methods may be generic (`map<U>(f: (v: T) =>
   U): Box<U>`): each call makes an instance, as for generic functions,
   inferring `U` also from instances of generic classes. Methods may
-  return `this`, the instance of their class, for chained calls.
+  return `this`, the instance of their class, for chained calls. A
+  generic function or class may have thousands of instances (a
+  framework's handler runtime has one for each handler); one that calls
+  itself with ever deeper types (`grow([x])` in `grow<T>(x: T)`) is an
+  error.
 - JavaScript's other errors, `RangeError`, `TypeError`, `SyntaxError`,
   `ReferenceError`, `EvalError` and `URIError`, can be made with `new`,
   thrown and told apart with `instanceof`; so can the errors the runtime

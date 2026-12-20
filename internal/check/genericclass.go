@@ -109,7 +109,7 @@ func (c *Checker) classInstance(pos syntax.Pos, gc *genericClass, args []*Type) 
 	if ci, ok := gc.insts[k]; ok {
 		return ci
 	}
-	if len(gc.insts) >= maxInstances {
+	if len(gc.insts) >= maxInstances || instanceKeyDepth(k) > maxInstanceDepth {
 		c.errorf(pos, "GODE_SUBSET_001", "%s has too many instances: does it use itself with ever larger types?", gc.decl.Name)
 		return nil
 	}

@@ -20,9 +20,30 @@ type progGeneric struct {
 	outer map[string]*Type
 }
 
-// maxInstances bounds the instances of one generic function, which a
-// function calling itself with ever larger types would not.
-const maxInstances = 64
+// maxInstanceDepth bounds how deep the types an instance of a generic
+// function or class is made for nest, which a function calling itself
+// with ever larger types, T[] of T, passes; maxInstances bounds the
+// instances of one, which a program's hundreds of uses (a framework's
+// handler runtime, for each handler) do not reach.
+const (
+	maxInstanceDepth = 32
+	maxInstances     = 8192
+)
+
+// instanceKeyDepth is how deep the types of an instance's key nest.
+func instanceKeyDepth(key string) int {
+	depth, most := 0, 0
+	for i := 0; i < len(key); i++ {
+		switch key[i] {
+		case '<', '[', '(', '{':
+			depth++
+			most = max(most, depth)
+		case '>', ']', ')', '}':
+			depth--
+		}
+	}
+	return most
+}
 
 func (c *Checker) declareGeneric(fd *syntax.FuncDecl) {
 	c.declareGenericAs(fd, c.funcGoName(fd.Name))
@@ -315,7 +336,7 @@ func (c *Checker) progInstance(pos syntax.Pos, tmpl *FuncInfo, bind map[string]*
 	if fi, ok := g.insts[k]; ok {
 		return fi
 	}
-	if len(g.insts) >= maxInstances {
+	if len(g.insts) >= maxInstances || instanceKeyDepth(k) > maxInstanceDepth {
 		c.errorf(pos, "GODE_SUBSET_001", "%s has too many instances: does it call itself with ever larger types?", tmpl.Name)
 		return nil
 	}
