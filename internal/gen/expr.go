@@ -712,6 +712,13 @@ func (g *gen) operand(parent string, e syntax.Expr, right bool) string {
 }
 
 func (g *gen) binary(e *syntax.BinaryExpr) string {
+	if g.info.NeverNull[e] {
+		// Of a value already known not to be missing.
+		if e.Op == "!=" || e.Op == "!==" {
+			return "true"
+		}
+		return "false"
+	}
 	t := g.typeOf(e)
 	if s, ok := g.bigBinary(e); ok {
 		return s

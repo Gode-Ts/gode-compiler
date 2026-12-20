@@ -7,28 +7,39 @@ function page(n: number): number {
   return Math.max(1, n)
 }
 
-// An object of schemas and functions, which a schema reads, whose type a
-// type reads (before the module's variables are).
 export const zp = {
   requiredText,
   id,
   page,
 } as const
 
-type Session = z.infer<typeof sessionSchema>
+// Aliases of the object's schemas, which schemas read.
+const requiredTextSchema = zp.requiredText
+const idSchema = requiredTextSchema
 
-const sessionSchema = z.object({
-  sessionId: zp.requiredText,
-  userId: zp.id,
+
+
+type Person = z.infer<typeof personSchema>
+
+const personSchema = z.object({
+  firstName: requiredTextSchema,
+  lastName: idSchema,
 })
 
-function parseSession(input: unknown): string {
-  const r = sessionSchema.safeParse(input)
-  if (!r.success) return "invalid"
-  const s: Session = r.data
-  return `${s.sessionId}/${s.userId}`
-}
+// A schema read after zp is declared, through an alias of its property.
+type Badge = z.infer<typeof badgeSchema>
+
+const badgeId = zp.id
+
+const badgeSchema = z.object({
+  badge: badgeId,
+})
 
 export function main(): void {
-  console.log(parseSession({ sessionId: " s1 ", userId: "u1" }), parseSession({ sessionId: "", userId: "x" }), zp.page(0))
+  const r = personSchema.safeParse({ firstName: " Ana ", lastName: "Paz" })
+  const p: Person | null = r.success ? r.data : null
+  console.log(p ? `${p.firstName} ${p.lastName}` : "invalid", personSchema.safeParse({ firstName: "" }).success, zp.page(0))
+  const b = badgeSchema.safeParse({ badge: "b7" })
+  const badge: Badge | null = b.success ? b.data : null
+  console.log(badge ? badge.badge : "invalid", badgeSchema.safeParse({ badge: "xx" }).success)
 }

@@ -658,11 +658,18 @@ func (c *Checker) binary(e *syntax.BinaryExpr, expected *Type) *Type {
 	case "==", "!=", "===", "!==":
 		switch {
 		case x.Kind == KNull || y.Kind == KNull:
-			other := x
+			other, otherExpr := x, e.X
 			if x.Kind == KNull {
-				other = y
+				other, otherExpr = y, e.Y
 			}
 			if other.Kind != KNullable && other.Kind != KNull && !other.IsReference() {
+				if c.narrowedFromNullable(otherExpr) {
+					// value === null || value === undefined, of a value of
+					// T | null | undefined: null and undefined are one
+					// missing value here, already ruled out.
+					c.Info.NeverNull[e] = true
+					break
+				}
 				c.errorf(e.Pos, "GODE_TYPE_002", "a %s is never null", other)
 			}
 		case x.Kind == KUnknown && isPrimitive(y), y.Kind == KUnknown && isPrimitive(x):
@@ -1562,6 +1569,17 @@ func (c *Checker) callArgs(e *syntax.CallExpr, fn *Func) *Type {
 
 // requiredArgs is the number of arguments a call of fn must pass: optional
 // parameters are nullable, and only trailing ones can be left out.
+// narrowedFromNullable reports whether e reads a variable a check narrowed
+// from a type that may be missing.
+func (c *Checker) narrowedFromNullable(e syntax.Expr) bool {
+	id, ok := e.(*syntax.Ident)
+	if !ok {
+		return false
+	}
+	sym := c.scope.lookup(id.Name)
+	return sym != nil && sym.NarrowedFrom != nil && sym.NarrowedFrom.Type != nil && sym.NarrowedFrom.Type.Kind == KNullable
+}
+
 func requiredArgs(fn *Func) int {
 	required := 0
 	for i, p := range fn.Params {

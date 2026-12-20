@@ -1255,6 +1255,24 @@ func (c *Checker) declareSchemaObject(dep *topVar, pos syntax.Pos) bool {
 	return ok
 }
 
+// objectProp is the value of property name of an object literal (also
+// as const), or nil.
+func objectProp(e syntax.Expr, name string) syntax.Expr {
+	if a, ok := e.(*syntax.AssertExpr); ok && a.Op == "const" {
+		e = a.X
+	}
+	obj, ok := e.(*syntax.ObjectLit)
+	if !ok {
+		return nil
+	}
+	for _, p := range obj.Props {
+		if !p.Spread && p.Key == name {
+			return p.Value
+		}
+	}
+	return nil
+}
+
 // zodIdents calls f with the names a schema's expression reads.
 func zodIdents(e syntax.Expr, f func(string)) {
 	switch x := e.(type) {
@@ -1278,14 +1296,51 @@ func zodIdents(e syntax.Expr, f func(string)) {
 	}
 }
 
-// isZodExpr reports whether e is a chain of calls on z.
+// isZodExpr reports whether e is a chain of calls on z, also on another
+// schema of the module (const name = zp.requiredText, of an object of
+// schemas, or const name = other).
 func (c *Checker) isZodExpr(e syntax.Expr) bool {
+	return c.isZodExprDepth(e, 0)
+}
+
+func (c *Checker) isZodExprDepth(e syntax.Expr, depth int) bool {
+	if depth > 8 {
+		return false
+	}
 	for {
 		switch f := e.(type) {
 		case *syntax.Ident:
 			sym := c.module.syms[f.Name]
+			if sym == nil {
+				if top := c.topVars[f.Name]; top != nil && top.stmt.Const && top.stmt.Value != nil {
+					return c.isZodExprDepth(top.stmt.Value, depth+1)
+				}
+			}
+			if sym != nil && IsZodSchema(sym.Type) {
+				// A schema declared already, as an alias of another.
+				return true
+			}
 			return sym != nil && sym.Kind == SymLib && sym.Type.Lib == LibZod
 		case *syntax.MemberExpr:
+			if id, ok := f.X.(*syntax.Ident); ok && c.module.syms[id.Name] != nil {
+				// zp.requiredText, of zp declared already: its property's
+				// type.
+				if t := NonNull(c.module.syms[id.Name].Type); t != nil && t.Kind == KStruct {
+					for _, fld := range t.Struct.Fields {
+						if fld.Name == f.Name {
+							return IsZodSchema(fld.Type)
+						}
+					}
+				}
+			}
+			if id, ok := f.X.(*syntax.Ident); ok && c.module.syms[id.Name] == nil {
+				// zp.requiredText, of a const object of schemas.
+				if top := c.topVars[id.Name]; top != nil && top.stmt.Const {
+					if prop := objectProp(top.stmt.Value, f.Name); prop != nil {
+						return c.isZodExprDepth(prop, depth+1)
+					}
+				}
+			}
 			e = f.X
 		case *syntax.CallExpr:
 			e = f.Fn

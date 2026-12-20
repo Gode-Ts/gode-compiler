@@ -225,6 +225,10 @@ type MemberInfo struct {
 
 // Info is everything the emitter needs to know about a checked program.
 type Info struct {
+	// NeverNull are comparisons with null of a value narrowed from one
+	// that may be missing, to what is not: always false (=== null) or
+	// always true (!== null).
+	NeverNull map[*syntax.BinaryExpr]bool
 	// ClientRefs are client components used as values, as icon={Star}:
 	// the index of each, which the browser makes the component.
 	ClientRefs map[*syntax.Ident]int
@@ -755,6 +759,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 			IndexMembers:      map[*syntax.IndexExpr]*syntax.MemberExpr{},
 			News:              map[*syntax.NewExpr]*FuncInfo{},
 			ClientRefs:        map[*syntax.Ident]int{},
+			NeverNull:         map[*syntax.BinaryExpr]bool{},
 			CtorNews:          map[*syntax.NewExpr]*CtorNew{},
 			CtorCalls:         map[*syntax.CallExpr]*CtorNew{},
 			GoNews:            map[*syntax.NewExpr]*Type{},

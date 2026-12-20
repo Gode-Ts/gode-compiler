@@ -1688,7 +1688,14 @@ func (c *converter) stmt(n *tree_sitter.Node) Stmt {
 	case "class_declaration", "abstract_class_declaration":
 		return c.unsupportedStmt(n, "class")
 	case "function_declaration":
-		return c.unsupportedStmt(n, "nested function declaration (use a top-level function)")
+		// function set(key: string, value: string) { ... } in a
+		// function: a const of an arrow, where it is written.
+		fd := c.funcDecl(n, false, false)
+		if fd == nil || len(fd.TypeParams) > 0 || fd.Generator || fd.Body == nil {
+			return c.unsupportedStmt(n, "nested generic or generator function declaration (use a top-level function)")
+		}
+		return &VarStmt{Pos: fd.Pos, Const: true, Name: fd.Name,
+			Value: &ArrowFunc{Pos: fd.Pos, Async: fd.Async, Params: fd.Params, Result: fd.Result, Body: fd.Body}}
 	}
 	c.unsupported(n, "statement")
 	return nil

@@ -1050,8 +1050,14 @@ implements (the instance it was made of) and a generic class
 (`handler instanceof ZentraCommandHandlerBase`: an instance of any of
 its instances, or of a class under one).
 `symbol.toString()` is `Symbol(description)`.
+A function declared in a function's body (`function set(key: string,
+value: string | null) { ... }`) is a const of an arrow, where it is
+written: it reads and writes the variables declared before it. A
+parameter of `T | null | undefined` checked with `value === null ||
+value === undefined` takes the second check too.
 
-Not supported yet: generic arrows, `any`, unions of other
+Not supported yet: generic or generator functions declared in a
+function's body, generic arrows, `any`, unions of other
 types besides `T | null`, primitive unions, literal unions,
 discriminated unions and their mixes with primitives, and
 async callbacks of built-in methods other than in `Promise.all(xs.map(...))`.
