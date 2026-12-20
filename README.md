@@ -45,7 +45,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
 - `Partial<T>`, `Required<T>`, `Readonly<T>`, `Pick<T, "a" | "b">` and
   `Omit<T, "a">` of the program's object types; `interface B extends A,
   Pick<C, "x">` (generic ones too) has their properties, then its own
-  (also when `A`, through the types of its properties, names `B`),
+  (also when `A`, through the types of its properties, names `B`; an
+  `interface B extends A {}` that adds nothing is `A`, so an `A` passes
+  as a `B`),
   and its values are values of the first interface it extends, the same
   objects (Go embeds that struct): a `Person` passes as a `Named`, a
   `Person[]` as a new `Named[]` of the same objects, and setting a
@@ -66,6 +68,8 @@ Generated Go keeps TypeScript semantics where the languages differ:
 - `x?.y` tested as a condition narrows `x`, and `x.y`: after `if
   (!cfg?.port) return`, `cfg.port` is a number. `m.groups` of a match
   narrows as a property does (`if (!m || !m.groups) continue`).
+  `x?.kind === event.type`, of a value that is never undefined, narrows
+  `x` where it holds.
 - `K extends keyof T` and `T[K]` in the program's generic functions and
   methods: a call with a property's name, `prop(s, "size")` or
   `emit("saved", payload)`, makes an instance with `K` that name, where
@@ -585,7 +589,10 @@ Generated Go keeps TypeScript semantics where the languages differ:
   A callback that changes what it does not declare (assigns it, pushes to
   it, calls a method or a function value) runs on one element after
   another instead, in order, where Node interleaves them at each await.
-  `return f()` of an async `f` returns what it resolves to.
+  `return f()` of an async `f` returns what it resolves to, and so does
+  an arrow `(id) => this.render(id)` (an async method, or a property
+  holding an async function) where a function returning a `Promise` is
+  expected.
   `await new Promise((resolve) => setTimeout(resolve, ms))`, and a `sleep`
   helper written as a function or a top-level arrow returning it, waits as
   setTimeout, unless the context ends first. A helper returning
@@ -1285,7 +1292,11 @@ order, so it holds the `Result` it settles to: `okAsync(v)` and
 without being `async`, and `await` gives its `Result` (`match` and
 `unwrapOr` give their value). Its `map`, `mapErr`, `andThen` and `orElse`
 give a `ResultAsync`, and their callback may return a `Result` or a
-`ResultAsync`; `result.asyncAndThen(f)` chains a `Result` into one:
+`ResultAsync` (`return errAsync(e)` beside `return r.map(...)`: the two
+join). A `map` callback that returns only `undefined` gives a Result of
+nothing, and one that returns an object literal where the function
+returns `ResultAsync<Summary, E>` returns a `Summary`.
+`result.asyncAndThen(f)` chains a `Result` into one:
 
 ```ts
 byId(id: string): ResultAsync<Item, Error> {

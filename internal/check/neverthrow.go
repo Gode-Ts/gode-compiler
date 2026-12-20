@@ -260,7 +260,19 @@ func (c *Checker) resultMethod(e *syntax.CallExpr, recv *Type, method string) *T
 		// raises what it throws.
 		c.noteCall(e.Pos, c.valueCallee)
 		want := &Type{Kind: KFunc, Func: &Func{Params: []*Type{p}, Names: []string{"v"}}}
+		if exp := c.resultExpected[e]; method == "map" && exp != nil && IsResultLike(exp) {
+			// return r.map(() => ({ ... })) of a function returning a
+			// ResultAsync<Summary, E>: the callback returns a Summary.
+			if v := ResultValue(exp); v != nil && v.Kind != KInvalid && v.Kind != KUnknown && !isNeverT(v) && v.Kind != KVoid {
+				want.Func.Result = v
+			}
+		}
 		ft := c.expr(arg, want)
+		if ft.Kind == KFunc && ft.Func.Result != nil && ft.Func.Result.Kind == KNull && ft.Func.Result.Undef && !ft.Func.Result.Null && method == "map" {
+			// map(() => { push(v); return undefined }): a Result of
+			// nothing.
+			ft = &Type{Kind: KFunc, Func: &Func{Params: ft.Func.Params, Names: ft.Func.Names, Result: Void, Async: ft.Func.Async}}
+		}
 		if ft.Kind == KFunc && ft.Func.Result != nil && ft.Func.Result.Kind == KVoid && (method == "map" || method == "match") {
 			// map(() => { log() }): a Result of nothing, as of a
 			// Result<void> read by (value) => value.
@@ -393,6 +405,30 @@ func (c *Checker) resultMethod(e *syntax.CallExpr, recv *Type, method string) *T
 	}
 	c.args(e.Args)
 	return Invalid
+}
+
+// joinedResults is the Result the returns rs of a callback give, all
+// Results that join; nil when they are not.
+func joinedResults(rs []*Type) *Type {
+	var out *Type
+	for _, r := range rs {
+		if r.Kind == KInvalid {
+			continue
+		}
+		if !IsResultLike(r) {
+			return nil
+		}
+		if out == nil {
+			out = r
+			continue
+		}
+		j, ok := joinResultTypes(out, r)
+		if !ok {
+			return nil
+		}
+		out = j
+	}
+	return out
 }
 
 // joinResultTypes is the type of a value that is an a or a b: never

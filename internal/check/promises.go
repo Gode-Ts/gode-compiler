@@ -118,6 +118,30 @@ func (c *Checker) awaitBody(e *syntax.ArrowFunc, always bool) {
 
 // asyncCallee reports whether e calls an async function of the program.
 func (c *Checker) asyncCallee(e *syntax.CallExpr) bool {
+	if m, ok := e.Fn.(*syntax.MemberExpr); ok && !m.Optional {
+		// this.renderPage(id), repo.load(id): an async method, or a
+		// property holding an async function.
+		x, ok := m.X.(*syntax.Ident)
+		if !ok {
+			return false
+		}
+		sym := c.scope.lookup(x.Name)
+		if sym == nil || sym.Type == nil {
+			return false
+		}
+		t := NonNull(sym.Type)
+		if ci := ClassOf(t); ci != nil {
+			if fi := ci.Method(m.Name); fi != nil {
+				return fi.Type.Async
+			}
+		}
+		if t.Kind == KStruct {
+			if f := fieldNamed(t.Struct, m.Name); f != nil && NonNull(f.Type).Kind == KFunc {
+				return NonNull(f.Type).Func.Async
+			}
+		}
+		return false
+	}
 	id, ok := e.Fn.(*syntax.Ident)
 	if !ok {
 		return false

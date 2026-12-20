@@ -1039,6 +1039,14 @@ func (c *Checker) resolveNamed(name string, pos syntax.Pos) *Type {
 		nt.resolved = c.resolveType(nt.decl.Type)
 		return nt.resolved
 	}
+	if te := nt.decl.Type; te != nil && te.Kind == syntax.TypeObject && nt.module == "" && !nt.decl.Declare && len(te.Fields) == 0 && len(nt.decl.Extends) == 1 && len(nt.decl.TypeParams) == 0 {
+		// interface A extends B {}: B itself, as TypeScript lets a B
+		// pass as an A.
+		if t := c.resolveType(nt.decl.Extends[0]); t.Kind == KStruct && t.Struct.Class == nil && !t.Struct.External {
+			nt.resolved = t
+			return t
+		}
+	}
 	if nt.decl.Type != nil && nt.decl.Type.Kind == syntax.TypeObject {
 		st := &Struct{Name: name, GoName: c.typeGoName(name), External: nt.decl.Declare, Incomplete: nt.decl.Type.Incomplete}
 		if nt.goName != "" {
@@ -3576,6 +3584,18 @@ func (c *Checker) narrowing(cond syntax.Expr, want bool) []*Symbol {
 				}
 				if sym := c.narrowTypeof(e.Y, e.X); sym != nil {
 					return []*Symbol{sym}
+				}
+				// x?.kind === event.type holds, of a value that is never
+				// undefined: x is there.
+				for _, side := range [][2]syntax.Expr{{e.X, e.Y}, {e.Y, e.X}} {
+					m, ok := side[0].(*syntax.MemberExpr)
+					if !ok || !m.Optional {
+						continue
+					}
+					id, ok := m.X.(*syntax.Ident)
+					if other := c.Info.Types[side[1]]; ok && other != nil && other.Kind != KNullable && other.Kind != KNull && other.Kind != KInvalid && other.Kind != KUnknown && !isNullLit(side[1]) {
+						return c.narrowIdent(id)
+					}
 				}
 				return nil
 			}

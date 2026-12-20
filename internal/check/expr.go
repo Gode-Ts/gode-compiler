@@ -2070,8 +2070,13 @@ func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type
 					result = r
 				}
 			}
+			if joined := joinedResults(c.fn.inferred); joined != nil {
+				// return errAsync(e) beside return r.map(...): the
+				// Result of both, as neverthrow's types join them.
+				result = joined
+			}
 			for _, r := range c.fn.inferred {
-				if !Identical(r, result) && r.Kind != KInvalid && !isNeverT(r) {
+				if !Identical(r, result) && r.Kind != KInvalid && !isNeverT(r) && !(IsResultLike(r) && IsResultLike(result)) {
 					c.errorf(e.Pos, "GODE_TYPE_002", "all returns of a callback must have one type")
 					break
 				}
