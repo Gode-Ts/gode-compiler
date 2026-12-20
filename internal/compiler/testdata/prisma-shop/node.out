@@ -1,0 +1,32 @@
+created ana@example.com Ana vip true 0 0 string true
+createMany 3
+findMany [{"email":"ana@example.com","name":"Ana","visits":0,"tags":["vip"]},{"email":"bruno@example.com","name":"Bruno","visits":0,"tags":[]},{"email":"carla@example.com","name":null,"visits":0,"tags":[]}]
+findUnique Ana T2 3
+findUnique none true
+order 1 PAID 120.5 null 2026-03-01T12:30:00.000Z 2026-03-10T00:00:00.000Z A-1x2@10.25 B-2x1@100
+order 2 PENDING 15 gift 2026-03-02T08:00:00.000Z null 
+profile {"city":"Montevideo","langs":["es","en"]}
+some PAID [{"email":"ana@example.com","tenantId":"t1"}]
+none [{"email":"carla@example.com"},{"email":"bruno@example.com"}]
+counts 2 1 2 1
+page [{"email":"bruno@example.com"},{"email":"carla@example.com"}]
+aggregate {"_sum":{"quantity":3,"price":110.25},"_avg":{"price":55.125},"_count":{"_all":2},"_min":{"sku":"A-1"},"_max":{"price":100}}
+groupBy PENDING:1:15 PAID:1:120.5
+queryRaw [{"n":3,"tenant":"t1"}]
+queryRaw sql [{"email":"ana@example.com"}]
+update 2 new {"plan":"pro"} 4.5 true
+updateMany 1
+upsert Dora 0 1
+connect 3 bruno@example.com PENDING 9.99
+cancelled 1
+inside 1
+tx error rollback please
+after rollback 0
+committed 7 1
+dup P2002 {"modelName":"Customer","target":["tenantId","email"]}
+missing update P2025
+missing find P2025
+missing delete P2025
+deleted ana@example.com 0 0
+deleteMany 1
+executeRaw 2

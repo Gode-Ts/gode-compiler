@@ -258,6 +258,9 @@ type Info struct {
 	// UsesSQLite is set when the program uses gode:sqlite, whose Go needs
 	// modernc.org/sqlite.
 	UsesSQLite bool
+	// UsesPrisma is set when the program uses a Prisma client, whose Go
+	// needs github.com/lib/pq.
+	UsesPrisma bool
 	// SetupCalls are calls of functions of the program at the top level
 	// of a gopress app, run as it is built.
 	SetupCalls []*syntax.CallExpr
@@ -520,6 +523,8 @@ type fieldWrite struct {
 }
 
 type Checker struct {
+	// prismaPayloads are the GetPayload types of Prisma clients, by name.
+	prismaPayloads map[string]prismaPayloadRef
 	// lateExtends are the interfaces resolved while one they extend was,
 	// by its name: they take its properties once it is.
 	lateExtends map[string][]lateExtend
@@ -777,6 +782,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 	c.topVars = map[string]*topVar{}
 	c.fileVars = map[string][]*syntax.VarStmt{}
 	c.topFuncs = map[string]topFunc{}
+	c.prismaPayloads = prismaPayloadRefs(files)
 	for _, f := range files {
 		for _, stmt := range f.Stmts {
 			if v, ok := stmt.(*syntax.VarStmt); ok && c.topVars[v.Name] == nil {
@@ -1331,6 +1337,13 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 		if te.Name == "keyof" && len(te.Args) == 1 {
 			// keyof Events: the names of its properties.
 			return c.keyType(te)
+		}
+		if te.Name == "__GodeJSON" {
+			return JSONArg
+		}
+		if ref, ok := c.prismaPayloads[te.Name]; ok {
+			// Prisma.OrderGetPayload<{ include: { lines: true } }>.
+			return c.prismaPayloadType(te, ref.schema, ref.model, ref.suffix)
 		}
 		if (te.Name == "Parameters" || te.Name == "ReturnType") && len(te.Args) == 1 && c.named[te.Name] == nil {
 			// Parameters<typeof f>, ReturnType<typeof f>: of a function

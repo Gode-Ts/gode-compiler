@@ -96,6 +96,11 @@ func (pkg *workspacePkg) parse(path string) *parsedFile {
 	}
 	pf := &parsedFile{}
 	pkg.parsed[path] = pf
+	if pc := prismaVirtual(path); pc != nil {
+		// gode's Prisma client.
+		pf.f, pf.diags = parsePrismaClient(pc)
+		return pf
+	}
 	src, err := os.ReadFile(path)
 	if alt, ok := providedSource(pkg, path); ok {
 		src, err = alt, nil
@@ -105,6 +110,10 @@ func (pkg *workspacePkg) parse(path string) *parsedFile {
 		return pf
 	}
 	pf.f, pf.diags = syntax.Parse(path, src)
+	if pf.f != nil {
+		_, ds := prismaImports(pf.f)
+		pf.diags = append(pf.diags, ds...)
+	}
 	if pf.f != nil && pkg.linked {
 		pf.diags = leaveOutUnsupported(pkg, pf.f, pf.diags)
 	}
@@ -1037,6 +1046,9 @@ func sourcePath(base string) string {
 	}
 	for _, p := range try {
 		if st, err := os.Stat(p); err == nil && !st.IsDir() && (strings.HasSuffix(p, ".ts") || strings.HasSuffix(p, ".tsx") || strings.HasSuffix(p, ".mts")) {
+			return p
+		}
+		if prismaVirtual(p) != nil {
 			return p
 		}
 	}

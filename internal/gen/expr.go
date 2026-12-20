@@ -992,7 +992,7 @@ func (g *gen) coalesce(e *syntax.BinaryExpr, t *check.Type) string {
 			}
 		}
 		g.line("if v, ok := %s.Lookup(%s); %s {", m, key, present)
-		g.line("%s = %s", tmp, g.convert("v", elem, t))
+		g.line("%s = %s", tmp, g.narrowTo("v", elem, t))
 		g.line("} else {")
 		g.line("%s = %s", tmp, g.valueAs(e.Y, t))
 		g.line("}")

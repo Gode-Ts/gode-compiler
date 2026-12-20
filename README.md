@@ -486,6 +486,18 @@ Generated Go keeps TypeScript semantics where the languages differ:
 - The files of a program import each other by name,
   `import { listTasks } from "./lib/db"`: they share one namespace, so an
   import may not rename a name, and a file has no default import.
+  `import * as ns from "./lib/db"` reads its names as `ns.listTasks`,
+  `new ns.Store()`, `x instanceof ns.DbError` and `ns.Row` as a type, as
+  long as `ns` is not used as a value of its own.
+- `process`: `process.env.NAME` (a `Record<string, string | undefined>` of
+  the environment, read when the program starts), `process.argv`,
+  `process.cwd()`, `process.exit(code)`, `process.exitCode`,
+  `process.uptime()`, `platform`, `arch`, `pid`, and the listener budget
+  packages set (`getMaxListeners`/`setMaxListeners`). `process.on(...)`
+  keeps no listener: signals and events are not delivered.
+- A callback that returns nothing where a generic one is expected, as
+  `db.run(async (tx) => { ... })` of `run<R>(fn: (tx) => Promise<R>)`,
+  makes `R` `void`.
 - `gode:sqlite`: `import { Database } from "gode:sqlite"`, then
   `new Database("app.db")` (or `":memory:"`), `db.exec(sql)`,
   `db.run(sql, ...params)` giving `{ changes, lastInsertRowid }`,
@@ -1438,6 +1450,61 @@ output, where pino's default stream writes them a moment later. A
 format string with arguments (`info("%s ok", name)`), transports,
 `destination`, serializers, redaction, mixins and custom levels are not
 supported.
+
+## Prisma
+
+A program that imports a client `prisma generate` wrote, as
+`import { PrismaClient, Prisma, type Customer } from "../.generated/prisma/shop/index"`
+(a directory with its `schema.prisma` and `index.d.ts`), does not run
+Prisma's engine: gode reads the schema and writes the client in
+TypeScript of its own, whose queries are Go (database/sql with
+`github.com/lib/pq`, which godec lists in `gode_npm.json`). Only
+PostgreSQL datasources are supported.
+
+```ts
+const prisma = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL })
+const ana = await prisma.customer.findUnique({
+  where: { tenantId_email: { tenantId, email } },
+  include: { orders: { include: { lines: true }, orderBy: { placedAt: "desc" } } },
+})
+await prisma.$transaction(async (tx) => {
+  await tx.order.update({ where: { id }, data: { status: "PAID", total: new Prisma.Decimal("120.50") } })
+})
+const rows = await prisma.$queryRaw<Row[]>`SELECT ... WHERE "tenantId" = ${tenantId}`
+```
+
+Each call's result has the type Prisma gives it, from its `select`,
+`include`, `omit` and `_count` (a model's row, `| null` of `findFirst`
+and `findUnique`, an array of `findMany`, `{ count }` of the `*Many`
+writes, the keys asked of `aggregate`, `groupBy` and `count`), and
+`Prisma.<Model>GetPayload<{ include: ... }>` names the same type. The
+objects match Prisma's, key for key: `DateTime` is a `Date`, `Decimal` a
+`Prisma.Decimal` (`toString`, `toNumber`, `toFixed`, `toJSON`), `Json`
+`unknown`, enums their string unions, which the client also exports as
+objects (`Role.ADMIN`).
+
+The delegates have `findMany`, `findFirst`, `findUnique` (and their
+`OrThrow`), `create`, `createMany`, `createManyAndReturn`, `update`,
+`updateMany`, `upsert`, `delete`, `deleteMany`, `count`, `aggregate` and
+`groupBy`; `where` has `AND`/`OR`/`NOT`, compound uniques, the scalar
+filters (`equals`, `not`, `in`, `notIn`, `lt`/`lte`/`gt`/`gte`,
+`contains`/`startsWith`/`endsWith` with `mode: "insensitive"`, `has`,
+`hasSome`, `hasEvery`, `isEmpty`) and the relation filters (`some`,
+`none`, `every`, `is`, `isNot`); writes take the nested relation writes
+(`connect`, `create`, `createMany`, `connectOrCreate`, `disconnect`,
+`set`, `update`, `updateMany`, `upsert`, `delete`, `deleteMany`) and the
+number and list operations (`increment`, `decrement`, `multiply`,
+`divide`, `push`). Defaults made by the client (`cuid()`, `uuid()`,
+`nanoid()`, `now()`, `@updatedAt`) are made by gode's. The client also has
+`$transaction(async (tx) => ...)` with `isolationLevel`, `maxWait` and
+`timeout`, `$queryRaw`, `$executeRaw` (tagged, or of a `Prisma.sql`, with
+`Prisma.join`, `Prisma.raw` and `Prisma.empty`), `$queryRawUnsafe`,
+`$executeRawUnsafe`, `$connect` and `$disconnect`, and `Prisma.dmmf`
+gives the schema's models and enums. Errors are thrown as Prisma's
+classes (`Prisma.PrismaClientKnownRequestError` with its `code` and
+`meta`: `P2002` with its `target`, `P2003`, `P2025`, ...). The array form
+of `$transaction`, `$extends`, `cursor`, `distinct` and middleware are not
+supported yet.
 
 ## Workspaces (monorepos)
 

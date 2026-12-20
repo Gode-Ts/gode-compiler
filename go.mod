@@ -6,6 +6,7 @@ toolchain go1.24.4
 
 require (
 	github.com/evanw/esbuild v0.28.2
+	github.com/lib/pq v1.10.9
 	github.com/tree-sitter/go-tree-sitter v0.24.0
 	github.com/tree-sitter/tree-sitter-typescript v0.23.2
 )

@@ -1167,6 +1167,7 @@ func (c *Checker) methodCall(e *syntax.CallExpr, fn *syntax.MemberExpr, recv *Ty
 			c.errorf(fn.Pos, "GODE_SUBSET_001", "method %s() on %s is not supported", fn.Name, recv)
 		case KStruct:
 			if ci := classOf(recv); ci != nil {
+				c.prismaTypeArgs(e, fn, ci)
 				if t, ok := c.classMethodCall(e, fn, ci, awaited); ok {
 					return t
 				}
@@ -1578,6 +1579,7 @@ func (c *Checker) argsFor(pos syntax.Pos, args []syntax.Expr, fn *Func) *Type {
 // ---- object and array literals, arrows ----
 
 func (c *Checker) object(e *syntax.ObjectLit, expected *Type) *Type {
+	expected = jsonArgTarget(expected, false)
 	target := expected
 	if target != nil {
 		target = NonNull(target)
@@ -1712,6 +1714,7 @@ func (c *Checker) structLiteral(e *syntax.ObjectLit, target *Type) *Type {
 }
 
 func (c *Checker) array(e *syntax.ArrayLit, expected *Type) *Type {
+	expected = jsonArgTarget(expected, true)
 	if expected == pairHint && len(e.Elems) == 2 && !slices.ContainsFunc(e.Elems, isSpread) {
 		// [k, v] where entries are expected: a pair.
 		return TupleOf(c.expr(e.Elems[0], nil), c.expr(e.Elems[1], nil))

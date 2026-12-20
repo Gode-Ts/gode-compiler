@@ -1,6 +1,8 @@
 package syntax
 
 import (
+	"github.com/Gode-Ts/gode-compiler/internal/prisma"
+
 	"fmt"
 	"strings"
 
@@ -9,6 +11,7 @@ import (
 
 // ClassDecl is a class of the program.
 type ClassDecl struct {
+	prisma   *prisma.Schema
 	Pos      Pos
 	Name     string
 	Exported bool
@@ -263,3 +266,10 @@ func (c *converter) decorators(n *tree_sitter.Node) []Expr {
 
 // IteratorMethod names the method [Symbol.iterator] of a class.
 const IteratorMethod = "@@iterator"
+
+// Prisma is the schema of the Prisma client the class is of (a model's
+// delegate), which gode writes; nil for others.
+func (d *ClassDecl) Prisma() *prisma.Schema { return d.prisma }
+
+// SetPrisma marks the class as one of the Prisma client of s.
+func (d *ClassDecl) SetPrisma(s *prisma.Schema) { d.prisma = s }

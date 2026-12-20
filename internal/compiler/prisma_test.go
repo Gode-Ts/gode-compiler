@@ -1,0 +1,185 @@
+package compiler_test
+
+import (
+	"database/sql"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	_ "github.com/lib/pq"
+
+	"github.com/Gode-Ts/gode-compiler/internal/compiler"
+	"github.com/Gode-Ts/gode-compiler/internal/config"
+)
+
+// copyTree copies the directory src into dst.
+func copyTree(t *testing.T, src, dst string) {
+	t.Helper()
+	err := filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(src, path)
+		if info.IsDir() {
+			return os.MkdirAll(filepath.Join(dst, rel), 0o755)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(dst, rel), data, 0o644)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestNamespaceImports: import * as ns of a file of the program, its
+// functions, classes (new, instanceof) and types read as ns.X.
+func TestNamespaceImports(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a Go program")
+	}
+	result := compiler.CompileDir(filepath.Join("testdata", "nsimport", "src"), config.Default().WithPackage("main"))
+	if result.Diagnostics.HasErrors() {
+		t.Fatal(result.Diagnostics.String())
+	}
+	want := "SELECT ? + ? 2\nhi a@b\nADMIN USER\nP2002 dup\n"
+	if got := string(buildAndRun(t, t.TempDir(), result)); got != want {
+		t.Errorf("output:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// TestProcess: Node's process, its env, argv and cwd().
+func TestProcess(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a Go program")
+	}
+	dir := t.TempDir()
+	src := `const greeting = process.env.GODE_TEST_GREETING ?? "none"
+const missing = process.env.GODE_TEST_MISSING ?? "unset"
+
+export function main(): void {
+  console.log(greeting, missing, process.argv.length >= 2, process.cwd().length > 0, typeof process.pid)
+  process.setMaxListeners(process.getMaxListeners() + 5)
+  console.log(process.getMaxListeners(), process.platform.length > 0)
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "main.ts"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	result := compiler.CompileDir(dir, config.Default().WithPackage("main"))
+	if result.Diagnostics.HasErrors() {
+		t.Fatal(result.Diagnostics.String())
+	}
+	t.Setenv("GODE_TEST_GREETING", "hola")
+	if got, want := string(buildAndRun(t, t.TempDir(), result)), "hola unset true true number\n15 true\n"; got != want {
+		t.Errorf("output: %q, want %q", got, want)
+	}
+}
+
+// TestPrismaClient compiles a program of a client `prisma generate` wrote,
+// from its schema, and runs it on GODE_TEST_POSTGRES_URL: its output is
+// that of Prisma's own client on the same database (node.out).
+func TestPrismaClient(t *testing.T) {
+	base := os.Getenv("GODE_TEST_POSTGRES_URL")
+	if base == "" {
+		t.Skip("GODE_TEST_POSTGRES_URL is not set")
+	}
+	if testing.Short() {
+		t.Skip("builds a Go program")
+	}
+	app := t.TempDir()
+	copyTree(t, filepath.Join("testdata", "prisma-shop"), app)
+	result := compiler.CompileDir(filepath.Join(app, "src"), config.Default().WithPackage("main"))
+	if result.Diagnostics.HasErrors() {
+		t.Fatal(result.Diagnostics.String())
+	}
+	if v := result.GoRequires["github.com/lib/pq"]; v == "" {
+		t.Errorf("GoRequires = %v: the program needs the PostgreSQL driver", result.GoRequires)
+	}
+	// A schema of its own, with the tables `prisma db push` made.
+	ddl, err := os.ReadFile(filepath.Join("..", "prisma", "testdata", "shop", "schema.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dsn := base
+	if !strings.Contains(dsn, "sslmode=") {
+		if strings.Contains(dsn, "?") {
+			dsn += "&sslmode=disable"
+		} else {
+			dsn += "?sslmode=disable"
+		}
+	}
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	const schema = "gode_prisma_client_test"
+	for _, q := range []string{"DROP SCHEMA IF EXISTS " + schema + " CASCADE", "CREATE SCHEMA " + schema} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	defer db.Exec("DROP SCHEMA IF EXISTS " + schema + " CASCADE")
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec("SET LOCAL search_path TO " + schema); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(strings.ReplaceAll(string(ddl), "public.", "")); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	url := base
+	if strings.Contains(url, "?") {
+		url += "&schema=" + schema
+	} else {
+		url += "?schema=" + schema
+	}
+
+	root := t.TempDir()
+	sum, err := os.ReadFile(filepath.Join("..", "..", "go.sum"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pqSum []string
+	for _, l := range strings.Split(string(sum), "\n") {
+		if strings.HasPrefix(l, "github.com/lib/pq ") {
+			pqSum = append(pqSum, l)
+		}
+	}
+	write := func(name, content string) {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("go.mod", "module run\n\ngo 1.22\n\nrequire github.com/lib/pq "+result.GoRequires["github.com/lib/pq"]+"\n")
+	write("go.sum", strings.Join(pqSum, "\n")+"\n")
+	write("main.go", result.Go+"\nfunc main() {\nif err := Main(context.Background()); err != nil {\npanic(err)\n}\n}\n")
+	build := exec.Command("go", "build", "-o", "prog", ".")
+	build.Dir = root
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("go build: %v\n%s", err, out)
+	}
+	run := exec.Command(filepath.Join(root, "prog"))
+	run.Env = append(os.Environ(), "SHOP_DATABASE_URL="+url)
+	got, err := run.CombinedOutput()
+	if err != nil {
+		t.Fatalf("go program: %v\n%s", err, got)
+	}
+	want, err := os.ReadFile(filepath.Join("testdata", "prisma-shop", "node.out"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(want) {
+		t.Errorf("output differs from Prisma's\n--- prisma\n%s--- gode\n%s", want, got)
+	}
+}

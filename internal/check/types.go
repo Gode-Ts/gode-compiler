@@ -93,6 +93,10 @@ type Type struct {
 	Match bool
 	// HTML marks a KString of HTML, a React node (see jsx.go).
 	HTML bool
+	// JSONArg marks the KUnknown of an argument that is JSON (a Prisma
+	// query's): an object literal given it is a Record of JSONArg, an
+	// array literal an array of it, whatever their shapes.
+	JSONArg bool
 	// GoT is the Go type of a KGo.
 	GoT types.Type
 	// Zod is what a zod schema reads, for a KLib of zod.

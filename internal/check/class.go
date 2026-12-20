@@ -691,7 +691,8 @@ func (c *Checker) instanceOf(e *syntax.BinaryExpr) *Type {
 		c.Info.NarrowTypes[e] = DateT
 		return Bool
 	}
-	if gc := c.genericClasses[id.Name]; ok && gc != nil {
+	if ok && c.genericClasses[id.Name] != nil {
+		gc := c.genericClasses[id.Name]
 		if sym := c.scope.lookup(id.Name); sym != nil && sym.Kind == SymClass {
 			// handler instanceof ZentraCommandHandlerBase, of a generic
 			// class: an instance of any of its instances.

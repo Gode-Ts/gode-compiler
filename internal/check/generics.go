@@ -500,6 +500,16 @@ func (c *Checker) infer(pos syntax.Pos, te *syntax.TypeExpr, t *Type, bind map[s
 		}
 		if t.Kind == KFunc && t.Func.Result != nil && t.Func.Result.Kind != KVoid {
 			c.infer(pos, te.Result, t.Func.Result, bind, vars)
+		} else if t.Kind == KFunc && t.Func.Result != nil && te.Result != nil {
+			// A callback that returns nothing, as tx => { ... } of
+			// (tx) => Promise<R>: R is void.
+			r := te.Result
+			if r.Kind == syntax.TypeName && r.Name == "Promise" && len(r.Args) == 1 {
+				r = r.Args[0]
+			}
+			if r.Kind == syntax.TypeName && vars[r.Name] && bind[r.Name] == nil {
+				bind[r.Name] = Void
+			}
 		}
 		if n := len(te.Params); t.Kind == KFunc && n > 0 && !t.Func.Rest {
 			// (...args: A) => R of a function of fixed parameters: A is

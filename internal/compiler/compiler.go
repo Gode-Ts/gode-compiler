@@ -165,6 +165,12 @@ func compileOnce(sources []sourceFile, cfg config.Config, srcDir string, npmDirs
 	if result.Diagnostics.HasErrors() {
 		return result, linked, asked
 	}
+	// Generated Prisma clients the program imports: gode's.
+	files, prismaDiags := prismaProgramFiles(files)
+	result.Diagnostics = append(result.Diagnostics, prismaDiags...)
+	if prismaDiags.HasErrors() {
+		return result, linked, asked
+	}
 	var gonextRoutes []gen.GonextRoute
 	app := ""
 	if cfg.Framework == "gonext" || cfg.Framework == "" {
@@ -227,6 +233,14 @@ func compileOnce(sources []sourceFile, cfg config.Config, srcDir string, npmDirs
 		file, diags := syntax.Parse(filepath.Join(srcDir, check.NextFile), []byte(check.NextSource))
 		if diags.HasErrors() {
 			panic(fmt.Sprintf("the next library does not parse: %v", diags))
+		}
+		files = append(files, file)
+	}
+	if check.ReadsProcess(files) {
+		// Node's process is TypeScript of its own, added to the program.
+		file, diags := syntax.Parse(filepath.Join(srcDir, check.ProcessFile), []byte(check.ProcessSource))
+		if diags.HasErrors() {
+			panic(fmt.Sprintf("process does not parse: %v", diags))
 		}
 		files = append(files, file)
 	}
@@ -324,6 +338,9 @@ func compileOnce(sources []sourceFile, cfg config.Config, srcDir string, npmDirs
 	if len(client) > 0 {
 		result.Client = client
 		goRequires[npm.GojaModule] = npm.GojaVersion
+	}
+	if info.UsesPrisma {
+		goRequires[gen.PrismaGoModule] = gen.PrismaGoVersion
 	}
 	if info.UsesSQLite {
 		goRequires[SQLiteGoModule] = SQLiteGoVersion

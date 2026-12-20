@@ -63,6 +63,7 @@ func Parse(path string, src []byte) (*File, diagnostics.List) {
 	directives(file)
 	c.dynamicImports(file)
 	c.globalVars(file)
+	ResolveNamespaceImports(file)
 	return file, c.diags
 }
 

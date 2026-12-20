@@ -3,6 +3,8 @@
 // diagnostics at the exact place in the user's file.
 package syntax
 
+import "github.com/Gode-Ts/gode-compiler/internal/prisma"
+
 // Pos is a 1-based line and column (in bytes) in a source file.
 type Pos struct {
 	Line int `json:"line"`
@@ -110,6 +112,7 @@ type ModuleDecl struct {
 // TypeDecl is a type alias or an interface, or, in declarations of npm
 // packages, a class.
 type TypeDecl struct {
+	prisma   *prisma.Schema
 	Pos      Pos
 	Name     string
 	Exported bool
@@ -606,3 +609,10 @@ type YieldExpr struct {
 }
 
 func (e *YieldExpr) ExprPos() Pos { return e.Pos }
+
+// Prisma is the schema of the Prisma client the type is of (a model's
+// GetPayload), which gode writes; nil for others.
+func (d *TypeDecl) Prisma() *prisma.Schema { return d.prisma }
+
+// SetPrisma marks the type as one of the Prisma client of s.
+func (d *TypeDecl) SetPrisma(s *prisma.Schema) { d.prisma = s }
