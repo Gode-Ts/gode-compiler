@@ -56,6 +56,20 @@ func (l *loader) export(name string, e *entity) error {
 			l.out.Opaque[name] = strings.Join(slices.Compact(l.opaqueWhy), "; ")
 		}
 	}()
+	if l.component(e) {
+		// A React component: a value a Next.js app renders in the
+		// browser, which the program does not call.
+		if l.out.Components == nil {
+			l.out.Components = map[string]bool{}
+		}
+		l.out.Components[name] = true
+		l.out.Consts = append(l.out.Consts, &syntax.VarStmt{Const: true, Name: name, Exported: true, Type: named("unknown")})
+		l.out.ExportedConsts[name] = true
+		if name == "default" {
+			l.out.Default = "default"
+		}
+		return nil
+	}
 	// A class merged with a namespace is still the class: the namespace
 	// holds types its members use, as LRUCache.Options.
 	isClass := e.typ != nil && e.typ.Kind == syntax.DeclType && e.typ.TypeDecl != nil && e.typ.TypeDecl.Class
@@ -152,6 +166,51 @@ func (l *loader) export(name string, e *entity) error {
 		l.out.ExportedConsts[name] = true
 	}
 	return nil
+}
+
+// componentTypes are React's types of components.
+var componentTypes = map[string]bool{"FC": true, "FunctionComponent": true, "VFC": true, "ComponentType": true,
+	"ForwardRefExoticComponent": true, "MemoExoticComponent": true, "NamedExoticComponent": true,
+	"ExoticComponent": true, "LazyExoticComponent": true, "ComponentClass": true}
+
+// component reports whether e is a React component: a const of one of
+// React's types of components, also through aliases (LucideIcon), or of
+// one and more (FC<P> & { displayName: string }).
+func (l *loader) component(e *entity) bool {
+	if e == nil || e.vars == nil || e.vars.Type == nil || len(e.funcs) > 0 {
+		return false
+	}
+	return l.componentType(e.vars.Type, e.scope, 0)
+}
+
+func (l *loader) componentType(t *syntax.TypeExpr, s *fileScope, depth int) bool {
+	if t == nil || depth > 6 {
+		return false
+	}
+	switch t.Kind {
+	case syntax.TypeIntersection:
+		for _, m := range t.Members {
+			if l.componentType(m, s, depth+1) {
+				return true
+			}
+		}
+		return false
+	case syntax.TypeName:
+		base := t.Name
+		if i := strings.LastIndex(base, "."); i >= 0 {
+			base = base[i+1:]
+		}
+		if componentTypes[base] {
+			return true
+		}
+		if strings.Contains(t.Name, ".") {
+			return false
+		}
+		if e := l.lookup(s, t.Name); e != nil && e.typ != nil && e.typ.TypeDecl != nil && !e.typ.TypeDecl.Class {
+			return l.componentType(e.typ.TypeDecl.Type, e.scope, depth+1)
+		}
+	}
+	return false
 }
 
 func reason(d *syntax.Decl) string {

@@ -353,6 +353,10 @@ func NullableOf(t *Type) *Type {
 
 // NonNull strips null and undefined from t.
 func NonNull(t *Type) *Type {
+	if t == nil {
+		// A type not known where it is read, reported there.
+		return Invalid
+	}
 	if t.Kind == KNullable {
 		return t.Elem
 	}

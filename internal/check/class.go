@@ -933,6 +933,19 @@ func (c *Checker) newClass(e *syntax.NewExpr, ci *ClassInfo) *Type {
 	if ci.Abstract {
 		c.errorf(e.Pos, "GODE_TYPE_002", "cannot create an instance of the abstract class %s", ci.Name)
 	}
+	if ci.Ctor == nil && ci.Decl != nil {
+		// new C(...) in a function whose result a type reads (typeof f),
+		// checked before the classes' members: C's, now.
+		saved := c.path
+		c.path = ci.path
+		c.programClassMembers(ci, ci.Decl)
+		c.path = saved
+	}
+	if ci.Ctor == nil {
+		c.errorf(e.Pos, "GODE_TYPE_001", "new %s, of a class not known yet here (a function a type reads with typeof); give the function a return type", ci.Name)
+		c.args(e.Args)
+		return ci.Type
+	}
 	c.Info.News[e] = ci.Ctor
 	c.noteCall(e.Pos, ci.Ctor)
 	c.argsFor(e.Pos, e.Args, ci.Ctor.Type)

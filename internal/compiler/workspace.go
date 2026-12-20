@@ -627,6 +627,13 @@ func (w *workspace) rewrite(f *syntax.File) []*syntax.File {
 		bind := func(name, as string) {
 			ref, ok := table[name]
 			if !ok {
+				if src := pkg.npmStar(entry, map[string]bool{}); src != "" {
+					// export * from "an npm package": the name is the
+					// package's.
+					ref, ok = exportRef{npmSource: src, npmName: name}, true
+				}
+			}
+			if !ok {
 				w.diags = append(w.diags, diagnostics.Errorf(f.Path, pos, "GODE_BIND_003", "%s has no export %q", imp.Source, name))
 				return
 			}
@@ -1320,7 +1327,7 @@ func (pkg *workspacePkg) exportsOf(path string, seen map[string]bool) map[string
 		out[w] = exportRef{local: pkg.nameFor(path, w), file: path}
 	}
 	for _, fd := range f.Funcs {
-		if fd.Exported {
+		if fd.Exported && !strings.Contains(fd.Name, ".") {
 			declare(fd.Name)
 		}
 	}
@@ -1424,6 +1431,33 @@ func (pkg *workspacePkg) exportsOf(path string, seen map[string]bool) map[string
 	return out
 }
 
+// npmStar is the npm package the package's file path re-exports all of,
+// export * from "@untitledui/icons", itself or through the files it
+// re-exports all of; "" if none.
+func (pkg *workspacePkg) npmStar(path string, seen map[string]bool) string {
+	f := pkg.parse(path).f
+	if f == nil || seen[path] {
+		return ""
+	}
+	seen[path] = true
+	for _, re := range f.ReExports {
+		if !re.All {
+			continue
+		}
+		if bareImport(re.Source) {
+			return re.Source
+		}
+		if relativeSource(re.Source) {
+			if t := sourcePath(filepath.Join(filepath.Dir(path), re.Source)); t != "" {
+				if s := pkg.npmStar(t, seen); s != "" {
+					return s
+				}
+			}
+		}
+	}
+	return ""
+}
+
 // reExported are the files path re-exports, and those they do, for
 // import * as ns, which reads them all.
 func (pkg *workspacePkg) reExported(path string, seen map[string]bool) []string {
@@ -1452,7 +1486,10 @@ func topNames(f *syntax.File) map[string]bool {
 		}
 	}
 	for _, fd := range f.Funcs {
-		add(fd.Name)
+		if !strings.Contains(fd.Name, ".") {
+			// Not Table.Cell, a member of Table.
+			add(fd.Name)
+		}
 	}
 	for _, td := range f.Types {
 		add(td.Name)

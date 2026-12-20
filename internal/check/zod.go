@@ -145,10 +145,20 @@ func (c *Checker) zodTypeRef(te *syntax.TypeExpr, name string) *Type {
 			return Invalid
 		}
 		s := c.resolveType(te.Args[0])
+		if s == nil {
+			c.errorf(te.Pos, "GODE_TYPE_001", "z.%s of %s, whose type is not known here", name, te.Args[0].Name)
+			return Invalid
+		}
 		if !IsZodSchema(s) {
 			if s.Kind != KInvalid {
 				c.errorf(te.Pos, "GODE_TYPE_001", "z.%s needs the type of a schema, as z.%s<typeof User>, not %s", name, name, s)
 			}
+			return Invalid
+		}
+		if s.Zod == nil || name == "input" && s.Zod.In == nil || name != "input" && s.Zod.Out == nil {
+			// A schema whose type is not known yet, as one read by a type
+			// of a class before its module's variables are.
+			c.errorf(te.Pos, "GODE_TYPE_001", "z.%s of a schema whose type is not known here; give the schema a type, or write the type", name)
 			return Invalid
 		}
 		if name == "input" {

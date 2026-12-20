@@ -185,7 +185,9 @@ func renderable(t *Type) bool {
 // children: <>children</> }).
 func (c *Checker) jsxComponent(e *syntax.JSXElement) *Type {
 	var fn syntax.Expr = &syntax.Ident{Pos: e.TagPos, Name: e.Tag}
-	if parts := strings.Split(e.Tag, "."); len(parts) > 1 {
+	if parts := strings.Split(e.Tag, "."); len(parts) > 1 && c.module.syms[e.Tag] == nil {
+		// <Table.Cell>: a member of Table, unless a component is
+		// declared by that name (a package's client component).
 		fn = &syntax.Ident{Pos: e.TagPos, Name: parts[0]}
 		for _, p := range parts[1:] {
 			fn = &syntax.MemberExpr{Pos: e.TagPos, X: fn, Name: p}
@@ -198,7 +200,9 @@ func (c *Checker) jsxComponent(e *syntax.JSXElement) *Type {
 		return b
 	}
 	mark := len(c.diags)
+	c.jsxTag = true
 	ft := c.expr(fn, nil)
+	c.jsxTag = false
 	c.diags = c.diags[:mark]
 	if ft.Kind != KFunc {
 		if ft.Kind != KInvalid {

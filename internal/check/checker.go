@@ -225,6 +225,9 @@ type MemberInfo struct {
 
 // Info is everything the emitter needs to know about a checked program.
 type Info struct {
+	// ClientRefs are client components used as values, as icon={Star}:
+	// the index of each, which the browser makes the component.
+	ClientRefs map[*syntax.Ident]int
 	// ClassRefs are the classes the program uses as values.
 	ClassRefs []*ClassRef
 	Types     map[syntax.Expr]*Type
@@ -523,6 +526,9 @@ type fieldWrite struct {
 }
 
 type Checker struct {
+	// jsxTag is set while a JSX element's tag is read: a component
+	// there is called, not a value.
+	jsxTag bool
 	// prismaPayloads are the GetPayload types of Prisma clients, by name.
 	prismaPayloads map[string]prismaPayloadRef
 	// awaitExpected is the type expected of await call, by the call.
@@ -748,6 +754,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 			SelfRefs:          map[*syntax.VarStmt]bool{},
 			IndexMembers:      map[*syntax.IndexExpr]*syntax.MemberExpr{},
 			News:              map[*syntax.NewExpr]*FuncInfo{},
+			ClientRefs:        map[*syntax.Ident]int{},
 			CtorNews:          map[*syntax.NewExpr]*CtorNew{},
 			CtorCalls:         map[*syntax.CallExpr]*CtorNew{},
 			GoNews:            map[*syntax.NewExpr]*Type{},
@@ -1375,6 +1382,20 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 				return Invalid
 			}
 			if te.Name == "ReturnType" {
+				if fn.Func.Result == nil {
+					// ReturnType<typeof f>, of f's result inferred from
+					// its body, read before it is checked: now.
+					if q := te.Args[0]; q.Kind == syntax.TypeQuery && len(q.Args) == 0 {
+						c.declareEarly(q.Name)
+						if fi := c.funcs[q.Name]; fi != nil && fi.Type == fn.Func {
+							c.funcResult(fi)
+						}
+					}
+					if fn.Func.Result == nil {
+						c.errorf(te.Pos, "GODE_TYPE_001", "ReturnType of a function whose result is not known here; give the function a return type")
+						return Invalid
+					}
+				}
 				if fn.Func.Async {
 					c.errorf(te.Pos, "GODE_TYPE_001", "ReturnType of an async function, a Promise, is not supported; write the type it resolves to")
 					return Invalid
@@ -4186,6 +4207,12 @@ func (c *Checker) narrowPath(m *syntax.MemberExpr) []*Symbol {
 
 // narrowedMember reads a.b where a check narrowed it.
 func (c *Checker) narrowedMember(e *syntax.MemberExpr, t *Type) *Type {
+	if t == nil {
+		// A property of a type being read when it is read, as one a
+		// function's result reads through typeof.
+		c.errorf(e.Pos, "GODE_TYPE_001", "the type of %s is not known here (a type that reads itself, through typeof or a function's result)", describe(e))
+		return Invalid
+	}
 	if t.Kind == KUnknown {
 		if key := PathKey(e); key != "" {
 			if sym := c.scope.lookup(key); sym != nil && sym.NarrowedFrom != nil && (isPrimitive(sym.Type) || len(t.Members) == 0 && AsFromUnknown(sym.Type)) && Identical(sym.NarrowedFrom.Type, t) {

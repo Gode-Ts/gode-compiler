@@ -1,0 +1,1 @@
+{ "name": "@fx/ui", "private": true, "type": "module", "exports": { ".": "./src/index.ts", "./table": "./src/table.tsx", "./icons": "./src/icons.ts" } }

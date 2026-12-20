@@ -79,6 +79,12 @@ func (g *gen) jsonString(x string, t *check.Type) string {
 }
 
 func init() {
+	helperDefs["godeClientRef"] = helperDef{code: `// godeClientRef is a client component given to another as a value, as
+// icon={Star}: its index, which the browser makes the component.
+type godeClientRef struct {
+	C int ` + "`json:\"__godeC\"`" + `
+}
+`}
 	helperDefs["godeIsland"] = helperDef{imports: []string{"embed", "errors", "fmt", "html", "os", "runtime", "strconv", "sync", "sync/atomic", "github.com/dop251/goja"}, code: godeIslandSrc}
 }
 
@@ -172,6 +178,11 @@ func godeIslandRender(i int, props, slots, url, params string) (string, bool, er
 		return "", false, err
 	}
 	pure := !vm.Get("__godeImpure").ToBoolean()
+	if v := vm.Get("__godeProps"); v != nil && !goja.IsNull(v) && !goja.IsUndefined(v) {
+		// Client components given as server HTML: by their props, in the
+		// one tree the browser hydrates.
+		props = v.String()
+	}
 	tag := "<gode-island data-c=\"" + strconv.Itoa(i) + "\" data-p=\"" + html.EscapeString(props) + "\""
 	if slots != "" {
 		tag += " data-s=\"" + slots + "\""

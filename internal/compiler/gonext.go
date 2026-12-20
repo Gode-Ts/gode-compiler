@@ -791,6 +791,16 @@ func renameWith(f *syntax.File, names map[string]string) {
 			*s = n
 		}
 	}
+	// Table.Cell, a member component: Table is the name.
+	reHead := func(s *string) {
+		if head, rest, ok := strings.Cut(*s, "."); ok {
+			if n, ok := names[head]; ok {
+				*s = n + "." + rest
+			}
+			return
+		}
+		re(s)
+	}
 	seen := map[uintptr]bool{}
 	var walk func(v reflect.Value)
 	walk = func(v reflect.Value) {
@@ -817,7 +827,7 @@ func renameWith(f *syntax.File, names map[string]string) {
 					re(&n.Name)
 				}
 			case *syntax.FuncDecl:
-				re(&n.Name)
+				reHead(&n.Name)
 			case *syntax.Param:
 				re(&n.Name)
 			case *syntax.VarStmt:
@@ -835,7 +845,7 @@ func renameWith(f *syntax.File, names map[string]string) {
 			case *syntax.NewExpr:
 				re(&n.Name)
 			case *syntax.JSXElement:
-				re(&n.Tag)
+				reHead(&n.Tag)
 			case *syntax.TypeDecl:
 				re(&n.Name)
 			case *syntax.ClassDecl:

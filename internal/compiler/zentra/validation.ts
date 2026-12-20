@@ -34,7 +34,11 @@ export abstract class ValidatedCommand {}
 
 export abstract class ValidatedQuery {}
 
-export abstract class ValidatedEntity {}
+// TPrimitives is what toPrimitives() gives in Zentra; a class of no
+// @ZentraEntity extends it as its base, and writes its own create.
+export abstract class ValidatedEntity<TPrimitives = never> {}
+
+export type ValidatedEntityConstructor<TInstance extends object = object> = abstract new (...args: never[]) => TInstance
 
 // The decorators, which gode reads where they are written: never called.
 export function ZentraCommand(_commandName: string): void {}

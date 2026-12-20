@@ -75,6 +75,13 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 				sym = &view
 				c.useSymbol(e, sym)
 			}
+			if sym.Func.Client > 0 && !c.jsxTag {
+				// A client component as a value, given to another, as
+				// icon={Star}: the browser's component, of no type gode
+				// reads.
+				c.Info.ClientRefs[e] = sym.Func.Client - 1
+				return Unknown
+			}
 			c.funcResult(sym.Func)
 			if sym.Func.Declare {
 				c.errorf(e.Pos, "GODE_SUBSET_001", "%s can only be called, not used as a value", e.Name)
@@ -1335,6 +1342,16 @@ func (c *Checker) awaitCall(call *syntax.CallExpr) *Type {
 }
 
 func (c *Checker) userCall(e *syntax.CallExpr, fi *FuncInfo, awaited bool) *Type {
+	if fi.Type != nil {
+		for i, p := range fi.Type.Params {
+			if p == nil {
+				// Its signature reads a type that is being read: the
+				// parameter's type is not known here.
+				c.errorf(e.Pos, "GODE_TYPE_001", "%s: the type of its parameter %d is not known here (a type that reads itself, through typeof or a function's result)", fi.Name, i+1)
+				fi.Type.Params[i] = Invalid
+			}
+		}
+	}
 	if fi.progGeneric != nil {
 		return c.progGenericCall(e, fi, awaited)
 	}
@@ -1548,6 +1565,9 @@ func (c *Checker) callArgs(e *syntax.CallExpr, fn *Func) *Type {
 func requiredArgs(fn *Func) int {
 	required := 0
 	for i, p := range fn.Params {
+		if p == nil {
+			continue
+		}
 		if fn.Rest && i == len(fn.Params)-1 {
 			break
 		}
@@ -1716,6 +1736,13 @@ func (c *Checker) structLiteral(e *syntax.ObjectLit, target *Type) *Type {
 		}
 		set[p.Key] = true
 		ft := field.Type
+		if ft == nil {
+			// A type being read when the literal is checked, as one a
+			// function's result reads through typeof.
+			c.errorf(p.Pos, "GODE_TYPE_001", "the type of the property %q is not known here (a type that reads itself, through typeof or a function's result)", p.Key)
+			c.expr(p.Value, nil)
+			continue
+		}
 		if field.Optional && !target.Struct.External {
 			ft = NullableOf(ft)
 		}

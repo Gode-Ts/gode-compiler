@@ -273,6 +273,13 @@ func compileOnce(sources []sourceFile, cfg config.Config, srcDir string, npmDirs
 		files = append(files, file)
 	}
 	if typings, diags := packageTypings(files, cfg, srcDir, npmPaths); len(typings) > 0 || len(diags) > 0 {
+		if app != "" {
+			// The React components of npm packages: client components.
+			if decl, comps := npmComponents(files, typings, len(client), srcDir); decl != nil {
+				files = append(files, decl)
+				client = append(client, comps...)
+			}
+		}
 		files = append(files, typings...)
 		result.Diagnostics = append(result.Diagnostics, diags...)
 		if diags.HasErrors() {

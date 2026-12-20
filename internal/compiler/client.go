@@ -236,15 +236,25 @@ func packageClientDecl(f *syntax.File, first int) (*syntax.File, []npm.Component
 }
 
 // looseClientDecl declares the components f exports, a "use client" file of
-// a package: functions, and consts of arrows or of forwardRef(...) and
-// memo(...), named with a capital letter. A package's components are
-// typed by React's and other libraries' types, which gode does not read:
-// their props are a Record<string, unknown> that takes any attribute, as
-// JSON; JSX given to them is shown as is.
+// a package: functions, and consts of arrows, of forwardRef(...) and
+// memo(...), of another component (const TableBody = AriaTableBody, also
+// with as) and of an object of components (const TableCard = { Root,
+// Header }), named with a capital letter, exported as declared or in an
+// export { ... } list. The members of a component, Table.Cell of
+// Table.Cell = TableCell, and those of an object of components, are
+// components named so, which JSX names as <Table.Cell>. A package's
+// components are typed by React's and other libraries' types, which gode
+// does not read: their props are a Record<string, unknown> that takes any
+// attribute, as JSON; JSX given to them is shown as is.
 func looseClientDecl(f *syntax.File, first int, location bool) (*syntax.File, []npm.Component, diagnostics.List) {
 	decl := &syntax.File{Path: f.Path, DefaultExport: f.DefaultExport}
 	var comps []npm.Component
-	add := func(pos syntax.Pos, name string, isDefault bool) {
+	declared := map[string]bool{}
+	add := func(pos syntax.Pos, name, export string) {
+		if declared[name] {
+			return
+		}
+		declared[name] = true
 		props := &syntax.TypeExpr{Pos: pos, Kind: syntax.TypeName, Name: "Record", Args: []*syntax.TypeExpr{
 			{Pos: pos, Kind: syntax.TypeName, Name: "string"}, {Pos: pos, Kind: syntax.TypeName, Name: "unknown"}}}
 		out := &syntax.FuncDecl{Pos: pos, Name: name, Exported: true, Declare: true, Client: first + len(comps) + 1,
@@ -254,18 +264,62 @@ func looseClientDecl(f *syntax.File, first int, location bool) (*syntax.File, []
 			out.Async = true
 			out.Result = promiseOf(out.Result)
 		}
-		export := name
-		if isDefault {
-			export = "default"
-		}
 		decl.Funcs = append(decl.Funcs, out)
 		comps = append(comps, npm.Component{File: f.Path, Export: export})
 	}
 	component := func(name string) bool { return name != "" && name[0] >= 'A' && name[0] <= 'Z' }
+	// What the file exports, by the names it declares: as declared, or
+	// in an export { a, b as c } list.
+	exported := map[string][]string{}
+	for _, re := range f.ReExports {
+		if re.Source != "" || re.TypeOnly {
+			continue
+		}
+		for i, n := range re.Names {
+			exported[n] = append(exported[n], re.As[i])
+		}
+	}
+	exportsOf := func(name string, declaredExported bool) []string {
+		var out []string
+		if declaredExported {
+			out = append(out, name)
+		}
+		if f.DefaultExport == name {
+			out = append(out, "default")
+		}
+		return append(out, exported[name]...)
+	}
+	// The members of components: Table.Cell = TableCell.
+	members := map[string][]string{}
+	for _, st := range f.Stmts {
+		if a, ok := st.(*syntax.AssignStmt); ok && a.Op == "=" {
+			if m, ok := a.Target.(*syntax.MemberExpr); ok && component(m.Name) {
+				if id, ok := m.X.(*syntax.Ident); ok {
+					members[id.Name] = append(members[id.Name], m.Name)
+				}
+			}
+		}
+	}
+	declare := func(pos syntax.Pos, name string, names []string, own bool, objMembers []string) {
+		for _, as := range names {
+			if !component(as) && as != "default" {
+				continue
+			}
+			local := as
+			if as == "default" {
+				local = name
+			}
+			if own {
+				add(pos, local, as)
+			}
+			for _, m := range append(append([]string(nil), objMembers...), members[name]...) {
+				add(pos, local+"."+m, as+"."+m)
+			}
+		}
+	}
 	for _, fd := range f.Funcs {
-		isDefault := f.DefaultExport == fd.Name
-		if (fd.Exported || isDefault) && component(fd.Name) {
-			add(fd.Pos, fd.Name, isDefault)
+		if component(fd.Name) {
+			declare(fd.Pos, fd.Name, exportsOf(fd.Name, fd.Exported), true, nil)
 		}
 	}
 	for _, st := range f.Stmts {
@@ -273,12 +327,18 @@ func looseClientDecl(f *syntax.File, first int, location bool) (*syntax.File, []
 		if !ok || !component(v.Name) {
 			continue
 		}
-		isDefault := f.DefaultExport == v.Name
-		if !v.Exported && !isDefault {
+		names := exportsOf(v.Name, v.Exported)
+		if len(names) == 0 {
 			continue
 		}
-		switch x := v.Value.(type) {
-		case *syntax.ArrowFunc:
+		value := v.Value
+		if a, ok := value.(*syntax.AssertExpr); ok {
+			// const Table = TableRoot as typeof TableRoot & { Body: ... }.
+			value = a.X
+		}
+		switch x := value.(type) {
+		case *syntax.ArrowFunc, *syntax.Ident:
+			declare(v.Pos, v.Name, names, true, nil)
 		case *syntax.CallExpr:
 			name := ""
 			switch fn := x.Fn.(type) {
@@ -287,13 +347,30 @@ func looseClientDecl(f *syntax.File, first int, location bool) (*syntax.File, []
 			case *syntax.MemberExpr:
 				name = fn.Name
 			}
-			if name != "forwardRef" && name != "memo" {
-				continue
+			if name == "forwardRef" || name == "memo" {
+				declare(v.Pos, v.Name, names, true, nil)
 			}
-		default:
-			continue
+		case *syntax.ObjectLit:
+			// An object of components, as TableCard = { Root, Header }:
+			// its members are.
+			var keys []string
+			for _, p := range x.Props {
+				if !p.Spread && component(p.Key) {
+					keys = append(keys, p.Key)
+				}
+			}
+			if len(keys) > 0 {
+				declare(v.Pos, v.Name, names, false, keys)
+				for _, as := range names {
+					// The object's name, which an import binds.
+					if component(as) && !declared[as] {
+						declared[as] = true
+						decl.Stmts = append(decl.Stmts, &syntax.VarStmt{Pos: v.Pos, Const: true, Exported: true, Name: as,
+							Type: &syntax.TypeExpr{Pos: v.Pos, Kind: syntax.TypeName, Name: "unknown"}, Value: &syntax.NullLit{Pos: v.Pos}})
+					}
+				}
+			}
 		}
-		add(v.Pos, v.Name, isDefault)
 	}
 	return decl, comps, nil
 }

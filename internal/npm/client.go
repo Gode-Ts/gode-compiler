@@ -183,7 +183,15 @@ func imports(comps []Component) string {
 			file = c.File
 		}
 		file = filepath.ToSlash(file)
-		if c.Export == "default" {
+		if head, member, ok := strings.Cut(c.Export, "."); ok {
+			// Table.Cell: a member of the component, or of the object of
+			// components, the file exports.
+			if head == "default" {
+				fmt.Fprintf(&b, "import C%d_ from %q;\nconst C%d = C%d_.%s;\n", i, file, i, i, member)
+			} else {
+				fmt.Fprintf(&b, "import { %s as C%d_ } from %q;\nconst C%d = C%d_.%s;\n", head, i, file, i, i, member)
+			}
+		} else if c.Export == "default" {
 			fmt.Fprintf(&b, "import C%d from %q;\n", i, file)
 		} else {
 			fmt.Fprintf(&b, "import { %s as C%d } from %q;\n", c.Export, i, file)
@@ -196,15 +204,91 @@ func imports(comps []Component) string {
 	b.WriteString("];\n")
 	// A prop holding server HTML (JSX a server component gave) shows it as
 	// it is.
-	b.WriteString(`function props(json, slots) {
-  const p = JSON.parse(json);
+	b.WriteString(`const entities = { amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: "\u00a0" };
+function unescapeHTML(s) {
+  if (s.indexOf("&") < 0) return s;
+  return s.replace(/&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);/g, (m, e) => {
+    if (e[0] === "#") return String.fromCodePoint(e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10));
+    return entities[e] !== undefined ? entities[e] : m;
+  });
+}
+// A client component given as a value, as icon={Star}: the component.
+function revive(v) {
+  if (v === null || typeof v !== "object") return v;
+  if (typeof v.__godeC === "number") return comps[v.__godeC];
+  if (Array.isArray(v)) { for (let i = 0; i < v.length; i++) v[i] = revive(v[i]); return v; }
+  for (const k in v) v[k] = revive(v[k]);
+  return v;
+}
+// props are the props of a client component, from their JSON (or the
+// object read from it): server HTML a server component gave is shown as
+// it is; server HTML holding client components, as React elements, those
+// components with the rest, so that they are one tree, sharing context.
+function props(json, slots) {
+  const p = revive(typeof json === "string" ? JSON.parse(json) : json);
   if (slots) for (const name of slots.split(",")) {
     if (name[0] === "!") {
       const n = name.slice(1);
       if (typeof p[n] === "string") p[n] = serverAction(JSON.parse(p[n]));
       continue;
     }
-    if (typeof p[name] === "string") p[name] = createElement("gode-slot", { style: { display: "contents" }, dangerouslySetInnerHTML: { __html: p[name] } });
+    const v = p[name];
+    if (typeof v === "string") p[name] = v.indexOf("<") < 0 ? unescapeHTML(v) : createElement("gode-slot", { style: { display: "contents" }, dangerouslySetInnerHTML: { __html: v } });
+    else if (v !== null && typeof v === "object" && Array.isArray(v.$t)) p[name] = v.$t.length === 1 ? toReact(v.$t[0], undefined) : v.$t.map(toReact);
+  }
+  return p;
+}
+// toReact is the React element of a node of compacted server HTML: text;
+// a client component, {i, p, s}; an element holding client components,
+// {t, a, c}; or one holding none, {t, a, h}, its HTML as it is.
+function toReact(n, key) {
+  if (typeof n === "string") return n;
+  if (n.i !== undefined) {
+    const p = props(n.p, n.s);
+    p.key = key;
+    return createElement(comps[n.i], p);
+  }
+  const p = htmlProps(n.t, n.a);
+  p.key = key;
+  if (n.h) p.dangerouslySetInnerHTML = { __html: n.h };
+  return createElement(n.t, p, ...(n.c ? n.c.map(toReact) : []));
+}
+const htmlNames = { class: "className", for: "htmlFor", tabindex: "tabIndex", readonly: "readOnly", maxlength: "maxLength",
+  minlength: "minLength", colspan: "colSpan", rowspan: "rowSpan", autocomplete: "autoComplete", autofocus: "autoFocus",
+  enctype: "encType", crossorigin: "crossOrigin", srcset: "srcSet", "accept-charset": "acceptCharset", "http-equiv": "httpEquiv",
+  contenteditable: "contentEditable", spellcheck: "spellCheck", inputmode: "inputMode", novalidate: "noValidate",
+  formnovalidate: "formNoValidate", allowfullscreen: "allowFullScreen", playsinline: "playsInline", datetime: "dateTime",
+  enterkeyhint: "enterKeyHint", usemap: "useMap", cellpadding: "cellPadding", cellspacing: "cellSpacing", charset: "charSet",
+  "fill-rule": "fillRule", "clip-rule": "clipRule", "stroke-width": "strokeWidth", "stroke-linecap": "strokeLinecap",
+  "stroke-linejoin": "strokeLinejoin", "stroke-dasharray": "strokeDasharray", "stroke-dashoffset": "strokeDashoffset",
+  "stroke-opacity": "strokeOpacity", "fill-opacity": "fillOpacity", "stop-color": "stopColor", "stop-opacity": "stopOpacity",
+  "clip-path": "clipPath", "font-size": "fontSize", "font-weight": "fontWeight", "text-anchor": "textAnchor",
+  "xlink:href": "xlinkHref", "xml:space": "xmlSpace" };
+const htmlBool = new Set(["disabled", "checked", "selected", "readOnly", "required", "hidden", "multiple", "autoFocus", "open",
+  "noValidate", "formNoValidate", "allowFullScreen", "async", "defer", "loop", "muted", "playsInline", "controls", "default",
+  "reversed", "inert", "itemScope"]);
+// htmlProps are the props of an element of server HTML, by its attributes.
+function htmlProps(tag, attrs) {
+  const p = {};
+  for (const k in attrs) {
+    let name = htmlNames[k] || k;
+    let v = attrs[k];
+    if (name === "style") {
+      const style = {};
+      for (const decl of v.split(";")) {
+        const c = decl.indexOf(":");
+        if (c < 0) continue;
+        const prop = decl.slice(0, c).trim();
+        if (!prop) continue;
+        style[prop.startsWith("--") ? prop : prop.replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())] = decl.slice(c + 1).trim();
+      }
+      v = style;
+    } else if (htmlBool.has(name)) {
+      v = true;
+    }
+    if (name === "value" && (tag === "input" || tag === "select" || tag === "textarea")) name = "defaultValue";
+    if (name === "checked" && tag === "input") name = "defaultChecked";
+    p[name] = v;
   }
   return p;
 }
@@ -260,11 +344,128 @@ function serverAction(ref) {
 // hydrates the elements the server rendered them in.
 func ClientBundles(comps []Component, resolveDir string) (ssr, browser []byte, err error) {
 	ssrEntry := imports(comps) + `import { renderToString } from "react-dom/server.browser";
+const voidTags = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]);
+const rawTags = new Set(["script", "style", "textarea", "title"]);
+// parseHTML reads the HTML gode and React write: elements, as
+// {t, a, c, inner}, and text.
+function parseHTML(s) {
+  const root = { c: [] };
+  const stack = [root];
+  let i = 0;
+  const text = (t) => { if (t) stack[stack.length - 1].c.push(unescapeHTML(t)); };
+  while (i < s.length) {
+    const lt = s.indexOf("<", i);
+    if (lt < 0) { text(s.slice(i)); break; }
+    text(s.slice(i, lt));
+    if (s.startsWith("<!--", lt)) { const e = s.indexOf("-->", lt + 4); i = e < 0 ? s.length : e + 3; continue; }
+    if (s[lt + 1] === "!" || s[lt + 1] === "?") { const e = s.indexOf(">", lt); i = e < 0 ? s.length : e + 1; continue; }
+    if (s[lt + 1] === "/") {
+      const gt = s.indexOf(">", lt);
+      const tag = s.slice(lt + 2, gt < 0 ? s.length : gt).trim().toLowerCase();
+      for (let k = stack.length - 1; k > 0; k--) {
+        if (stack[k].t === tag) {
+          for (let m = k; m < stack.length; m++) if (stack[m].inner === undefined) stack[m].inner = s.slice(stack[m].start, lt);
+          stack.length = k;
+          break;
+        }
+      }
+      i = gt < 0 ? s.length : gt + 1;
+      continue;
+    }
+    let j = lt + 1;
+    while (j < s.length && !/[\s/>]/.test(s[j])) j++;
+    const tag = s.slice(lt + 1, j).toLowerCase();
+    if (!tag) { text("<"); i = lt + 1; continue; }
+    const a = {};
+    let selfClosing = false;
+    for (;;) {
+      while (j < s.length && /\s/.test(s[j])) j++;
+      if (j >= s.length) break;
+      if (s[j] === ">") { j++; break; }
+      if (s[j] === "/" ) { selfClosing = s[j + 1] === ">"; j++; continue; }
+      let k = j;
+      while (k < s.length && !/[\s=/>]/.test(s[k])) k++;
+      const name = s.slice(j, k);
+      j = k;
+      let value = "";
+      while (j < s.length && /\s/.test(s[j])) j++;
+      if (s[j] === "=") {
+        j++;
+        while (j < s.length && /\s/.test(s[j])) j++;
+        const q = s[j];
+        if (q === '"' || q === "'") {
+          const e = s.indexOf(q, j + 1);
+          value = s.slice(j + 1, e < 0 ? s.length : e);
+          j = e < 0 ? s.length : e + 1;
+        } else {
+          let e = j;
+          while (e < s.length && !/[\s>]/.test(s[e])) e++;
+          value = s.slice(j, e);
+          j = e;
+        }
+      }
+      if (name) a[name] = unescapeHTML(value);
+    }
+    const node = { t: tag, a, c: [], start: j };
+    stack[stack.length - 1].c.push(node);
+    if (voidTags.has(tag) || selfClosing) { node.inner = ""; i = j; continue; }
+    if (rawTags.has(tag)) {
+      const e = s.toLowerCase().indexOf("</" + tag, j);
+      const end = e < 0 ? s.length : e;
+      node.inner = s.slice(j, end);
+      node.c.push(unescapeHTML(node.inner));
+      const gt = e < 0 ? s.length : s.indexOf(">", e);
+      i = gt < 0 ? s.length : gt + 1;
+      continue;
+    }
+    stack.push(node);
+    i = j;
+  }
+  for (let m = 1; m < stack.length; m++) if (stack[m].inner === undefined) stack[m].inner = s.slice(stack[m].start);
+  return root.c;
+}
+function holdsIsland(n) {
+  return typeof n !== "string" && (n.t === "gode-island" || n.c.some(holdsIsland));
+}
+// compact is server HTML holding client components as the nodes toReact
+// makes React elements of: each client component by its props, not the
+// HTML it was rendered to, which the render of the one holding it
+// renders again.
+function compact(nodes) {
+  const out = [];
+  for (const n of nodes) {
+    if (typeof n === "string") { out.push(n); continue; }
+    if (n.t === "gode-island") {
+      out.push({ i: +n.a["data-c"], p: JSON.parse(n.a["data-p"] || "null") || {}, s: n.a["data-s"] || "" });
+      continue;
+    }
+    if (n.t === "gode-slot") { out.push(...compact(n.c)); continue; }
+    const a = n.a;
+    if (holdsIsland(n)) out.push({ t: n.t, a, c: compact(n.c) });
+    else out.push(n.inner ? { t: n.t, a, h: n.inner } : { t: n.t, a });
+  }
+  return out;
+}
 globalThis.__godeRender = function (i, json, slots, url, params) {
   globalThis.__godeURL = url || null;
   globalThis.__godeParams = params ? JSON.parse(params) : null;
   globalThis.__godeImpure = false;
-  return renderToString(createElement(comps[i], props(json, slots)));
+  globalThis.__godeProps = null;
+  const p = JSON.parse(json);
+  if (slots && p !== null) {
+    let compacted = false;
+    for (const name of slots.split(",")) {
+      const v = p[name];
+      if (name[0] !== "!" && typeof v === "string" && v.indexOf("<gode-island") >= 0) {
+        p[name] = { $t: compact(parseHTML(v)) };
+        compacted = true;
+      }
+    }
+    // The props the browser gets: the client components given, by
+    // their props.
+    if (compacted) globalThis.__godeProps = JSON.stringify(p);
+  }
+  return renderToString(createElement(comps[i], props(p, slots)));
 };
 `
 	browserEntry := imports(comps) + `import { hydrateRoot } from "react-dom/client";

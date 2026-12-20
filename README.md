@@ -604,9 +604,13 @@ Generated Go keeps TypeScript semantics where the languages differ:
   the path is assigned. `typeof` of a value that may be missing is
   `"undefined"` then (`"object"` for `null`).
 - `Parameters<typeof f>` and `ReturnType<typeof f>` of a function of the
-  program (not an async one), and `typeof f<T>` of a generic one, the
-  type of that instance; `[string, ...string[]]`, a nonempty array, is an
-  array. A generic function passed or stored as a value (`{ sortField }`)
+  program (not an async one), also of one declared further on or in
+  another file whose result is inferred from its body, and `typeof f<T>`
+  of a generic one, the type of that instance; `[string, ...string[]]`, a
+  nonempty array, is an array, and in a library's types `[File[],
+  ...unknown[]]` is the elements before the rest.
+- A `type` or `interface` declared in a function's body is the
+  function's own (two functions may declare the same name). A generic function passed or stored as a value (`{ sortField }`)
   is its instance whose type parameters are their defaults or
   constraints.
 - `Number(x)` of a value that may be missing is `NaN` where it is
@@ -1181,11 +1185,34 @@ the browser's bundle has the file, its imports found from the package.
 - The client components of a package (a design system, as
   `@zentra-os/untitledui-design-system`) are the exported functions and
   consts (`export const Button = (props) => ...`, `forwardRef(...)`,
-  `memo(...)`) named with a capital letter of its `"use client"` files.
-  Their props are typed by React's and other libraries' types, which gode
-  does not read: they take any attribute, given to the component as JSON,
-  and JSX given as a prop (`children`, `icon={<i/>}`) is shown as server
-  HTML.
+  `memo(...)`) named with a capital letter of its `"use client"` files,
+  exported as declared or in an `export { Table, TableCard }` list, also
+  as another component (`const TableBody = AriaTableBody`, `const Table =
+  TableRoot as typeof TableRoot & {...}`); the members set on a component
+  (`Table.Cell = TableCell`) and those of an object of components
+  (`const TableCard = { Root, Header }`) are components too, written
+  `<Table.Cell>` and `<TableCard.Root>`. Their props are typed by React's
+  and other libraries' types, which gode does not read: they take any
+  attribute, given to the component as JSON, and JSX given as a prop
+  (`children`, `icon={<i/>}`) is shown as server HTML.
+- The React components of npm packages, as the icons of
+  `@untitledui/icons` or `lucide-react` (exports typed `FC<P>`,
+  `ForwardRefExoticComponent<P>` and React's other types of components,
+  also through aliases as `LucideIcon`), are client components too, also
+  when a package of the workspace re-exports them (`export * from
+  "@untitledui/icons"`). The bundle imports them from the package's own
+  directory, which only the workspace package that depends on it may
+  have.
+- A client component can be given to another as a value, as
+  `icon={Star}` or `items={[{ label, icon: Home }]}`: the browser, and
+  the server's render, get the component.
+- Client components inside others (a server page writing
+  `<Table><Table.Row><Table.Cell>` of client components) are one tree,
+  which React renders and the browser hydrates at once, as in Next.js: the
+  inner ones read the outer ones' context (react-aria's collections, a
+  table's density), and their props cross once, not inside the HTML of
+  each one around them. Text given as `children` is text, with no
+  wrapping element; other server HTML is shown in a `<gode-slot>`.
 
 ### Streaming
 

@@ -22,6 +22,7 @@ import {
   SortField,
   ValidatedCommand,
   ValidatedEntity,
+  type ValidatedEntityConstructor,
   ValidatedQuery,
   ZentraCommand,
   ZentraEntity,
@@ -112,6 +113,7 @@ function show<T>(r: Result<T, Error>, f: (v: T) => string): void {
 
 export function main(): void {
   tasks()
+  receipts()
   more()
   show(AlertEntity.create({ tenantId: "t1", title: "Hi", active: true, contact: "a@b.co" }), (a) => JSON.stringify(a.toPrimitives()))
   show(AlertEntity.create({ tenantId: "", title: "Hi", active: "yes", level: -1, contact: "nope" }), (a) => JSON.stringify(a.toPrimitives()))
@@ -137,4 +139,30 @@ export function more(): void {
   if (e.isOk()) {
     console.log(e.value, e.value.toPrimitives().level)
   }
+}
+
+interface ReceiptInput {
+  id: string
+  userId: string
+}
+
+// A plain entity: it extends ValidatedEntity, and writes its create.
+class ReceiptEntity extends ValidatedEntity<ReceiptInput> {
+  private readonly _id: string
+  constructor(input: ReceiptInput) {
+    super()
+    this._id = `${input.id}/${input.userId}`
+  }
+  get id(): string {
+    return this._id
+  }
+  static override create<C extends ValidatedEntityConstructor>(this: C, input?: unknown): Result<InstanceType<C>, Error> {
+    const data = input as ReceiptInput
+    return ok(new ReceiptEntity(data) as InstanceType<C>)
+  }
+}
+
+export function receipts(): void {
+  const r = ReceiptEntity.create({ id: "r1", userId: "u1" })
+  console.log(r.isOk() ? r.value.id : "err")
 }

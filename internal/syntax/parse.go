@@ -63,6 +63,7 @@ func Parse(path string, src []byte) (*File, diagnostics.List) {
 	}
 	patternParams(file)
 	directives(file)
+	file.Types = append(file.Types, c.local...)
 	c.dynamicImports(file)
 	c.globalVars(file)
 	ResolveNamespaceImports(file)
@@ -290,9 +291,14 @@ func directive(s Stmt) string {
 }
 
 type converter struct {
-	path  string
-	src   []byte
-	diags diagnostics.List
+	// local are the types declared in functions' bodies, moved to the
+	// file's top level under names of their own; blockLocals, those of
+	// the block being read, by the names written.
+	local       []*TypeDecl
+	blockLocals map[string]string
+	path        string
+	src         []byte
+	diags       diagnostics.List
 	// decl is set when reading an npm package's declaration files, which
 	// use more of TypeScript than programs may.
 	decl bool
@@ -1121,6 +1127,12 @@ func (c *converter) typeExpr(n *tree_sitter.Node) *TypeExpr {
 					}
 				case "rest_type", "comment":
 					if el.Kind() == "rest_type" {
+						if inner := namedChildren(el); len(inner) == 1 && (c.text(inner[0]) == "unknown[]" || c.text(inner[0]) == "any[]") {
+							// [files: File[], ...unknown[]], of a library's
+							// result: what is after the elements named is
+							// not read.
+							continue
+						}
 						c.unsupported(el, "rest element in a tuple")
 					}
 				default:
@@ -1465,11 +1477,30 @@ func (c *converter) block(n *tree_sitter.Node) *Block {
 		}
 		return b
 	}
+	saved := c.blockLocals
+	c.blockLocals = nil
 	for _, child := range namedChildren(n) {
 		if s := c.stmt(child); s != nil {
 			b.Stmts = appendStmt(b.Stmts, s)
 		}
 	}
+	if len(c.blockLocals) > 0 {
+		// The block's types, at the top level: the block, and those
+		// types, read them by their names there.
+		names := c.blockLocals
+		rename := func(t *TypeExpr) {
+			if t.Kind == TypeName {
+				if n, ok := names[t.Name]; ok {
+					t.Name = n
+				}
+			}
+		}
+		EachTypeExpr(b, rename)
+		for _, td := range c.local {
+			EachTypeExpr(td, rename)
+		}
+	}
+	c.blockLocals = saved
 	return b
 }
 
@@ -1638,6 +1669,21 @@ func (c *converter) stmt(n *tree_sitter.Node) Stmt {
 			return &TryStmt{Pos: pos, Body: &Block{Pos: pos, Stmts: []Stmt{s}}, Finally: c.block(body)}
 		}
 		return s
+	case "type_alias_declaration", "interface_declaration":
+		// type Outcome = Row | "none", in a function: a type of the file,
+		// named for the function's block alone.
+		tmp := &File{}
+		c.topLevel(tmp, n, false)
+		for _, td := range tmp.Types {
+			name := fmt.Sprintf("%s__local%d", td.Name, len(c.local)+1)
+			if c.blockLocals == nil {
+				c.blockLocals = map[string]string{}
+			}
+			c.blockLocals[td.Name] = name
+			td.Name = name
+			c.local = append(c.local, td)
+		}
+		return nil
 	case "class_declaration", "abstract_class_declaration":
 		return c.unsupportedStmt(n, "class")
 	case "function_declaration":

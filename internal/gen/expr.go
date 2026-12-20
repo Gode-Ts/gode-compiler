@@ -334,6 +334,11 @@ func (g *gen) expr(e syntax.Expr) string {
 }
 
 func (g *gen) ident(e *syntax.Ident) string {
+	if i, ok := g.info.ClientRefs[e]; ok {
+		// A client component as a value: the browser's, by its index.
+		g.helper("godeClientRef")
+		return fmt.Sprintf("godeClientRef{C: %d}", i)
+	}
 	sym := g.info.Uses[e]
 	if sym == nil {
 		panic("gen: unresolved identifier " + e.Name)

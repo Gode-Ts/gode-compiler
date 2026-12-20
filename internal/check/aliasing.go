@@ -183,7 +183,7 @@ func (c *Checker) checkAliases(body *syntax.Block) {
 			if fo, ok := n.(*syntax.ForOfStmt); ok && !fo.In {
 				// for (const row of grid): row is grid's element.
 				for _, sym := range c.Info.Defs[fo] {
-					if NonNull(sym.Type).Kind == KArray {
+					if sym != nil && NonNull(sym.Type).Kind == KArray {
 						shared[sym] = "it is an element of the array it loops over"
 					}
 				}

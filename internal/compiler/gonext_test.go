@@ -325,6 +325,55 @@ func TestGonextWorkspaceClient(t *testing.T) {
 	}
 }
 
+// TestGonextTable: a package's "use client" file that exports its
+// components in a list, as an object of components (TableCard.Root) and as
+// members set on a component (Table.Row = TableRow), as UI libraries do,
+// and an npm package's component (an icon), rendered and given as a value:
+// each is a client component, by the name JSX gives it. Client components
+// inside others are one tree, which React renders and the browser hydrates
+// at once: given by their props, not the HTML they were rendered to.
+func TestGonextTable(t *testing.T) {
+	app, _ := filepath.Abs("testdata/gonext-table/apps/web")
+	cfg := config.Default().WithPackage("main").WithFramework("gonext")
+	cfg.NPMRoot = app
+	result := compiler.CompileDir(filepath.Join(app, "src"), cfg)
+	if result.Diagnostics.HasErrors() {
+		t.Fatalf("diagnostics:\n%s", result.Diagnostics.String())
+	}
+	var comps []string
+	for _, c := range result.Client {
+		comps = append(comps, filepath.Base(c.File)+":"+c.Export)
+	}
+	if got := strings.Join(comps, " "); got != "table.tsx:TableCell table.tsx:TableCard.Root table.tsx:TableCard.Header table.tsx:Table table.tsx:Table.Row table.tsx:Table.Cell fx-icons:Star" {
+		t.Errorf("client components: %s", got)
+	}
+	ssr, browser, err := npm.ClientBundles(result.Client, app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := serveGonext(t, result, map[string][]byte{gen.ClientSSR: ssr, gen.ClientJS: browser}, t.TempDir())
+	resp, err := http.Get(base + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	page := string(b)
+	want := `<body><main>` +
+		`<gode-island data-k="p:/" data-c="6" data-p="{&#34;className&#34;:&#34;s&#34;}"><svg data-icon="star" class="s"></svg></gode-island>` +
+		`<gode-island data-k="p:/" data-c="1" data-p="{&#34;children&#34;:{&#34;$t&#34;:[` +
+		`{&#34;i&#34;:2,&#34;p&#34;:{&#34;title&#34;:&#34;Ventas &amp; más&#34;,&#34;icon&#34;:{&#34;__godeC&#34;:6}},&#34;s&#34;:&#34;&#34;},` +
+		`{&#34;i&#34;:3,&#34;p&#34;:{&#34;children&#34;:{&#34;$t&#34;:[{&#34;i&#34;:4,&#34;p&#34;:{&#34;children&#34;:{&#34;$t&#34;:[` +
+		`{&#34;i&#34;:5,&#34;p&#34;:{&#34;children&#34;:&#34;uno&#34;},&#34;s&#34;:&#34;children&#34;},` +
+		`{&#34;i&#34;:0,&#34;p&#34;:{&#34;children&#34;:&#34;&lt;b&gt;dos&lt;/b&gt; y tres&#34;},&#34;s&#34;:&#34;children&#34;}]}},&#34;s&#34;:&#34;children&#34;}]}},&#34;s&#34;:&#34;children&#34;}]}}" data-s="children">` +
+		`<div class="card"><h3><svg data-icon="star" class="i"></svg>Ventas &amp; más</h3>` +
+		`<table class="t"><tr><td>uno</td><td><gode-slot style="display:contents"><b>dos</b> y tres</gode-slot></td></tr></table></div>` +
+		`</gode-island></main></body>`
+	if !strings.Contains(page, want) {
+		t.Errorf("page:\n%s\nwant:\n%s", page, want)
+	}
+}
+
 // TestGonextClient compiles an app with client components ("use client"),
 // renders them with the stand-in React of its node_modules, and checks the
 // islands the browser hydrates.
