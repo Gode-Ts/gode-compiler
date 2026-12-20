@@ -500,6 +500,11 @@ Generated Go keeps TypeScript semantics where the languages differ:
   `{ name: string; [key: string]: string | number }`, is a
   `Record<string, string | number>`, as each property is one of the
   index's; a template literal type, `` `${N}.list` ``, is a `string`.
+- An instantiation expression, `rows.map(toStored<TSnapshot>)`, is the
+  instance of a generic function of those type arguments, as a value. A
+  static method's `this` parameter, `static create<C extends typeof
+  Entity>(this: C, ...)`, is not a parameter: `C` is the class it is called
+  on, and `InstanceType<C>` what `new` makes of it.
 - `import("./types").Row` and `import("pkg").Box<T>` as types, and
   `export type * from "./types"`. Type arguments of a tagged template,
   ``db.$queryRaw<Row[]>`...` ``, may span lines.
@@ -1551,7 +1556,10 @@ any `node_modules`. It follows the package's relative imports and re-exports
 the npm packages these import are bundled from the package's own
 `node_modules`. Each package's names are its own: two packages may both
 declare a type `Item`, and errors name them as written, in the package's
-file. A package whose entry is a client component file stays JavaScript,
+file. Within a package each file is a module of its own, as in Node: two
+files may declare the same private helper, or export the same name, and a
+file reads its own, or that of the file it imports it from (`import {
+describe as describeOrder } from "../orders/orders"`). A package whose entry is a client component file stays JavaScript,
 and so does one that opts out with `"gode": { "native": false }` in its
 package.json, which is then an npm package.
 
@@ -1632,7 +1640,9 @@ issues, or the instance, whose `toPrimitives()` (and a command's
 `@PostProcess()` copies the data onto the instance and runs
 `afterCreate()`; `@FactoryMethod` changes nothing. Such a class has no
 constructor and no property but those its decorators read (and static
-ones); `ValidatedCommand<T>`'s `T` is the data's own shape (a type of
+ones); one of them may have an initializer and no type, `@Page page = 1`,
+which types it, as Zentra makes the instance without running it (the
+decorator's schema gives the default); `ValidatedCommand<T>`'s `T` is the data's own shape (a type of
 fewer properties is not supported yet). A property typed `T | null |
 undefined` reads `undefined` as `null`, as gode holds both in one value.
 On a class of none of the three, the decorators of its properties and

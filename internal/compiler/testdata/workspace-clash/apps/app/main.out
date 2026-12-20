@@ -1,0 +1,4 @@
+ORD-o1:12
+BIL-F1<ORD-o1:12>
+orders: negative total billing: no invoice
+runtime -3 orders: negative total runtime 4 ok

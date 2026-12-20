@@ -56,8 +56,18 @@ type workspacePkg struct {
 	// declaration of its components, as the program reads it.
 	client func(f *syntax.File) (*syntax.File, diagnostics.List)
 	// woken are the dormant consts woken in files renamed before, to
-	// rename.
-	woken []*syntax.VarStmt
+	// rename, with the files they are of.
+	woken     []*syntax.VarStmt
+	wokenFrom map[*syntax.VarStmt]string
+	// clash are the names declared at the top level of more than one of
+	// the package's files, each its own module: each file's has a name of
+	// its own (see nameFor). tags are the files' numbers, and original
+	// the names written, by the names given.
+	clash    map[string]bool
+	tags     map[string]int
+	original map[string]string
+	// fileMaps are the names each file was renamed with, by path.
+	fileMaps map[string]map[string]string
 }
 
 // exportRef is what a package exports under a name: a name of the
@@ -286,6 +296,10 @@ func (pkg *workspacePkg) wake(path, name string) []string {
 	pf.f.Imports = pf.importsUsed()
 	if pkg.byPath[path] != nil {
 		pkg.woken = append(pkg.woken, v)
+		if pkg.wokenFrom == nil {
+			pkg.wokenFrom = map[*syntax.VarStmt]string{}
+		}
+		pkg.wokenFrom[v] = path
 	}
 	var targets []string
 	for _, imp := range pf.imports {
@@ -527,6 +541,16 @@ func nativeWorkspace(files []*syntax.File, cfg config.Config, srcDir string, npm
 	}
 	out.original = w.original
 	for _, p := range w.pkgs {
+		for _, f := range p.files {
+			// The names a file imports of the package's other files are
+			// renamed in it to theirs (see rename): what it imports
+			// renaming them, import { a as b }, is read by then.
+			for _, imp := range f.Imports {
+				if relativeSource(imp.Source) {
+					imp.Locals = nil
+				}
+			}
+		}
 		out.files = append(out.files, p.files...)
 		out.dirs = append(out.dirs, p.dir)
 		if p.linked {
@@ -1056,35 +1080,86 @@ func sourcePath(base string) string {
 }
 
 // rename gives the top-level names of the package's files from the from-th
-// on its suffix, everywhere in the package.
+// on its suffix, everywhere in the package. A name more than one file
+// declares has a name of each file's (see nameFor): a file reads its own,
+// or that of the file it imports it from.
 func (w *workspace) rename(pkg *workspacePkg, from int) {
 	if pkg.names == nil {
 		pkg.names = map[string]string{}
 	}
+	pkg.scanClashes()
+	given := func(n, g string) {
+		w.original[g] = n
+		pkg.original[g] = n
+	}
 	fresh := map[string]string{}
-	for _, f := range pkg.files[from:] {
+	maps := make([]map[string]string, len(pkg.files))
+	for i, f := range pkg.files[from:] {
+		own := map[string]string{}
 		for n := range topNames(f) {
+			g := pkg.nameFor(f.Path, n)
+			given(n, g)
+			own[n] = g
+			if pkg.clash[n] {
+				continue
+			}
 			if _, ok := pkg.names[n]; !ok {
-				pkg.names[n] = n + pkg.suffix
-				fresh[n] = n + pkg.suffix
-				w.original[n+pkg.suffix] = n
+				pkg.names[n] = g
+				fresh[n] = g
+			}
+		}
+		maps[from+i] = own
+	}
+	for i, f := range pkg.files[from:] {
+		// What the file imports of the package's other files: the names
+		// of the files that declare them.
+		own := maps[from+i]
+		mine := make(map[string]bool, len(own))
+		for n := range own {
+			mine[n] = true
+		}
+		for _, imp := range f.Imports {
+			if !relativeSource(imp.Source) || imp.Namespace != "" {
+				continue
+			}
+			target := sourcePath(filepath.Join(filepath.Dir(f.Path), imp.Source))
+			if target == "" {
+				continue
+			}
+			table := pkg.exportsOf(target, map[string]bool{})
+			bind := func(n, as string) {
+				if ref, ok := table[n]; ok && ref.npmSource == "" && ref.local != "" && !mine[as] {
+					own[as] = ref.local
+				}
+			}
+			if imp.Default != "" {
+				bind("default", imp.Default)
+			}
+			for k, n := range imp.Names {
+				as := n
+				if k < len(imp.Locals) {
+					as = imp.Locals[k]
+				}
+				bind(n, as)
 			}
 		}
 	}
 	for _, v := range pkg.woken {
 		// A const woken in a file renamed before: its name, and the
 		// names it reads.
-		if _, ok := pkg.names[v.Name]; !ok {
-			pkg.names[v.Name] = v.Name + pkg.suffix
-			fresh[v.Name] = v.Name + pkg.suffix
-			w.original[v.Name+pkg.suffix] = v.Name
+		path := pkg.wokenFrom[v]
+		g := pkg.nameFor(path, v.Name)
+		given(v.Name, g)
+		if _, ok := pkg.names[v.Name]; !ok && !pkg.clash[v.Name] {
+			pkg.names[v.Name] = g
+			fresh[v.Name] = g
 		}
 	}
 	woken := pkg.woken
 	pkg.woken = nil
 	defer func() {
 		for _, v := range woken {
-			renameWith(&syntax.File{Stmts: []syntax.Stmt{v}}, pkg.names)
+			renameWith(&syntax.File{Stmts: []syntax.Stmt{v}}, pkg.fileNames(pkg.fileMaps[pkg.wokenFrom[v]]))
 		}
 	}()
 	// Files loaded before see the new names too (a subpath's file may
@@ -1096,9 +1171,119 @@ func (w *workspace) rename(pkg *workspacePkg, from int) {
 			}
 			continue
 		}
-		renameWith(f, pkg.names)
+		if pkg.fileMaps == nil {
+			pkg.fileMaps = map[string]map[string]string{}
+		}
+		pkg.fileMaps[f.Path] = maps[i]
+		renameWith(f, pkg.fileNames(maps[i]))
 	}
 	pkg.exports = map[string]map[string]exportRef{}
+}
+
+// fileNames are the names a file of the package reads: the package's,
+// and own, those it declares or imports of the package's other files.
+func (pkg *workspacePkg) fileNames(own map[string]string) map[string]string {
+	names := make(map[string]string, len(pkg.names)+len(own))
+	for n, g := range pkg.names {
+		names[n] = g
+	}
+	for n, g := range own {
+		names[n] = g
+	}
+	return names
+}
+
+// nameFor is the name in the program of n, declared at the top level of
+// the package's file path: n with the package's suffix, and, if another
+// file declares n too, the file's number.
+func (pkg *workspacePkg) nameFor(path, n string) string {
+	if pkg.clash[n] {
+		if tag, ok := pkg.tags[path]; ok {
+			return fmt.Sprintf("%s%s_%d", n, pkg.suffix, tag)
+		}
+	}
+	return n + pkg.suffix
+}
+
+// writtenName is n, a name of a declaration of the package, as written.
+func (pkg *workspacePkg) writtenName(n string) string {
+	if o, ok := pkg.original[n]; ok {
+		return o
+	}
+	return strings.TrimSuffix(n, pkg.suffix)
+}
+
+// scanClashes reads the top-level names of each of the package's source
+// files, once, for the names more than one of them declares.
+func (pkg *workspacePkg) scanClashes() {
+	if pkg.clash != nil {
+		return
+	}
+	pkg.clash, pkg.tags = map[string]bool{}, map[string]int{}
+	if pkg.original == nil {
+		pkg.original = map[string]string{}
+	}
+	var paths []string
+	_ = filepath.WalkDir(pkg.dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		name := d.Name()
+		if d.IsDir() {
+			if path != pkg.dir && (name == "node_modules" || strings.HasPrefix(name, ".") || name == "dist" || name == "__tests__") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !(strings.HasSuffix(name, ".ts") || strings.HasSuffix(name, ".tsx") || strings.HasSuffix(name, ".mts")) || strings.HasSuffix(name, ".d.ts") {
+			return nil
+		}
+		paths = append(paths, path)
+		return nil
+	})
+	sort.Strings(paths)
+	seen := map[string]int{}
+	for i, path := range paths {
+		pkg.tags[path] = i + 1
+		for n := range pkg.declared(path) {
+			seen[n]++
+		}
+	}
+	for n, k := range seen {
+		if k > 1 {
+			pkg.clash[n] = true
+		}
+	}
+}
+
+// declared are the top-level names of the package's file path, as
+// written.
+func (pkg *workspacePkg) declared(path string) map[string]bool {
+	if pf := pkg.parsed[path]; pf != nil {
+		if pf.f == nil {
+			return nil
+		}
+		out := map[string]bool{}
+		for n := range topNames(pf.f) {
+			out[pkg.writtenName(n)] = true
+		}
+		for n := range pf.dormant {
+			out[n] = true
+		}
+		return out
+	}
+	src, err := os.ReadFile(path)
+	if alt, ok := providedSource(pkg, path); ok {
+		src, err = alt, nil
+	}
+	if err != nil {
+		return nil
+	}
+	f, _ := syntax.Parse(path, src)
+	if f == nil {
+		return nil
+	}
+	return topNames(f)
 }
 
 // exportsOf is what the package's file path exports, by name.
@@ -1115,51 +1300,51 @@ func (pkg *workspacePkg) exportsOf(path string, seen map[string]bool) map[string
 		return out
 	}
 	seen[path] = true
-	suffixed := func(n string) string {
-		if s, ok := pkg.names[n]; ok {
-			return s
-		}
-		return n
+	pkg.scanClashes()
+	// The names in the program of what the file declares, whether it is
+	// renamed by now or not: see nameFor.
+	suffixed := func(n string) string { return pkg.nameFor(path, n) }
+	declare := func(n string) {
+		w := pkg.writtenName(n)
+		out[w] = exportRef{local: pkg.nameFor(path, w), file: path}
 	}
-	// Names are suffixed by now: the declarations carry the new ones.
-	unsuffixed := func(n string) string { return strings.TrimSuffix(n, pkg.suffix) }
 	for _, fd := range f.Funcs {
 		if fd.Exported {
-			out[unsuffixed(fd.Name)] = exportRef{local: fd.Name, file: path}
+			declare(fd.Name)
 		}
 	}
 	for _, td := range f.Types {
 		if td.Exported {
-			out[unsuffixed(td.Name)] = exportRef{local: td.Name, file: path}
+			declare(td.Name)
 		}
 	}
 	for _, cd := range f.Classes {
 		if cd.Exported {
-			out[unsuffixed(cd.Name)] = exportRef{local: cd.Name, file: path}
+			declare(cd.Name)
 		}
 	}
 	for _, ed := range f.Enums {
 		if ed.Exported {
-			out[unsuffixed(ed.Name)] = exportRef{local: ed.Name, file: path}
+			declare(ed.Name)
 		}
 	}
 	for _, s := range f.Stmts {
 		if v, ok := s.(*syntax.VarStmt); ok && v.Exported {
 			if v.Name != "" {
-				out[unsuffixed(v.Name)] = exportRef{local: v.Name, file: path}
+				declare(v.Name)
 			}
 			for _, n := range v.Names {
 				if n != "" {
-					out[unsuffixed(n)] = exportRef{local: n, file: path}
+					declare(n)
 				}
 			}
 		}
 	}
 	for n := range pkg.parse(path).dormant {
-		out[n] = exportRef{local: n + pkg.suffix, file: path, dormant: true}
+		out[n] = exportRef{local: pkg.nameFor(path, n), file: path, dormant: true}
 	}
 	if f.DefaultExport != "" {
-		out["default"] = exportRef{local: f.DefaultExport, file: path}
+		out["default"] = exportRef{local: pkg.nameFor(path, pkg.writtenName(f.DefaultExport)), file: path}
 	}
 	imported := map[string]exportRef{}
 	for _, imp := range f.Imports {
@@ -1214,7 +1399,7 @@ func (pkg *workspacePkg) exportsOf(path string, seen map[string]bool) map[string
 				if v, ok := table[n]; ok {
 					out[re.As[i]] = v
 				} else {
-					out[re.As[i]] = exportRef{local: suffixed(n), file: target}
+					out[re.As[i]] = exportRef{local: pkg.nameFor(target, n), file: target}
 				}
 			}
 		default:

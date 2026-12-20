@@ -224,3 +224,26 @@ func TestGonextReachable(t *testing.T) {
 		t.Errorf("the page's import is not compiled")
 	}
 }
+
+// TestWorkspaceClash: files of a workspace package are modules of their
+// own: two may declare the same private helper or export the same name,
+// and a file reads its own, or that of the file it imports it from, as
+// import { describe as describeOrder } from "../orders/orders".
+// main.out is what the program writes in Node.
+func TestWorkspaceClash(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a Go program")
+	}
+	app, _ := filepath.Abs(filepath.Join("testdata", "workspace-clash", "apps", "app"))
+	cfg := config.Default().WithPackage("main")
+	cfg.NPMRoot = app
+	result := compiler.CompileDir(filepath.Join(app, "src"), cfg)
+	if result.Diagnostics.HasErrors() {
+		t.Fatal(result.Diagnostics.String())
+	}
+	got := buildAndRun(t, t.TempDir(), result)
+	want, _ := os.ReadFile(filepath.Join(app, "main.out"))
+	if string(got) != string(want) {
+		t.Errorf("output differs\n--- node\n%s--- go\n%s", want, got)
+	}
+}

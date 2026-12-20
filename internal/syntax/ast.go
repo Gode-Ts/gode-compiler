@@ -156,6 +156,9 @@ type FuncDecl struct {
 	Generator bool
 	// TypeParams make a generic function: each call checks an instance.
 	TypeParams []*TypeParam
+	// ThisType is the type of a static method's this parameter, which
+	// names the class it is called on: create<C>(this: C, ...).
+	ThisType *TypeExpr
 	// ServerAction marks a Next.js server action: a function of a
 	// "use server" file, or one whose body starts with "use server".
 	ServerAction bool
@@ -437,6 +440,9 @@ type (
 	Ident struct {
 		Pos  Pos
 		Name string
+		// TypeArgs are those of an instantiation expression, f<T> as a
+		// value.
+		TypeArgs []*TypeExpr
 	}
 	NumberLit struct {
 		Pos   Pos

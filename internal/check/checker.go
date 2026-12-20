@@ -1347,6 +1347,23 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 			// Prisma.OrderGetPayload<{ include: { lines: true } }>.
 			return c.prismaPayloadType(te, ref.schema, ref.model, ref.suffix)
 		}
+		if te.Name == "InstanceType" && len(te.Args) == 1 && c.named[te.Name] == nil {
+			// InstanceType<C>: what new makes of a class, or of a
+			// constructor type.
+			switch t := NonNull(c.resolveType(te.Args[0])); {
+			case t.Kind == KClassRef && t.Ref != nil && t.Ref.Class != nil:
+				return t.Ref.Class.Type
+			case t.Kind == KCtor && t.Func != nil:
+				return t.Func.Result
+			case t.Kind == KInvalid:
+				return Invalid
+			case t.Kind == KUnknown:
+				return Unknown
+			default:
+				c.errorf(te.Pos, "GODE_TYPE_001", "InstanceType needs a class, as InstanceType<typeof C>, not %s", t)
+				return Invalid
+			}
+		}
 		if (te.Name == "Parameters" || te.Name == "ReturnType") && len(te.Args) == 1 && c.named[te.Name] == nil {
 			// Parameters<typeof f>, ReturnType<typeof f>: of a function
 			// of the program.

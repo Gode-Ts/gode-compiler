@@ -65,7 +65,7 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 			return Invalid
 		case SymFunc:
 			if sym.Func.progGeneric != nil {
-				inst := c.genericValue(e.Pos, sym.Func)
+				inst := c.genericValueOf(e, sym.Func)
 				if inst == nil {
 					c.errorf(e.Pos, "GODE_SUBSET_001", "generic function %s can only be called; wrap it in an arrow function to pass it", e.Name)
 					return Invalid

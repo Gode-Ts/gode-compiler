@@ -55,8 +55,8 @@ export class AlertEntity extends ValidatedEntity {
 export class CountAlertsQuery extends ValidatedQuery {
   @DateField({ nullishToNull: true }) from!: Date | null
   @DateField({ nullishToNull: true }) to!: Date | null
-  @Page page!: number
-  @PageSize pageSize!: number
+  @Page page = 1
+  @PageSize pageSize = 20
   @SortField(["title", "level"]) sort?: "title" | "level"
 }
 

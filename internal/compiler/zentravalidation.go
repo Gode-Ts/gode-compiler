@@ -305,6 +305,14 @@ func zentraClass(f *syntax.File, cd *syntax.ClassDecl, names map[string]string) 
 		switch {
 		case byName[fd.Name] != nil:
 			if fd.Type == nil {
+				// @Page page = 1: the type of the literal. create(input)
+				// makes the instance with Object.create, so the
+				// initializer never runs; the decorator's schema gives
+				// the default.
+				fd.Type = literalTypeExpr(fd.Value)
+				fd.Value = nil
+			}
+			if fd.Type == nil {
 				errorf(fd.Pos, "%s.%s needs a type", cd.Name, fd.Name)
 				return false, diags
 			}
@@ -495,4 +503,28 @@ func setPos(v reflect.Value, pos syntax.Pos) {
 			setPos(v.Index(i), pos)
 		}
 	}
+}
+
+// literalTypeExpr is the type of a literal initializer: number, string or
+// boolean; nil for another value.
+func literalTypeExpr(e syntax.Expr) *syntax.TypeExpr {
+	name := ""
+	switch e := e.(type) {
+	case *syntax.NumberLit:
+		if !e.BigInt {
+			name = "number"
+		}
+	case *syntax.StringLit:
+		name = "string"
+	case *syntax.BoolLit:
+		name = "boolean"
+	case *syntax.UnaryExpr:
+		if _, ok := e.X.(*syntax.NumberLit); ok && e.Op == "-" {
+			name = "number"
+		}
+	}
+	if name == "" {
+		return nil
+	}
+	return &syntax.TypeExpr{Pos: e.ExprPos(), Kind: syntax.TypeName, Name: name}
 }

@@ -37,7 +37,7 @@ func Parse(path string, src []byte) (*File, diagnostics.List) {
 		return nil, diagnostics.List{diagnostics.Errorf(path, diagnostics.Position{Line: 1, Column: 1}, "GODE_PARSE_001", "invalid TypeScript syntax")}
 	}
 	c := &converter{path: path, src: src}
-	if tree.RootNode().HasError() {
+	if tree.RootNode().HasError() || misreadTags(tree.RootNode(), src) {
 		// tree-sitter does not read the type arguments of a tagged
 		// template, as sql<Row[]>`...`: read without them, and give them
 		// to the template.
@@ -857,6 +857,25 @@ func (c *converter) funcDecl(n *tree_sitter.Node, exported, declare bool) *FuncD
 	return fn
 }
 
+// thisParamType is the type of the this parameter of the parameters n,
+// or nil.
+func (c *converter) thisParamType(n *tree_sitter.Node) *TypeExpr {
+	if n == nil {
+		return nil
+	}
+	for _, p := range namedChildren(n) {
+		if p.Kind() != "required_parameter" {
+			continue
+		}
+		if pattern := p.ChildByFieldName("pattern"); pattern != nil && pattern.Kind() == "this" {
+			if t := p.ChildByFieldName("type"); t != nil {
+				return c.typeAnnotation(t)
+			}
+		}
+	}
+	return nil
+}
+
 func (c *converter) params(n *tree_sitter.Node) []*Param {
 	if n == nil {
 		return nil
@@ -886,6 +905,11 @@ func (c *converter) params(n *tree_sitter.Node) []*Param {
 					param.Type = c.typeAnnotation(t)
 				}
 				out = append(out, param)
+				continue
+			}
+			if pattern != nil && pattern.Kind() == "this" {
+				// static create<C>(this: C, ...): TypeScript's type of
+				// this, not a parameter.
 				continue
 			}
 			name := ""
@@ -1723,6 +1747,20 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 			return &NullLit{Pos: pos, Undefined: true}
 		}
 		return &Ident{Pos: pos, Name: c.text(n)}
+	case "instantiation_expression":
+		// rows.map(toStored<TSnapshot>): the instance of a generic
+		// function, as a value.
+		fn, args := n.ChildByFieldName("function"), n.ChildByFieldName("type_arguments")
+		if inner := namedChildren(n); fn == nil && len(inner) > 0 {
+			fn = inner[0]
+		}
+		if fn != nil && fn.Kind() == "identifier" && args != nil {
+			id := &Ident{Pos: pos, Name: c.text(fn)}
+			for _, a := range namedChildren(args) {
+				id.TypeArgs = append(id.TypeArgs, c.typeExpr(a))
+			}
+			return id
+		}
 	case "undefined":
 		return &NullLit{Pos: pos, Undefined: true}
 	case "jsx_element", "jsx_self_closing_element":
@@ -2218,6 +2256,30 @@ func setTypePos(t *TypeExpr, pos Pos) {
 	for _, p := range t.Params {
 		setTypePos(p.Type, pos)
 	}
+}
+
+// misreadTags reports a tagged template with type arguments that
+// tree-sitter read without an error, but as the tag of what is before it:
+// (t) =>\n t.q<Row[]>`...` as a call of the arrow.
+func misreadTags(root *tree_sitter.Node, src []byte) bool {
+	_, args := tagTypeArgs(src)
+	for at := range args {
+		n := root.DescendantForByteRange(at, at+1)
+		for n != nil && n.Kind() != "template_string" {
+			n = n.Parent()
+		}
+		if n == nil {
+			continue
+		}
+		call := n.Parent()
+		if call == nil || call.Kind() != "call_expression" {
+			return true
+		}
+		if fn := call.ChildByFieldName("function"); fn == nil || fn.Kind() != "instantiation_expression" {
+			return true
+		}
+	}
+	return false
 }
 
 // tagTypeArgs is src with the type arguments of its tagged templates,

@@ -58,8 +58,11 @@ type ClassField struct {
 
 // ClassMethod is a method, getter, setter or the constructor.
 type ClassMethod struct {
-	Pos      Pos
-	Name     string
+	Pos  Pos
+	Name string
+	// ThisType is the type of a this parameter, static create<C>(this:
+	// C, ...), which is not a parameter.
+	ThisType *TypeExpr
 	Kind     string // "method", "get", "set", "constructor"
 	Static   bool
 	Async    bool
@@ -239,6 +242,7 @@ func (c *converter) classMethod(m *tree_sitter.Node) *ClassMethod {
 		cm.TypeParams = c.typeParams(tp)
 	}
 	cm.Params = c.params(m.ChildByFieldName("parameters"))
+	cm.ThisType = c.thisParamType(m.ChildByFieldName("parameters"))
 	if ret := m.ChildByFieldName("return_type"); ret != nil {
 		cm.Result = c.typeAnnotation(ret)
 	}

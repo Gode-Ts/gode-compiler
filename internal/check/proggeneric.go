@@ -191,6 +191,19 @@ func (c *Checker) progGenericCall(e *syntax.CallExpr, tmpl *FuncInfo, awaited bo
 		}
 	}
 	c.zodAsStandard(fd.TypeParams, bind)
+	if t := fd.ThisType; t != nil && t.Kind == syntax.TypeName && len(t.Args) == 0 && vars[t.Name] && bind[t.Name] == nil {
+		// Entity.create(...) of create<C>(this: C, ...): C is the class
+		// it is called on.
+		owner := fd.Name[:max(strings.LastIndex(fd.Name, "."), 0)]
+		if m, ok := e.Fn.(*syntax.MemberExpr); ok {
+			if id, ok := m.X.(*syntax.Ident); ok && c.classes[id.Name] != nil {
+				owner = id.Name
+			}
+		}
+		if ct := c.classRef(owner); owner != "" && ct.Kind != KInvalid {
+			bind[t.Name] = ct
+		}
+	}
 	for _, tp := range fd.TypeParams {
 		if bind[tp.Name] != nil {
 			continue
@@ -411,6 +424,34 @@ func (fi *FuncInfo) Instances() []*FuncInfo {
 		return []*FuncInfo{fi}
 	}
 	return fi.progGeneric.order
+}
+
+// genericValueOf is the instance of a generic function taken as a value:
+// that of its type arguments, written as toStored<T>, or genericValue's.
+func (c *Checker) genericValueOf(e *syntax.Ident, tmpl *FuncInfo) *FuncInfo {
+	if len(e.TypeArgs) == 0 {
+		return c.genericValue(e.Pos, tmpl)
+	}
+	g := tmpl.progGeneric
+	if g.outer != nil || len(e.TypeArgs) > len(g.decl.TypeParams) {
+		return nil
+	}
+	bind := map[string]*Type{}
+	for i, tp := range g.decl.TypeParams {
+		switch {
+		case i < len(e.TypeArgs):
+			bind[tp.Name] = c.resolveType(e.TypeArgs[i])
+		case tp.Default != nil:
+			bind[tp.Name] = c.resolveType(tp.Default)
+		default:
+			return nil
+		}
+	}
+	inst := c.progInstance(e.Pos, tmpl, bind)
+	if inst != nil {
+		c.funcResult(inst)
+	}
+	return inst
 }
 
 // genericValue is the instance of a generic function taken as a value,

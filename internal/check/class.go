@@ -418,7 +418,7 @@ func (c *Checker) programClassMembers(ci *ClassInfo, cd *syntax.ClassDecl) {
 		case m.Static && len(m.TypeParams) > 0 && !m.StaticBlock && m.Kind == "method":
 			// A generic static method is a generic function of the
 			// program named Class.method.
-			fd := &syntax.FuncDecl{Pos: m.Pos, Name: display, Async: m.Async, Params: m.Params, Result: m.Result, Body: m.Body, TypeParams: m.TypeParams}
+			fd := &syntax.FuncDecl{Pos: m.Pos, Name: display, Async: m.Async, Params: m.Params, Result: m.Result, Body: m.Body, TypeParams: m.TypeParams, ThisType: m.ThisType}
 			c.declareGenericAs(fd, ci.GoName+"_"+names.Exported(goLocal(m.Name)))
 		case m.Static:
 			fi := method(m, display, ci.GoName+"_"+names.Exported(goLocal(m.Name)))
