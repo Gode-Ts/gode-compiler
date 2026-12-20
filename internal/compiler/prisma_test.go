@@ -145,31 +145,7 @@ func TestPrismaClient(t *testing.T) {
 		url += "?schema=" + schema
 	}
 
-	root := t.TempDir()
-	sum, err := os.ReadFile(filepath.Join("..", "..", "go.sum"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var pqSum []string
-	for _, l := range strings.Split(string(sum), "\n") {
-		if strings.HasPrefix(l, "github.com/lib/pq ") {
-			pqSum = append(pqSum, l)
-		}
-	}
-	write := func(name, content string) {
-		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write("go.mod", "module run\n\ngo 1.22\n\nrequire github.com/lib/pq "+result.GoRequires["github.com/lib/pq"]+"\n")
-	write("go.sum", strings.Join(pqSum, "\n")+"\n")
-	write("main.go", result.Go+"\nfunc main() {\nif err := Main(context.Background()); err != nil {\npanic(err)\n}\n}\n")
-	build := exec.Command("go", "build", "-o", "prog", ".")
-	build.Dir = root
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build: %v\n%s", err, out)
-	}
-	run := exec.Command(filepath.Join(root, "prog"))
+	run := exec.Command(buildPrismaProgram(t, result))
 	run.Env = append(os.Environ(), "SHOP_DATABASE_URL="+url)
 	got, err := run.CombinedOutput()
 	if err != nil {
@@ -308,6 +284,68 @@ func TestWorkspaceModules(t *testing.T) {
 		t.Fatal(result.Diagnostics.String())
 	}
 	got := buildAndRun(t, t.TempDir(), result)
+	want, _ := os.ReadFile(filepath.Join(app, "main.out"))
+	if string(got) != string(want) {
+		t.Errorf("output differs\n--- node\n%s--- go\n%s", want, got)
+	}
+}
+
+// buildPrismaProgram builds a program of a Prisma client, with the
+// PostgreSQL driver of the module's go.sum, and gives its binary.
+func buildPrismaProgram(t *testing.T, result compiler.Result) string {
+	t.Helper()
+	root := t.TempDir()
+	sum, err := os.ReadFile(filepath.Join("..", "..", "go.sum"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pqSum []string
+	for _, l := range strings.Split(string(sum), "\n") {
+		if strings.HasPrefix(l, "github.com/lib/pq ") {
+			pqSum = append(pqSum, l)
+		}
+	}
+	write := func(name, content string) {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("go.mod", "module run\n\ngo 1.22\n\nrequire github.com/lib/pq "+result.GoRequires["github.com/lib/pq"]+"\n")
+	write("go.sum", strings.Join(pqSum, "\n")+"\n")
+	switch {
+	case strings.Contains(result.Go, "func Main(ctx context.Context) error"):
+		write("main.go", result.Go+"\nfunc main() {\nif err := Main(context.Background()); err != nil {\npanic(err)\n}\n}\n")
+	case strings.Contains(result.Go, "func Main() error"):
+		write("main.go", result.Go+"\nfunc main() {\nif err := Main(); err != nil {\npanic(err)\n}\n}\n")
+	default:
+		write("main.go", result.Go+"\nfunc main() { Main() }\n")
+	}
+	build := exec.Command("go", "build", "-o", "prog", ".")
+	build.Dir = root
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("go build: %v\n%s", err, out)
+	}
+	return filepath.Join(root, "prog")
+}
+
+// TestPrismaPassedOn: a client's type passed on by the files that import
+// it, as export type { PrismaClient } of a unit of work, again by a file
+// that imports it from there, and as an alias of its own name,
+// export type PrismaClient = import("...").PrismaClient.
+func TestPrismaPassedOn(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a Go program")
+	}
+	app := t.TempDir()
+	copyTree(t, filepath.Join("testdata", "prisma-passed-on"), app)
+	result := compiler.CompileDir(filepath.Join(app, "src"), config.Default().WithPackage("main"))
+	if result.Diagnostics.HasErrors() {
+		t.Fatal(result.Diagnostics.String())
+	}
+	got, err := exec.Command(buildPrismaProgram(t, result)).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, got)
+	}
 	want, _ := os.ReadFile(filepath.Join(app, "main.out"))
 	if string(got) != string(want) {
 		t.Errorf("output differs\n--- node\n%s--- go\n%s", want, got)

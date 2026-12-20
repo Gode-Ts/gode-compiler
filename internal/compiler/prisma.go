@@ -161,8 +161,148 @@ func prismaImports(f *syntax.File) ([]*prismaClient, diagnostics.List) {
 		f.Imports = nil
 		renameWith(f, rename)
 		f.Imports = imports
+		// export type { PrismaClient } of the import: gode's, exported
+		// by the name the file's importers read.
+		for _, re := range f.ReExports {
+			if re.Source != "" {
+				continue
+			}
+			for i, n := range re.Names {
+				if p, ok := rename[n]; ok {
+					re.Names[i] = p
+				}
+			}
+		}
 	}
 	return out, diags
+}
+
+// prismaPassedOn makes the program's imports of a Prisma client's names
+// from a file that exports them as it imports them (export type {
+// PrismaClient }, as a unit of work does) imports of the client's: the
+// program's files share their names. It follows files that pass them on
+// again.
+func prismaPassedOn(files []*syntax.File) {
+	byPath := map[string]*syntax.File{}
+	for _, f := range files {
+		if f != nil {
+			byPath[f.Path] = f
+		}
+	}
+	type passed struct{ name, client string }
+	// exported[path][as] is the client's name a file exports as as, and
+	// the client's file.
+	exported := map[string]map[string]passed{}
+	clientOf := func(f *syntax.File, name string) string {
+		for _, imp := range f.Imports {
+			if filepath.Base(imp.Source) != PrismaClientFile {
+				continue
+			}
+			for _, n := range imp.Names {
+				if n == name {
+					return filepath.Join(filepath.Dir(f.Path), imp.Source)
+				}
+			}
+		}
+		return ""
+	}
+	note := func(f *syntax.File) bool {
+		changed := false
+		for _, re := range f.ReExports {
+			if re.Source != "" {
+				continue
+			}
+			for i, n := range re.Names {
+				if !strings.HasPrefix(n, prisma.Prefix) {
+					continue
+				}
+				client := clientOf(f, n)
+				if client == "" {
+					continue
+				}
+				if exported[f.Path] == nil {
+					exported[f.Path] = map[string]passed{}
+				}
+				if _, ok := exported[f.Path][re.As[i]]; !ok {
+					exported[f.Path][re.As[i]] = passed{n, client}
+					changed = true
+				}
+			}
+		}
+		return changed
+	}
+	for _, f := range files {
+		if f != nil {
+			note(f)
+		}
+	}
+	for round := 0; round < 8 && len(exported) > 0; round++ {
+		changed := false
+		for _, f := range files {
+			if f == nil {
+				continue
+			}
+			rename := map[string]string{}
+			var added []*syntax.Import
+			for _, imp := range f.Imports {
+				target := resolveImport(f.Path, imp.Source, "", byPath)
+				if target == nil || exported[target.Path] == nil {
+					continue
+				}
+				var keepNames, keepLocals []string
+				for i, n := range imp.Names {
+					local := n
+					if i < len(imp.Locals) && imp.Locals[i] != "" {
+						local = imp.Locals[i]
+					}
+					p, ok := exported[target.Path][n]
+					if !ok {
+						keepNames = append(keepNames, n)
+						keepLocals = append(keepLocals, local)
+						continue
+					}
+					rel, err := filepath.Rel(filepath.Dir(f.Path), p.client)
+					if err != nil {
+						keepNames = append(keepNames, n)
+						keepLocals = append(keepLocals, local)
+						continue
+					}
+					rel = filepath.ToSlash(rel)
+					if !strings.HasPrefix(rel, ".") {
+						rel = "./" + rel
+					}
+					added = append(added, &syntax.Import{Pos: imp.Pos, Source: rel, Names: []string{p.name}, TypeOnly: true})
+					rename[local] = p.name
+				}
+				if len(keepNames) != len(imp.Names) {
+					imp.Names, imp.Locals = keepNames, keepLocals
+				}
+			}
+			if len(rename) == 0 {
+				continue
+			}
+			imports := f.Imports
+			f.Imports = nil
+			renameWith(f, rename)
+			f.Imports = append(imports, added...)
+			for _, re := range f.ReExports {
+				if re.Source != "" {
+					continue
+				}
+				for i, n := range re.Names {
+					if p, ok := rename[n]; ok {
+						re.Names[i] = p
+					}
+				}
+			}
+			if note(f) {
+				changed = true
+			}
+		}
+		if !changed {
+			break
+		}
+	}
 }
 
 // prismaProgramFiles rewrites the program's imports of Prisma clients,
@@ -195,5 +335,6 @@ func prismaProgramFiles(files []*syntax.File) ([]*syntax.File, diagnostics.List)
 			}
 		}
 	}
+	prismaPassedOn(files)
 	return files, diags
 }

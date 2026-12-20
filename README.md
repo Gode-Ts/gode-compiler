@@ -1562,7 +1562,11 @@ A program that imports a client `prisma generate` wrote, as
 Prisma's engine: gode reads the schema and writes the client in
 TypeScript of its own, whose queries are Go (database/sql with
 `github.com/lib/pq`, which godec lists in `gode_npm.json`). Only
-PostgreSQL datasources are supported.
+PostgreSQL datasources are supported. The client's types may be passed
+on by the files that import them, as a unit of work does: `export type {
+PrismaClient }` of the import, again from a file that imports it from
+there, and `export type PrismaClient = import("...").PrismaClient`, an
+alias by its own name.
 
 ```ts
 const prisma = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL })
