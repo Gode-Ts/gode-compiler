@@ -1,0 +1,3 @@
+# What gode writes when a fixture is compiled by hand (cmpdir, gode
+# build): the tests compile into temporary directories.
+internal/**/testdata/**/out/
