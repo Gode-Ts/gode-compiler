@@ -663,6 +663,12 @@ func (c *Checker) instanceOf(e *syntax.BinaryExpr) *Type {
 	}
 	if ok && id.Name == "Error" && c.classes["Error"] == nil {
 		// Any error is an Error: InstanceOf maps e to nil.
+		if et := MixedError(NonNull(x)); et != nil && IsMixedUnion(NonNull(x)) {
+			// client instanceof Error, of PrismaClient | Error: the error.
+			c.Info.InstanceOf[e] = nil
+			c.Info.NarrowTypes[e] = et
+			return Bool
+		}
 		if from := classOf(NonNull(x)); x.Kind != KError && x.Kind != KInvalid && x.Kind != KUnknown && (from == nil || !from.IsError()) {
 			c.errorf(e.Pos, "GODE_SUBSET_001", "instanceof Error needs an error on the left, not %s", x)
 		}
@@ -715,6 +721,19 @@ func (c *Checker) instanceOf(e *syntax.BinaryExpr) *Type {
 		return Bool
 	}
 	from := classOf(NonNull(x))
+	if u := NonNull(x); MixedError(u) != nil && IsMixedUnion(u) {
+		// client instanceof PrismaClient, of PrismaClient | Error.
+		for _, m := range u.Members {
+			if k := classOf(m); k != nil && (ci.IsA(k) || k.IsA(ci)) {
+				c.Info.InstanceOf[e] = ci
+				c.Info.NarrowTypes[e] = m
+				if ci != k {
+					c.Info.NarrowTypes[e] = ci.Type
+				}
+				return Bool
+			}
+		}
+	}
 	switch {
 	case x.Kind == KInvalid:
 	case x.Kind == KError && ci.IsError():

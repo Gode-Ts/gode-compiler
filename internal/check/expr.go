@@ -358,6 +358,14 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 		if c.fn == nil || !c.fn.async {
 			c.errorf(e.Pos, "GODE_SUBSET_001", "await is only valid inside async functions")
 		}
+		if expected != nil {
+			// return reject(error) of an async function: what reject's
+			// promise is expected to resolve to.
+			if c.awaitExpected == nil {
+				c.awaitExpected = map[*syntax.CallExpr]*Type{}
+			}
+			c.awaitExpected[call] = expected
+		}
 		return c.awaitCall(call)
 	case *syntax.ObjectLit:
 		if t, ok := c.unionSpread(e); ok {

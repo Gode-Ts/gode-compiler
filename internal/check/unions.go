@@ -513,8 +513,16 @@ func (c *Checker) switchUnion(s *syntax.SwitchStmt) [][]*Symbol {
 func (c *Checker) mixedUnion(pos syntax.Pos, members []*Type) *Type {
 	var prims, objs, classes []*Type
 	arrays := 0
+	var errs []*Type
 	for _, m := range members {
 		switch m.Kind {
+		case KError:
+			// PrismaClient | Error: instanceof Error tells the error
+			// apart.
+			if len(errs) > 0 {
+				return nil
+			}
+			errs = append(errs, m)
 		case KString, KNumber, KBool, KSymbol:
 			p := &Type{Kind: m.Kind}
 			if !slices.ContainsFunc(prims, func(q *Type) bool { return q.Kind == m.Kind }) {
@@ -577,7 +585,7 @@ func (c *Checker) mixedUnion(pos syntax.Pos, members []*Type) *Type {
 	plain := slices.DeleteFunc(slices.Clone(objs), func(o *Type) bool { return o.Kind == KArray })
 	// Members typeof, then Array.isArray, tell apart: of two kinds at
 	// least.
-	kinds := len(prims) + len(classes) + arrays
+	kinds := len(prims) + len(classes) + arrays + len(errs)
 	if len(plain) > 0 {
 		kinds++
 	}
@@ -593,9 +601,45 @@ func (c *Checker) mixedUnion(pos syntax.Pos, members []*Type) *Type {
 		}
 		c.newUnion(pos, plain)
 	}
-	t := &Type{Kind: KOneOf, Members: append(append(prims, classes...), objs...)}
+	if len(errs) > 0 && (len(plain) > 1 || len(classes) > 0 || results >= 0) {
+		// An error among object types instanceof tells apart by class:
+		// one of them, or an error.
+		return nil
+	}
+	t := &Type{Kind: KOneOf, Members: append(append(append(prims, classes...), objs...), errs...)}
 	t.ReadFunc = len(classes) > 0 && classes[0].Kind == KFunc
 	return t
+}
+
+// MixedError is the error member of a mixed union, as of Client | Error;
+// nil if it has none.
+func MixedError(t *Type) *Type {
+	if t.Kind != KOneOf {
+		return nil
+	}
+	for _, m := range t.Members {
+		if m.Kind == KError {
+			return m
+		}
+	}
+	return nil
+}
+
+// withoutMember is the union t without its members of kind k: the one
+// left, or the union of those left.
+func withoutMember(t *Type, k Kind) *Type {
+	var rest []*Type
+	for _, m := range t.Members {
+		if m.Kind != k {
+			rest = append(rest, m)
+		}
+	}
+	if len(rest) == 1 {
+		return rest[0]
+	}
+	u := *t
+	u.Members = rest
+	return &u
 }
 
 // IsMixedUnion reports whether t is a union of primitives and object
@@ -604,9 +648,11 @@ func IsMixedUnion(t *Type) bool {
 	if t.Kind != KOneOf || IsObjectUnion(t) {
 		return false
 	}
-	prim, obj, result, class, arr := false, false, false, false, false
+	prim, obj, result, class, arr, errT := false, false, false, false, false, false
 	for _, m := range t.Members {
 		switch m.Kind {
+		case KError:
+			errT = true
 		case KString, KNumber, KBool, KSymbol:
 			prim = true
 		case KCtor, KFunc:
@@ -633,7 +679,7 @@ func IsMixedUnion(t *Type) bool {
 			return false
 		}
 	}
-	return prim && (obj || result || class || arr) || result && (obj || arr) || class && (obj || arr) || arr && obj
+	return prim && (obj || result || class || arr || errT) || result && (obj || arr) || class && (obj || arr) || arr && obj || errT && (obj || arr)
 }
 
 // ObjectPart is the object types of a mixed union, as a union of them,
@@ -712,4 +758,20 @@ func typeofView(sym *Symbol, name string, eq bool) *Symbol {
 		view.NarrowedFrom = sym.NarrowedFrom
 	}
 	return &view
+}
+
+// withoutStruct is the union t without its member m.
+func withoutStruct(t *Type, m *Type) *Type {
+	var rest []*Type
+	for _, x := range t.Members {
+		if x != m {
+			rest = append(rest, x)
+		}
+	}
+	if len(rest) == 1 {
+		return rest[0]
+	}
+	u := *t
+	u.Members = rest
+	return &u
 }

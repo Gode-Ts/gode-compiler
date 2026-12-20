@@ -166,7 +166,11 @@ func (c *Checker) progGenericCall(e *syntax.CallExpr, tmpl *FuncInfo, awaited bo
 			}
 		}
 	}
-	if exp := c.resultExpected[e]; exp != nil && fd.Result != nil && !fd.Async {
+	exp := c.resultExpected[e]
+	if awaited && c.awaitExpected[e] != nil {
+		exp = c.awaitExpected[e]
+	}
+	if exp != nil && fd.Result != nil && !fd.Async {
 		// What the call is expected to return infers the rest.
 		open := map[string]bool{}
 		for name := range vars {
@@ -176,7 +180,13 @@ func (c *Checker) progGenericCall(e *syntax.CallExpr, tmpl *FuncInfo, awaited bo
 		}
 		if len(open) > 0 {
 			mark := len(c.diags)
-			c.infer(e.Pos, fd.Result, NonNull(exp), bind, open)
+			res := fd.Result
+			if res.Kind == syntax.TypeName && res.Name == "Promise" && len(res.Args) == 1 && awaited {
+				// return reject(error) of a function returning
+				// Promise<T>, in an async one: what it returns is T's.
+				res = res.Args[0]
+			}
+			c.infer(e.Pos, res, NonNull(exp), bind, open)
 			c.diags = c.diags[:mark]
 		}
 	}

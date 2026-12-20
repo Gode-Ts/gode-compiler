@@ -372,6 +372,10 @@ func (g *gen) ident(e *syntax.Ident) string {
 				g.helper("godeAsOr")
 				return "godeAsOr[" + g.goType(sym.Type) + "](" + sym.GoName + ")"
 			}
+			if ci := check.ClassOf(sym.Type); ci != nil && ci.Hierarchy() {
+				// client instanceof Failure, of Client | Error.
+				return sym.GoName + ".(godeIs" + ci.GoName + ").godeAs" + ci.GoName + "()"
+			}
 			// s.kind === "circle": the member's struct.
 			return sym.GoName + ".(" + g.goType(sym.Type) + ")"
 		}
@@ -742,8 +746,8 @@ func (g *gen) binary(e *syntax.BinaryExpr) string {
 			// handler instanceof C of a port: the instance it was made of.
 			return g.instanceOfAny(g.instanceSrc(x, xt), func(k *check.ClassInfo) bool { return k == ci })
 		}
-		if xt.Kind == check.KUnknown {
-			// An unknown is one where Go holds one.
+		if xt.Kind == check.KUnknown || check.MixedError(check.NonNull(xt)) != nil && check.IsMixedUnion(check.NonNull(xt)) {
+			// An unknown (or a client | Error) is one where Go holds one.
 			if ci == nil {
 				return fmt.Sprintf("func() bool { _, ok := %s.(error); return ok }()", x)
 			}

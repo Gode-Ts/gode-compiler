@@ -495,6 +495,11 @@ Generated Go keeps TypeScript semantics where the languages differ:
   `process.uptime()`, `platform`, `arch`, `pid`, and the listener budget
   packages set (`getMaxListeners`/`setMaxListeners`). `process.on(...)`
   keeps no listener: signals and events are not delivered.
+- A union of an object type and `Error`, as `PrismaClient | Error`:
+  `x instanceof Error` (or `instanceof` its class) tells them apart, and
+  the other branch reads what is left. `return reject(error)` of a
+  `reject<T = never>(cause): Promise<T>`, in an async function, infers
+  `T` from what the function returns.
 - A callback that returns nothing where a generic one is expected, as
   `db.run(async (tx) => { ... })` of `run<R>(fn: (tx) => Promise<R>)`,
   makes `R` `void`.

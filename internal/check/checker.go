@@ -525,6 +525,8 @@ type fieldWrite struct {
 type Checker struct {
 	// prismaPayloads are the GetPayload types of Prisma clients, by name.
 	prismaPayloads map[string]prismaPayloadRef
+	// awaitExpected is the type expected of await call, by the call.
+	awaitExpected map[*syntax.CallExpr]*Type
 	// lateExtends are the interfaces resolved while one they extend was,
 	// by its name: they take its properties once it is.
 	lateExtends map[string][]lateExtend
@@ -3537,6 +3539,29 @@ func (c *Checker) narrowing(cond syntax.Expr, want bool) []*Symbol {
 			}
 		}
 		if e.Op == "instanceof" && !want {
+			// client instanceof Error fails, of PrismaClient | Error: the
+			// client.
+			if id, ok := e.X.(*syntax.Ident); ok {
+				if nt := c.Info.NarrowTypes[e]; nt != nil {
+					if sym := c.scope.lookup(id.Name); sym != nil && narrowable(sym) {
+						if u := NonNull(sym.Type); MixedError(u) != nil && IsMixedUnion(u) && slices.Contains(u.Members, nt) {
+							view := *sym
+							view.Type = withoutMember(u, nt.Kind)
+							if nt.Kind == KStruct {
+								view.Type = withoutStruct(u, nt)
+							}
+							if sym.Type.Kind == KNullable {
+								view.Type = NullableOf(view.Type)
+							}
+							view.NarrowedFrom = sym
+							if sym.NarrowedFrom != nil {
+								view.NarrowedFrom = sym.NarrowedFrom
+							}
+							return []*Symbol{&view}
+						}
+					}
+				}
+			}
 			// value instanceof Date fails: of string | Date, a string.
 			if id, ok := e.X.(*syntax.Ident); ok {
 				if nt := c.Info.NarrowTypes[e]; nt != nil && nt.Kind == KDate {
