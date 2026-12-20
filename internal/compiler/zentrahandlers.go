@@ -37,6 +37,12 @@ var zentraDIResolutionSource []byte
 //go:embed zentra/handler-runtime.ts
 var zentraHandlerRuntimeSource []byte
 
+//go:embed zentra/handler-registry.ts
+var zentraHandlerRegistrySource []byte
+
+//go:embed zentra/module-registry-factory.ts
+var zentraModuleRegistrySource []byte
+
 // zentraProvided are the files of @zentra-os/decorators gode compiles its
 // own of.
 var zentraProvided = map[string][]byte{
@@ -44,6 +50,9 @@ var zentraProvided = map[string][]byte{
 	"src/decorators.ts":      zentraDecoratorsSource,
 	"src/di-resolution.ts":   zentraDIResolutionSource,
 	"src/handler-runtime.ts": zentraHandlerRuntimeSource,
+	// The registries ZentraRuntime runs a module's handlers with.
+	"src/handler-registry.ts":        zentraHandlerRegistrySource,
+	"src/module-registry-factory.ts": zentraModuleRegistrySource,
 }
 
 // zentraRunCall is a ZentraHandlerRuntime.run(Handler, ...) of the

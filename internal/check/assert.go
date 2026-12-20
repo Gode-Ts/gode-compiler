@@ -64,6 +64,38 @@ func (c *Checker) assertExpr(e *syntax.AssertExpr, expected *Type) *Type {
 			}
 		}
 	}
+	if id, ok := e.X.(*syntax.Ident); ok && e.Op == "as" && t.Kind == KUnknown && len(t.Members) == 0 {
+		// value as unknown, of a value a check narrowed from unknown:
+		// the value as it was.
+		if sym := c.scope.lookup(id.Name); sym != nil && sym.NarrowedFrom != nil && sym.NarrowedFrom.Type.Kind == KUnknown && len(sym.NarrowedFrom.Type.Members) == 0 {
+			c.expr(e.X, nil)
+			c.Info.Asserts[e] = "raw"
+			return Unknown
+		}
+	}
+	if inner, ok := e.X.(*syntax.AssertExpr); ok && IsResultLike(t) && inner.Op == "as" {
+		if it := c.resolveType(inner.Type); it.Kind == KUnknown && len(it.Members) == 0 {
+			if id, ok := inner.X.(*syntax.Ident); ok {
+				if sym := c.scope.lookup(id.Name); sym != nil && sym.NarrowedFrom != nil && sym.NarrowedFrom.Type.Kind == KUnknown {
+					// value as unknown as Result<T, Error>, of a value a
+					// check told is a Result: the Result it holds.
+					c.Info.Types[inner] = c.assertExpr(inner, nil)
+					c.Info.Asserts[e] = "dynamic"
+					return t
+				}
+			}
+		}
+		// failed as unknown as Result<T, Error>: the Result, read as
+		// holding what the type says (Go holds each as a *godeResult).
+		if it := c.resolveType(inner.Type); it.Kind == KUnknown && len(it.Members) == 0 {
+			if s := c.expr(inner.X, nil); IsResultLike(s) && IsResultAsync(s) == IsResultAsync(t) {
+				c.Info.Types[inner] = s
+				c.Info.Asserts[inner] = "same"
+				c.Info.Asserts[e] = "same"
+				return t
+			}
+		}
+	}
 	// JSON.parse(text) as T decodes T; an object or array literal takes
 	// T's shape.
 	x := c.expr(e.X, t)
@@ -112,6 +144,10 @@ func (c *Checker) assertExpr(e *syntax.AssertExpr, expected *Type) *Type {
 	case x.Kind == KUnknown && NonNull(t).Kind == KCtor && AsFromUnknown(NonNull(t)):
 		// value as ZentraPageClass, a class type of properties: the
 		// class, as a type guard reads it.
+		c.Info.Asserts[e] = "dynamic"
+	case x.Kind == KUnknown && IsObjectUnion(NonNull(t)) && Discriminant(NonNull(t)) != "" && !slices.ContainsFunc(NonNull(t).Members, func(m *Type) bool { return !jsonReadable(m, map[*Struct]bool{}) }):
+		// JSON.parse(text) as Shape, of object types a property tells
+		// apart: the one it names.
 		c.Info.Asserts[e] = "dynamic"
 	case x.Kind == KUnknown || x.Kind == KOneOf:
 		if !jsonReadable(NonNull(t), map[*Struct]bool{}) {

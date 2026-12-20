@@ -26,9 +26,9 @@ function godeClassOf(target: ZentraProviderClass): ZentraGodeClass {
   return target
 }
 
-type godeTokenKey = string | symbol | (abstract new (...args: unknown[]) => unknown)
+export type godeTokenKey = string | symbol | (abstract new (...args: unknown[]) => unknown)
 
-function godeTokenKey(token: ZentraProviderToken): godeTokenKey {
+export function godeKeyOf(token: ZentraProviderToken): godeTokenKey {
   return normalizeTokenKey(token)
 }
 
@@ -76,7 +76,7 @@ export function isNamedInject(inject: ZentraInject): inject is Readonly<Record<s
 
 // The dependencies of an inject: the array's in its order, a named
 // inject's by its keys.
-interface godeInjectArguments {
+export interface godeInjectArguments {
   readonly values: readonly unknown[]
   readonly keys?: readonly string[]
 }
@@ -136,9 +136,9 @@ export function resolveHandlerWithProviders(
     if (normalized.isErr()) {
       return err(normalized.error)
     }
-    providerMap.set(godeTokenKey(normalized.value.provide), normalized.value)
+    providerMap.set(godeKeyOf(normalized.value.provide), normalized.value)
   }
-  const key = godeTokenKey(target)
+  const key = godeKeyOf(target)
   if (!providerMap.has(key)) {
     providerMap.set(key, { provide: target, useClass: target, inject: metadata.inject, hasValue: false })
   }
@@ -147,7 +147,7 @@ export function resolveHandlerWithProviders(
   )
 }
 
-function godeHandlerInject(target: ZentraProviderClass): ZentraInject | undefined {
+export function godeHandlerInject(target: ZentraProviderClass): ZentraInject | undefined {
   const c = godeClassOf(target)
   return c[zentraCommandHandlerMetadataKey]?.inject ?? c[zentraQueryHandlerMetadataKey]?.inject
 }
@@ -157,7 +157,7 @@ export function resolveProviderToken(
   providers: ReadonlyMap<godeTokenKey, NormalizedProvider>,
   providerCache: Map<godeTokenKey, unknown>,
 ): Result<unknown, Error> {
-  const key = godeTokenKey(token)
+  const key = godeKeyOf(token)
   const provider = providers.get(key)
   if (!provider) {
     return err(new ZentraProviderNotFoundError(godeDescribeToken(token)))
@@ -183,7 +183,7 @@ export function resolveProviderToken(
   return ok(value)
 }
 
-function godeInstantiateProvider(provider: NormalizedProvider, args: godeInjectArguments): unknown {
+export function godeInstantiateProvider(provider: NormalizedProvider, args: godeInjectArguments): unknown {
   if (provider.hasValue) {
     return provider.useValue
   }

@@ -1,0 +1,28 @@
+ok {"mode":"local","resolver":"r"}
+ok {"mode":"local","resolver":"r"}
+ok {"mode":"remote","resolver":"r","transport":"grpc"}
+ok {"mode":"remote","resolver":"r","transport":"grpc"}
+too_small@resolver: Too small: expected string to have >=1 characters | invalid_value@transport: Invalid option: expected one of "http"|"grpc"
+too_small@resolver: String must contain at least 1 character(s) | invalid_type@transport: Required
+invalid_union@mode: Invalid discriminator value. Expected 'local' | 'remote'
+invalid_union_discriminator@mode: Invalid discriminator value. Expected 'local' | 'remote'
+invalid_union@mode: Invalid discriminator value. Expected 'local' | 'remote'
+invalid_union_discriminator@mode: Invalid discriminator value. Expected 'local' | 'remote'
+invalid_type@: Invalid input: expected object, received string
+invalid_type@: Expected object, received string
+unrecognized_keys@: Unrecognized key: "extra"
+unrecognized_keys@: Unrecognized key(s) in object: 'extra'
+ok "*"
+ok "*"
+ok ["a","b"]
+ok ["a","b"]
+too_small@: Too small: expected array to have >=1 items
+too_small@: Array must contain at least 1 element(s)
+invalid_union@: Invalid input
+invalid_union@: Invalid input
+ok undefined
+ok undefined
+invalid_union@: Invalid input
+invalid_union@: Invalid input
+http x
+a

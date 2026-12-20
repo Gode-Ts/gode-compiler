@@ -195,6 +195,18 @@ func (g *gen) zodKeys(e *syntax.CallExpr) string {
 
 // zodAs converts a value the runtime gives to the type t.
 func (g *gen) zodAs(v string, t *check.Type) string {
+	if u := check.NonNull(t); check.IsObjectUnion(u) && check.Discriminant(u) != "" {
+		return g.unionDecoder(u) + "(" + v + ")"
+	}
+	if u := check.NonNull(t); check.IsMixedUnion(u) {
+		// string | string[]: zod's array, as the array type reads it.
+		for _, m := range u.Members {
+			if m.Kind == check.KArray {
+				g.helper("godeAs")
+				return fmt.Sprintf("func(v any) any {\nif a, ok := v.([]any); ok {\nreturn godeAs[%s](a)\n}\nreturn v\n}(%s)", g.goType(m), v)
+			}
+		}
+	}
 	g.helper("godeAs")
 	return "godeAs[" + g.goType(t) + "](" + v + ")"
 }
@@ -273,6 +285,12 @@ func (g *gen) zodCallOf(e *syntax.CallExpr, ci *check.CallInfo) string {
 				opts = append(opts, g.expr(el))
 			}
 			return fmt.Sprintf("godeZUnion(%s, %s)", g.zodMsg(e, 1), strings.Join(opts, ", "))
+		case "discriminatedUnion":
+			var opts []string
+			for _, el := range e.Args[1].(*syntax.ArrayLit).Elems {
+				opts = append(opts, g.expr(el))
+			}
+			return fmt.Sprintf("godeZDiscriminated(%s, %s, %s)", g.zodMsg(e, 2), g.expr(e.Args[0]), strings.Join(opts, ", "))
 		case "optional", "nullable", "nullish":
 			return paren(arg(0)) + "." + strings.ToUpper(method[:1]) + method[1:] + "()"
 		case "flattenError":

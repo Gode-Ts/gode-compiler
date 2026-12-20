@@ -521,6 +521,41 @@ func (c *Checker) zodFactory(e *syntax.CallExpr, method string) *Type {
 			return Invalid
 		}
 		return c.zodUnion(e.Pos, opts)
+	case "discriminatedUnion":
+		// z.discriminatedUnion("kind", [a, b]): a union of objects the
+		// property kind, a literal in each, tells apart.
+		if len(e.Args) < 2 || len(e.Args) > 3 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "z.discriminatedUnion takes the key, its schemas and a message")
+			c.args(e.Args)
+			return Invalid
+		}
+		key, ok := e.Args[0].(*syntax.StringLit)
+		lit, isLit := e.Args[1].(*syntax.ArrayLit)
+		if !ok || !isLit {
+			c.errorf(e.Pos, "GODE_SUBSET_001", "z.discriminatedUnion needs its key and schemas written in place, as z.discriminatedUnion(\"kind\", [a, b])")
+			c.args(e.Args)
+			return Invalid
+		}
+		c.expr(e.Args[0], String)
+		var opts []*Type
+		for _, el := range lit.Elems {
+			s := c.zodSchemaArg(el)
+			if s == nil {
+				continue
+			}
+			if !zodDiscriminated(s, key.Value) {
+				c.errorf(el.ExprPos(), "GODE_TYPE_002", "each schema of z.discriminatedUnion is a z.object whose %q is a literal", key.Value)
+				continue
+			}
+			opts = append(opts, s)
+		}
+		if len(e.Args) == 3 {
+			c.zodMessage(e.Args[2], false)
+		}
+		if len(opts) != len(lit.Elems) || len(opts) == 0 {
+			return Invalid
+		}
+		return c.zodUnion(e.Pos, opts)
 	case "optional", "nullable", "nullish":
 		if len(e.Args) != 1 {
 			c.errorf(e.Pos, "GODE_TYPE_002", "z.%s takes a schema", method)
@@ -624,6 +659,21 @@ func zodWrap(s *Type, how string) *Type {
 }
 
 // zodUnion is the schema of one of opts.
+// zodDiscriminated reports whether s is an object schema whose property
+// key is a literal or an enum.
+func zodDiscriminated(s *Type, key string) bool {
+	if s.Zod.Kind != "object" {
+		return false
+	}
+	for _, f := range s.Zod.Shape {
+		if f.Name == key {
+			out := f.Schema.Zod.Out
+			return f.Schema.Zod.Kind == "literal" || f.Schema.Zod.Kind == "enum" || out.Kind == KString && out.Keys != nil
+		}
+	}
+	return false
+}
+
 func (c *Checker) zodUnion(pos syntax.Pos, opts []*Type) *Type {
 	outs := make([]*Type, len(opts))
 	optin, optout := "", false
@@ -676,9 +726,13 @@ func (c *Checker) zodUnionType(pos syntax.Pos, ts []*Type) *Type {
 		defer func() { c.unionName = saved }()
 		return c.newUnion(pos, ts)
 	}
-	if slices.ContainsFunc(ts, func(t *Type) bool { return t.Kind == KDate }) {
-		// z.union([z.string(), z.date()]): string | Date.
-		return c.mixedUnion(pos, ts)
+	if slices.ContainsFunc(ts, func(t *Type) bool { return t.Kind == KDate || t.Kind == KArray }) {
+		// z.union([z.string(), z.date()]): string | Date;
+		// z.union([z.literal("*"), z.array(z.string())]): string |
+		// string[].
+		if u := c.mixedUnion(pos, ts); u != nil {
+			return u
+		}
 	}
 	return primUnion(ts, false)
 }

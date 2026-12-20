@@ -274,6 +274,8 @@ type godeZod struct {
 	// v3 marks a schema of zod/v3: its issues have zod 3's codes and
 	// messages. The schemas made from it are too.
 	v3 bool
+	// disc is the key of a discriminated union.
+	disc string
 }
 
 // godeZ3 marks a schema z of zod/v3 made.
@@ -325,6 +327,56 @@ func godeZObject(msg *string, fields ...any) *godeZod {
 
 func godeZUnion(msg *string, options ...*godeZod) *godeZod {
 	return &godeZod{kind: "union", msg: msg, options: options}
+}
+
+// godeZDiscriminated makes z.discriminatedUnion(key, options): the
+// option whose key's literal the value has reads it.
+func godeZDiscriminated(msg *string, key string, options ...*godeZod) *godeZod {
+	return &godeZod{kind: "discriminated", msg: msg, options: options, disc: key}
+}
+
+// discValues are the values the property key of s, an object schema,
+// takes: its literal's or enum's.
+func (s *godeZod) discValues(key string) []any {
+	for _, f := range s.shape {
+		if f.key == key && (f.s.kind == "literal" || f.s.kind == "enum") {
+			return f.s.values
+		}
+	}
+	return nil
+}
+
+func (s *godeZod) discriminated(v any, iss *[]*godeZIss) any {
+	in, ok := v.(godeZKeyed)
+	if !ok {
+		s.typeIssue(iss, "object", v)
+		return v
+	}
+	var d any = godeZUndef
+	if slices.Contains(in.Keys(), s.disc) {
+		d = godeZPlain(in.GetAny(s.disc))
+	}
+	var values []any
+	for _, o := range s.options {
+		vals := o.discValues(s.disc)
+		if slices.ContainsFunc(vals, func(x any) bool { return godeZSame(x, d) }) {
+			return o.run(v, iss)
+		}
+		values = append(values, vals...)
+	}
+	parts := make([]string, len(values))
+	for i, x := range values {
+		parts[i] = "'" + godeZString(x).(string) + "'"
+	}
+	def := "Invalid discriminator value. Expected " + strings.Join(parts, " | ")
+	props := godeZProps("code", "invalid_union", "errors", [][]GodeZodIssue{}, "note", "No matching discriminator", "discriminator", s.disc)
+	code := "invalid_union"
+	if s.v3 {
+		code = "invalid_union_discriminator"
+		props = godeZProps("code", code, "options", values)
+	}
+	*iss = append(*iss, &godeZIss{code: code, props: props, path: []any{s.disc}, own: s.msg, def: def})
+	return v
 }
 
 // godeZEmail makes z.email(), a string schema checked as an email: the
@@ -759,6 +811,19 @@ func (s *godeZod) parse(v any, iss *[]*godeZIss) any {
 			*iss = append(*iss, &godeZIss{code: "invalid_type", props: godeZProps("expected", "date", "code", "invalid_type", "received", "Invalid Date"), own: s.msg, def: "Invalid input: expected date, received Date"})
 		}
 	case "literal", "enum":
+		if _, isStr := v.(string); s.v3 && s.kind == "enum" && !isStr {
+			// zod 3 reads an enum's input as a string first.
+			parts := make([]string, len(s.values))
+			for i, x := range s.values {
+				parts[i] = "'" + godeZString(x).(string) + "'"
+			}
+			def := "Expected " + strings.Join(parts, " | ") + ", received " + godeZParsedType(v)
+			if v == godeZUndef {
+				def = "Required"
+			}
+			*iss = append(*iss, &godeZIss{code: "invalid_type", props: godeZProps("expected", strings.Join(parts, " | "), "received", godeZParsedType(v), "code", "invalid_type"), own: s.msg, def: def})
+			return v
+		}
 		if !slices.ContainsFunc(s.values, func(x any) bool { return godeZSame(x, v) }) {
 			values := slices.Clone(s.values)
 			def := ""
@@ -802,6 +867,8 @@ func (s *godeZod) parse(v any, iss *[]*godeZIss) any {
 		return out
 	case "object":
 		return s.object(v, iss)
+	case "discriminated":
+		return s.discriminated(v, iss)
 	case "record":
 		return s.record(v, iss)
 	case "union":

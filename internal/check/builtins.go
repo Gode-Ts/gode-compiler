@@ -284,7 +284,13 @@ func (c *Checker) arrayCall(e *syntax.CallExpr, recv *Type, method string) *Type
 		return ArrayOf(result)
 	case "flatMap":
 		extra(1)
-		result := cb(0, nil)
+		var want *Type
+		if exp := c.resultExpected[e]; exp != nil && NonNull(exp).Kind == KArray && isContextual(NonNull(exp).Elem) {
+			// xs.flatMap(x => [{...}]) where a T[] is expected: the
+			// callback's arrays are T[].
+			want = ArrayOf(NonNull(exp).Elem)
+		}
+		result := cb(0, want)
 		switch result.Kind {
 		case KVoid:
 			c.errorf(e.Pos, "GODE_TYPE_002", "flatMap callback must return a value")

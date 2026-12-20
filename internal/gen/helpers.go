@@ -947,12 +947,33 @@ func godeSplice[T any](xs *[]T, start, del float64, hasDel bool, items []T) []T 
 	return removed
 }`},
 
+	"godeSelfOf": {code: `
+// godeSelfOf is v, or the instance of a class v, the object of an
+// interface the class implements, was made of.
+func godeSelfOf(v any) any {
+	if s, ok := v.(interface{ GodeSelf() any }); ok {
+		if self := s.GodeSelf(); self != nil {
+			return self
+		}
+	}
+	return v
+}`},
+
 	"godeInstOf": {code: `
 // godeInstOf reports whether an instance, as the class it was made of,
-// is an I: x instanceof C.
+// is an I: x instanceof C. An object of an interface a class implements
+// is the instance it was made of.
 func godeInstOf[I any](v any) bool {
-	_, ok := v.(I)
-	return ok
+	if _, ok := v.(I); ok {
+		return true
+	}
+	if s, ok := v.(interface{ GodeSelf() any }); ok {
+		if self := s.GodeSelf(); self != nil {
+			_, ok := self.(I)
+			return ok
+		}
+	}
+	return false
 }`},
 
 	"godeNumStr": {imports: []string{"math", "strconv", "strings"}, code: `
@@ -1654,6 +1675,22 @@ type godeResult struct {
 	ok bool
 	v  any
 	e  any
+}
+
+// GodeHas is key in r, as a Result of neverthrow has it: its methods,
+// and value when it is ok, error when it is not.
+func (r *godeResult) GodeHas(key string) bool {
+	switch key {
+	case "value":
+		return r.ok
+	case "error":
+		return !r.ok
+	case "isOk", "isErr", "map", "mapErr", "andThen", "orElse", "match", "unwrapOr",
+		"andTee", "orTee", "andThrough", "asyncMap", "asyncAndThen", "asyncAndThrough",
+		"_unsafeUnwrap", "_unsafeUnwrapErr", "safeUnwrap":
+		return true
+	}
+	return false
 }`},
 
 	"godeHasProp": {imports: []string{"reflect", "strings"}, deps: []string{"godeObjectAs"}, code: `
@@ -1667,6 +1704,9 @@ func godeHasProp(v any, key string) bool {
 	}
 	if r, ok := v.(interface{ HasAny(string) bool }); ok {
 		return r.HasAny(key)
+	}
+	if r, ok := v.(interface{ GodeHas(string) bool }); ok {
+		return r.GodeHas(key)
 	}
 	rv := reflect.ValueOf(v)
 	if !rv.IsValid() {
@@ -2052,23 +2092,35 @@ func godeHoldsAny(t reflect.Type) bool {
 
 // godeSetAny walks v and tree, the same JSON value as decoded into v and
 // read in order, storing tree's unknown values in v's interfaces.
-func godeSetAny(v reflect.Value, tree any) {
+func godeSetAny(v reflect.Value, tree any) { godeSetAnyOf(v, tree, "") }
+
+// godeUnionDecoders read an unknown value as a union of object types,
+// by the members' Go names: the member its tag property names.
+var godeUnionDecoders = map[string]func(any) any{}
+
+func godeSetAnyOf(v reflect.Value, tree any, union string) {
 	if tree == nil || !godeHoldsAny(v.Type()) {
 		return
 	}
 	switch v.Kind() {
 	case reflect.Interface:
 		if v.CanSet() {
+			if dec := godeUnionDecoders[union]; dec != nil {
+				if u := dec(tree); u != nil {
+					v.Set(reflect.ValueOf(u))
+					return
+				}
+			}
 			v.Set(reflect.ValueOf(tree))
 		}
 	case reflect.Pointer:
 		if !v.IsNil() {
-			godeSetAny(v.Elem(), tree)
+			godeSetAnyOf(v.Elem(), tree, union)
 		}
 	case reflect.Slice:
 		if items, ok := tree.([]any); ok {
 			for i := 0; i < v.Len() && i < len(items); i++ {
-				godeSetAny(v.Index(i), items[i])
+				godeSetAnyOf(v.Index(i), items[i], union)
 			}
 		}
 	case reflect.Struct:
@@ -2084,7 +2136,7 @@ func godeSetAny(v reflect.Value, tree any) {
 				continue
 			}
 			if x, ok := obj.Lookup(name); ok {
-				godeSetAny(v.Field(i), x)
+				godeSetAnyOf(v.Field(i), x, f.Tag.Get("godeunion"))
 			}
 		}
 	}

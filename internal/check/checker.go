@@ -237,6 +237,8 @@ type Info struct {
 	// "nonnull" (x! or x as T, with x a T | null), or "dynamic" (an
 	// unknown read as T).
 	Asserts map[*syntax.AssertExpr]string
+	// TypeofFuncs are the typeof f of a generic function f: "function".
+	TypeofFuncs map[*syntax.UnaryExpr]bool
 	// LitSpreads holds the spreads of object literals into a typed one,
 	// ...{ a: 1 } or ...(ok ? { a: 1 } : {}): their properties set the
 	// fields as properties do, where the condition says.
@@ -718,6 +720,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 			Calls:             map[*syntax.CallExpr]*CallInfo{},
 			Members:           map[*syntax.MemberExpr]*MemberInfo{},
 			Asserts:           map[*syntax.AssertExpr]string{},
+			TypeofFuncs:       map[*syntax.UnaryExpr]bool{},
 			LitSpreads:        map[syntax.Expr]bool{},
 			Arrows:            map[*syntax.ArrowFunc]*ArrowInfo{},
 			Parallel:          map[*syntax.VarStmt]bool{},
@@ -884,6 +887,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 		c.classBodies(c.pendingClasses[i])
 	}
 	c.checkImplements()
+	c.markErased()
 	c.checkUnions()
 	c.propagate()
 	for _, fi := range c.Info.Funcs {
@@ -3963,7 +3967,7 @@ func (c *Checker) narrowUnknownPath(m *syntax.MemberExpr, t *Type) []*Symbol {
 // array member, as readonly Token[] | Record<string, Token>: to the
 // array where Array.isArray(x) holds (want), to the others where not.
 func (c *Checker) narrowIsArrayUnion(x syntax.Expr, want bool) []*Symbol {
-	split := func(t *Type) *Type {
+	split1 := func(t *Type, want bool) *Type {
 		if !IsMixedUnion(t) {
 			return nil
 		}
@@ -3983,6 +3987,23 @@ func (c *Checker) narrowIsArrayUnion(x syntax.Expr, want bool) []*Symbol {
 		}
 		return unionOf(out)
 	}
+	split := func(t *Type) *Type {
+		if t.Kind == KNullable && IsMixedUnion(t.Elem) {
+			// Of (string | string[]) | undefined: the array where it
+			// holds, the others or nothing where not.
+			if want {
+				return split1(t.Elem, true)
+			}
+			if rest := split1(t.Elem, false); rest != nil {
+				n := *t
+				n.Elem = rest
+				return &n
+			}
+			return nil
+		}
+		return split1(t, want)
+	}
+
 	switch x := x.(type) {
 	case *syntax.Ident:
 		sym := c.scope.lookup(x.Name)

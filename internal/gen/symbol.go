@@ -62,7 +62,7 @@ func (s *godeSymbol) KeyFor() *string {
 }
 
 func init() {
-	helperDefs["godeClass"] = helperDef{imports: []string{"fmt", "sync"}, deps: []string{"godeSymbol", "godeNamedError"}, code: `
+	helperDefs["godeClass"] = helperDef{imports: []string{"fmt", "sync"}, deps: []string{"godeSymbol", "godeNamedError", "godeStructAs"}, code: `
 // godeClass is a class of the program used as a value: JavaScript's
 // function, which the program passes, compares and reads the name of.
 type godeClass struct {
@@ -196,6 +196,9 @@ func godeClassGet[T any](c *godeClass, key *godeSymbol) T {
 	}
 	v, ok := p.value.(T)
 	if !ok {
+		if v, ok := godeStructAs[T](p.value); ok {
+			return v
+		}
 		panic(fmt.Sprintf("gode: %s[%s] holds a %T, read as a %T", c.name, key, p.value, zero))
 	}
 	return v
@@ -243,7 +246,67 @@ func godeSymbolGet[T any](v any, key *godeSymbol) T {
 	if t, ok := p.value.(T); ok {
 		return t
 	}
+	if t, ok := godeStructAs[T](p.value); ok {
+		return t
+	}
 	panic(fmt.Sprintf("gode: %s[%s] holds a %T, read as a %T", c.name, key, p.value, zero))
+}
+`}
+	helperDefs["godeStructAs"] = helperDef{imports: []string{"reflect"}, code: `
+// godeStructAs is v, an object of one type, as an object of another, T,
+// as TypeScript reads an object by the properties of the type it is read
+// as: a copy of what v has of them. It reports false unless both are
+// objects.
+func godeStructAs[T any](v any) (T, bool) {
+	var zero T
+	out, ok := godeStructValue(reflect.ValueOf(v), reflect.TypeFor[T]())
+	if !ok {
+		return zero, false
+	}
+	return out.Interface().(T), true
+}
+
+func godeStructValue(v reflect.Value, t reflect.Type) (reflect.Value, bool) {
+	if !v.IsValid() {
+		return reflect.Zero(t), true
+	}
+	if v.Type().AssignableTo(t) {
+		out := reflect.New(t).Elem()
+		out.Set(v)
+		return out, true
+	}
+	if v.Kind() != reflect.Pointer || t.Kind() != reflect.Pointer || v.Type().Elem().Kind() != reflect.Struct || t.Elem().Kind() != reflect.Struct {
+		return reflect.Value{}, false
+	}
+	if v.IsNil() {
+		return reflect.Zero(t), true
+	}
+	out := reflect.New(t.Elem())
+	godeStructFill(out.Elem(), v.Elem())
+	return out, true
+}
+
+// godeStructFill sets the properties of dst, a struct, to those of src it
+// has: those of an interface dst extends, which Go embeds, too.
+func godeStructFill(dst, src reflect.Value) {
+	t := dst.Type()
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		if f.Anonymous && f.Type.Kind() == reflect.Struct {
+			godeStructFill(dst.Field(i), src)
+			continue
+		}
+		if !f.IsExported() {
+			continue
+		}
+		sf := src.FieldByName(f.Name)
+		if !sf.IsValid() {
+			continue
+		}
+		if fv, ok := godeStructValue(sf, f.Type); ok {
+			dst.Field(i).Set(fv)
+		}
+	}
 }
 `}
 }

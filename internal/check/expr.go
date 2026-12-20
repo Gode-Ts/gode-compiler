@@ -128,6 +128,15 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 	case *syntax.BinaryExpr:
 		return c.binary(e, expected)
 	case *syntax.UnaryExpr:
+		if id, ok := e.X.(*syntax.Ident); ok && e.Op == "typeof" {
+			if sym := c.scope.lookup(id.Name); sym != nil && sym.Kind == SymFunc && sym.Func.progGeneric != nil {
+				// typeof f of a generic function: "function", of no
+				// instance of it.
+				c.Info.Types[e.X] = &Type{Kind: KFunc, Func: &Func{Result: Unknown}}
+				c.Info.TypeofFuncs[e] = true
+				return String
+			}
+		}
 		x := c.expr(e.X, nil)
 		if e.Op == "delete" {
 			// delete r[k] of a Record, or delete o.p of an optional
@@ -1598,7 +1607,16 @@ func (c *Checker) object(e *syntax.ObjectLit, expected *Type) *Type {
 				}
 			}
 			if p.Spread {
-				c.want(p.Value, c.expr(p.Value, target), target)
+				t := c.expr(p.Value, target)
+				if st := NonNull(t); st.Kind == KStruct && !st.Struct.External && st.Struct.Class == nil && target.Elem.Kind == KUnknown && len(target.Elem.Members) == 0 {
+					// { ...context, zentra } of a Record<string, unknown>:
+					// the object's properties.
+					if t.Kind == KNullable {
+						c.errorf(p.Value.ExprPos(), "GODE_TYPE_002", "%s may be undefined; check it first", describe(p.Value))
+					}
+					continue
+				}
+				c.want(p.Value, t, target)
 				continue
 			}
 			c.want(p.Value, c.expr(p.Value, target.Elem), target.Elem)

@@ -4,9 +4,13 @@ export {
   Audited,
   ZentraAdapter,
   ZentraCommandHandler,
+  ZentraModule,
   ZentraQueryHandler,
   ZentraRepository,
 } from "./decorators"
+export { DefaultZentraExecutableHandlerRegistry, discoverHandlersFromProviders } from "./handler-registry"
+export { getZentraCommandHandlerMetadata, getZentraQueryHandlerMetadata } from "./metadata-readers"
+export { ZentraRuntime } from "./runtime"
 export { ZentraNamedInjectOrderError, ZentraProviderNotFoundError } from "./errors"
 export { ZentraHandlerRuntime } from "./handler-runtime"
 export type { AuditContext, AuditEventEntry, AuditEventPublisher, RunZentraHandlerOptions } from "./runtime-types"

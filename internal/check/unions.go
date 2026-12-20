@@ -130,7 +130,20 @@ func IsObjectUnion(t *Type) bool {
 // kind: "a", true for ok: true.
 func FieldLiteral(st *Struct, name string) string {
 	if f := fieldOf(st, name); f != nil {
+		return fieldLit(f)
+	}
+	return ""
+}
+
+// fieldLit is the literal type of the property f: as written, a for
+// kind: "a", or of a type of one string, as a zod object's
+// z.literal("a") gives.
+func fieldLit(f *Field) string {
+	if f.Literal != "" {
 		return f.Literal
+	}
+	if f.Type.Kind == KString && len(f.Type.Keys) == 1 {
+		return f.Type.Keys[0]
 	}
 	return ""
 }
@@ -155,18 +168,18 @@ func Discriminant(t *Type) string {
 		return ""
 	}
 	for _, f := range t.Members[0].Struct.Fields {
-		if f.Literal == "" || f.Optional {
+		if fieldLit(f) == "" || f.Optional {
 			continue
 		}
 		seen := map[string]bool{}
 		ok := true
 		for _, m := range t.Members {
 			g := fieldOf(m.Struct, f.Name)
-			if g == nil || g.Literal == "" || g.Optional || seen[g.Literal] {
+			if g == nil || fieldLit(g) == "" || g.Optional || seen[fieldLit(g)] {
 				ok = false
 				break
 			}
-			seen[g.Literal] = true
+			seen[fieldLit(g)] = true
 		}
 		if ok {
 			return f.Name
@@ -338,7 +351,7 @@ func unionMembers(t *Type, lits []string, not bool) *Type {
 	disc := Discriminant(t)
 	var out []*Type
 	for _, m := range t.Members {
-		if slices.Contains(lits, fieldOf(m.Struct, disc).Literal) != not {
+		if slices.Contains(lits, fieldLit(fieldOf(m.Struct, disc))) != not {
 			out = append(out, m)
 		}
 	}

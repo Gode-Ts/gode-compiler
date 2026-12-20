@@ -180,6 +180,13 @@ func (g *gen) expr(e syntax.Expr) string {
 			return g.convert(x, xt.Elem, t)
 		case "dynamic":
 			return g.asFromUnknown(g.expr(e.X), t)
+		case "raw":
+			// value as unknown of a value narrowed from unknown: its Go
+			// variable, an any.
+			if sym := g.info.Uses[e.X.(*syntax.Ident)]; sym != nil {
+				return sym.GoName
+			}
+			return g.expr(e.X)
 		case "view":
 			// err as Partial<AppError>: the properties it has.
 			g.helper("godeView")
@@ -403,11 +410,24 @@ func (g *gen) asFromUnknown(x string, t *check.Type) string {
 		return "godeCtorOf(" + x + ")"
 	}
 	if ci := check.ClassOf(check.NonNull(t)); ci != nil && ci.Hierarchy() {
-		// An instance of the class or of one under it.
-		return fmt.Sprintf("func() *%s {\nif c, ok := (%s).(godeIs%s); ok {\nreturn c.godeAs%s()\n}\nreturn nil\n}()", ci.GoName, x, ci.GoName, ci.GoName)
+		// An instance of the class or of one under it, or the object
+		// of an interface one was made into.
+		g.helper("godeSelfOf")
+		return fmt.Sprintf("func() *%s {\nif c, ok := godeSelfOf(%s).(godeIs%s); ok {\nreturn c.godeAs%s()\n}\nreturn nil\n}()", ci.GoName, x, ci.GoName, ci.GoName)
+	}
+	if ci := check.ClassOf(check.NonNull(t)); ci != nil && ci.Struct != nil {
+		// An instance of the class, or the object of an interface one
+		// was made into.
+		g.helper("godeSelfOf")
+		g.helper("godeAs")
+		return fmt.Sprintf("godeAs[%s](godeSelfOf(%s))", g.goType(t), x)
 	}
 	if u := check.NonNull(t); check.HasMethods(u) || u.Kind == check.KStruct && u.Struct.Class == nil && !u.Struct.External && !check.JSONReadable(u) {
 		return g.interfaceFromAny(u.Struct) + "(" + x + ")"
+	}
+	if u := check.NonNull(t); check.IsObjectUnion(u) && check.Discriminant(u) != "" {
+		// The member its tag property names.
+		return g.unionDecoder(u) + "(" + x + ")"
 	}
 	g.helper("godeAs")
 	return fmt.Sprintf("godeAs[%s](%s)", g.goType(t), x)
@@ -1077,6 +1097,9 @@ func (g *gen) unary(e *syntax.UnaryExpr) string {
 		}
 		return x
 	case "typeof":
+		if g.info.TypeofFuncs[e] {
+			return `"function"`
+		}
 		x := g.expr(e.X)
 		t := g.typeOf(e.X)
 		if t.Kind == check.KNullable {
@@ -1388,6 +1411,24 @@ func (g *gen) object(e *syntax.ObjectLit) string {
 			if p.Spread {
 				src := g.temp()
 				g.line("%s := %s", src, g.expr(p.Value))
+				if st := g.typeOf(p.Value); st.Kind == check.KStruct {
+					// An object's properties, those it has.
+					for _, f := range st.Struct.Fields {
+						if f.GoName == "" || f.Private {
+							continue
+						}
+						ft := f.Type
+						if f.Optional {
+							ft = check.NullableOf(ft)
+						}
+						set := fmt.Sprintf("%s.Set(%q, %s)", tmp, f.Name, g.convert(src+"."+f.GoName, ft, t.Elem))
+						if f.Optional {
+							set = fmt.Sprintf("if %s.%s != nil {\n%s\n}", src, f.GoName, set)
+						}
+						g.line("%s", set)
+					}
+					continue
+				}
 				g.line("for _, k := range %s.Keys() {\n%s.Set(k, %s.Get(k))\n}", src, tmp, src)
 				continue
 			}

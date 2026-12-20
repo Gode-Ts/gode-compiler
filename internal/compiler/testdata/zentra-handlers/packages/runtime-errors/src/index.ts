@@ -6,3 +6,7 @@ export class ZentraPackageError extends Error {
     this.name = "ZentraPackageError"
   }
 }
+
+export function mapRepositoryError(cause: unknown): Error {
+  return cause instanceof Error ? cause : new ZentraPackageError(String(cause))
+}

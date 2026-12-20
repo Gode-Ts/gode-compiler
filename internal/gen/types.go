@@ -151,6 +151,11 @@ func (g *gen) structBody(st *check.Struct) string {
 			}
 			tag = fmt.Sprintf(`json:"-" gode:%q godekey:%q`, g, f.Name)
 		}
+		if u := unionIn(f.Type); u != nil && !f.Private {
+			// JSON read as the object type reads it as the union's member.
+			g.unionDecoder(u)
+			tag += fmt.Sprintf(` godeunion:%q`, unionKey(u))
+		}
 		fmt.Fprintf(&b, "%s %s `%s`\n", f.GoName, g.fieldType(st, f), tag)
 	}
 	if nameAt == len(fields) {
@@ -267,6 +272,11 @@ func (g *gen) convert(expr string, from, to *check.Type) string {
 		// Result<{ open: number }> as Result<JsonObject>: a copy, each
 		// property read as the other's.
 		return g.dataCopy(from, to) + "(" + expr + ")"
+	}
+	if to.Kind == check.KNullable && from.Kind == check.KArray && to.Elem.Kind == check.KArray && !check.Identical(from, to.Elem) && check.DataCovariant(from, to.Elem) {
+		// classes as an optional readonly unknown[]: a copy, which Go
+		// holds as the slice either way.
+		return g.dataCopy(from, to.Elem) + "(" + expr + ")"
 	}
 	if from.Kind == check.KNull {
 		if to.Kind == check.KStruct && to.Struct.External {
@@ -575,6 +585,7 @@ func (g *gen) adapter(ci *check.ClassInfo, st *check.Struct) string {
 	g.line("func %s(c *%s) *%s {", name, ci.GoName, st.GoName)
 	g.line("if c == nil {\nreturn nil\n}")
 	set := map[string]string{}
+	erased := ci.ErasedOf(st) != nil
 	for i, m := range ci.ImplMembers(st) {
 		f := st.Fields[i]
 		slot := f.Type
@@ -586,6 +597,12 @@ func (g *gen) adapter(ci *check.ClassInfo, st *check.Struct) string {
 			recv := "c"
 			if ci.Dispatches(m.Method.MemberKey()) {
 				recv = "c.godeSelf.(" + virtName(m.Method) + ")"
+			}
+			if want := check.NonNull(f.Type); erased && want.Kind == check.KFunc && !check.Identical(&check.Type{Kind: check.KFunc, Func: m.Method.Type}, want) {
+				if fn := g.erasedMethod(recv+"."+m.Method.GoName, m.Method.Type, want.Func); fn != "" {
+					set[f.GoName] = fn
+					continue
+				}
 			}
 			set[f.GoName] = recv + "." + m.Method.GoName
 			if ft := m.Method.Type; ft.Throws && !ft.Async {
@@ -614,6 +631,62 @@ func (g *gen) adapter(ci *check.ClassInfo, st *check.Struct) string {
 	g.out = saved
 	g.encoderSrc.WriteString("\n" + body.String())
 	return name
+}
+
+// erasedMethod is the method f, of type ft, as the method of type want
+// of an interface it implements of type arguments unknown, as
+// execute(input: unknown) of a class's execute(command: Command): it reads
+// the arguments as its parameters, and gives its result as want's.
+// Empty when it cannot.
+func (g *gen) erasedMethod(f string, ft, want *check.Func) string {
+	if ft.Async || want.Async || ft.Rest || want.Rest || len(ft.Params) < len(want.Params) {
+		return ""
+	}
+	params := make([]string, len(want.Params))
+	for i, t := range paramTypes(g, want) {
+		params[i] = fmt.Sprintf("p%d %s", i, t)
+	}
+	var body string
+	g.withFn(&fnState{result: want.Result}, func() {
+		body = g.capture(func() {
+			args := make([]string, len(ft.Params))
+			for i, p := range ft.Params {
+				switch {
+				case i >= len(want.Params):
+					args[i] = g.zero(p)
+				case want.Params[i].Kind == check.KUnknown:
+					args[i] = g.fromAny(fmt.Sprintf("p%d", i), p)
+				default:
+					args[i] = g.convert(fmt.Sprintf("p%d", i), want.Params[i], p)
+				}
+			}
+			call := f + "(" + strings.Join(args, ", ") + ")"
+			switch {
+			case ft.Throws && ft.Result.Kind == check.KVoid:
+				g.helper("godeCatch")
+				g.line("if err := %s; err != nil {\npanic(godeThrown{err})\n}", call)
+			case ft.Throws:
+				g.helper("godeCatch")
+				g.line("r, err := %s", call)
+				g.line("if err != nil {\npanic(godeThrown{err})\n}")
+				call = "r"
+			case ft.Result.Kind == check.KVoid:
+				g.line("%s", call)
+			}
+			if want.Result.Kind != check.KVoid {
+				if ft.Result.Kind == check.KVoid {
+					g.line("return nil")
+				} else {
+					g.line("return %s", g.convert(call, ft.Result, want.Result))
+				}
+			}
+		})
+	})
+	result := ""
+	if want.Result.Kind != check.KVoid {
+		result = " " + g.goType(want.Result)
+	}
+	return fmt.Sprintf("func(%s)%s {\n%s}", strings.Join(params, ", "), result, body)
 }
 
 // interfaceFromAny is the function that reads an any as the interface
@@ -820,4 +893,63 @@ func setsThisName(ci *check.ClassInfo) bool {
 		return !found
 	})
 	return found
+}
+
+// unionIn is the union of object types told apart by a property that t
+// is, or holds the values of as an array or as nullable: nil for another.
+func unionIn(t *check.Type) *check.Type {
+	for t != nil && (t.Kind == check.KNullable || t.Kind == check.KArray) {
+		t = t.Elem
+	}
+	if t != nil && check.IsObjectUnion(t) && check.Discriminant(t) != "" {
+		return t
+	}
+	return nil
+}
+
+// unionKey is the key the decoder of the union u is registered by in
+// godeUnionDecoders: its members' Go names.
+func unionKey(u *check.Type) string {
+	names := make([]string, len(u.Members))
+	for i, m := range u.Members {
+		names[i] = m.Struct.GoName
+	}
+	return strings.Join(names, "|")
+}
+
+// unionDecoder writes the function that reads an unknown value as the
+// union u, of object types its tag property tells apart, registered in
+// godeUnionDecoders, and names it.
+func (g *gen) unionDecoder(u *check.Type) string {
+	names := make([]string, len(u.Members))
+	for i, m := range u.Members {
+		names[i] = m.Struct.GoName
+	}
+	key := unionKey(u)
+	fn := "godeUnionFrom" + strings.Join(names, "")
+	if g.adapters == nil {
+		g.adapters = map[string]bool{}
+	}
+	if g.adapters[fn] {
+		return fn
+	}
+	g.adapters[fn] = true
+	g.helper("godeAs")
+	g.helper("godeGetProp")
+	disc := check.Discriminant(u)
+	var b strings.Builder
+	fmt.Fprintf(&b, "\n// %s reads v as one of %s, by its %s.\nfunc %s(v any) any {\nswitch v.(type) {\ncase %s:\nreturn v\n}\nswitch d := godeGetProp(v, %q); d {\n", fn, strings.Join(names, ", "), disc, fn, "*"+strings.Join(names, ", *"), disc)
+	for _, m := range u.Members {
+		lit := check.FieldLiteral(m.Struct, disc)
+		val := strconv.Quote(lit)
+		if lit == "true" || lit == "false" {
+			if f := check.FieldOf(m.Struct, disc); f != nil && check.NonNull(f.Type).Kind == check.KBool {
+				val = lit
+			}
+		}
+		fmt.Fprintf(&b, "case %s:\nreturn godeAs[*%s](v)\n", val, m.Struct.GoName)
+	}
+	fmt.Fprintf(&b, "}\nreturn nil\n}\n\nfunc init() {\ngodeUnionDecoders[%q] = %s\n}\n", key, fn)
+	g.encoderSrc.WriteString(b.String())
+	return fn
 }

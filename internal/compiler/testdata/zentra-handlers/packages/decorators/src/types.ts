@@ -1,5 +1,11 @@
 // The provider types of Zentra's DI, as Zentra writes them.
+import type { ZentraCqrsInputClass } from "@zentra-os/cqrs"
 import type { ZentraTypedProviderToken } from "./tokens"
+
+export type ZentraHandlerInputClass<TInput = unknown> = ZentraCqrsInputClass<TInput> & {
+  readonly name: string
+  readonly prototype: object
+}
 
 export type ZentraHandlerTrigger = "event" | "manual" | "schedule"
 export type ZentraEventSubscriberTrigger = "pubsub"

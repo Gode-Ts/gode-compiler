@@ -927,7 +927,31 @@ func (ci *ClassInfo) Implements(st *Struct) bool {
 			return true
 		}
 	}
-	return false
+	return ci.ErasedOf(st) != nil
+}
+
+// ErasedOf is, for st a generic interface of type arguments all unknown,
+// as Handler<unknown, unknown>, the instance of it ci, or a class it
+// extends, implements, as Handler<string, number>: its instances pass as
+// st, as TypeScript's methods take their parameters bivariantly. Nil
+// for another.
+func (ci *ClassInfo) ErasedOf(st *Struct) *Struct {
+	if st.Of == nil || len(st.Args) == 0 {
+		return nil
+	}
+	for _, a := range st.Args {
+		if a.Kind != KUnknown || len(a.Members) > 0 {
+			return nil
+		}
+	}
+	for k := ci; k != nil; k = k.Parent {
+		for _, it := range k.Interfaces {
+			if it.Of == st.Of && it != st {
+				return it
+			}
+		}
+	}
+	return nil
 }
 
 // ImplMember is what an instance of a class gives for a property of an
@@ -1036,6 +1060,23 @@ func mentionsPromise(te *syntax.TypeExpr) bool {
 		}
 	}
 	return mentionsPromise(te.Elem) || mentionsPromise(te.Result)
+}
+
+// markErased marks the generic interfaces of type arguments unknown a
+// class implements an instance of (ErasedOf): a value of one may stand
+// for an instance too.
+func (c *Checker) markErased() {
+	for _, st := range c.Info.Structs {
+		if st.Implemented || st.Of == nil {
+			continue
+		}
+		for _, ci := range c.Info.Classes {
+			if ci.Struct != nil && ci.ErasedOf(st) != nil {
+				st.Implemented = true
+				break
+			}
+		}
+	}
 }
 
 // checkImplements checks, once the bodies are checked, that each class

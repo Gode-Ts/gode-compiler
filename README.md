@@ -1225,7 +1225,10 @@ Supported: `string`, `number`, `int`, `boolean`, `date`, `literal`,
 `object` (`strictObject`, `looseObject`), `record` (`z.record(z.string(),
 value)`, a `Record<string, T>`, its keys read by the key schema; zod 3's
 `z.record(value)` too), `union` (also of `z.string()`
-and `z.date()`, a `string | Date`), `unknown`, `any`, `null`,
+and `z.date()`, a `string | Date`, of a literal and an array, `"*" |
+string[]`, and of objects with a literal key, read and narrowed by it),
+`discriminatedUnion` (its issue for a key no option has is zod's:
+`invalid_union` with zod 4, `invalid_union_discriminator` with zod 3), `unknown`, `any`, `null`,
 `undefined`, `preprocess`, the formats `email`, `url`, `uuid`, `guid` and
 `ipv4`, and `z.coerce.string/number/boolean/date` (`date` reads its
 input as `new Date(input)` does). Strings take `min`, `max`,
@@ -1272,8 +1275,7 @@ interface with a `"~standard"` property whose `validate` gives `{ value
 messages and paths. A generic `S extends StandardSchemaV1` inferred from
 a schema reads what the schema does (`S["~standard"]["types"]`).
 
-Not supported: the async methods, `z.tuple`, discriminated
-unions, messages written as functions, and the issue
+Not supported: the async methods, `z.tuple`, messages written as functions, and the issue
 properties of `ctx.addIssue` other than `code`, `message`, `path` and
 `fatal`.
 `null` and `undefined` are told apart (`parse(undefined)` reports
@@ -1539,6 +1541,19 @@ The domain decorators (`@ZentraAggregateRoot`, `@ZentraValueObject`,
 `@ZentraDomainRules` and their metadata readers) compile from Zentra's own
 `ddd-decorators.ts` and `helpers.ts`, whose `toApiErrorResponse` makes a
 Web `Response`.
+The rest of the package's index compiles too, from Zentra's own files:
+the page, component, API and event subscriber decorators and registries,
+`ZentraRuntime` with its module manifest, and the metadata readers. Its
+`handler-registry.ts` and `module-registry-factory.ts` read and build
+classes as the program runs, so gode compiles its own in their place, as
+with the handler runtime: `ZentraRuntime.fromModule(NotesModule)` finds
+the handlers of a module and of the modules it imports, among its
+`providers` and in its `commandHandlers`/`queryHandlers`, builds them
+with the module's DI (a provider of the runtime's `providers` first) and
+runs them by id (`runtime.command.execute("notes.create-note", input)`),
+with Zentra's errors for a missing handler, one registered twice and a
+class with no `@ZentraModule`. `define-cqrs` and `transactional`, which
+no Zentra app uses, are not compiled yet.
 
 An exported const of a package file that the rest of it does not read,
 made of names and literals (an index's `export const all = { a, b } as

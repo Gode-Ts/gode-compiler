@@ -36,3 +36,28 @@ func TestZentraHandlers(t *testing.T) {
 		t.Errorf("output differs\n--- node\n%s--- go\n%s", want, got)
 	}
 }
+
+// TestZentraRuntime runs a module through ZentraRuntime: its handlers
+// found among the module's providers and in an imported module, made by
+// the module's DI and run by id, and a class with no module metadata.
+// Its output is Node's, with Zentra's own packages.
+func TestZentraRuntime(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a Go program")
+	}
+	app, _ := filepath.Abs(filepath.Join("testdata", "zentra-handlers", "apps", "runtime"))
+	cfg := config.Default().WithPackage("main")
+	cfg.NPMRoot = app
+	result := compiler.CompileDir(filepath.Join(app, "src"), cfg)
+	if result.Diagnostics.HasErrors() {
+		t.Fatal(result.Diagnostics.String())
+	}
+	if len(result.NPMModules) != 0 {
+		t.Fatalf("npm modules = %q, want none: the decorators compile as Go", result.NPMModules)
+	}
+	got := buildAndRun(t, app, result)
+	want, _ := os.ReadFile(filepath.Join(app, "main.out"))
+	if !bytes.Equal(got, want) {
+		t.Errorf("output differs\n--- node\n%s--- go\n%s", want, got)
+	}
+}
