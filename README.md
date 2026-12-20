@@ -1482,7 +1482,17 @@ Results in unions, as TypeScript holds them:
   a zod schema passed as a `ZodType<T>`.
 
 `import { randomUUID } from "node:crypto"` is Go's `crypto/rand`: a
-random UUID of version 4. `import { isDeepStrictEqual } from "node:util"`
+random UUID of version 4, also passed as a `() => string` (`deps.createId
+?? randomUUID`). `createHash(algorithm)` and `createHmac(algorithm, key)`
+(md5, sha1, sha224, sha256, sha384, sha512) are Go's `crypto/sha256` and
+the others: `update(text)` adds a string's UTF-8 bytes and returns the
+hash, `digest("hex" | "base64" | "base64url" | "latin1")` its string.
+They throw as Node's do, an algorithm read at run time that is not one
+of them and a second digest, only where they can: a chain from
+`createHash("sha256")` has no error to check. Not supported yet:
+`digest()` of a Buffer, `update` of a Buffer, and the rest of
+node:crypto (`timingSafeEqual`, `randomBytes`, the ciphers).
+`import { isDeepStrictEqual } from "node:util"`
 compares values as Node does: the same properties in any order, of equal
 values, numbers as `Object.is`.
 

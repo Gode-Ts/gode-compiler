@@ -45,6 +45,10 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 		if sym.Key != "" && expected != nil && NonNull(expected).Kind == KString && NonNull(expected).Keys != nil {
 			return KeysOf(sym.Key) // const k = "name" names a property
 		}
+		if sym.Kind == SymLib && sym.Type.Lib == libNodeCrypto+".randomUUID" && expected != nil && NonNull(expected).Kind == KFunc {
+			// createId ?? randomUUID: the function, as a value.
+			return &Type{Kind: KFunc, Func: &Func{Result: String}}
+		}
 		switch sym.Kind {
 		case SymNamespace, SymGlobalFunc:
 			c.errorf(e.Pos, "GODE_SUBSET_001", "%s can only be called or used as %s.member", e.Name, e.Name)

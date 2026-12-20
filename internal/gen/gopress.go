@@ -20,6 +20,10 @@ func (g *gen) libType(t *check.Type) string {
 	if strings.HasPrefix(t.Lib, "zod") {
 		return g.zodType(t)
 	}
+	if t.Lib == check.LibNodeHash {
+		g.helper("godeHash")
+		return "*godeHash"
+	}
 	g.use(gopressPkg)
 	switch t.Lib {
 	case check.LibResponse:
@@ -220,6 +224,32 @@ func (g *gen) libCall(e *syntax.CallExpr, ci *check.CallInfo) string {
 	if ci.Builtin == "node:crypto.randomUUID" {
 		g.helper("godeRandomUUID")
 		return "godeRandomUUID()"
+	}
+	if b := strings.TrimSuffix(ci.Builtin, "!"); strings.HasPrefix(b, "node:crypto.") {
+		// Of a hash: ...Err, giving an error, where it may throw.
+		g.helper("godeHash")
+		throws := strings.HasSuffix(ci.Builtin, "!")
+		errSuffix := ""
+		if throws {
+			errSuffix = "Err"
+		}
+		var call string
+		switch b {
+		case "node:crypto.createHash":
+			call = fmt.Sprintf("godeCreateHash%s(%s)", errSuffix, g.valueAs(e.Args[0], check.String))
+		case "node:crypto.createHmac":
+			call = fmt.Sprintf("godeCreateHmac%s(%s, %s)", errSuffix, g.valueAs(e.Args[0], check.String), g.valueAs(e.Args[1], check.String))
+		case "node:crypto.update":
+			call = fmt.Sprintf("%s.Update%s(%s)", g.expr(e.Fn.(*syntax.MemberExpr).X), errSuffix, g.valueAs(e.Args[0], check.String))
+		case "node:crypto.digest":
+			call = fmt.Sprintf("%s.Digest%s(%s)", g.expr(e.Fn.(*syntax.MemberExpr).X), errSuffix, g.valueAs(e.Args[0], check.String))
+		}
+		if call != "" {
+			if throws {
+				return g.checkErr(call, &check.Func{Result: g.typeOf(e), Throws: true})
+			}
+			return call
+		}
 	}
 	g.use(gopressPkg)
 	recv := func() string { return g.expr(e.Fn.(*syntax.MemberExpr).X) }

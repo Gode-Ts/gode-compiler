@@ -924,7 +924,14 @@ func (g *gen) exprStmt(e syntax.Expr) {
 		return
 	}
 	if ci := g.info.Calls[call]; ci != nil && ci.Kind == check.CallLib && !strings.HasPrefix(ci.Builtin, "uuid.") {
-		g.line(g.expr(call))
+		v := g.expr(call)
+		if strings.HasPrefix(v, "godeT") && !strings.ContainsAny(v, "(.") {
+			// h.update(data) of a hash that may throw: its value, checked
+			// into a temporary already.
+			g.line("_ = %s", v)
+		} else if v != "" {
+			g.line(v)
+		}
 		return
 	}
 	val := g.expr(call)

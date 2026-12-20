@@ -1656,6 +1656,99 @@ func godeDeepEq(x, y reflect.Value) bool {
 	return true
 }`},
 
+	"godeHash": {imports: []string{"crypto/hmac", "crypto/md5", "crypto/sha1", "crypto/sha256", "crypto/sha512", "encoding/base64", "encoding/hex", "errors", "hash", "strings"}, code: `
+// godeHash is the object of node:crypto's createHash(algorithm) and
+// createHmac(algorithm, key): Update adds a string as its UTF-8 bytes,
+// Digest writes the hash in an encoding, once.
+type godeHash struct {
+	h    hash.Hash
+	done bool
+}
+
+func godeHashFunc(algorithm string) func() hash.Hash {
+	switch strings.ToLower(algorithm) {
+	case "md5":
+		return md5.New
+	case "sha1":
+		return sha1.New
+	case "sha224":
+		return sha256.New224
+	case "sha256":
+		return sha256.New
+	case "sha384":
+		return sha512.New384
+	case "sha512":
+		return sha512.New
+	}
+	return nil
+}
+
+// The ...Err functions are of the calls that may throw; the others, of
+// an algorithm the checker read, and of a hash just made.
+func godeCreateHashErr(algorithm string) (*godeHash, error) {
+	f := godeHashFunc(algorithm)
+	if f == nil {
+		return nil, errors.New("Digest method not supported")
+	}
+	return &godeHash{h: f()}, nil
+}
+
+func godeCreateHash(algorithm string) *godeHash {
+	h, _ := godeCreateHashErr(algorithm)
+	return h
+}
+
+func godeCreateHmacErr(algorithm, key string) (*godeHash, error) {
+	f := godeHashFunc(algorithm)
+	if f == nil {
+		return nil, errors.New("Invalid digest: " + algorithm)
+	}
+	return &godeHash{h: hmac.New(f, []byte(key))}, nil
+}
+
+func godeCreateHmac(algorithm, key string) *godeHash {
+	h, _ := godeCreateHmacErr(algorithm, key)
+	return h
+}
+
+func (h *godeHash) UpdateErr(data string) (*godeHash, error) {
+	if h.done {
+		return nil, errors.New("Digest already called")
+	}
+	return h.Update(data), nil
+}
+
+func (h *godeHash) Update(data string) *godeHash {
+	h.h.Write([]byte(data))
+	return h
+}
+
+func (h *godeHash) DigestErr(encoding string) (string, error) {
+	if h.done {
+		return "", errors.New("Digest already called")
+	}
+	return h.Digest(encoding), nil
+}
+
+func (h *godeHash) Digest(encoding string) string {
+	h.done = true
+	sum := h.h.Sum(nil)
+	switch encoding {
+	case "hex":
+		return hex.EncodeToString(sum)
+	case "base64":
+		return base64.StdEncoding.EncodeToString(sum)
+	case "base64url":
+		return base64.RawURLEncoding.EncodeToString(sum)
+	}
+	// latin1: a character a byte.
+	r := make([]rune, len(sum))
+	for i, b := range sum {
+		r[i] = rune(b)
+	}
+	return string(r)
+}`},
+
 	"godeRandomUUID": {imports: []string{"crypto/rand", "fmt"}, code: `
 // godeRandomUUID is crypto.randomUUID(): a random UUID of version 4.
 func godeRandomUUID() string {

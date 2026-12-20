@@ -351,6 +351,11 @@ func (g *gen) ident(e *syntax.Ident) string {
 		g.use("math")
 		return sym.GoName
 	}
+	if sym.Kind == check.SymLib && sym.GoName == "godeRandomUUID" && g.typeOf(e).Kind == check.KFunc {
+		// randomUUID as a value.
+		g.helper("godeRandomUUID")
+		return "godeRandomUUID"
+	}
 	if sym.Kind == check.SymGo {
 		return g.fromGo(g.goObj(sym.GoObj), sym.GoObj.Type())
 	}
