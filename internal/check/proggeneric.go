@@ -188,6 +188,23 @@ func (c *Checker) progGenericCall(e *syntax.CallExpr, tmpl *FuncInfo, awaited bo
 		switch {
 		case tp.Default != nil:
 			bind[tp.Name] = c.resolveType(tp.Default)
+		case paramsName(fd, tp.Name) && len(e.Args) > 0:
+			// The arguments tell nothing of it (getMetadata(target) of a
+			// class type without its metadata): its constraint, or
+			// unknown, as TypeScript infers.
+			bind[tp.Name] = Unknown
+			if tp.Constraint != nil {
+				mark := len(c.diags)
+				saved := c.path
+				c.path = tmpl.path
+				t := c.resolveType(tp.Constraint)
+				c.path = saved
+				if len(c.diags) > mark || t.Kind == KInvalid {
+					c.diags = c.diags[:mark]
+				} else {
+					bind[tp.Name] = t
+				}
+			}
 		default:
 			c.errorf(e.Pos, "GODE_TYPE_001", "cannot infer the type parameter %s of %s; write it, as %s<...>(...)", tp.Name, fd.Name, fd.Name)
 			bind[tp.Name] = Invalid
@@ -462,4 +479,44 @@ func (c *Checker) hintFromResult(e *syntax.CallExpr, fd *syntax.FuncDecl, bind m
 // literal or null alone does not make.
 func contextual(t *Type) bool {
 	return IsObjectUnion(t) || IsMixedUnion(t) || t.Kind == KNullable
+}
+
+// paramsName reports whether a parameter type of fd names the type
+// parameter name.
+func paramsName(fd *syntax.FuncDecl, name string) bool {
+	found := false
+	for _, p := range fd.Params {
+		if p.Type != nil && typeNames(p.Type, name) {
+			found = true
+		}
+	}
+	return found
+}
+
+// typeNames reports whether te names name.
+func typeNames(te *syntax.TypeExpr, name string) bool {
+	if te == nil {
+		return false
+	}
+	if (te.Kind == syntax.TypeName || te.Kind == syntax.TypeQuery) && te.Name == name {
+		return true
+	}
+	for _, list := range [][]*syntax.TypeExpr{te.Args, te.Members} {
+		for _, a := range list {
+			if typeNames(a, name) {
+				return true
+			}
+		}
+	}
+	for _, f := range te.Fields {
+		if typeNames(f.Type, name) {
+			return true
+		}
+	}
+	for _, p := range te.Params {
+		if typeNames(p.Type, name) {
+			return true
+		}
+	}
+	return typeNames(te.Elem, name) || typeNames(te.Result, name)
 }

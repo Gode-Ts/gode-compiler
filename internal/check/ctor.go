@@ -500,3 +500,49 @@ func (c *Checker) classDecorators(cd *syntax.ClassDecl) {
 		ref.Ref.Decorators = append(ref.Ref.Decorators, &Decorator{Expr: d, Type: fn})
 	}
 }
+
+// ctorUnion is the union of class types ts as one class type: a class of
+// any of them. A property all of them have, of one type, is as they
+// have it; any other is optional (an object of the members' metadata
+// keys). Their new (...) signatures, when they have them, are one. nil
+// when ts are not all class types, or their properties of one name are
+// of different types.
+func ctorUnion(ts []*Type) *Type {
+	out := &Type{Kind: KCtor, Struct: &Struct{}}
+	for i, t := range ts {
+		if t.Kind != KCtor {
+			return nil
+		}
+		switch {
+		case i == 0:
+			out.Func, out.Abstract = t.Func, t.Abstract
+		case out.Func == nil || t.Func == nil:
+			out.Func = nil
+		case !Identical(&Type{Kind: KFunc, Func: out.Func}, &Type{Kind: KFunc, Func: t.Func}):
+			return nil
+		default:
+			out.Abstract = out.Abstract || t.Abstract
+		}
+	}
+	if ts[0].Func != nil && out.Func == nil {
+		return nil // some can be made with new, some not
+	}
+	for _, t := range ts {
+		for _, f := range t.Struct.Fields {
+			if old := fieldNamed(out.Struct, f.Name); old != nil {
+				if !Identical(old.Type, f.Type) {
+					return nil
+				}
+				continue
+			}
+			g := *f
+			for _, u := range ts {
+				if h := fieldNamed(u.Struct, f.Name); h == nil || h.Optional {
+					g.Optional = true
+				}
+			}
+			out.Struct.Fields = append(out.Struct.Fields, &g)
+		}
+	}
+	return out
+}

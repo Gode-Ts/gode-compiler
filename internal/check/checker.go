@@ -1558,6 +1558,15 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 			}
 			return t
 		}
+		if fn == nil && len(rest) > 1 && c.typeModule == "" {
+			if t := ctorUnion(rest); t != nil {
+				// CommandClass | QueryClass: a class of either.
+				if nullable {
+					return NullableOf(t)
+				}
+				return t
+			}
+		}
 		if fn != nil {
 			rest = append(rest, fn)
 		}

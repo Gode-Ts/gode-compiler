@@ -105,6 +105,10 @@ func (c *Checker) assertExpr(e *syntax.AssertExpr, expected *Type) *Type {
 		// keys as { view: string; manage: string }, of a Record<string,
 		// string> filled by key: its entries read as the properties.
 		c.Info.Asserts[e] = "dynamic"
+	case x.Kind == KCtor && NonNull(t).Kind == KCtor:
+		// providerClass as CommandHandlerClass: the same class, read as
+		// another class type (Go holds each as a *godeCtor).
+		c.Info.Asserts[e] = "same"
 	case x.Kind == KUnknown && NonNull(t).Kind == KCtor && AsFromUnknown(NonNull(t)):
 		// value as ZentraPageClass, a class type of properties: the
 		// class, as a type guard reads it.

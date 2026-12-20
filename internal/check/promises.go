@@ -121,15 +121,11 @@ func (c *Checker) asyncCallee(e *syntax.CallExpr) bool {
 	if m, ok := e.Fn.(*syntax.MemberExpr); ok && !m.Optional {
 		// this.renderPage(id), repo.load(id): an async method, or a
 		// property holding an async function.
-		x, ok := m.X.(*syntax.Ident)
-		if !ok {
+		t := c.pathType(m.X)
+		if t == nil {
 			return false
 		}
-		sym := c.scope.lookup(x.Name)
-		if sym == nil || sym.Type == nil {
-			return false
-		}
-		t := NonNull(sym.Type)
+		t = NonNull(t)
 		if ci := ClassOf(t); ci != nil {
 			if fi := ci.Method(m.Name); fi != nil {
 				return fi.Type.Async
@@ -151,6 +147,33 @@ func (c *Checker) asyncCallee(e *syntax.CallExpr) bool {
 		return sym.Type.Func.Async // an async arrow
 	}
 	return sym != nil && sym.Kind == SymFunc && sym.Func != nil && sym.Func.Type.Async
+}
+
+// pathType is the type of a name or of properties read from it
+// (this.registries.pages), as declared, without checking it; nil when it
+// is not one.
+func (c *Checker) pathType(x syntax.Expr) *Type {
+	switch x := x.(type) {
+	case *syntax.Ident:
+		if sym := c.scope.lookup(x.Name); sym != nil {
+			return sym.Type
+		}
+	case *syntax.MemberExpr:
+		if x.Optional {
+			return nil
+		}
+		t := c.pathType(x.X)
+		if t == nil {
+			return nil
+		}
+		t = NonNull(t)
+		if t.Kind == KStruct {
+			if f := fieldNamed(t.Struct, x.Name); f != nil {
+				return f.Type
+			}
+		}
+	}
+	return nil
 }
 
 var mutators = map[string]bool{

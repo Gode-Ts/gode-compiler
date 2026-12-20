@@ -308,7 +308,10 @@ Generated Go keeps TypeScript semantics where the languages differ:
   held as `unknown` is read as such a type by a type guard (`typeof v ===
   "function" && "render" in v && typeof v.render === "function"`), or
   asserted as one (`value as ZentraPageClass`, an intersection of class
-  types and properties).
+  types and properties); a class type asserts as another. A union of
+  class types (`CommandClass | QueryClass`) is a class of either: the
+  properties all of them have are as they have them, the others
+  optional.
   Called as a function (`Reflect.apply(c, undefined, [props])`), a class
   throws Node's `TypeError`.
 - Class decorators, as TypeScript's `experimentalDecorators`: `@d`,
@@ -401,7 +404,10 @@ Generated Go keeps TypeScript semantics where the languages differ:
   the inference) or takes them as written, `f<number>(...)`, and calls the
   instance for those types: a copy of the function checked and written
   with them, so a constraint such as `T extends { id: string }` lets the
-  body read `x.id`. A generic function taken as a value (`{ getMeta,
+  body read `x.id`. A type parameter that a parameter names but the
+  arguments tell nothing of (`metaOf(target)` of a class type without
+  its metadata) is its constraint, or `unknown`, as TypeScript infers;
+  one only the result names must be written. A generic function taken as a value (`{ getMeta,
   first }`, as a package's index gathers its functions) is its instance
   for its defaults or constraints, or `unknown` for a type parameter that
   has none, as TypeScript erases it; when its body does not check at
@@ -590,8 +596,8 @@ Generated Go keeps TypeScript semantics where the languages differ:
   it, calls a method or a function value) runs on one element after
   another instead, in order, where Node interleaves them at each await.
   `return f()` of an async `f` returns what it resolves to, and so does
-  an arrow `(id) => this.render(id)` (an async method, or a property
-  holding an async function) where a function returning a `Promise` is
+  an arrow `(id) => this.render(id)` or `this.pages.render(id)` (an async
+  method, or a property holding an async function) where a function returning a `Promise` is
   expected.
   `await new Promise((resolve) => setTimeout(resolve, ms))`, and a `sleep`
   helper written as a function or a top-level arrow returning it, waits as
