@@ -1837,6 +1837,16 @@ func (c *Checker) array(e *syntax.ArrayLit, expected *Type) *Type {
 		c.errorf(e.Pos, "GODE_TYPE_001", "cannot infer the element type of []; annotate it, as in const xs: string[] = []")
 		return Invalid
 	}
+	if expected == nil && elemHint == nil && len(e.Elems) > 1 {
+		if m := c.mergedDataObjects(e.Elems); m != nil {
+			// Objects of data of different properties, as a catalog's
+			// fields: one type of them all.
+			for _, x := range e.Elems {
+				c.want(x, c.expr(x, m), m)
+			}
+			return ArrayOf(m)
+		}
+	}
 	first := c.expr(e.Elems[0], elemHint)
 	for _, x := range e.Elems[1:] {
 		t := c.expr(x, first)
@@ -2813,6 +2823,250 @@ func isPathName(e syntax.Expr) bool {
 // litField is the property key: t of an object literal. One that may be
 // undefined is left out of JSON, as JSON.stringify does; one written
 // T | null is there, null.
+// emptyArrayShape is the shape of [] in an object of data, which the
+// other objects' arrays give a type.
+var emptyArrayShape = &Type{Kind: KArray}
+
+// mergedDataObjects is the type of an array literal of objects of data
+// (literals, names, and arrays and objects of them) whose properties
+// differ, as TypeScript reads them: each property of any of them, of
+// the type they agree on, optional where one leaves it out; null with
+// another type is that type or null, and [] the other arrays' type. Nil
+// when they are of one type already, or do not agree (as a property null
+// in one and left out in another: gode holds one missing value).
+func (c *Checker) mergedDataObjects(elems []syntax.Expr) *Type {
+	for _, x := range elems {
+		if o, ok := x.(*syntax.ObjectLit); !ok || !isDataExpr(o) {
+			return nil
+		}
+	}
+	mark := len(c.diags)
+	defer func() { c.diags = c.diags[:mark] }()
+	var merged *Type
+	differ := false
+	for i, x := range elems {
+		s := c.dataShape(x)
+		if s == nil {
+			return nil
+		}
+		if i == 0 {
+			merged = s
+			continue
+		}
+		if !sameShape(s, merged) {
+			differ = true
+		}
+		if merged = mergeShapes(merged, s); merged == nil {
+			return nil
+		}
+	}
+	if !differ {
+		return nil
+	}
+	return settleShape(merged)
+}
+
+// isDataExpr reports whether e is data: a literal, a name, a property of
+// one, or an array or object of them, which checking twice changes
+// nothing of.
+func isDataExpr(e syntax.Expr) bool {
+	switch x := e.(type) {
+	case *syntax.StringLit, *syntax.NumberLit, *syntax.BoolLit, *syntax.Ident:
+		return true
+	case *syntax.NullLit:
+		return !x.Undefined
+	case *syntax.TemplateLit:
+		return len(x.Exprs) == 0
+	case *syntax.MemberExpr:
+		return !x.Optional && isDataExpr(x.X)
+	case *syntax.UnaryExpr:
+		return x.Op == "-" && isDataExpr(x.X)
+	case *syntax.ArrayLit:
+		for _, el := range x.Elems {
+			if !isDataExpr(el) {
+				return false
+			}
+		}
+		return true
+	case *syntax.ObjectLit:
+		for _, p := range x.Props {
+			if p.Spread || p.KeyExpr != nil || !isDataExpr(p.Value) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// dataShape is the type of data, its objects' and arrays' read from
+// their parts; nil where they do not agree.
+func (c *Checker) dataShape(e syntax.Expr) *Type {
+	switch x := e.(type) {
+	case *syntax.NullLit:
+		return Null
+	case *syntax.ArrayLit:
+		if len(x.Elems) == 0 {
+			return emptyArrayShape
+		}
+		var elem *Type
+		for i, el := range x.Elems {
+			s := c.dataShape(el)
+			if s == nil {
+				return nil
+			}
+			if i == 0 {
+				elem = s
+			} else if elem = mergeShapes(elem, s); elem == nil {
+				return nil
+			}
+		}
+		return ArrayOf(elem)
+	case *syntax.ObjectLit:
+		st := &Struct{}
+		seen := map[string]bool{}
+		for _, p := range x.Props {
+			if seen[p.Key] {
+				return nil
+			}
+			seen[p.Key] = true
+			s := c.dataShape(p.Value)
+			if s == nil {
+				return nil
+			}
+			st.Fields = append(st.Fields, &Field{Name: p.Key, GoName: exportedField(p.Key), Type: s})
+		}
+		return &Type{Kind: KStruct, Struct: st}
+	}
+	t := c.expr(e, nil)
+	if t.Kind == KInvalid || t.Kind == KVoid {
+		return nil
+	}
+	return t
+}
+
+// anonStruct reports whether t is the type of an object literal.
+func anonStruct(t *Type) bool {
+	return t.Kind == KStruct && t.Struct != nil && t.Struct.Name == "" && t.Struct.Class == nil && !t.Struct.External
+}
+
+// mergeShapes is the shape of data of shape a or b, or nil.
+func mergeShapes(a, b *Type) *Type {
+	switch {
+	case a == nil || b == nil:
+		return nil
+	case a == emptyArrayShape && b.Kind == KArray:
+		return b
+	case b == emptyArrayShape && a.Kind == KArray:
+		return a
+	case sameShape(a, b):
+		return a
+	case a.Kind == KNull:
+		return orNull(b)
+	case b.Kind == KNull:
+		return orNull(a)
+	case a.Kind == KNullable || b.Kind == KNullable:
+		m := mergeShapes(NonNull(a), NonNull(b))
+		if m == nil {
+			return nil
+		}
+		return orNull(m)
+	case a.Kind == KArray && b.Kind == KArray:
+		if m := mergeShapes(a.Elem, b.Elem); m != nil {
+			return ArrayOf(m)
+		}
+		return nil
+	case anonStruct(a) && anonStruct(b):
+		st := &Struct{}
+		byName := map[string]*Field{}
+		for _, f := range a.Struct.Fields {
+			g := *f
+			st.Fields = append(st.Fields, &g)
+			byName[f.Name] = &g
+		}
+		for _, f := range b.Struct.Fields {
+			if g := byName[f.Name]; g != nil {
+				if g.Type = mergeShapes(g.Type, f.Type); g.Type == nil {
+					return nil
+				}
+				g.Optional = g.Optional || f.Optional
+				continue
+			}
+			g := *f
+			g.Optional = true
+			st.Fields = append(st.Fields, &g)
+			byName[f.Name] = &g
+		}
+		for _, g := range st.Fields {
+			if fieldNamed(b.Struct, g.Name) == nil {
+				g.Optional = true
+			}
+			if g.Optional && (g.Type.Kind == KNull || g.Type.Kind == KNullable && g.Type.Null) {
+				// null in one and left out in another: gode holds one
+				// missing value of a property.
+				return nil
+			}
+		}
+		return &Type{Kind: KStruct, Struct: st}
+	}
+	return nil
+}
+
+// sameShape reports whether shapes a and b are the same.
+func sameShape(a, b *Type) bool {
+	switch {
+	case a == emptyArrayShape || b == emptyArrayShape:
+		return a == b
+	case a.Kind == KArray && b.Kind == KArray:
+		return sameShape(a.Elem, b.Elem)
+	case a.Kind == KNullable && b.Kind == KNullable:
+		return sameShape(a.Elem, b.Elem)
+	case anonStruct(a) && anonStruct(b):
+		if len(a.Struct.Fields) != len(b.Struct.Fields) {
+			return false
+		}
+		for i, f := range a.Struct.Fields {
+			g := b.Struct.Fields[i]
+			if f.Name != g.Name || f.Optional != g.Optional || !sameShape(f.Type, g.Type) {
+				return false
+			}
+		}
+		return true
+	}
+	return Identical(a, b)
+}
+
+// orNull is t or null.
+func orNull(t *Type) *Type {
+	if t.Kind == KNullable {
+		return t
+	}
+	if t.Kind == KNull || t == emptyArrayShape {
+		return nil
+	}
+	return &Type{Kind: KNullable, Elem: t, Null: true}
+}
+
+// settleShape is the type of a shape: [] that no other array gave a type
+// is unknown[], and a property only ever null is unknown.
+func settleShape(t *Type) *Type {
+	switch {
+	case t == emptyArrayShape:
+		return ArrayOf(Unknown)
+	case t.Kind == KNull:
+		return Unknown
+	case t.Kind == KNullable:
+		return &Type{Kind: KNullable, Elem: settleShape(t.Elem), Null: t.Null, Undef: t.Undef}
+	case t.Kind == KArray:
+		return ArrayOf(settleShape(t.Elem))
+	case anonStruct(t):
+		for _, f := range t.Struct.Fields {
+			f.Type = settleShape(f.Type)
+		}
+	}
+	return t
+}
+
 func litField(key string, t *Type) *Field {
 	if t.Kind == KNullable && t.Null && !t.Undef {
 		return &Field{Name: key, GoName: exportedField(key), Type: t}

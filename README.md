@@ -652,6 +652,13 @@ Generated Go keeps TypeScript semantics where the languages differ:
   value's type, except that an array literal of elements of different
   types `as const` is a tuple: `new Map(users.map((u) => [u.id, u] as
   const))`.
+- An array literal of objects of data (literals, names, and arrays and
+  objects of them) whose properties differ, as a catalog's fields, is of
+  one type of them all, as TypeScript reads it: each property of any of
+  them, optional where one leaves it out, `T | null` where one is `null`
+  and another a `T`, and `[]` of the other arrays' type. A property `null`
+  in one and left out in another is not supported: gode holds one missing
+  value of a property.
 - Assignments are also values: `while ((m = re.exec(s)) !== null)`,
   `xs[i++]`, `a = b = 0`, `++x`, `x++` and `(total += x)`, in JavaScript's
   order of evaluation and only where `&&`, `||` and `?:` reach them. The
