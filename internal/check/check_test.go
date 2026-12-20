@@ -110,7 +110,7 @@ func TestCheckReportsErrorsWithPositions(t *testing.T) {
 		"iterator method":                 {"function f(m: Map<string, number>): string {\n  return m.keys().join(\",\")\n}", "method join() on IterableIterator<string> is not supported"},
 		"missing return":                  {"function f(n: number): number {\n  if (n > 1) {\n    return 1\n  }\n}", `function "f" must return a number on every path`},
 		"empty array":                     {"function f(): number {\n  const xs = []\n  return 1\n}", "cannot infer the element type of []"},
-		"exclude of objects":              {"interface A {\n  a: number\n}\ntype B = Exclude<A, A>", "Exclude is supported of unions of literals"},
+		"exclude of objects":              {"interface A {\n  a: number\n}\ntype B = Exclude<A, string>", "Exclude is supported of unions of literals"},
 		"computed method of no fit":       {"class C {\n  f(n: number): number {\n    return n\n  }\n}\nfunction g(c: C, k: string): number {\n  return c[k](\"x\")\n}", "no method of C takes these arguments"},
 		"computed methods of two results": {"class C {\n  f(n: number): number {\n    return n\n  }\n  g(n: number): string {\n    return \"\"\n  }\n}\nfunction h(c: C, k: string): void {\n  c[k](1)\n}", "a method called by a computed name returns one type"},
 		"generic method outside results":  {"interface Box {\n  get<T>(key: string): T\n}\nfunction f(b: Box): number {\n  return 1\n}", "only in Result and ResultAsync"},

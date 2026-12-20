@@ -849,7 +849,11 @@ func RecordFields(st *Struct, elem *Type) bool {
 // SyncAsAsync reports whether src, a function returning nothing, passes
 // as dst, of a result Promise<void> | void: it finishes at once.
 func SyncAsAsync(src, dst *Func) bool {
-	if !dst.Async || !dst.MaybeSync || src.Async || src.NPMCallback || src.Rest || dst.Rest || len(src.Params) > len(dst.Params) || src.Result.Kind != KVoid {
+	if !dst.Async || !dst.MaybeSync || src.Async || src.NPMCallback || src.Rest || dst.Rest || len(src.Params) > len(dst.Params) {
+		return false
+	}
+	if src.Result.Kind != KVoid && !Identical(src.Result, dst.Result) {
+		// (ctx) => T of T | Promise<T>: what it returns at once.
 		return false
 	}
 	for i, p := range src.Params {

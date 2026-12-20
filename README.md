@@ -41,7 +41,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
   literal or JSON text gives them in another, or an optional property is
   set after the ones declared after it.
 - `Exclude<L, "a">` and `Extract<L, "a">` of a union of literals `L`,
-  which gode holds as the primitive it is of.
+  which gode holds as the primitive it is of; of a union of objects, by
+  their literal properties (`Extract<Context, { ok: true }>`, `Exclude<Shape,
+  { kind: "circle" }>`): its members that have them, or not.
 - `Partial<T>`, `Required<T>`, `Readonly<T>`, `Pick<T, "a" | "b">` and
   `Omit<T, "a">` of the program's object types; `interface B extends A,
   Pick<C, "x">` (generic ones too) has their properties, then its own
@@ -691,7 +693,11 @@ Generated Go keeps TypeScript semantics where the languages differ:
   async function: an async arrow or an async function passes as one.
   `() => Promise<void> | void`, as a publisher's `publish` that may or may
   not wait, takes an async function or one returning nothing, and is
-  awaited. A
+  awaited; so does `(ctx) => T | Promise<T>` of a type parameter `T` of a
+  generic function, which takes one returning a `T` too (of another type,
+  `R | Promise<R>` is `R`, which `instanceof Promise` tells apart). A call of an async function passed, in an async function, to a
+  parameter declared `Promise<T>` (`renderPage(loadContext(input),
+  render)`) is awaited where it is made: the parameter is `T`. A
   Go function value of it takes the `context.Context` of its caller
   first, so it runs in the context of the code that calls it (its locks
   of module state included), wherever it was made.

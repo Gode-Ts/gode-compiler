@@ -154,6 +154,24 @@ func (c *Checker) asyncCallee(e *syntax.CallExpr) bool {
 	return sym != nil && sym.Kind == SymFunc && sym.Func != nil && sym.Func.Type.Async
 }
 
+// awaitPromiseArgs reads, in an async function, a call of an async
+// function passed where a parameter declared Promise<T> is expected
+// (renderPage(loadContext(input), render)) as awaited where it is made:
+// gode runs async code in order, and the parameter is T.
+func (c *Checker) awaitPromiseArgs(e *syntax.CallExpr, fi *FuncInfo) {
+	if c.fn == nil || !c.fn.async || fi.Decl == nil {
+		return
+	}
+	for i, p := range fi.Decl.Params {
+		if i >= len(e.Args) || p.Rest || p.Type == nil || p.Type.Kind != syntax.TypeName || p.Type.Name != "Promise" {
+			continue
+		}
+		if call, ok := e.Args[i].(*syntax.CallExpr); ok && c.asyncCallee(call) {
+			e.Args[i] = &syntax.AwaitExpr{Pos: call.Pos, X: call}
+		}
+	}
+}
+
 // pathType is the type of a name or of properties read from it
 // (this.registries.pages), as declared, without checking it; nil when it
 // is not one.

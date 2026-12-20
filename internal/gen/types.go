@@ -746,7 +746,16 @@ func (g *gen) syncAsAsync(expr string, from *check.Func, to *check.Type) string 
 	if from.Throws {
 		body = "return f(" + strings.Join(args, ", ") + ")"
 	}
-	return fmt.Sprintf("func(f %s) %s {\nif f == nil {\nreturn nil\n}\nreturn func(%s) error {\n%s\n}\n}(%s)", g.goType(&check.Type{Kind: check.KFunc, Func: from}), g.goType(to), strings.Join(params, ", "), body, expr)
+	result := "error"
+	if r := to.Func.Result; r.Kind != check.KVoid {
+		// Of T | Promise<T>: what it returns, without an error.
+		result = "(" + g.goType(r) + ", error)"
+		body = "return f(" + strings.Join(args, ", ") + "), nil"
+		if from.Throws {
+			body = "return f(" + strings.Join(args, ", ") + ")"
+		}
+	}
+	return fmt.Sprintf("func(f %s) %s {\nif f == nil {\nreturn nil\n}\nreturn func(%s) %s {\n%s\n}\n}(%s)", g.goType(&check.Type{Kind: check.KFunc, Func: from}), g.goType(to), strings.Join(params, ", "), result, body, expr)
 }
 
 // fewerParams writes a function taking fewer parameters as one of type

@@ -21,6 +21,51 @@ type unionDecl struct {
 	path string
 }
 
+// extractMembers is Extract<from, pattern> (keep) or Exclude (not keep) of
+// a union of objects by a pattern of literal properties, as
+// Extract<Context, { ok: true }>: the members whose literal properties
+// are the pattern's. A member alone is the member.
+func (c *Checker) extractMembers(keep bool, from, pattern *Type) (*Type, bool) {
+	if pattern.Kind != KStruct {
+		return nil, false
+	}
+	members := from.Members
+	switch from.Kind {
+	case KOneOf:
+	case KStruct:
+		members = []*Type{from}
+	default:
+		return nil, false
+	}
+	matches := func(m *Type) bool {
+		if m.Kind != KStruct {
+			return false
+		}
+		for _, pf := range pattern.Struct.Fields {
+			f := fieldNamed(m.Struct, pf.Name)
+			if f == nil || pf.Literal != "" && f.Literal != pf.Literal {
+				return false
+			}
+		}
+		return true
+	}
+	var kept []*Type
+	for _, m := range members {
+		if matches(m) == keep {
+			kept = append(kept, m)
+		}
+	}
+	switch {
+	case len(kept) == 0:
+		return Never, true
+	case len(kept) == 1:
+		return kept[0], true
+	case len(kept) == len(members):
+		return from, true
+	}
+	return &Type{Kind: KOneOf, Members: kept}, true
+}
+
 // objectUnion reports whether members are object types of the program.
 func (c *Checker) objectUnion(members []*Type) bool {
 	if c.typeModule != "" {

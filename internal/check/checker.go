@@ -1725,7 +1725,7 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 			fn.Names = append(fn.Names, p.Name)
 			fn.Rest = p.Rest
 		}
-		if r := maybePromise(te.Result); r != nil {
+		if r := maybePromise(te.Result, c.typeArgs); r != nil {
 			// () => Promise<T>: an async function; so is () => Promise<T>
 			// | void, which may also return without a promise.
 			fn.Async = true
@@ -1897,12 +1897,20 @@ func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 			return Invalid
 		}
 		from := c.resolveType(te.Args[0])
-		c.resolveType(te.Args[1])
+		pattern := c.resolveType(te.Args[1])
 		switch from.Kind {
 		case KString, KNumber, KBool, KInvalid:
 			return from
 		}
-		c.errorf(te.Pos, "GODE_SUBSET_001", "%s is supported of unions of literals, as %s<\"a\" | \"b\", \"b\">", te.Name, te.Name)
+		if t, ok := c.extractMembers(te.Name == "Extract", from, pattern); ok {
+			return t
+		}
+		if c.inTemplate > 0 {
+			// Extract<TContext, { ok: true }> in a generic signature,
+			// read to guide inference: its instances read it.
+			return Unknown
+		}
+		c.errorf(te.Pos, "GODE_SUBSET_001", "%s is supported of unions of literals, as %s<\"a\" | \"b\", \"b\">, and of unions of objects by their literal properties, as %s<Result, { ok: true }>", te.Name, te.Name, te.Name)
 		return Invalid
 	case "Partial", "Required", "Readonly":
 		if c.typeModule == "" {
@@ -2216,10 +2224,11 @@ func (c *Checker) settleEmptyReturns() {
 	fn.emptyReturns = nil
 }
 
-// maybePromise is T of a function's result Promise<T>, or of Promise<T> |
-// void (Promise<void> | void of a publisher that may finish at once);
-// nil for another.
-func maybePromise(r *syntax.TypeExpr) *syntax.TypeExpr {
+// maybePromise is T of a function's result Promise<T>, of Promise<T> |
+// void (Promise<void> | void of a publisher that may finish at once), or
+// of T | Promise<T> of a type parameter T bound in typeArgs; nil for
+// another.
+func maybePromise(r *syntax.TypeExpr, typeArgs map[string]*Type) *syntax.TypeExpr {
 	if r == nil {
 		return nil
 	}
@@ -2230,19 +2239,45 @@ func maybePromise(r *syntax.TypeExpr) *syntax.TypeExpr {
 		return nil
 	}
 	var inner *syntax.TypeExpr
+	var others []*syntax.TypeExpr
 	for _, m := range r.Members {
 		switch {
 		case m.Kind == syntax.TypeName && m.Name == "Promise" && len(m.Args) == 1 && inner == nil:
 			inner = m.Args[0]
-		case m.Kind == syntax.TypeName && (m.Name == "void" || m.Name == "undefined") && len(m.Args) == 0:
+		default:
+			others = append(others, m)
+		}
+	}
+	if inner == nil || len(others) == 0 {
+		return nil
+	}
+	voidInner := inner.Kind == syntax.TypeName && (inner.Name == "void" || inner.Name == "undefined") && len(inner.Args) == 0
+	for _, m := range others {
+		switch {
+		case voidInner && m.Kind == syntax.TypeName && (m.Name == "void" || m.Name == "undefined") && len(m.Args) == 0:
+		case sameTypeName(m, inner) && len(inner.Args) == 0 && typeArgs[inner.Name] != nil:
+			// T | Promise<T> of a type parameter T, as a generic
+			// function's callback that may or may not wait. Of another
+			// type it is the T, which instanceof Promise tells apart.
 		default:
 			return nil
 		}
 	}
-	if inner == nil || inner.Kind != syntax.TypeName || inner.Name != "void" && inner.Name != "undefined" {
-		return nil
-	}
 	return inner
+}
+
+// sameTypeName reports whether a and b are the same named type, as T and
+// T, or Row<string> and Row<string>.
+func sameTypeName(a, b *syntax.TypeExpr) bool {
+	if a == nil || b == nil || a.Kind != syntax.TypeName || b.Kind != syntax.TypeName || a.Name != b.Name || len(a.Args) != len(b.Args) {
+		return false
+	}
+	for i := range a.Args {
+		if !sameTypeName(a.Args[i], b.Args[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 func onlyNull(returns []*Type) bool {

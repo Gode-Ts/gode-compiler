@@ -1353,6 +1353,7 @@ func (c *Checker) awaitCall(call *syntax.CallExpr) *Type {
 }
 
 func (c *Checker) userCall(e *syntax.CallExpr, fi *FuncInfo, awaited bool) *Type {
+	c.awaitPromiseArgs(e, fi)
 	if fi.Type != nil {
 		for i, p := range fi.Type.Params {
 			if p == nil {
