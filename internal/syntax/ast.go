@@ -247,6 +247,10 @@ const (
 	// TypeQuery is typeof x.y, read only in declaration files; Name holds
 	// the dotted name.
 	TypeQuery TypeKind = "typeof"
+	// TypeModule is typeof import("./x"), the type of a module's object,
+	// with the source in Name: the compiler makes it the object type of
+	// the module's exports.
+	TypeModule TypeKind = "module"
 	// TypeIndex is Elem[Args[0]], as in Map[keyof Map]; keyof X is the
 	// TypeName "keyof" with Args [X]. Both are only read in declaration
 	// files.
@@ -586,14 +590,24 @@ type Prop struct {
 	KeyExpr Expr
 }
 
-func (e *Ident) ExprPos() Pos       { return e.Pos }
-func (e *NumberLit) ExprPos() Pos   { return e.Pos }
-func (e *StringLit) ExprPos() Pos   { return e.Pos }
-func (e *RegexLit) ExprPos() Pos    { return e.Pos }
-func (e *AssignExpr) ExprPos() Pos  { return e.Pos }
-func (e *AssertExpr) ExprPos() Pos  { return e.Pos }
-func (e *BoolLit) ExprPos() Pos     { return e.Pos }
-func (e *NullLit) ExprPos() Pos     { return e.Pos }
+func (e *Ident) ExprPos() Pos      { return e.Pos }
+func (e *NumberLit) ExprPos() Pos  { return e.Pos }
+func (e *StringLit) ExprPos() Pos  { return e.Pos }
+func (e *RegexLit) ExprPos() Pos   { return e.Pos }
+func (e *AssignExpr) ExprPos() Pos { return e.Pos }
+func (e *AssertExpr) ExprPos() Pos { return e.Pos }
+func (e *BoolLit) ExprPos() Pos    { return e.Pos }
+func (e *NullLit) ExprPos() Pos    { return e.Pos }
+
+// ModuleExpr is the object of the module import("./x") loads, as a value
+// (import(...) is Promise.resolve of it): the compiler makes it the
+// object of the module's exports.
+type ModuleExpr struct {
+	Pos    Pos
+	Source string
+}
+
+func (e *ModuleExpr) ExprPos() Pos  { return e.Pos }
 func (e *TemplateLit) ExprPos() Pos { return e.Pos }
 func (e *BinaryExpr) ExprPos() Pos  { return e.Pos }
 func (e *UnaryExpr) ExprPos() Pos   { return e.Pos }

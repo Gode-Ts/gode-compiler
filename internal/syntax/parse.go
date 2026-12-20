@@ -78,6 +78,59 @@ func (c *converter) dynamicImports(file *File) {
 	if len(c.imports) == 0 {
 		return
 	}
+	// const [{ a }, { b }] = await Promise.all([import("x"), import("y")]):
+	// an await import(...) for each.
+	split := func(stmts []Stmt) []Stmt {
+		for i := 0; i+1 < len(stmts); i++ {
+			all, ok := stmts[i].(*VarStmt)
+			if !ok || all.Name == "" {
+				continue
+			}
+			aw, ok := all.Value.(*AwaitExpr)
+			if !ok {
+				continue
+			}
+			call, ok := aw.X.(*CallExpr)
+			if !ok || len(call.Args) != 1 {
+				continue
+			}
+			if m, ok := call.Fn.(*MemberExpr); !ok || m.Name != "all" || !isIdent(m.X, "Promise") {
+				continue
+			}
+			arr, ok := call.Args[0].(*ArrayLit)
+			if !ok || len(arr.Elems) == 0 {
+				continue
+			}
+			each, ok := stmts[i+1].(*VarStmt)
+			if !ok || len(each.Names) != len(arr.Elems) || !isIdent(each.Value, all.Name) {
+				continue
+			}
+			imports := true
+			for _, x := range arr.Elems {
+				id, ok := x.(*Ident)
+				imports = imports && ok && c.imports[id.Name] != ""
+			}
+			if !imports {
+				continue
+			}
+			var repl []Stmt
+			for k, n := range each.Names {
+				if n != "" {
+					repl = append(repl, &VarStmt{Pos: each.Pos, Const: each.Const, Name: n, Value: &AwaitExpr{Pos: aw.Pos, X: arr.Elems[k]}})
+				}
+			}
+			stmts = append(stmts[:i], append(repl, stmts[i+2:]...)...)
+			i += len(repl) - 1
+		}
+		return stmts
+	}
+	file.Stmts = split(file.Stmts)
+	Walk(file, func(x any) bool {
+		if b, ok := x.(*Block); ok {
+			b.Stmts = split(b.Stmts)
+		}
+		return true
+	})
 	// The const each import is set to.
 	modules := map[string]string{}
 	drop := map[Stmt]bool{}
@@ -116,6 +169,11 @@ func (c *converter) dynamicImports(file *File) {
 		alias := aliases[key]
 		if alias == "" {
 			alias = fmt.Sprintf("gode_dyn%d", len(aliases)+1)
+			if relativeImport(src) || strings.HasPrefix(src, "@/") {
+				// A file of the program, which shares its names: the
+				// name itself.
+				alias = m.Name
+			}
 			aliases[key] = alias
 			imp := imports[src]
 			if imp == nil {
@@ -176,12 +234,16 @@ func (c *converter) dynamicImports(file *File) {
 		}
 		return true
 	})
-	// What reads an import other than by its properties.
-	Walk(file, func(x any) bool {
-		if id, ok := x.(*Ident); ok && c.imports[id.Name] != "" {
-			c.diags = append(c.diags, diagnostics.Errorf(c.path, diagnostics.Position{Line: id.Pos.Line, Column: id.Pos.Col}, "GODE_SUBSET_001",
-				"import(%q) is supported as const { f } = await import(%q), or a const of it whose properties are read", c.imports[id.Name], c.imports[id.Name]))
+	// What reads an import other than by its properties: the module's
+	// object, which the compiler makes of its exports.
+	Rewrite(file, func(e Expr) Expr {
+		if id, ok := e.(*Ident); ok && c.imports[id.Name] != "" {
+			mod := &ModuleExpr{Pos: id.Pos, Source: c.imports[id.Name]}
+			return &CallExpr{Pos: id.Pos, Fn: &MemberExpr{Pos: id.Pos, X: &Ident{Pos: id.Pos, Name: "Promise"}, Name: "resolve"}, Args: []Expr{mod}}
 		}
+		return e
+	})
+	Walk(file, func(x any) bool {
 		if id, ok := x.(*Ident); ok && modules[id.Name] != "" {
 			c.diags = append(c.diags, diagnostics.Errorf(c.path, diagnostics.Position{Line: id.Pos.Line, Column: id.Pos.Col}, "GODE_SUBSET_001",
 				"the module %s imports is read by its properties only, as %s.f", id.Name, id.Name))
@@ -1130,6 +1192,15 @@ func (c *converter) typeExpr(n *tree_sitter.Node) *TypeExpr {
 		return &TypeExpr{Pos: pos, Kind: TypeName, Name: c.text(n)}
 	case "type_query":
 		{
+			if inner := namedChildren(n); len(inner) == 1 && inner[0].Kind() == "call_expression" {
+				// typeof import("./x"): the module's object.
+				call := inner[0]
+				if fn := call.ChildByFieldName("function"); fn != nil && fn.Kind() == "import" {
+					if args := namedChildren(call.ChildByFieldName("arguments")); len(args) == 1 && args[0].Kind() == "string" {
+						return &TypeExpr{Pos: pos, Kind: TypeModule, Name: strings.Trim(c.text(args[0]), "\"'")}
+					}
+				}
+			}
 			if inner := namedChildren(n); len(inner) == 1 && (inner[0].Kind() == "identifier" || inner[0].Kind() == "member_expression") {
 				return &TypeExpr{Pos: pos, Kind: TypeQuery, Name: c.text(inner[0])}
 			}
@@ -2685,4 +2756,10 @@ func usesThis(n *tree_sitter.Node) bool {
 		}
 	}
 	return false
+}
+
+// isIdent reports whether e is the name n.
+func isIdent(e Expr, n string) bool {
+	id, ok := e.(*Ident)
+	return ok && id.Name == n
 }

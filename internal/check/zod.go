@@ -1135,6 +1135,20 @@ func (c *Checker) typeQuery(te *syntax.TypeExpr) *Type {
 		}
 	}
 	if !c.isZodExpr(top.stmt.Value) {
+		if sym := c.module.syms[te.Name]; sym != nil && sym.Type != nil {
+			return sym.Type
+		}
+		if top.stmt.Type != nil {
+			// typeof VERSION, of const VERSION: number = 3: its type.
+			saved := c.path
+			c.path = top.path
+			t := c.resolveType(top.stmt.Type)
+			c.path = saved
+			return t
+		}
+		if t := c.literalType(top.stmt.Value); t != nil {
+			return t
+		}
 		c.errorf(te.Pos, "GODE_TYPE_001", "typeof is supported of a zod schema declared at the top level, or of a variable in scope; give %s a type", te.Name)
 		return Invalid
 	}

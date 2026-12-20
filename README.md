@@ -505,6 +505,19 @@ Generated Go keeps TypeScript semantics where the languages differ:
   static method's `this` parameter, `static create<C extends typeof
   Entity>(this: C, ...)`, is not a parameter: `C` is the class it is called
   on, and `InstanceType<C>` what `new` makes of it.
+- A module's object: `import("./api")` read as a value (not only as
+  `const { f } = await import(...)`) and `typeof import("./api")` as a
+  type are the object of the module's exports, its functions, classes,
+  enums and variables (of a file of the program, or of a workspace
+  package); `Pick<typeof import("./api"), "f">` and a lazy loader,
+  `(): Promise<Api> => import("./api")`, too. A lazy facade, `export const
+  f: Api["f"] = (...args) => import("./api").then(({ f }) => f(...args))`,
+  is `export { f } from "./api"`, and `const [{ a }, { b }] = await
+  Promise.all([import("./a"), import("./b")])` an `await import(...)` for
+  each: gode compiles the modules with the program, which loads them as it
+  starts. A non-async arrow annotated to return `Promise<T>` is async, as
+  a function declared so is; `typeof VERSION` of a top-level const with a
+  type, or a literal, is its type.
 - `import("./types").Row` and `import("pkg").Box<T>` as types, and
   `export type * from "./types"`. Type arguments of a tagged template,
   ``db.$queryRaw<Row[]>`...` ``, may span lines.

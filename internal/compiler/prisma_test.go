@@ -247,3 +247,25 @@ func TestWorkspaceClash(t *testing.T) {
 		t.Errorf("output differs\n--- node\n%s--- go\n%s", want, got)
 	}
 }
+
+// TestWorkspaceModules: a module's object, import("./api") as a value and
+// typeof import("./api") as a type, of a file of the program and of a
+// workspace package, as lazy loaders and facades write them. main.out is
+// what the program writes in Node.
+func TestWorkspaceModules(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a Go program")
+	}
+	app, _ := filepath.Abs(filepath.Join("testdata", "workspace-modules", "apps", "app"))
+	cfg := config.Default().WithPackage("main")
+	cfg.NPMRoot = app
+	result := compiler.CompileDir(filepath.Join(app, "src"), cfg)
+	if result.Diagnostics.HasErrors() {
+		t.Fatal(result.Diagnostics.String())
+	}
+	got := buildAndRun(t, t.TempDir(), result)
+	want, _ := os.ReadFile(filepath.Join(app, "main.out"))
+	if string(got) != string(want) {
+		t.Errorf("output differs\n--- node\n%s--- go\n%s", want, got)
+	}
+}

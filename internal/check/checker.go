@@ -1422,6 +1422,9 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 		}
 		c.errorf(te.Pos, "GODE_SUBSET_001", "mapped types are not supported yet, but over keyof of an object type")
 		return Invalid
+	case syntax.TypeModule:
+		c.errorf(te.Pos, "GODE_SUBSET_001", "typeof import(%q) is supported of a file of the program or of a workspace package", te.Name)
+		return Invalid
 	case syntax.TypeQuery:
 		if c.typeModule == "" {
 			return c.typeQuery(te)

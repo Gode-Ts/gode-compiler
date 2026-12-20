@@ -463,6 +463,8 @@ type workspace struct {
 	// where the program is not a Next.js app.
 	client      []npm.Component
 	clientFirst int
+	// program are the program's own files, by path.
+	program map[string]*syntax.File
 }
 
 // nativePackages is what nativeWorkspace found: the files with the
@@ -523,6 +525,10 @@ func nativeWorkspace(files []*syntax.File, cfg config.Config, srcDir string, npm
 		}
 	}
 	w := &workspace{root: root, cfg: cfg, srcDir: srcDir, byDir: map[string]*workspacePkg{}, used: map[string]bool{}, original: map[string]string{}, npm: npm, asked: map[string]bool{}, clientFirst: clientFirst}
+	w.program = map[string]*syntax.File{}
+	for _, f := range files {
+		w.program[f.Path] = f
+	}
 	queue := append([]*syntax.File(nil), files...)
 	handlers := map[string]bool{}
 	var runs []zentraRunCall
@@ -531,6 +537,7 @@ func nativeWorkspace(files []*syntax.File, cfg config.Config, srcDir string, npm
 		queue = queue[1:]
 		w.diags = append(w.diags, zentraFields(f)...)
 		runs = append(runs, zentraHandlers(f, handlers)...)
+		queue = append(queue, w.moduleObjects(f)...)
 		added := w.rewrite(f)
 		queue = append(queue, added...)
 	}
@@ -1197,12 +1204,16 @@ func (pkg *workspacePkg) fileNames(own map[string]string) map[string]string {
 // the package's file path: n with the package's suffix, and, if another
 // file declares n too, the file's number.
 func (pkg *workspacePkg) nameFor(path, n string) string {
+	g := n + pkg.suffix
 	if pkg.clash[n] {
 		if tag, ok := pkg.tags[path]; ok {
-			return fmt.Sprintf("%s%s_%d", n, pkg.suffix, tag)
+			g = fmt.Sprintf("%s%s_%d", n, pkg.suffix, tag)
 		}
 	}
-	return n + pkg.suffix
+	if pkg.original != nil {
+		pkg.original[g] = n
+	}
+	return g
 }
 
 // writtenName is n, a name of a declaration of the package, as written.

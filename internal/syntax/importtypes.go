@@ -11,7 +11,48 @@ var (
 	importTypeRe = regexp.MustCompile(`\bimport\(\s*(["'][^"'\n]+["'])\s*\)\s*\.\s*([A-Z][A-Za-z0-9_$]*)`)
 	// export type * from "source" and export type * as ns from "source".
 	exportTypeStarRe = regexp.MustCompile(`\bexport\s+type\s+\*`)
+	// A lazy facade: export const f: T = (...args) =>
+	// import("source").then(({ f }) => f(...args)).
+	lazyFacadeRe = regexp.MustCompile(`\bexport\s+const\s+([A-Za-z_$][\w$]*)\s*(?::\s*[^=;]+?)?\s*=\s*\(\s*\.\.\.([A-Za-z_$][\w$]*)\s*\)\s*=>\s*import\(\s*("[^"\n]+"|'[^'\n]+')\s*\)\s*\.then\(\s*\(\s*\{\s*([A-Za-z_$][\w$]*)\s*\}\s*\)\s*=>\s*([A-Za-z_$][\w$]*)\(\s*\.\.\.([A-Za-z_$][\w$]*)\s*,?\s*\)\s*,?\s*\)\s*;?`)
 )
+
+// rewriteLazyFacades is src with each lazy facade, export const f: T =
+// (...args) => import("./x").then(({ g }) => g(...args)), written as
+// export { g as f } from "./x", at the same lines: gode compiles the
+// module with the program, so the facade is the module's function.
+func rewriteLazyFacades(src []byte) []byte {
+	if !bytes.Contains(src, []byte(".then(")) || !bytes.Contains(src, []byte("import(")) {
+		return src
+	}
+	var out []byte
+	last := 0
+	for _, m := range lazyFacadeRe.FindAllSubmatchIndex(src, -1) {
+		name := string(src[m[2]:m[3]])
+		args := string(src[m[4]:m[5]])
+		source := string(src[m[6]:m[7]])
+		param := string(src[m[8]:m[9]])
+		called := string(src[m[10]:m[11]])
+		spread := string(src[m[12]:m[13]])
+		if called != param || spread != args {
+			continue
+		}
+		seg := src[m[0]:m[1]]
+		repl := "export { " + param + " as " + name + " } from " + source + ";"
+		lines := bytes.Count(seg, []byte("\n"))
+		if len(repl)+lines > len(seg) {
+			continue
+		}
+		out = append(out, src[last:m[0]]...)
+		out = append(out, repl...)
+		out = append(out, bytes.Repeat([]byte(" "), len(seg)-len(repl)-lines)...)
+		out = append(out, bytes.Repeat([]byte("\n"), lines)...)
+		last = m[1]
+	}
+	if out == nil {
+		return src
+	}
+	return append(out, src[last:]...)
+}
 
 // rewriteImportTypes is src with what tree-sitter does not read written
 // as what it does, at the same positions:
@@ -21,6 +62,7 @@ var (
 //   - export type * from "source" is export * from "source": gode reads
 //     a module's types and values alike.
 func rewriteImportTypes(src []byte) []byte {
+	src = rewriteLazyFacades(src)
 	hasImport := bytes.Contains(src, []byte("import("))
 	hasStar := bytes.Contains(src, []byte("export type"))
 	if !hasImport && !hasStar {

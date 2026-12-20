@@ -102,6 +102,9 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 		return String
 	case *syntax.BoolLit:
 		return Bool
+	case *syntax.ModuleExpr:
+		c.errorf(e.Pos, "GODE_SUBSET_001", "import(%q) as a value is supported of a file of the program or of a workspace package", e.Source)
+		return Invalid
 	case *syntax.NullLit:
 		if e.Undefined {
 			return Undefined

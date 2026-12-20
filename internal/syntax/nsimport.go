@@ -114,3 +114,8 @@ func eachTypeExpr(v reflect.Value, fn func(*TypeExpr)) {
 		}
 	}
 }
+
+// EachTypeExpr calls fn on every type written in n.
+func EachTypeExpr(n any, fn func(*TypeExpr)) {
+	eachTypeExpr(reflect.ValueOf(n), fn)
+}
