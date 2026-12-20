@@ -23,8 +23,21 @@ func (g *gen) clientComponent(fi *check.FuncInfo) {
 	g.helper("godeIsland")
 	g.line("%s {", g.signature(fi, fi.GoName))
 	props, slots := `"null"`, ""
+	slotsExpr := ""
 	if len(fi.Params) > 0 {
 		p := fi.Params[0]
+		if st := check.NonNull(p.Type); st.Kind == check.KRecord && st.Elem.Kind == check.KUnknown {
+			// A package's component, of any props: the call names those
+			// given JSX.
+			g.line("slots := \"\"")
+			g.line("if %s != nil {", p.GoName)
+			g.line("if s, ok := %s.Lookup(\"__godeSlots\"); ok {", p.GoName)
+			g.line("slots, _ = s.(string)")
+			g.line("%s.Delete(\"__godeSlots\")", p.GoName)
+			g.line("}")
+			g.line("}")
+			slotsExpr = "slots"
+		}
 		props = g.jsonString(p.GoName, p.Type)
 		if st := check.NonNull(p.Type); st.Kind == check.KStruct {
 			var names []string
@@ -49,7 +62,10 @@ func (g *gen) clientComponent(fi *check.FuncInfo) {
 		g.use(GonextPkg)
 		url, params = "gonext.URLOf(ctx)", "gonext.ParamsOf(ctx)"
 	}
-	g.line("return godeIsland(%d, %s, %s, %s, %s)", fi.Client-1, props, strconv.Quote(slots), url, params)
+	if slotsExpr == "" {
+		slotsExpr = strconv.Quote(slots)
+	}
+	g.line("return godeIsland(%d, %s, %s, %s, %s)", fi.Client-1, props, slotsExpr, url, params)
 	g.line("}")
 }
 

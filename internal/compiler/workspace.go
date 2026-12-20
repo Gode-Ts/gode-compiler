@@ -105,6 +105,9 @@ func (pkg *workspacePkg) parse(path string) *parsedFile {
 		return pf
 	}
 	pf.f, pf.diags = syntax.Parse(path, src)
+	if pf.f != nil && pkg.linked {
+		pf.diags = leaveOutUnsupported(pkg, pf.f, pf.diags)
+	}
 	if pf.f != nil && pf.f.Client && pkg.client != nil && !pf.diags.HasErrors() {
 		var ds diagnostics.List
 		pf.f, ds = pkg.client(pf.f)
@@ -114,6 +117,40 @@ func (pkg *workspacePkg) parse(path string) *parsedFile {
 		pf.sleep()
 	}
 	return pf
+}
+
+// leaveOutUnsupported makes a function of f, a file of a package of
+// another checkout, that holds what gode does not compile, one that
+// throws: its errors become a warning, and the program, which may not
+// call it, compiles. A package is written for Node: an app uses a part of
+// it.
+func leaveOutUnsupported(pkg *workspacePkg, f *syntax.File, diags diagnostics.List) diagnostics.List {
+	drop := map[[3]any]bool{}
+	for _, fd := range f.Funcs {
+		if len(fd.Unsupported) == 0 || fd.Body == nil {
+			continue
+		}
+		for _, u := range fd.Unsupported {
+			drop[[3]any{u.Pos.Line, u.Pos.Col, u.Message}] = true
+		}
+		msg := fmt.Sprintf("gode does not compile %s of %s: %s", fd.Name, pkg.name, fd.Unsupported[0].Message)
+		fd.Body = &syntax.Block{Pos: fd.Body.Pos, Stmts: []syntax.Stmt{&syntax.ThrowStmt{Pos: fd.Pos,
+			Value: &syntax.NewExpr{Pos: fd.Pos, Name: "Error", Args: []syntax.Expr{&syntax.StringLit{Pos: fd.Pos, Value: msg}}}}}}
+		diags = append(diags, diagnostics.Diagnostic{Code: "GODE_BIND_007", Severity: diagnostics.Warning, File: f.Path,
+			Start:   diagnostics.Position{Line: fd.Pos.Line, Column: fd.Pos.Col},
+			Message: fmt.Sprintf("%s of the package %s is left out, as gode does not compile it (%s): calling it throws", fd.Name, pkg.name, fd.Unsupported[0].Message)})
+		fd.Unsupported = nil
+	}
+	if len(drop) == 0 {
+		return diags
+	}
+	kept := diags[:0]
+	for _, d := range diags {
+		if !drop[[3]any{d.Start.Line, d.Start.Column, d.Message}] {
+			kept = append(kept, d)
+		}
+	}
+	return kept
 }
 
 // sleep sets apart the file's dormant consts, and the names it imports
@@ -660,6 +697,14 @@ func (w *workspace) packageFor(from string, imp *syntax.Import) (pkg *workspaceP
 // locate is the directory of the package name as node_modules above from
 // (or the npm root) links it, symbolic links resolved; "" if none.
 func (w *workspace) locate(from, name string) string {
+	if dir := w.cfg.SourceDir(name); dir != "" {
+		// The package's sources, which the config names.
+		if real, err := filepath.EvalSymlinks(dir); err == nil {
+			if st, err := os.Stat(real); err == nil && st.IsDir() {
+				return real
+			}
+		}
+	}
 	var starts []string
 	if abs, err := filepath.Abs(filepath.Dir(from)); err == nil {
 		starts = append(starts, abs)

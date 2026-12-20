@@ -159,6 +159,17 @@ type FuncDecl struct {
 	// Client is set, to its index plus one, on the declaration that
 	// stands for a component of a "use client" file, which React renders.
 	Client int
+	// Unsupported holds what of the function's body gode does not
+	// compile, as Pos and message, also among the file's diagnostics: a
+	// package of another checkout leaves such a function out, unless the
+	// program calls it.
+	Unsupported []Unsupported `json:"-"`
+}
+
+// Unsupported is a construct gode does not compile, where it is.
+type Unsupported struct {
+	Pos     Pos
+	Message string
 }
 
 // TypeParam is <T extends Constraint = Default>.

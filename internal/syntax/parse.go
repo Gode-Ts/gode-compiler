@@ -62,6 +62,7 @@ func Parse(path string, src []byte) (*File, diagnostics.List) {
 	patternParams(file)
 	directives(file)
 	c.dynamicImports(file)
+	c.globalVars(file)
 	return file, c.diags
 }
 
@@ -238,6 +239,9 @@ type converter struct {
 	// tagTypes are the type arguments of tagged templates, by where the
 	// template starts, which tagTypeArgs took out of the source.
 	tagTypes map[uint]string
+	// globals are the vars of the file's declare global { var x: T },
+	// which globalVars makes the file's.
+	globals []*VarStmt
 	// tails holds, for a - b! as tree-sitter reads it, (a - b)!, where
 	// its right operand is: the ! and what follows it, as .c in
 	// a - b!.c, belong there.
@@ -385,7 +389,22 @@ func (c *converter) topLevel(file *File, n *tree_sitter.Node, exported bool) {
 		}
 		file.Types = append(file.Types, td)
 	case "function_declaration":
-		file.Funcs = append(file.Funcs, c.funcDecl(n, exported, false))
+		before := len(c.diags)
+		fd := c.funcDecl(n, exported, false)
+		if len(c.diags) > before {
+			// What it holds that gode does not compile: a package of
+			// another checkout may leave the function out.
+			only := true
+			for _, d := range c.diags[before:] {
+				only = only && d.Code == "GODE_SUBSET_001"
+			}
+			if only {
+				for _, d := range c.diags[before:] {
+					fd.Unsupported = append(fd.Unsupported, Unsupported{Pos: Pos{Line: d.Start.Line, Col: d.Start.Column}, Message: d.Message})
+				}
+			}
+		}
+		file.Funcs = append(file.Funcs, fd)
 	case "function_signature":
 		// An overload, function f(x: number): number, before the
 		// implementation: TypeScript has checked that the implementation
@@ -411,6 +430,12 @@ func (c *converter) topLevel(file *File, n *tree_sitter.Node, exported bool) {
 				for _, t := range file.Types[before:] {
 					t.Declare = true
 				}
+			case "statement_block":
+				if strings.HasPrefix(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(c.text(n)), "declare")), "global") {
+					c.declareGlobal(inner)
+					continue
+				}
+				c.unsupported(inner, "declare form")
 			default:
 				c.unsupported(inner, "declare form")
 			}
@@ -1948,6 +1973,9 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 		c.unsupported(n, c.text(n))
 		return &NullLit{Pos: pos}
 	case "function_expression":
+		if fn := c.functionExpr(n); fn != nil {
+			return fn
+		}
 		c.unsupported(n, "function expression (use an arrow function)")
 		return &NullLit{Pos: pos}
 	case "assignment_expression", "augmented_assignment_expression", "update_expression":
@@ -1970,6 +1998,107 @@ func (c *converter) template(n *tree_sitter.Node) Expr { return c.templateOf(n, 
 
 // templateOf reads a template string, its escapes resolved or, raw, as
 // written.
+// functionExpr reads function name(...) { ... }, an expression, as the
+// arrow function it is when it reads no this, arguments nor its own name;
+// nil otherwise.
+func (c *converter) functionExpr(n *tree_sitter.Node) *ArrowFunc {
+	name := ""
+	if id := n.ChildByFieldName("name"); id != nil {
+		name = c.text(id)
+	}
+	body := n.ChildByFieldName("body")
+	if body == nil {
+		return nil
+	}
+	uses := false
+	var visit func(x *tree_sitter.Node)
+	visit = func(x *tree_sitter.Node) {
+		if uses {
+			return
+		}
+		switch x.Kind() {
+		case "this":
+			uses = true
+			return
+		case "identifier":
+			if t := c.text(x); t == "arguments" || t == name && name != "" {
+				uses = true
+				return
+			}
+		case "function_expression", "function_declaration", "class_body", "method_definition":
+			// Their this and arguments are their own.
+			return
+		}
+		for _, ch := range namedChildren(x) {
+			visit(ch)
+		}
+	}
+	visit(body)
+	if uses {
+		return nil
+	}
+	fn := &ArrowFunc{Pos: c.pos(n), Async: hasToken(n, "async"), Params: c.params(n.ChildByFieldName("parameters"))}
+	if ret := n.ChildByFieldName("return_type"); ret != nil {
+		fn.Result = c.typeAnnotation(ret)
+	}
+	fn.Body = c.block(body)
+	return fn
+}
+
+// declareGlobal reads the vars of declare global { var x: T }.
+func (c *converter) declareGlobal(block *tree_sitter.Node) {
+	for _, d := range namedChildren(block) {
+		if d.Kind() != "variable_declaration" && d.Kind() != "lexical_declaration" {
+			if d.Kind() != "comment" {
+				c.unsupported(d, "declare global member")
+			}
+			continue
+		}
+		for _, v := range namedChildren(d) {
+			if v.Kind() != "variable_declarator" {
+				continue
+			}
+			id := v.ChildByFieldName("name")
+			if id == nil || id.Kind() != "identifier" {
+				c.unsupported(v, "declare global member")
+				continue
+			}
+			vs := &VarStmt{Pos: c.pos(v), Name: c.text(id)}
+			if t := v.ChildByFieldName("type"); t != nil {
+				vs.Type = c.typeAnnotation(t)
+			}
+			c.globals = append(c.globals, vs)
+		}
+	}
+}
+
+// globalVars makes the vars of declare global the file's: a let of each,
+// which globalThis.x reads and sets. The program is one process: the
+// var is the program's (another file that reads globalThis.x is not
+// supported).
+func (c *converter) globalVars(file *File) {
+	if len(c.globals) == 0 {
+		return
+	}
+	names := map[string]bool{}
+	for _, g := range c.globals {
+		names[g.Name] = true
+	}
+	Rewrite(file, func(e Expr) Expr {
+		if m, ok := e.(*MemberExpr); ok && names[m.Name] {
+			if id, ok := m.X.(*Ident); ok && id.Name == "globalThis" {
+				return &Ident{Pos: m.Pos, Name: m.Name}
+			}
+		}
+		return e
+	})
+	var decls []Stmt
+	for _, g := range c.globals {
+		decls = append(decls, g)
+	}
+	file.Stmts = append(decls, file.Stmts...)
+}
+
 // taggedTemplate is tag`a${x}b`, a call of tag with the template's
 // strings, ["a", "b"], and its values, x: Tagged marks it.
 func (c *converter) taggedTemplate(n, fn, args *tree_sitter.Node) Expr {

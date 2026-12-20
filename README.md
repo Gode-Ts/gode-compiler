@@ -281,6 +281,13 @@ Generated Go keeps TypeScript semantics where the languages differ:
   and `m.f`: the module is imported with the program, as gode compiles
   it then, and its names are read where the code reads them; a module's
   effects run at start, not at the `import()`.
+- Function expressions, `function name(...) { ... }` as a value (a
+  factory's `return async function action(...) { ... }`), when they read
+  no `this`, no `arguments` and not their own name: they are the arrow
+  functions they behave as.
+- `declare global { var x: T }` and `globalThis.x`, as a cache kept on the
+  global object: the program's variable, which the file declaring it reads
+  and sets.
 - `{ ...s, x: v }` where `s` is a discriminated union (a name, a
   property path or an index): a copy of the member `s` holds, with
   properties every member requires, of one type, set; it keeps the
@@ -1119,6 +1126,14 @@ the browser's bundle has the file, its imports found from the package.
 - A file's default export is imported by its name
   (`import Counter from "./Counter"` for `export default function
   Counter`), as the files of a program share their names.
+- The client components of a package (a design system, as
+  `@zentra-os/untitledui-design-system`) are the exported functions and
+  consts (`export const Button = (props) => ...`, `forwardRef(...)`,
+  `memo(...)`) named with a capital letter of its `"use client"` files.
+  Their props are typed by React's and other libraries' types, which gode
+  does not read: they take any attribute, given to the component as JSON,
+  and JSX given as a prop (`children`, `icon={<i/>}`) is shown as server
+  HTML.
 
 ### Streaming
 
@@ -1458,6 +1473,25 @@ goja. Only packages installed into `node_modules`, as the registry's are,
 stay npm packages; an app outside any workspace that links one compiles it
 too.
 
+A package installed from a registry with only its build (JavaScript and
+`.d.ts`, as the published `@zentra-os/*` are) is compiled from its
+TypeScript sources when the config names where they are, by package or by
+scope:
+
+```json
+{
+  "sources": {
+    "@zentra-os/*": "../zentra/zentra-framework-base/packages/*",
+    "@zentra-os/db": "../zentra/zentra-framework-adapters/packages/db"
+  }
+}
+```
+
+The longest `@scope/*` with a directory for the name is taken, so a scope
+whose packages are in two checkouts names the one of each; relative
+directories are the config's. Such a package is one of another checkout,
+as a linked one.
+
 A linked package was written for Node, not for gode, and may use what gode
 does not compile yet (conditional types the program uses, as its own
 types, or mapped types but over the keys of an object type). Then it runs
@@ -1472,6 +1506,12 @@ with no goja, and so do `@zentra-os/logs` (pino),
 inboxes, event registry, envelopes and unit of work) and
 `@zentra-os/cqrs` (its command and query handler bases,
 `ValidatedInput`), as Node runs them.
+
+A function of such a package whose body holds what gode does not parse
+yet (a getter in an object literal, for one) does not keep the package
+from compiling: it is left out, calling it throws an `Error` that names
+it, and a warning (`GODE_BIND_007`) says so. The program compiles when it
+does not call it, as an app uses a part of a package written for Node.
 
 The validation decorators of `@zentra-os/decorators` (from
 `@zentra-os/decorators/validation`, or from the package's index) compile

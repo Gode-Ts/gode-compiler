@@ -3,6 +3,8 @@ package config
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
+	"strings"
 )
 
 type Config struct {
@@ -22,6 +24,40 @@ type Config struct {
 	// NPMRoot is where node_modules is looked for, upwards; godec sets it
 	// to the config's directory. The sources' directory is tried too.
 	NPMRoot string `json:"-"`
+	// Sources are the directories of packages' TypeScript sources, by
+	// name: an installed package that has only JavaScript (a registry's
+	// build) is compiled from them, as a package linked from another
+	// checkout. A name "@scope/*" gives a directory with a "*" in it, the
+	// rest of the name: {"@zentra-os/*": "../zentra/packages/*"}.
+	// Relative directories are the config's.
+	Sources map[string]string `json:"sources"`
+}
+
+// SourceDir is the directory of the TypeScript sources Sources gives for
+// the package name, "" if none: the name's own, or that of the longest
+// "@scope/*" with a directory for it. Relative ones are NPMRoot's.
+func (c Config) SourceDir(name string) string {
+	abs := func(dir string) string {
+		if !filepath.IsAbs(dir) && c.NPMRoot != "" {
+			dir = filepath.Join(c.NPMRoot, dir)
+		}
+		return dir
+	}
+	if dir := c.Sources[name]; dir != "" {
+		return abs(dir)
+	}
+	best, bestLen := "", -1
+	for pattern, d := range c.Sources {
+		prefix, ok := strings.CutSuffix(pattern, "*")
+		if !ok || !strings.HasPrefix(name, prefix) || name == prefix || len(prefix) <= bestLen {
+			continue
+		}
+		dir := abs(strings.ReplaceAll(d, "*", strings.TrimPrefix(name, prefix)))
+		if st, err := os.Stat(dir); err == nil && st.IsDir() {
+			best, bestLen = dir, len(prefix)
+		}
+	}
+	return best
 }
 
 func Default() Config {

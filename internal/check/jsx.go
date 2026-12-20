@@ -261,6 +261,25 @@ func (c *Checker) jsxComponent(e *syntax.JSXElement) *Type {
 		if len(e.Children) > 0 {
 			obj.Props = append(obj.Props, &syntax.Prop{Pos: e.Pos, Key: "children", Value: &syntax.JSXElement{Pos: e.Pos, Children: e.Children}})
 		}
+		client := false
+		if id, ok := fn.(*syntax.Ident); ok {
+			if sym := c.scope.lookup(id.Name); sym != nil && sym.Kind == SymFunc && sym.Func != nil {
+				client = sym.Func.Client > 0
+			}
+		}
+		if props != nil && props.Kind == KRecord && props.Elem.Kind == KUnknown && client {
+			// A package's client component, of any props: the names of
+			// those given JSX, which it shows as server HTML.
+			var slots []string
+			for _, p := range obj.Props {
+				if _, isEl := p.Value.(*syntax.JSXElement); isEl && !p.Spread {
+					slots = append(slots, p.Key)
+				}
+			}
+			if len(slots) > 0 {
+				obj.Props = append(obj.Props, &syntax.Prop{Pos: e.Pos, Key: "__godeSlots", Value: &syntax.StringLit{Pos: e.Pos, Value: strings.Join(slots, ",")}})
+			}
+		}
 		call.Args = []syntax.Expr{obj}
 	} else if len(e.Attrs) > 0 || len(e.Children) > 0 {
 		c.errorf(e.Pos, "GODE_TYPE_002", "<%s> takes no props", e.Tag)

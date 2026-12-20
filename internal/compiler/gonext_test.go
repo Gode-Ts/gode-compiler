@@ -297,7 +297,7 @@ func TestGonextWorkspaceClient(t *testing.T) {
 	for _, c := range result.Client {
 		comps = append(comps, filepath.Base(c.File)+":"+c.Export)
 	}
-	if got := strings.Join(comps, " "); got != "counter.tsx:Counter" {
+	if got := strings.Join(comps, " "); got != "counter.tsx:Counter card.tsx:Card" {
 		t.Errorf("client components: %s", got)
 	}
 	ssr, browser, err := npm.ClientBundles(result.Client, app)
@@ -315,6 +315,9 @@ func TestGonextWorkspaceClient(t *testing.T) {
 	for _, want := range []string{
 		`<section class="panel"><h2>Panel</h2><gode-island data-k="p:/" data-c="0" data-p="{&#34;start&#34;:2,&#34;label&#34;:&#34;Clicks&#34;}"><div class="counter"><p>Clicks: 2</p><button>+1</button></div></gode-island></section>`,
 		`<gode-island data-k="p:/" data-c="0" data-p="{&#34;start&#34;:5,&#34;label&#34;:&#34;Directo&#34;}"><div class="counter"><p>Directo: 5</p><button>+1</button></div></gode-island>`,
+		// A const component, of props gode does not type: what it is
+		// given, as JSON; JSX given to it, as server HTML.
+		`<gode-island data-k="p:/" data-c="1" data-p="{&#34;title&#34;:&#34;Hola&#34;,&#34;icon&#34;:&#34;&lt;i&gt;*&lt;/i&gt;&#34;,&#34;data-variant&#34;:&#34;primary&#34;,&#34;children&#34;:&#34;&lt;p&gt;Server &lt;b&gt;HTML&lt;/b&gt;&lt;/p&gt;&#34;}" data-s="icon,children"><div class="card"><h3><gode-slot style="display:contents"><i>*</i></gode-slot>Hola</h3><gode-slot style="display:contents"><p>Server <b>HTML</b></p></gode-slot></div></gode-island>`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("missing %s in:\n%s", want, page)

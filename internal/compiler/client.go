@@ -232,7 +232,70 @@ func packageClientDecl(f *syntax.File, first int) (*syntax.File, []npm.Component
 			}
 		}
 	}
-	return clientDecl(f, "", nil, nil, first, location)
+	return looseClientDecl(f, first, location)
+}
+
+// looseClientDecl declares the components f exports, a "use client" file of
+// a package: functions, and consts of arrows or of forwardRef(...) and
+// memo(...), named with a capital letter. A package's components are
+// typed by React's and other libraries' types, which gode does not read:
+// their props are a Record<string, unknown> that takes any attribute, as
+// JSON; JSX given to them is shown as is.
+func looseClientDecl(f *syntax.File, first int, location bool) (*syntax.File, []npm.Component, diagnostics.List) {
+	decl := &syntax.File{Path: f.Path, DefaultExport: f.DefaultExport}
+	var comps []npm.Component
+	add := func(pos syntax.Pos, name string, isDefault bool) {
+		props := &syntax.TypeExpr{Pos: pos, Kind: syntax.TypeName, Name: "Record", Args: []*syntax.TypeExpr{
+			{Pos: pos, Kind: syntax.TypeName, Name: "string"}, {Pos: pos, Kind: syntax.TypeName, Name: "unknown"}}}
+		out := &syntax.FuncDecl{Pos: pos, Name: name, Exported: true, Declare: true, Client: first + len(comps) + 1,
+			Params: []*syntax.Param{{Pos: pos, Name: "props", Type: props, Optional: true}},
+			Result: &syntax.TypeExpr{Pos: pos, Kind: syntax.TypeName, Name: "React.ReactNode"}}
+		if location {
+			out.Async = true
+			out.Result = promiseOf(out.Result)
+		}
+		export := name
+		if isDefault {
+			export = "default"
+		}
+		decl.Funcs = append(decl.Funcs, out)
+		comps = append(comps, npm.Component{File: f.Path, Export: export})
+	}
+	component := func(name string) bool { return name != "" && name[0] >= 'A' && name[0] <= 'Z' }
+	for _, fd := range f.Funcs {
+		isDefault := f.DefaultExport == fd.Name
+		if (fd.Exported || isDefault) && component(fd.Name) {
+			add(fd.Pos, fd.Name, isDefault)
+		}
+	}
+	for _, st := range f.Stmts {
+		v, ok := st.(*syntax.VarStmt)
+		if !ok || !component(v.Name) {
+			continue
+		}
+		isDefault := f.DefaultExport == v.Name
+		if !v.Exported && !isDefault {
+			continue
+		}
+		switch x := v.Value.(type) {
+		case *syntax.ArrowFunc:
+		case *syntax.CallExpr:
+			name := ""
+			switch fn := x.Fn.(type) {
+			case *syntax.Ident:
+				name = fn.Name
+			case *syntax.MemberExpr:
+				name = fn.Name
+			}
+			if name != "forwardRef" && name != "memo" {
+				continue
+			}
+		default:
+			continue
+		}
+		add(v.Pos, v.Name, isDefault)
+	}
+	return decl, comps, nil
 }
 
 // locationHooks are the hooks of next/navigation that read the URL.
