@@ -1773,6 +1773,12 @@ func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 		}
 		target := &Type{Kind: KCtor, Func: &Func{Params: []*Type{ArrayOf(Unknown)}, Rest: true, Result: Unknown}, Abstract: true, Struct: &Struct{}}
 		return &Type{Kind: KFunc, Func: &Func{Params: []*Type{target}, Result: Void}}
+	case "TemplateStringsArray":
+		// The strings of a tagged template, tag`a${x}b`: ["a", "b"].
+		if !arity(0) {
+			return Invalid
+		}
+		return ArrayOf(String)
 	case "PropertyKey":
 		// string | number | symbol: gode has no symbols.
 		return primUnion([]*Type{String, Number}, false)

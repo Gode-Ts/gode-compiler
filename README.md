@@ -274,6 +274,13 @@ Generated Go keeps TypeScript semantics where the languages differ:
   property; `Object.freeze(x)`, which gives `x` without stopping later
   changes; `String.raw` templates; and `Object.assign(target, { a: x })`
   as a statement, of a name or a property path, with object literals.
+- Tagged templates: ``tag`a${x}b` `` calls `tag(["a", "b"], x)`, the
+  strings typed `TemplateStringsArray` (a `readonly string[]`), also with
+  type arguments (``sql<Row[]>`SELECT ...` ``).
+- `const { f } = await import("pkg")`, or `const m = await import("pkg")`
+  and `m.f`: the module is imported with the program, as gode compiles
+  it then, and its names are read where the code reads them; a module's
+  effects run at start, not at the `import()`.
 - `{ ...s, x: v }` where `s` is a discriminated union (a name, a
   property path or an index): a copy of the member `s` holds, with
   properties every member requires, of one type, set; it keeps the
@@ -333,6 +340,10 @@ Generated Go keeps TypeScript semantics where the languages differ:
   `void 0` is `undefined`, and `void f()` runs `f` for what it does,
   its promise, if it gives one, not awaited; `import("./types").T` is
   `T`; `for...of` over a string walks its code points.
+- A folder's tests are not compiled with the program, as Next.js leaves
+  them out of a build: `*.test.ts(x)`, `*.spec.ts(x)`, `*.e2e.ts`,
+  `__tests__` and `__mocks__` folders, and the test runners' configs
+  (`vitest.config.ts`, `jest.config.ts`, `playwright.config.ts`).
 - `{ [key]: value }` in a `Record<string, T>` literal (a number key is
   written as a string); `xs[i] = v` past the end of an array kept in a
   variable or property makes it longer, as in JavaScript (the elements
@@ -1011,7 +1022,9 @@ Next.js:
   a `Response` or `NextResponse` (`NextResponse.json(data, { status })`,
   `new Response(body, init)`, `Response.redirect`). `request.json<T>()`,
   `text()`, `formData()`, `headers.get()`, `nextUrl.searchParams`,
-  `cookies`.
+  `cookies`. The methods may be consts too: `export const GET = async
+  (request: Request) => ...`, or an auth library's handlers, `export const
+  { GET, POST } = handlers`, called with the request.
 - The Web API is not only for apps: a program, or a package it imports,
   that uses `Response`, `Request`, `Headers`, `URL`, `URLSearchParams` or
   `FormData` gets the same classes, as Go of the program (no gonext). It
@@ -1055,7 +1068,10 @@ per CPU up to 8 (`GODE_ISLAND_RUNTIMES=N` sets how many; each holds React
 and the components), so renders run in parallel, and the HTML goes inside a
 `<gode-island>` with its props as JSON; the page then loads one script
 that hydrates every island with React's `hydrateRoot`. The files only
-client code imports go to the browser only.
+client code imports go to the browser only. A `"use client"` file of a
+workspace package (a module's components) is the app's as well: the
+package's server code and the app's pages render its components, and
+the browser's bundle has the file, its imports found from the package.
 
 - React and react-dom come from the app's `node_modules` (`npm install
   react react-dom`); godec bundles the components twice with esbuild,
@@ -1490,6 +1506,9 @@ constructor and no property but those its decorators read (and static
 ones); `ValidatedCommand<T>`'s `T` is the data's own shape (a type of
 fewer properties is not supported yet). A property typed `T | null |
 undefined` reads `undefined` as `null`, as gode holds both in one value.
+On a class of none of the three, the decorators of its properties and
+`@FactoryMethod` only record what such a class would read, as in Zentra:
+the class runs as written.
 Zentra's handler runtime compiles the same way, with no goja:
 
 ```ts

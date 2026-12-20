@@ -191,7 +191,12 @@ func compileOnce(sources []sourceFile, cfg config.Config, srcDir string, npmDirs
 	// The monorepo's own packages are compiled with the program.
 	nProgram := len(files)
 	var gonextOriginal map[string]string
-	native := nativeWorkspace(files, cfg, srcDir, npmDirs)
+	clientFirst := -1
+	if app != "" {
+		clientFirst = len(client)
+	}
+	native := nativeWorkspace(files, cfg, srcDir, npmDirs, clientFirst)
+	client = append(client, native.client...)
 	files, npmPaths, wsNames, wsDiags := native.files, native.dirs, native.original, native.diags
 	linked, asked = native.linked, native.npm
 	result.Diagnostics = append(result.Diagnostics, wsDiags...)
@@ -401,6 +406,26 @@ func packageOf(source string) string {
 	return parts[0]
 }
 
+// testDirs hold a project's tests, which its build leaves out.
+var testDirs = map[string]bool{"__tests__": true, "__mocks__": true}
+
+// isTestFile reports whether a file is a test (a.test.ts, a.spec.tsx) or a
+// test runner's config (vitest.config.ts), which a project's build leaves
+// out: Next.js serves none of them, and they import the runner.
+func isTestFile(name string) bool {
+	base := strings.TrimSuffix(strings.TrimSuffix(name, ".tsx"), ".ts")
+	for _, suffix := range []string{".test", ".spec", ".integration.test", ".e2e"} {
+		if strings.HasSuffix(base, suffix) {
+			return true
+		}
+	}
+	switch base {
+	case "vitest.config", "vitest.setup", "jest.config", "jest.setup", "playwright.config", "stryker.config":
+		return true
+	}
+	return false
+}
+
 func collectTSFiles(root string) ([]string, error) {
 	info, err := os.Stat(root)
 	if err != nil {
@@ -416,12 +441,12 @@ func collectTSFiles(root string) ([]string, error) {
 		}
 		if d.IsDir() {
 			name := d.Name()
-			if name == "node_modules" || strings.HasPrefix(name, ".") {
+			if name == "node_modules" || strings.HasPrefix(name, ".") || path != root && testDirs[name] {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if strings.HasSuffix(path, ".ts") || strings.HasSuffix(path, ".tsx") {
+		if (strings.HasSuffix(path, ".ts") || strings.HasSuffix(path, ".tsx")) && !isTestFile(d.Name()) {
 			files = append(files, path)
 		}
 		return nil

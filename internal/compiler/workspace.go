@@ -12,6 +12,7 @@ import (
 	"github.com/Gode-Ts/gode-compiler/internal/check"
 	"github.com/Gode-Ts/gode-compiler/internal/config"
 	"github.com/Gode-Ts/gode-compiler/internal/diagnostics"
+	"github.com/Gode-Ts/gode-compiler/internal/npm"
 	"github.com/Gode-Ts/gode-compiler/internal/syntax"
 )
 
@@ -51,6 +52,9 @@ type workspacePkg struct {
 	// written.
 	names   map[string]string
 	exports map[string]map[string]exportRef // by entry file
+	// client stands for a "use client" file of the package the
+	// declaration of its components, as the program reads it.
+	client func(f *syntax.File) (*syntax.File, diagnostics.List)
 	// woken are the dormant consts woken in files renamed before, to
 	// rename.
 	woken []*syntax.VarStmt
@@ -101,6 +105,11 @@ func (pkg *workspacePkg) parse(path string) *parsedFile {
 		return pf
 	}
 	pf.f, pf.diags = syntax.Parse(path, src)
+	if pf.f != nil && pf.f.Client && pkg.client != nil && !pf.diags.HasErrors() {
+		var ds diagnostics.List
+		pf.f, ds = pkg.client(pf.f)
+		pf.diags = append(pf.diags, ds...)
+	}
 	if pf.f != nil && !pf.diags.HasErrors() {
 		pf.sleep()
 	}
@@ -389,6 +398,11 @@ type workspace struct {
 	// npm are the directories of linked packages to run as npm packages;
 	// asked, those imported.
 	npm, asked map[string]bool
+	// client are the client components of the packages' "use client"
+	// files, numbered after the program's first ones; clientFirst is -1
+	// where the program is not a Next.js app.
+	client      []npm.Component
+	clientFirst int
 }
 
 // nativePackages is what nativeWorkspace found: the files with the
@@ -404,6 +418,8 @@ type nativePackages struct {
 	// npm packages.
 	npm   map[string]bool
 	diags diagnostics.List
+	// client are the client components of the packages.
+	client []npm.Component
 }
 
 // workspaceRoot is the directory above dir (dir too) with a
@@ -437,7 +453,7 @@ func workspaceRoot(dir string) string {
 // nativeWorkspace adds to files the source packages they import, with
 // their names suffixed, and writes the imports of them as the names they
 // stand for. Linked packages in the directories npm stay npm packages.
-func nativeWorkspace(files []*syntax.File, cfg config.Config, srcDir string, npm map[string]bool) nativePackages {
+func nativeWorkspace(files []*syntax.File, cfg config.Config, srcDir string, npm map[string]bool, clientFirst int) nativePackages {
 	root := ""
 	for _, d := range []string{srcDir, cfg.NPMRoot} {
 		if d != "" {
@@ -446,7 +462,7 @@ func nativeWorkspace(files []*syntax.File, cfg config.Config, srcDir string, npm
 			}
 		}
 	}
-	w := &workspace{root: root, cfg: cfg, srcDir: srcDir, byDir: map[string]*workspacePkg{}, used: map[string]bool{}, original: map[string]string{}, npm: npm, asked: map[string]bool{}}
+	w := &workspace{root: root, cfg: cfg, srcDir: srcDir, byDir: map[string]*workspacePkg{}, used: map[string]bool{}, original: map[string]string{}, npm: npm, asked: map[string]bool{}, clientFirst: clientFirst}
 	queue := append([]*syntax.File(nil), files...)
 	handlers := map[string]bool{}
 	var runs []zentraRunCall
@@ -459,7 +475,7 @@ func nativeWorkspace(files []*syntax.File, cfg config.Config, srcDir string, npm
 		queue = append(queue, added...)
 	}
 	zentraRunCalls(runs, handlers)
-	out := nativePackages{files: files, diags: w.diags, npm: w.asked}
+	out := nativePackages{files: files, diags: w.diags, npm: w.asked, client: w.client}
 	if len(w.pkgs) == 0 {
 		return out
 	}
@@ -597,6 +613,15 @@ func (w *workspace) packageFor(from string, imp *syntax.Import) (pkg *workspaceP
 			return nil, "", false, false
 		}
 		pkg = &workspacePkg{name: name, dir: dir, byPath: map[string]*syntax.File{}, exports: map[string]map[string]exportRef{}}
+		if w.clientFirst >= 0 {
+			// In a Next.js app, its components render as the app's own:
+			// the program has their declarations, the browser the file.
+			pkg.client = func(f *syntax.File) (*syntax.File, diagnostics.List) {
+				decl, comps, ds := packageClientDecl(f, w.clientFirst+len(w.client))
+				w.client = append(w.client, comps...)
+				return decl, ds
+			}
+		}
 		if w.root == "" {
 			pkg.linked = true
 		} else if rel, err := filepath.Rel(w.root, dir); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
@@ -895,7 +920,7 @@ func (w *workspace) load(pkg *workspacePkg, entries ...string) diagnostics.List 
 			continue
 		}
 		if f.Client {
-			diags = append(diags, diagnostics.Errorf(path, diagnostics.Position{Line: 1, Column: 1}, "GODE_SUBSET_001", "a \"use client\" file in the workspace package %s, which gode compiles with the program; give the package its own entry for client components", pkg.name))
+			diags = append(diags, diagnostics.Errorf(path, diagnostics.Position{Line: 1, Column: 1}, "GODE_SUBSET_001", "a \"use client\" file in the workspace package %s, which only a Next.js app renders", pkg.name))
 		}
 		pkg.byPath[path] = f
 		pkg.files = append(pkg.files, f)

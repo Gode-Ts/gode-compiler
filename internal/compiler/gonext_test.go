@@ -41,9 +41,12 @@ func TestGonextAppRoutes(t *testing.T) {
 		`app.CSS("app/globals.css", "body { font-family: sans-serif; }\n")`,
 		`app.Layout("app/layout", GonextLayout1, GonextLayout1Meta)`,
 		`app.Page("/", []string{"app/layout"}, GonextPage3, nil)`,
-		`app.Route("GET", "/api/tasks", GonextRoute4GET)`,
-		`app.Route("POST", "/api/tasks", GonextRoute4POST)`,
-		`app.Page("/tasks/[id]", []string{"app/layout"}, GonextPage5, GonextPage5Meta)`,
+		`app.Route("GET", "/api/auth", GonextRoute4GET)`,
+		`app.Route("POST", "/api/auth", GonextRoute4POST)`,
+		`app.Route("DELETE", "/api/auth", GonextRoute4DELETE)`,
+		`app.Route("GET", "/api/tasks", GonextRoute5GET)`,
+		`app.Route("POST", "/api/tasks", GonextRoute5POST)`,
+		`app.Page("/tasks/[id]", []string{"app/layout"}, GonextPage6, GonextPage6Meta)`,
 		`app.NotFound([]string{"app/layout"}, nil, nil)`,
 		`app.Action("createTask", GonextActionCreateTask)`,
 		`app.Middleware([]string{"/api/:path*"}, GonextMiddleware`,
@@ -183,6 +186,12 @@ func TestGonextServes(t *testing.T) {
 		code, _, css := do("GET", href, "")
 		expect("stylesheet", code == 200 && css == "body { font-family: sans-serif; }\n", code, css)
 	}
+	code, _, page = do("GET", "/api/auth", "")
+	expect("route of exported handlers", code == 200 && page == `{"provider":"credentials","method":"GET"}`, code, page)
+	code, _, page = do("POST", "/api/auth", "user=ana", "Content-Type", "application/x-www-form-urlencoded")
+	expect("route of exported handlers, POST", code == 200 && page == `{"provider":"credentials","user":"ana"}`, code, page)
+	code, hdr, _ = do("DELETE", "/api/auth", "")
+	expect("route of an exported arrow", code == 204 && hdr.Get("x-method") == "DELETE", code, hdr)
 	code, _, robots := do("GET", "/robots.txt", "")
 	expect("public", code == 200 && robots == "User-agent: *\n", code, robots)
 }
@@ -271,6 +280,46 @@ func main() {
 		time.Sleep(20 * time.Millisecond)
 	}
 	return base
+}
+
+// TestGonextWorkspaceClient: a workspace package's "use client" file,
+// rendered by a server component of the package and by the app's page,
+// is a client component of the app, hydrated as the app's own are.
+func TestGonextWorkspaceClient(t *testing.T) {
+	app, _ := filepath.Abs("testdata/gonext-workspace/apps/web")
+	cfg := config.Default().WithPackage("main").WithFramework("gonext")
+	cfg.NPMRoot = app
+	result := compiler.CompileDir(filepath.Join(app, "src"), cfg)
+	if result.Diagnostics.HasErrors() {
+		t.Fatalf("diagnostics:\n%s", result.Diagnostics.String())
+	}
+	var comps []string
+	for _, c := range result.Client {
+		comps = append(comps, filepath.Base(c.File)+":"+c.Export)
+	}
+	if got := strings.Join(comps, " "); got != "counter.tsx:Counter" {
+		t.Errorf("client components: %s", got)
+	}
+	ssr, browser, err := npm.ClientBundles(result.Client, app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := serveGonext(t, result, map[string][]byte{gen.ClientSSR: ssr, gen.ClientJS: browser}, t.TempDir())
+	resp, err := http.Get(base + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	page := string(b)
+	for _, want := range []string{
+		`<section class="panel"><h2>Panel</h2><gode-island data-k="p:/" data-c="0" data-p="{&#34;start&#34;:2,&#34;label&#34;:&#34;Clicks&#34;}"><div class="counter"><p>Clicks: 2</p><button>+1</button></div></gode-island></section>`,
+		`<gode-island data-k="p:/" data-c="0" data-p="{&#34;start&#34;:5,&#34;label&#34;:&#34;Directo&#34;}"><div class="counter"><p>Directo: 5</p><button>+1</button></div></gode-island>`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("missing %s in:\n%s", want, page)
+		}
+	}
 }
 
 // TestGonextClient compiles an app with client components ("use client"),

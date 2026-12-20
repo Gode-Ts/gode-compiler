@@ -34,8 +34,21 @@ func Parse(path string, src []byte) (*File, diagnostics.List) {
 	if tree == nil {
 		return nil, diagnostics.List{diagnostics.Errorf(path, diagnostics.Position{Line: 1, Column: 1}, "GODE_PARSE_001", "invalid TypeScript syntax")}
 	}
-	defer tree.Close()
 	c := &converter{path: path, src: src}
+	if tree.RootNode().HasError() {
+		// tree-sitter does not read the type arguments of a tagged
+		// template, as sql<Row[]>`...`: read without them, and give them
+		// to the template.
+		if clean, args := tagTypeArgs(src); len(args) > 0 {
+			if t := p.Parse(clean, nil); t != nil && !t.RootNode().HasError() {
+				tree.Close()
+				tree, c.src, c.tagTypes = t, clean, args
+			} else if t != nil {
+				t.Close()
+			}
+		}
+	}
+	defer tree.Close()
 	root := tree.RootNode()
 	if root.HasError() {
 		bad := firstErrorNode(root)
@@ -48,7 +61,132 @@ func Parse(path string, src []byte) (*File, diagnostics.List) {
 	}
 	patternParams(file)
 	directives(file)
+	c.dynamicImports(file)
 	return file, c.diags
+}
+
+// dynamicImports makes static the modules a file imports as it runs:
+// const { f } = await import("x"), or const m = await import("x") and
+// m.f, reads f of an import { f as gode_dyn1 } from "x" of the file. The
+// module loads with the program, as gode compiles it with the program;
+// a module's effects then run at start, not at the import.
+func (c *converter) dynamicImports(file *File) {
+	if len(c.imports) == 0 {
+		return
+	}
+	// The const each import is set to.
+	modules := map[string]string{}
+	drop := map[Stmt]bool{}
+	of := func(e Expr) string {
+		if a, ok := e.(*AwaitExpr); ok {
+			e = a.X
+		}
+		if id, ok := e.(*Ident); ok {
+			return c.imports[id.Name]
+		}
+		return ""
+	}
+	Walk(file, func(x any) bool {
+		if v, ok := x.(*VarStmt); ok && v.Name != "" && v.Value != nil {
+			if src := of(v.Value); src != "" {
+				modules[v.Name] = src
+				drop[v] = true
+			}
+		}
+		return true
+	})
+	aliases := map[[2]string]string{}
+	imports := map[string]*Import{}
+	var order []string
+	Rewrite(file, func(e Expr) Expr {
+		m, ok := e.(*MemberExpr)
+		if !ok {
+			return e
+		}
+		id, ok := m.X.(*Ident)
+		if !ok || modules[id.Name] == "" {
+			return e
+		}
+		src := modules[id.Name]
+		key := [2]string{src, m.Name}
+		alias := aliases[key]
+		if alias == "" {
+			alias = fmt.Sprintf("gode_dyn%d", len(aliases)+1)
+			aliases[key] = alias
+			imp := imports[src]
+			if imp == nil {
+				imp = &Import{Pos: m.Pos, Source: src}
+				imports[src] = imp
+				order = append(order, src)
+			}
+			imp.Names = append(imp.Names, m.Name)
+			imp.Locals = append(imp.Locals, alias)
+		}
+		return &Ident{Pos: m.Pos, Name: alias}
+	})
+	var dropIn func(stmts []Stmt) []Stmt
+	dropIn = func(stmts []Stmt) []Stmt {
+		out := stmts[:0]
+		for _, s := range stmts {
+			if !drop[s] {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	// const ok = gode_dyn1, of const { ok } = await import(...): the
+	// block reads the import itself, which may be generic.
+	isAlias := map[string]bool{}
+	for _, a := range aliases {
+		isAlias[a] = true
+	}
+	inline := func(stmts []Stmt) []Stmt {
+		stmts = dropIn(stmts)
+		for i := 0; i < len(stmts); i++ {
+			v, ok := stmts[i].(*VarStmt)
+			if !ok || !v.Const || v.Name == "" || v.Type != nil {
+				continue
+			}
+			id, ok := v.Value.(*Ident)
+			if !ok || !isAlias[id.Name] {
+				continue
+			}
+			name, alias := v.Name, id.Name
+			stmts = append(stmts[:i], stmts[i+1:]...)
+			i--
+			for _, rest := range stmts[i+1:] {
+				Rewrite(rest, func(e Expr) Expr {
+					if x, ok := e.(*Ident); ok && x.Name == name {
+						return &Ident{Pos: x.Pos, Name: alias}
+					}
+					return e
+				})
+			}
+		}
+		return stmts
+	}
+	file.Stmts = inline(file.Stmts)
+	Walk(file, func(x any) bool {
+		if b, ok := x.(*Block); ok {
+			b.Stmts = inline(b.Stmts)
+		}
+		return true
+	})
+	// What reads an import other than by its properties.
+	Walk(file, func(x any) bool {
+		if id, ok := x.(*Ident); ok && c.imports[id.Name] != "" {
+			c.diags = append(c.diags, diagnostics.Errorf(c.path, diagnostics.Position{Line: id.Pos.Line, Column: id.Pos.Col}, "GODE_SUBSET_001",
+				"import(%q) is supported as const { f } = await import(%q), or a const of it whose properties are read", c.imports[id.Name], c.imports[id.Name]))
+		}
+		if id, ok := x.(*Ident); ok && modules[id.Name] != "" {
+			c.diags = append(c.diags, diagnostics.Errorf(c.path, diagnostics.Position{Line: id.Pos.Line, Column: id.Pos.Col}, "GODE_SUBSET_001",
+				"the module %s imports is read by its properties only, as %s.f", id.Name, id.Name))
+		}
+		return true
+	})
+	for _, src := range order {
+		file.Imports = append(file.Imports, imports[src])
+	}
 }
 
 // directives reads and drops the "use server" and "use client"
@@ -94,6 +232,12 @@ type converter struct {
 	decl bool
 	// temps numbers the names destructuring makes.
 	temps int
+	// imports are the sources of import("x") by the name the call is
+	// read as, which dynamicImports makes static.
+	imports map[string]string
+	// tagTypes are the type arguments of tagged templates, by where the
+	// template starts, which tagTypeArgs took out of the source.
+	tagTypes map[uint]string
 	// tails holds, for a - b! as tree-sitter reads it, (a - b)!, where
 	// its right operand is: the ! and what follows it, as .c in
 	// a - b!.c, belong there.
@@ -1604,9 +1748,26 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 		}
 		fn := n.ChildByFieldName("function")
 		args := n.ChildByFieldName("arguments")
+		if fn != nil && fn.Kind() == "import" && args != nil {
+			// import("x"): a name dynamicImports makes the module's.
+			if a := namedChildren(args); len(a) == 1 && a[0].Kind() == "string" {
+				if c.imports == nil {
+					c.imports = map[string]string{}
+				}
+				name := c.temp("import")
+				src := c.text(a[0])
+				c.imports[name] = src[1 : len(src)-1]
+				return &Ident{Pos: pos, Name: name}
+			}
+			c.unsupported(n, "import() of a module not named by a string")
+			return &NullLit{Pos: pos}
+		}
 		if args != nil && args.Kind() == "template_string" && c.text(fn) == "String.raw" {
 			// String.raw`a\n${x}`: the template as written, escapes kept.
 			return c.templateOf(args, true)
+		}
+		if args != nil && args.Kind() == "template_string" {
+			return c.taggedTemplate(n, fn, args)
 		}
 		if args == nil || args.Kind() != "arguments" {
 			c.unsupported(n, "tagged template")
@@ -1809,6 +1970,213 @@ func (c *converter) template(n *tree_sitter.Node) Expr { return c.templateOf(n, 
 
 // templateOf reads a template string, its escapes resolved or, raw, as
 // written.
+// taggedTemplate is tag`a${x}b`, a call of tag with the template's
+// strings, ["a", "b"], and its values, x: Tagged marks it.
+func (c *converter) taggedTemplate(n, fn, args *tree_sitter.Node) Expr {
+	pos := c.pos(n)
+	t := c.templateOf(args, false).(*TemplateLit)
+	strs := &ArrayLit{Pos: c.pos(args)}
+	for _, part := range t.Parts {
+		strs.Elems = append(strs.Elems, &StringLit{Pos: c.pos(args), Value: part})
+	}
+	call := &CallExpr{Pos: pos, Args: append([]Expr{strs}, t.Exprs...), Tagged: true}
+	if fn.Kind() == "instantiation_expression" {
+		if inner := fn.ChildByFieldName("function"); inner != nil {
+			if ta := fn.ChildByFieldName("type_arguments"); ta != nil {
+				for _, x := range namedChildren(ta) {
+					call.TypeArgs = append(call.TypeArgs, c.typeExpr(x))
+				}
+			}
+			fn = inner
+		}
+	}
+	if ta := n.ChildByFieldName("type_arguments"); ta != nil {
+		for _, x := range namedChildren(ta) {
+			call.TypeArgs = append(call.TypeArgs, c.typeExpr(x))
+		}
+	}
+	if text, ok := c.tagTypes[args.StartByte()]; ok {
+		call.TypeArgs = append(call.TypeArgs, c.typeArgsOf(n, text)...)
+	}
+	call.Fn = c.expr(fn)
+	return call
+}
+
+// typeArgsOf reads text, the type arguments of a tagged template that
+// tagTypeArgs took out, as types: their positions are n's.
+func (c *converter) typeArgsOf(n *tree_sitter.Node, text string) []*TypeExpr {
+	src := []byte("type gode_T = f<" + text + ">\n")
+	p := tree_sitter.NewParser()
+	defer p.Close()
+	if err := p.SetLanguage(tsLanguage); err != nil {
+		return nil
+	}
+	tree := p.Parse(src, nil)
+	if tree == nil {
+		return nil
+	}
+	defer tree.Close()
+	var out []*TypeExpr
+	sub := &converter{path: c.path, src: src, decl: c.decl}
+	var find func(x *tree_sitter.Node)
+	find = func(x *tree_sitter.Node) {
+		if x.Kind() == "type_arguments" && out == nil {
+			for _, a := range namedChildren(x) {
+				t := sub.typeExpr(a)
+				out = append(out, t)
+			}
+			return
+		}
+		for _, ch := range namedChildren(x) {
+			find(ch)
+		}
+	}
+	find(tree.RootNode())
+	pos := c.pos(n)
+	for _, t := range out {
+		setTypePos(t, pos)
+	}
+	c.diags = append(c.diags, sub.diags...)
+	return out
+}
+
+// setTypePos gives t and the types in it the position pos.
+func setTypePos(t *TypeExpr, pos Pos) {
+	if t == nil {
+		return
+	}
+	t.Pos = pos
+	setTypePos(t.Elem, pos)
+	setTypePos(t.Result, pos)
+	for _, x := range t.Args {
+		setTypePos(x, pos)
+	}
+	for _, x := range t.Members {
+		setTypePos(x, pos)
+	}
+	for _, f := range t.Fields {
+		setTypePos(f.Type, pos)
+	}
+	for _, p := range t.Params {
+		setTypePos(p.Type, pos)
+	}
+}
+
+// tagTypeArgs is src with the type arguments of its tagged templates,
+// tag<T>`...`, written as spaces, and their text by where the template
+// starts.
+func tagTypeArgs(src []byte) ([]byte, map[uint]string) {
+	out := append([]byte(nil), src...)
+	args := map[uint]string{}
+	for _, i := range openingBackticks(src) {
+		j := i - 1
+		for j >= 0 && (src[j] == ' ' || src[j] == '\t') {
+			j--
+		}
+		if j < 0 || src[j] != '>' {
+			continue
+		}
+		// The < it closes.
+		depth, braces, k := 0, 0, j
+		for ; k >= 0; k-- {
+			switch src[k] {
+			case '>':
+				if k > 0 && src[k-1] == '=' {
+					continue // =>
+				}
+				depth++
+			case '<':
+				depth--
+			case '}':
+				braces++
+			case '{':
+				braces--
+			case ';':
+				// { a: string; b: number }, a type's.
+				if braces <= 0 {
+					k = -1
+				}
+			case '`', '\n':
+				k = -1
+			}
+			if depth == 0 || k < 0 {
+				break
+			}
+		}
+		if k <= 0 || depth != 0 {
+			continue
+		}
+		prev := src[k-1]
+		if !(prev == '_' || prev == '$' || prev == ')' || prev == ']' || prev >= 'a' && prev <= 'z' || prev >= 'A' && prev <= 'Z' || prev >= '0' && prev <= '9') {
+			continue
+		}
+		args[uint(i)] = string(src[k+1 : j])
+		for x := k; x <= j; x++ {
+			if out[x] != '\n' {
+				out[x] = ' '
+			}
+		}
+	}
+	return out, args
+}
+
+// openingBackticks are where src's template strings start: the backticks
+// of its code, not those in strings, comments and templates, nor those
+// that end a template.
+func openingBackticks(src []byte) []int {
+	var out []int
+	inTemplate := false
+	braces := 0
+	var resume []int // the brace depth a ${ of a template ends at
+	for i := 0; i < len(src); i++ {
+		ch := src[i]
+		if inTemplate {
+			switch {
+			case ch == '\\':
+				i++
+			case ch == '`':
+				inTemplate = false
+			case ch == '$' && i+1 < len(src) && src[i+1] == '{':
+				resume = append(resume, braces)
+				braces++
+				inTemplate = false
+				i++
+			}
+			continue
+		}
+		switch {
+		case ch == '/' && i+1 < len(src) && src[i+1] == '/':
+			for i < len(src) && src[i] != '\n' {
+				i++
+			}
+		case ch == '/' && i+1 < len(src) && src[i+1] == '*':
+			i += 2
+			for i+1 < len(src) && !(src[i] == '*' && src[i+1] == '/') {
+				i++
+			}
+			i++
+		case ch == '\'' || ch == '"':
+			for i++; i < len(src) && src[i] != ch && src[i] != '\n'; i++ {
+				if src[i] == '\\' {
+					i++
+				}
+			}
+		case ch == '`':
+			out = append(out, i)
+			inTemplate = true
+		case ch == '{':
+			braces++
+		case ch == '}':
+			braces--
+			if n := len(resume); n > 0 && resume[n-1] == braces {
+				resume = resume[:n-1]
+				inTemplate = true
+			}
+		}
+	}
+	return out
+}
+
 func (c *converter) templateOf(n *tree_sitter.Node, raw bool) Expr {
 	t := &TemplateLit{Pos: c.pos(n)}
 	var part strings.Builder

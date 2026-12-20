@@ -203,13 +203,26 @@ func zentraClass(f *syntax.File, cd *syntax.ClassDecl, names map[string]string) 
 			errorf(cd.Pos, "@Refine and @PostProcess of %s are read on a @ZentraCommand, @ZentraQuery or @ZentraEntity class", cd.Name)
 			return false, diags
 		}
+		// The decorators of its properties and @FactoryMethod record
+		// what only a @ZentraCommand, @ZentraQuery or @ZentraEntity
+		// reads: the class does its own validation, and they do nothing.
 		for _, fd := range cd.Fields {
+			var keep []syntax.Expr
 			for _, d := range fd.Decorators {
-				if name, _ := decoratorName(d, names); name != "" {
-					errorf(fd.Pos, "@%s of %s: the validation decorators of properties are read on a @ZentraCommand, @ZentraQuery or @ZentraEntity class", strings.TrimSuffix(name, "("), cd.Name)
-					return false, diags
+				if name, _ := decoratorName(d, names); name == "" {
+					keep = append(keep, d)
 				}
 			}
+			fd.Decorators = keep
+		}
+		for _, m := range cd.Methods {
+			var keep []syntax.Expr
+			for _, d := range m.Decorators {
+				if name, _ := decoratorName(d, names); name != "FactoryMethod(" {
+					keep = append(keep, d)
+				}
+			}
+			m.Decorators = keep
 		}
 		return false, diags
 	}

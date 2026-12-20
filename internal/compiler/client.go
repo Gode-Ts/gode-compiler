@@ -164,10 +164,12 @@ func clientDecl(f *syntax.File, srcDir string, byPath map[string]*syntax.File, s
 			decl.Imports = append(decl.Imports, imp)
 			continue
 		}
-		if t != nil || !bareImport(imp.Source) {
+		if t != nil || !bareImport(imp.Source) && byPath != nil {
 			continue
 		}
-		// From a package: the names of types the props use, as types.
+		// From a package, or from a file of the workspace package the
+		// client file is in (byPath nil): the names of types the props
+		// use, as types.
 		types := &syntax.Import{Pos: imp.Pos, Source: imp.Source, TypeOnly: true}
 		for i, n := range imp.Names {
 			local := n
@@ -215,6 +217,22 @@ func clientDecl(f *syntax.File, srcDir string, byPath map[string]*syntax.File, s
 		comps = append(comps, npm.Component{File: f.Path, Export: export})
 	}
 	return decl, comps, diags
+}
+
+// packageClientDecl is the declaration standing for f, a "use client"
+// file of a workspace package, its components numbered from first: the
+// program renders them as it renders its own, and the browser's bundle
+// has the file.
+func packageClientDecl(f *syntax.File, first int) (*syntax.File, []npm.Component, diagnostics.List) {
+	location := false
+	for _, imp := range f.Imports {
+		if imp.Source == "next/navigation" && !imp.TypeOnly {
+			for _, n := range imp.Names {
+				location = location || locationHooks[n]
+			}
+		}
+	}
+	return clientDecl(f, "", nil, nil, first, location)
 }
 
 // locationHooks are the hooks of next/navigation that read the URL.

@@ -501,6 +501,9 @@ type (
 		Args []Expr
 		// TypeArgs are explicit type arguments, as in f<number>(x).
 		TypeArgs []*TypeExpr
+		// Tagged marks a tagged template, tag`a${x}b`: the call
+		// tag(["a", "b"], x).
+		Tagged bool
 	}
 	NewExpr struct {
 		Pos      Pos

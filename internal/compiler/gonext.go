@@ -323,6 +323,24 @@ func prepareGonext(files []*syntax.File, app string) ([]*syntax.File, *syntax.Fi
 			for _, m := range routeMethods {
 				fd := funcNamed(sf.file, names[m])
 				if fd == nil || names[m] == "" || !fd.Exported {
+					// export const GET = async (request) => ..., or
+					// export const { GET, POST } = handlers.
+					v := exportedVar(sf.file, names[m])
+					if v == nil || names[m] == "" {
+						continue
+					}
+					found = true
+					w := fmt.Sprintf("__gonextRoute%d_%s", n, m)
+					args := []string{"NextRequest.gonextOfNext(h)", "__gonextProps(h)"}
+					if a, ok := v.Value.(*syntax.ArrowFunc); ok {
+						args = args[:min(len(a.Params), 2)]
+					} else {
+						// A handler of a package: (request), as Next.js
+						// calls it.
+						args = args[:1]
+					}
+					fmt.Fprintf(&src, "export async function %s(h: number): Promise<void> {\n  const res = await %s(%s)\n  res.gonextSend(h)\n}\n", w, v.Name, strings.Join(args, ", "))
+					routes = append(routes, gen.GonextRoute{Kind: "route", Method: m, Path: route, Func: w})
 					continue
 				}
 				found = true
@@ -726,6 +744,20 @@ func funcNamed(f *syntax.File, name string) *syntax.FuncDecl {
 	for _, fd := range f.Funcs {
 		if fd.Name == name {
 			return fd
+		}
+	}
+	return nil
+}
+
+// exportedVar is the top-level export const of the name, nil if there is
+// none.
+func exportedVar(f *syntax.File, name string) *syntax.VarStmt {
+	if name == "" {
+		return nil
+	}
+	for _, s := range f.Stmts {
+		if v, ok := s.(*syntax.VarStmt); ok && v.Name == name && v.Exported {
+			return v
 		}
 	}
 	return nil

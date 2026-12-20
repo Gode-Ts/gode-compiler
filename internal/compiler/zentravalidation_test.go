@@ -38,6 +38,57 @@ func TestZentraValidation(t *testing.T) {
 	}
 }
 
+// TestZentraValidationPlainClass: on a class of no @ZentraCommand,
+// @ZentraQuery or @ZentraEntity, the validation decorators only record
+// what such a class would read, as in Zentra: the class validates its
+// input itself, and runs as written.
+func TestZentraValidationPlainClass(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a Go program")
+	}
+	fixture, _ := filepath.Abs(filepath.Join("testdata", "zentra-validation"))
+	app := filepath.Join(t.TempDir(), "app")
+	os.MkdirAll(filepath.Join(app, "src"), 0o755)
+	os.Symlink(filepath.Join(fixture, "apps", "app", "node_modules"), filepath.Join(app, "node_modules"))
+	src := `import { FactoryMethod, RequiredText } from "@zentra-os/decorators/validation"
+
+export class Event {
+  @RequiredText
+  private readonly type_: string
+
+  private constructor(type: string) {
+    this.type_ = type
+  }
+
+  get type(): string {
+    return this.type_
+  }
+
+  @FactoryMethod("create")
+  static create(type: string): Event | null {
+    return type.trim() === "" ? null : new Event(type.trim())
+  }
+}
+
+export function main(): void {
+  const a = Event.create(" audit.created ")
+  console.log(a ? a.type : "type is required")
+  const b = Event.create(" ")
+  console.log(b ? b.type : "type is required")
+}
+`
+	os.WriteFile(filepath.Join(app, "src", "main.ts"), []byte(src), 0o644)
+	cfg := config.Default().WithPackage("main")
+	cfg.NPMRoot = app
+	result := compiler.CompileDir(filepath.Join(app, "src"), cfg)
+	if result.Diagnostics.HasErrors() {
+		t.Fatal(result.Diagnostics.String())
+	}
+	if got := string(buildAndRun(t, app, result)); got != "audit.created\ntype is required\n" {
+		t.Errorf("output: %q", got)
+	}
+}
+
 // TestZentraValidationDiagnostics: what the validation decorators cannot
 // make of a class is reported where it is written.
 func TestZentraValidationDiagnostics(t *testing.T) {
@@ -48,8 +99,6 @@ func TestZentraValidationDiagnostics(t *testing.T) {
 			"main.ts:5:3 GODE_SUBSET_001 error: C.count: a @ZentraCommand class is made by create(input), which sets no property but those its decorators read"},
 		{"constructor", "@ZentraCommand(\"c\")\nexport class C extends ValidatedCommand {\n  @RequiredText title!: string\n  constructor() {\n    super()\n  }\n}\n",
 			"main.ts:5:3 GODE_SUBSET_001 error: a @ZentraCommand class is made by create(input), which runs no constructor"},
-		{"no class decorator", "export class C {\n  @RequiredText title!: string\n}\n",
-			"main.ts:3:3 GODE_SUBSET_001 error: @RequiredText of C: the validation decorators of properties are read on a @ZentraCommand, @ZentraQuery or @ZentraEntity class"},
 		{"refine alone", "function r(data: { title: string }): void {}\n@Refine(r)\nexport class C {\n  title = \"\"\n}\n",
 			"@Refine and @PostProcess of C are read on a @ZentraCommand, @ZentraQuery or @ZentraEntity class"},
 		{"no type", "@ZentraCommand(\"c\")\nexport class C extends ValidatedCommand {\n  @RequiredText title\n}\n",
