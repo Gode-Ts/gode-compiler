@@ -873,7 +873,8 @@ first: the function gets what it resolves to.
 - `Date` is a `*godeDate`, milliseconds since the epoch (`NaN` for an
   invalid date), shared by reference. `new Date()`, `new Date(ms)`,
   `new Date(text)`, `new Date(date)` and `new Date(y, m, d, h, min, s, ms)`,
-  `Date.parse` and `Date.UTC`, the `get`/`set` methods in local time and
+  `Date.parse` and `Date.UTC`, `Date.now()` and `Date.now` as a value (a
+  clock, `now: () => number = Date.now`), the `get`/`set` methods in local time and
   UTC (setters overflow into the next field as in JavaScript), `getTime`,
   `getTimezoneOffset`, `toISOString` (which throws on an invalid date),
   `toUTCString` and `toDateString` work, and `<`, `>`, `+d` compare and read

@@ -54,6 +54,8 @@ var namespaceProps = map[string]*Type{
 	"Number.MAX_SAFE_INTEGER": Number, "Number.MIN_SAFE_INTEGER": Number, "Number.EPSILON": Number,
 	"Number.MAX_VALUE": Number, "Number.MIN_VALUE": Number, "Number.POSITIVE_INFINITY": Number,
 	"Number.NEGATIVE_INFINITY": Number, "Number.NaN": Number,
+	// Date.now taken as a value, as a clock a class defaults to.
+	"Date.now": {Kind: KFunc, Func: &Func{Result: Number}},
 }
 
 type methodSig struct {

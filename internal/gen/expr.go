@@ -1415,6 +1415,10 @@ func (g *gen) memberOn(x string, e *syntax.MemberExpr) string {
 		return fmt.Sprintf("%s.Get(%q)", x, e.Name)
 	case "collection.size":
 		return "float64(" + paren(x) + ".Len())"
+	case "Date.now":
+		// Date.now as a value: a function of the time now.
+		g.helper("godeNow")
+		return "func() float64 { return godeNow() }"
 	case "Math.PI":
 		g.use("math")
 		return "math.Pi"
