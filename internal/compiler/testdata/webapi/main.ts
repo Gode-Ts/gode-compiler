@@ -75,6 +75,17 @@ export async function main(): Promise<void> {
   }
   const redirect = Response.redirect("http://localhost/login", 303)
   console.log(redirect.status, redirect.headers.get("location"))
+  // A URL's user and password, and what is not a URL, which throws.
+  console.log(urlParts("http://ana:p%40ss@host.local:8080/x"), urlParts("https://example.com"), urlParts("not a url"))
+}
+
+function urlParts(raw: string): string {
+  try {
+    const u = new URL(raw)
+    return [u.protocol, u.username, u.password, u.host, u.pathname].join("|")
+  } catch (error) {
+    return error instanceof TypeError ? `TypeError ${error.message}` : "other"
+  }
 }
 
 function replyJson(body: unknown, status: number, headers: HeadersInit = {}): Response {

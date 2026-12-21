@@ -281,6 +281,8 @@ export class URL {
   href: string
   origin: string
   protocol: string
+  username: string
+  password: string
   host: string
   hostname: string
   port: string
@@ -291,9 +293,14 @@ export class URL {
 
   constructor(url: string, base?: string) {
     const b = base ?? ""
+    if (__gonextURL(url, b, "valid") === "") {
+      throw new TypeError("Invalid URL")
+    }
     this.href = __gonextURL(url, b, "href")
     this.origin = __gonextURL(url, b, "origin")
     this.protocol = __gonextURL(url, b, "protocol")
+    this.username = __gonextURL(url, b, "username")
+    this.password = __gonextURL(url, b, "password")
     this.host = __gonextURL(url, b, "host")
     this.hostname = __gonextURL(url, b, "hostname")
     this.port = __gonextURL(url, b, "port")

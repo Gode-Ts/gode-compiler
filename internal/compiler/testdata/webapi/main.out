@@ -10,3 +10,4 @@ t9 text/plain gode null 201 1
 400 application/json {"ok":false} *
 TypeError: fetch failed
 303 http://localhost/login
+http:|ana|p%40ss|host.local:8080|/x https:|||example.com|/ TypeError Invalid URL

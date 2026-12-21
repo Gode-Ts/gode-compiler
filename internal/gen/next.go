@@ -233,8 +233,8 @@ func godeWebSetCookie(h float64, name, value string, maxAge float64, path string
 }
 
 // godeWebURLPart reads a part of an absolute URL, or of one relative to
-// base: href, origin, protocol, host, hostname, port, pathname, search,
-// hash.
+// base: href, origin, protocol, username, password, host, hostname, port,
+// pathname, search, hash; "valid" is "1" if it is a URL.
 func godeWebURLPart(raw, base, part string) string {
 	u, err := url.Parse(raw)
 	if err == nil && base != "" {
@@ -243,10 +243,26 @@ func godeWebURLPart(raw, base, part string) string {
 			u = b.ResolveReference(u)
 		}
 	}
+	if part == "valid" {
+		// Whether new URL(raw, base) is a URL, or throws.
+		if err != nil || u.Scheme == "" {
+			return ""
+		}
+		return "1"
+	}
 	if err != nil || u.Scheme == "" {
 		panic("gode: invalid URL " + raw)
 	}
 	switch part {
+	case "username", "password":
+		if u.User == nil {
+			return ""
+		}
+		user, pass, _ := strings.Cut(u.User.String(), ":")
+		if part == "username" {
+			return user
+		}
+		return pass
 	case "href":
 		return u.String()
 	case "origin":

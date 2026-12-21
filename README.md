@@ -1207,7 +1207,9 @@ as a script that starts the server under tsx.
   `response.body` (the body read whole, which `new Response(body, init)`
   passes on, `null` of a response with none), `response.clone()`,
   `new URLSearchParams({ tab })` and its `set`, `append` and `delete`
-  (written as the browser writes them, a space as `+`),
+  (written as the browser writes them, a space as `+`), a URL's
+  `username` and `password`, and `new URL(text)` of what is not a URL,
+  which throws a `TypeError` ("Invalid URL") the program may catch,
   `fetch(url, { method, headers, body, signal: AbortSignal.timeout(ms) })`
   (Go's net/http, waiting without the lock; it rejects with a TypeError,
   "fetch failed", or a TimeoutError, as Node's; a string body only),
