@@ -341,6 +341,10 @@ func (g *gen) jsxAttrValue(w *jsxWriter, name, prop, x string, t *check.Type, bo
 func (g *gen) jsxStyle(w *jsxWriter, v syntax.Expr) {
 	lit, ok := v.(*syntax.ObjectLit)
 	if !ok {
+		if t := g.typeOf(v); check.StyleObject(t) {
+			g.jsxStyleObject(w, g.expr(v), t)
+			return
+		}
 		g.jsxAttrValue(w, "style", "style", g.expr(v), g.typeOf(v), false)
 		return
 	}
@@ -399,6 +403,55 @@ func (g *gen) jsxStyle(w *jsxWriter, v syntax.Expr) {
 		first = false
 	}
 	w.lit(`"`)
+}
+
+// jsxStyleObject writes the style of an object x of type t, as
+// style={styles.page}: its properties, which React writes but for those
+// null or missing.
+func (g *gen) jsxStyleObject(w *jsxWriter, x string, t *check.Type) {
+	if len(t.Struct.Fields) == 0 {
+		return
+	}
+	g.helper("godeEscHTML")
+	obj := g.temp()
+	g.line("%s := %s", obj, x)
+	parts := g.temp()
+	g.line("var %s []string", parts)
+	for _, f := range t.Struct.Fields {
+		ft := f.Type
+		if f.Optional && ft.Kind != check.KNullable && !ft.IsReference() {
+			ft = check.NullableOf(ft) // Go holds it as a pointer
+		}
+		v := obj + "." + f.GoName
+		var css func(string) string
+		switch check.NonNull(ft).Kind {
+		case check.KNumber:
+			unit := `"px"`
+			if unitless[f.Name] || strings.HasPrefix(f.Name, "--") {
+				unit = `""`
+			}
+			g.helper("godeNumStr")
+			g.helper("godeCSSNum")
+			css = func(x string) string { return fmt.Sprintf("godeCSSNum(%s, %s)", x, unit) }
+		default:
+			g.use("strings")
+			css = func(x string) string { return "godeEscHTML(strings.TrimSpace(" + x + "))" }
+		}
+		if ft.Kind == check.KNullable {
+			g.line("if %s != nil {", v)
+			g.line("%s = append(%s, %s + %s)", parts, parts, strconv.Quote(cssName(f.Name)+":"), css(g.narrowTo(v, ft, ft.Elem)))
+			g.line("}")
+			continue
+		}
+		g.line("%s = append(%s, %s + %s)", parts, parts, strconv.Quote(cssName(f.Name)+":"), css(v))
+	}
+	g.use("strings")
+	attr := g.temp()
+	g.line("%s := \"\"", attr)
+	g.line("if len(%s) > 0 {", parts)
+	g.line("%s = %s + strings.Join(%s, \";\") + %s", attr, strconv.Quote(` style="`), parts, strconv.Quote(`"`))
+	g.line("}")
+	w.code(attr)
 }
 
 // htmlNullable is a nullable style value, its zero when missing.

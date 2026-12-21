@@ -599,7 +599,8 @@ Generated Go keeps TypeScript semantics where the languages differ:
   an element is HTML (type `React.ReactNode`, `JSX.Element`), built in a
   `strings.Builder` with its static parts joined at compile time. Strings
   and numbers are escaped as React escapes them; `className`, `htmlFor`,
-  boolean and booleanish attributes, `style={{...}}`,
+  boolean and booleanish attributes, `style={{...}}` (or an object of
+  strings and numbers, `style={styles.page}`, its `null` ones left out),
   `dangerouslySetInnerHTML`, `<select value>`, `<textarea value>` and void
   elements follow React. A component is a function of its props, called
   where its element is (awaited when async); `c ? a : b`, `a && b`,

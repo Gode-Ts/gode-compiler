@@ -61,8 +61,8 @@ func (c *Checker) jsxAttr(e *syntax.JSXElement, a *syntax.JSXAttr) {
 	case "style":
 		lit, ok := a.Value.(*syntax.ObjectLit)
 		if !ok {
-			if t := c.expr(a.Value, nil); NonNull(t).Kind != KString && t.Kind != KInvalid {
-				c.errorf(a.Value.ExprPos(), "GODE_SUBSET_001", "style is an object literal, as style={{ color: \"red\" }}, or a string")
+			if t := c.expr(a.Value, nil); NonNull(t).Kind != KString && t.Kind != KInvalid && !StyleObject(t) {
+				c.errorf(a.Value.ExprPos(), "GODE_SUBSET_001", "style is an object literal, as style={{ color: \"red\" }}, an object of strings and numbers, as style={styles.page}, or a string")
 			}
 			return
 		}
@@ -367,4 +367,19 @@ func (c *Checker) jsxSuspense(e *syntax.JSXElement) *Type {
 	c.expr(call, nil)
 	c.Info.JSX[e] = &JSXInfo{Call: call}
 	return HTML
+}
+
+// StyleObject reports an object type a style can be read from, as
+// style={styles.page} of const styles = { page: { padding: 24 } }: its
+// properties strings and numbers, or null.
+func StyleObject(t *Type) bool {
+	if t.Kind != KStruct || t.Struct.Class != nil || t.Struct.External {
+		return false
+	}
+	for _, f := range t.Struct.Fields {
+		if k := NonNull(f.Type).Kind; k != KString && k != KNumber {
+			return false
+		}
+	}
+	return true
 }
