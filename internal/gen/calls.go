@@ -392,6 +392,12 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 	if check.IsNextIntrinsic(name) {
 		return g.nextCall(e, name)
 	}
+	if check.IsAuthIntrinsic(name) {
+		// next-auth's runtime: Auth.js's session tokens and CSRF hashes.
+		g.helper("godeAuthJS")
+		args := g.seq(len(e.Args), func(i int) string { return g.expr(e.Args[i]) })
+		return strings.Replace(name, "__godeAuth", "godeAuth", 1) + "(" + strings.Join(args, ", ") + ")"
+	}
 	switch name {
 	case "Symbol":
 		g.helper("godeSymbol")

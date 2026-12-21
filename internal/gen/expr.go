@@ -191,6 +191,10 @@ func (g *gen) expr(e syntax.Expr) string {
 			return g.convert(x, g.typeOf(e.X), t)
 		case "dynamic":
 			return g.asFromUnknown(g.expr(e.X), t)
+		case "downcast":
+			// user as AppUser: the object's properties, read as t's.
+			xt := g.typeOf(e.X)
+			return g.asFromUnknown(g.toAny(g.expr(e.X), xt), t)
 		case "raw":
 			// value as unknown of a value narrowed from unknown: its Go
 			// variable, an any.

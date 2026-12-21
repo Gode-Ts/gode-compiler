@@ -234,6 +234,16 @@ func compileOnce(sources []sourceFile, cfg config.Config, srcDir string, npmDirs
 		gonextRoutes = routes
 		defer func() { unrename(result.Diagnostics, original) }()
 	}
+	if bound, original, diags := bindAuth(files, srcDir); bound != nil || len(diags) > 0 {
+		// next-auth is TypeScript of its own, added to the program; the
+		// files that import it name what it declares.
+		result.Diagnostics = append(result.Diagnostics, diags...)
+		if diags.HasErrors() {
+			return result, linked, asked
+		}
+		defer func() { unrename(result.Diagnostics, original) }()
+		files = append(files, bound)
+	}
 	localWeb := app == "" && !usesNext(files) && usesWeb(files)
 	if app != "" || usesNext(files) || localWeb {
 		// The next modules and the Web API are TypeScript of their own;

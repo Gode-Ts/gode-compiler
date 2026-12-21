@@ -131,6 +131,15 @@ Generated Go keeps TypeScript semantics where the languages differ:
   give when that is a union or may be null: `return this.run(() => { ...
   return { status: "updated" } })` where a `Mutation` union is returned,
   or `... return null` where a `Row | null` is.
+- An object literal given for a generic interface of the program
+  (`create({ schema, authorize: (credentials) => authenticate(credentials)
+  })` of `create<C, U>(input: Input<C, U>)`) is typed as the object the
+  interface stands for: its other properties (`schema: Schema<C>`) infer
+  first and type the arrows' parameters, and the arrows' results infer
+  the rest (`U` from `Promise<U>`).
+- `user as AppUser` of an object type (`User`, of optional properties)
+  that `AppUser` is assignable to reads its properties as `AppUser`'s, as
+  TypeScript lets a downcast: a copy, as `JSON.parse(text) as T` gives.
 - `PropertyKey` is `string | number` (gode has no symbols), also in
   unions with object types; `NonNullable<T>` is `T` without `null` and
   `undefined`.
@@ -582,7 +591,11 @@ Generated Go keeps TypeScript semantics where the languages differ:
   values. Such a const of literals is there for a schema or a function
   read before the module's other variables (`z.infer<typeof schema>`,
   `ReturnType<typeof f>`), and `z.literal(TOKEN_TYPE)` reads the literal
-  of `const TOKEN_TYPE = "mobile" as const`.
+  of `const TOKEN_TYPE = "mobile" as const`. A type of `typeof` a const
+  its value types (`const originalPost = auth.handlers.POST; type R =
+  Parameters<typeof originalPost>[0]`) is read once the const is: when a
+  function or variable first reads the type, its file's variables up to
+  the const are declared, in order.
 - `import("./types").Row` and `import("pkg").Box<T>` as types, and
   `export type * from "./types"`. Type arguments of a tagged template,
   ``db.$queryRaw<Row[]>`...` ``, may span lines.
@@ -601,7 +614,8 @@ Generated Go keeps TypeScript semantics where the languages differ:
   (the Web API's `HeadersInit`): `x instanceof Headers` tells them apart,
   and an object literal is the Record. `new Headers(request.headers)`,
   `new Response(body, { headers: upstream.headers })` and
-  `headers: HeadersInit = {}` read so.
+  `headers: HeadersInit = {}` read so. A copy keeps each `Set-Cookie`
+  apart, as `headers.getSetCookie()` gives them.
 - A union of a primitive and a class, as `string | File` or
   `number | Money`: `x instanceof File` tells them apart (the other branch
   reads the rest, also when the union holds a base class of the one
@@ -1438,6 +1452,55 @@ and, for an intercepted slot with its own segments, `InterceptBranch`.
 Nested `@slot` folders, `route.ts` or `not-found.tsx` inside a slot,
 and middleware rewrites to another host remain unsupported.
 
+### Auth.js (next-auth)
+
+`next-auth` 5, `next-auth/jwt` and `next-auth/providers/credentials` are
+compiled natively, not run in goja: `NextAuth(config)` gives `handlers`
+(`GET` and `POST` of `app/api/auth/[...nextauth]/route.ts`), `auth()`,
+`signIn` and `signOut`, which speak Auth.js's protocol to the browser and
+to `next-auth/react`:
+
+```ts
+import NextAuth from "next-auth"
+import Credentials from "next-auth/providers/credentials"
+
+export const { handlers, auth, signIn, signOut } = NextAuth({
+  providers: [Credentials({ credentials: {}, authorize: async (c) => check(c) })],
+  session: { strategy: "jwt" },
+  callbacks: {
+    jwt: async ({ token, user }) => { if (user?.role) token.role = user.role; return token },
+    session: async ({ session, token }) => { if (session.user) session.user.role = token.role; return session },
+  },
+})
+```
+
+- `GET /api/auth/csrf`, `/providers`, `/session`, `POST
+  /api/auth/callback/credentials` (with `X-Auth-Return-Redirect`, the
+  `{ url }` next-auth/react reads; a failed `authorize` gives
+  `?error=CredentialsSignin&code=credentials`), `/signout` and `/signin`,
+  with the CSRF double-submit cookie, the callback URL cookie and the
+  `authjs.*` cookie names (`__Secure-` on https), or the ones
+  `config.cookies` names.
+- The session is a JWT in a cookie, encrypted as Auth.js encrypts it
+  (`dir` + `A256CBC-HS512`, its key derived by HKDF from the secret and the
+  cookie's name, the `kid` Auth.js gives), split into chunks past 3936
+  characters: a cookie gode writes reads in Node's Auth.js and the other
+  way round, so the two can serve one app while it moves. The secret is
+  `config.secret`, `AUTH_SECRET` or `NEXTAUTH_SECRET`; `AUTH_URL` sets the
+  base path.
+- `auth()` in a page, layout, route handler or server action gives the
+  session (`null` without one); `signIn("credentials",
+  formData)` or `{ email, password, redirectTo }` and `signOut({ redirectTo
+  })` in a server action set and clear the cookie and redirect.
+- `declare module "next-auth" { interface Session { ... } interface User {
+  ... } }` and `declare module "next-auth/jwt" { interface JWT { ... } }`, in
+  any `.d.ts` of the app, add their properties to those types, read
+  whether a file imports it or not.
+- Only the credentials provider and JWT sessions are supported: OAuth
+  providers, database sessions and adapters, and `authorized` in
+  middleware are not. Without a `redirect` callback, a callback URL of
+  another host goes to the app's origin, as in Auth.js.
+
 ## Go packages
 
 A program can import any Go package, from the standard library or a
@@ -1605,7 +1668,8 @@ give a `ResultAsync`, and their callback may return a `Result` or a
 `ResultAsync` (`return errAsync(e)` beside `return r.map(...)`: the two
 join). A `map` callback that returns only `undefined` gives a Result of
 nothing, and one that returns an object literal where the function
-returns `ResultAsync<Summary, E>` returns a `Summary`.
+returns `ResultAsync<Summary, E>` returns a `Summary`. `match((user) =>
+user, () => null)` gives `User | null` (`undefined`: `User | undefined`).
 `result.asyncAndThen(f)` chains a `Result` into one:
 
 ```ts

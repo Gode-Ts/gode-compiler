@@ -34,6 +34,13 @@ func reachableFiles(root, app string, files []string) []string {
 			add(f)
 			continue
 		}
+		if strings.HasSuffix(f, ".d.ts") && declaresModules(f) {
+			// declare module "next-auth" { ... }: declarations
+			// TypeScript reads from every file of the project, imported
+			// or not.
+			add(f)
+			continue
+		}
 		dir := filepath.Dir(f)
 		if dir != root && dir != filepath.Join(root, "src") {
 			continue
@@ -92,4 +99,11 @@ func reachableFiles(root, app string, files []string) []string {
 		}
 	}
 	return out
+}
+
+// declaresModules reports whether a declaration file has declare module
+// blocks: next-env.d.ts, of references, does not.
+func declaresModules(path string) bool {
+	src, err := os.ReadFile(path)
+	return err == nil && strings.Contains(string(src), "declare module")
 }

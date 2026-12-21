@@ -196,11 +196,19 @@ func (g *gen) resultCall(e *syntax.CallExpr, ci *check.CallInfo) string {
 		out := g.temp()
 		g.line("var %s %s", out, g.goType(t))
 		g.line("if %s.ok {", r)
+		set := func(v string, vt *check.Type) {
+			if vt.Kind == check.KNull && v != "nil" && v != "" {
+				// () => null: called for what it does, then nothing.
+				g.line("_ = %s", v)
+				v = "nil"
+			}
+			g.line("%s = %s", out, g.convert(v, vt, t))
+		}
 		v, vtt := apply(0, r+".v", vt)
-		g.line("%s = %s", out, g.convert(v, vtt, t))
+		set(v, vtt)
 		g.line("} else {")
 		w, wt := apply(1, r+".e", et)
-		g.line("%s = %s", out, g.convert(w, wt, t))
+		set(w, wt)
 		g.line("}")
 		return out
 	}

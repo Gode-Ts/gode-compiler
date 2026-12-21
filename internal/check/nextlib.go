@@ -125,11 +125,18 @@ export class Headers {
     this.handle = -1
     this.list = []
     if (init instanceof Headers) {
-      // A copy of them: each name once, its values joined.
+      // A copy of them: each name once, its values joined, but each
+      // Set-Cookie on its own, as the Web API keeps them.
       const seen: string[] = []
       for (const k of init.keys()) {
         if (!seen.includes(k)) {
           seen.push(k)
+          if (k === "set-cookie") {
+            for (const c of init.getSetCookie()) {
+              this.list.push([k, c])
+            }
+            continue
+          }
           const v = init.get(k)
           if (v !== null) {
             this.list.push([k, v])
@@ -165,6 +172,15 @@ export class Headers {
 
   has(name: string): boolean {
     return this.get(name) !== null
+  }
+
+  // getSetCookie is each Set-Cookie header, apart.
+  getSetCookie(): string[] {
+    if (this.handle >= 0) {
+      const v = __gonextHeader(this.handle, "set-cookie")
+      return v === null ? [] : [v]
+    }
+    return this.list.filter((kv) => kv[0] === "set-cookie").map((kv) => kv[1])
   }
 
   set(name: string, value: string): void {

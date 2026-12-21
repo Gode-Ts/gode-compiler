@@ -857,8 +857,10 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 	for _, f := range files {
 		c.path = f.Path
 		for _, td := range f.Types {
-			if nt := c.named[td.Name]; nt != nil && nt.decl == td && len(td.TypeParams) == 0 {
-				// A generic type is built for each set of arguments.
+			if nt := c.named[td.Name]; nt != nil && nt.decl == td && len(td.TypeParams) == 0 && !c.readsVarType(td.Type) {
+				// A generic type is built for each set of arguments; one
+				// of typeof a variable typed from its value, when it is
+				// first read.
 				c.resolveNamed(td.Name, td.Pos)
 			}
 		}
@@ -5611,4 +5613,41 @@ func (s libSet) Finish(c *Checker) {
 	for _, l := range s {
 		l.Finish(c)
 	}
+}
+
+// readsVarType reports whether te has typeof a module variable of no
+// annotation whose type its value gives, other than a schema or literal:
+// Parameters<typeof originalPost>, read once the variable is.
+func (c *Checker) readsVarType(te *syntax.TypeExpr) bool {
+	if te == nil {
+		return false
+	}
+	if te.Kind == syntax.TypeQuery && len(te.Args) == 0 && !strings.Contains(te.Name, ".") {
+		if top := c.topVars[te.Name]; top != nil && top.stmt.Type == nil && top.stmt.Value != nil && !c.isZodExpr(top.stmt.Value) && c.literalType(top.stmt.Value) == nil && !pureLiteral(top.stmt.Value, 0) {
+			if _, isFunc := c.topFuncs[te.Name]; !isFunc {
+				return true
+			}
+		}
+	}
+	if c.readsVarType(te.Elem) || c.readsVarType(te.Result) {
+		return true
+	}
+	for _, list := range [][]*syntax.TypeExpr{te.Args, te.Members} {
+		for _, t := range list {
+			if c.readsVarType(t) {
+				return true
+			}
+		}
+	}
+	for _, p := range te.Params {
+		if c.readsVarType(p.Type) {
+			return true
+		}
+	}
+	for _, f := range te.Fields {
+		if c.readsVarType(f.Type) {
+			return true
+		}
+	}
+	return false
 }

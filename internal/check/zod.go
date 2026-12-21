@@ -1186,6 +1186,16 @@ func (c *Checker) typeQuery(te *syntax.TypeExpr) *Type {
 				return sym.Type
 			}
 		}
+		if top.stmt.Const && !top.done && !top.busy && c.fn == nil {
+			// type R = Parameters<typeof originalPost>[0], of const
+			// originalPost = auth.handlers.POST: its file's variables up
+			// to it declared now, in order, as a function that reads them
+			// early does.
+			c.varsFirst(&syntax.Ident{Pos: te.Pos, Name: te.Name}, map[*syntax.VarStmt]bool{}, true)
+			if sym := c.module.syms[te.Name]; sym != nil && sym.Type != nil {
+				return sym.Type
+			}
+		}
 		c.errorf(te.Pos, "GODE_TYPE_001", "typeof is supported of a zod schema declared at the top level, or of a variable in scope; give %s a type", te.Name)
 		return Invalid
 	}

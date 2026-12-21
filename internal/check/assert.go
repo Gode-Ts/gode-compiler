@@ -162,6 +162,10 @@ func (c *Checker) assertExpr(e *syntax.AssertExpr, expected *Type) *Type {
 		// form.get("title") as string, of string | File | null: the
 		// string it holds.
 		c.Info.Asserts[e] = "dynamic"
+	case downcast(NonNull(x), NonNull(t)):
+		// user as AppUser, of next-auth's User: the object, read as the
+		// type of more properties it is (Go copies what it has).
+		c.Info.Asserts[e] = "downcast"
 	case x.Kind == KUnknown || x.Kind == KOneOf:
 		if !jsonReadable(NonNull(t), map[*Struct]bool{}) {
 			c.errorf(e.Pos, "GODE_SUBSET_001", "an unknown value can be read as %s only when JSON can hold it", t)
@@ -217,4 +221,14 @@ func recordFields(elem *Type, st *Struct) bool {
 func isDataObject(e syntax.Expr) bool {
 	o, ok := e.(*syntax.ObjectLit)
 	return !ok || !isDataExpr(o)
+}
+
+// downcast reports whether a value of the object type x can be read as t,
+// an object type assignable to it that JSON can hold: a type of more
+// properties, or of required ones where x's are optional.
+func downcast(x, t *Type) bool {
+	plain := func(t *Type) bool {
+		return t.Kind == KStruct && t.Struct.Class == nil && !t.Struct.External && !HasMethods(t)
+	}
+	return plain(x) && plain(t) && Assignable(t, x) && jsonReadable(t, map[*Struct]bool{}) && jsonReadable(x, map[*Struct]bool{})
 }

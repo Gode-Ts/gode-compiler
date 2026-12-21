@@ -463,8 +463,21 @@ func joinResultTypes(a, b *Type) (*Type, bool) {
 		return a, true
 	case isErrorish(a) && isErrorish(b):
 		return ErrorT, true
+	case a.Kind == KNull && b.Kind != KNull && b.Kind != KVoid:
+		// match((user) => user, () => null): the user, or null.
+		return nullJoin(b, a), true
+	case b.Kind == KNull && a.Kind != KNull && a.Kind != KVoid:
+		return nullJoin(a, b), true
 	}
 	return nil, false
+}
+
+// nullJoin is t or n, null or undefined.
+func nullJoin(t, n *Type) *Type {
+	if n.Undef {
+		return UndefOf(t)
+	}
+	return NullableOf(t)
 }
 
 func isErrorish(t *Type) bool {

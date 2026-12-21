@@ -166,7 +166,13 @@ func (c *Checker) progGenericCall(e *syntax.CallExpr, tmpl *FuncInfo, awaited bo
 			if p.Type != nil {
 				expected = c.paramExpected(p, bind, vars)
 			}
-			if _, obj := a.(*syntax.ObjectLit); expected == nil && step == 1 && obj && p.Type != nil && p.Type.Kind == syntax.TypeObject && hasArrow(a) {
+			ptype := p.Type
+			if _, obj := a.(*syntax.ObjectLit); expected == nil && step == 1 && obj && ptype != nil && hasArrow(a) {
+				// input: Input<C, U>, an interface of the program: as the
+				// object type it stands for, for its arrows.
+				ptype = c.programObjectType(ptype)
+			}
+			if _, obj := a.(*syntax.ObjectLit); expected == nil && step == 1 && obj && ptype != nil && ptype.Kind == syntax.TypeObject && hasArrow(a) {
 				// { count: () => ..., findMany: (args) => ... } for a T not
 				// inferred yet: typed as the type with T unknown and the
 				// results that need it left to the bodies, to infer T
@@ -183,10 +189,16 @@ func (c *Checker) progGenericCall(e *syntax.CallExpr, tmpl *FuncInfo, awaited bo
 				}
 				var shape *Type
 				mark := len(c.diags)
-				c.withTypeArgs(open, func() { shape = c.resolveType(openAsyncResults(p.Type, vars, bind, hole)) })
+				c.inferPlainProps(ptype, a.(*syntax.ObjectLit), bind, vars)
+				for v := range vars {
+					if bind[v] != nil {
+						open[v] = bind[v]
+					}
+				}
+				c.withTypeArgs(open, func() { shape = c.resolveType(openAsyncResults(ptype, vars, bind, hole)) })
 				types[i] = c.expr(a, shape)
 				c.diags = c.diags[:mark]
-				c.inferFrom(p.Type, a, types[i], bind, vars)
+				c.inferFrom(ptype, a, types[i], bind, vars)
 				retype[i] = true
 				continue
 			}
@@ -622,4 +634,44 @@ func typeNames(te *syntax.TypeExpr, name string) bool {
 		}
 	}
 	return typeNames(te.Elem, name) || typeNames(te.Result, name)
+}
+
+// programObjectType is te, a generic interface or object alias of the
+// program, as the object type it stands for with its type arguments, or
+// te.
+func (c *Checker) programObjectType(te *syntax.TypeExpr) *syntax.TypeExpr {
+	if te.Kind != syntax.TypeName || len(te.Args) == 0 || c.inferIn != "" {
+		return te
+	}
+	nt := c.named[te.Name]
+	if nt == nil || nt.decl.Handle || nt.decl.Class || len(nt.decl.Extends) > 0 || nt.decl.Type == nil || nt.decl.Type.Kind != syntax.TypeObject || len(nt.decl.TypeParams) != len(te.Args) {
+		return te
+	}
+	sub := map[string]*syntax.TypeExpr{}
+	for i, tp := range nt.decl.TypeParams {
+		sub[tp.Name] = te.Args[i]
+	}
+	return substTypeExpr(nt.decl.Type, sub)
+}
+
+// inferPlainProps infers from the properties of an object literal that
+// are not functions, as { schema: credentialsSchema, authorize: (c) =>
+// ... }: the schema gives the arrow's parameter its type.
+func (c *Checker) inferPlainProps(te *syntax.TypeExpr, x *syntax.ObjectLit, bind map[string]*Type, vars map[string]bool) {
+	for _, prop := range x.Props {
+		if prop.Spread || hasArrow(prop.Value) {
+			continue
+		}
+		if _, ok := prop.Value.(*syntax.Ident); !ok {
+			continue
+		}
+		for _, f := range te.Fields {
+			if prop.Key == f.Name && f.Type != nil && unbound(f.Type, vars, bind) {
+				mark := len(c.diags)
+				t := c.expr(prop.Value, nil)
+				c.diags = c.diags[:mark]
+				c.infer(prop.Value.ExprPos(), f.Type, t, bind, vars)
+			}
+		}
+	}
 }
