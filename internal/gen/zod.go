@@ -248,7 +248,11 @@ func (g *gen) zodCallOf(e *syntax.CallExpr, ci *check.CallInfo) string {
 		case "email", "url", "uuid", "guid", "ipv4":
 			return fmt.Sprintf("godeZFormatSchema(%q, %s)", method, g.zodMsg(e, 0))
 		case "literal":
-			return fmt.Sprintf("godeZLiteral(%s, %s)", g.zodMsg(e, 1), check.ZodLiteral(e.Args[0]))
+			lit := e.Args[0]
+			if l, ok := g.info.ZodLiterals[e]; ok {
+				lit = l // z.literal(TOKEN_TYPE): the const's literal
+			}
+			return fmt.Sprintf("godeZLiteral(%s, %s)", g.zodMsg(e, 1), check.ZodLiteral(lit))
 		case "enum":
 			if _, ok := e.Args[0].(*syntax.ArrayLit); !ok {
 				return fmt.Sprintf("godeZEnum(%s, %s...)", g.zodMsg(e, 1), arg(0))

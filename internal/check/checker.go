@@ -232,6 +232,8 @@ type Info struct {
 	// ClientRefs are client components used as values, as icon={Star}:
 	// the index of each, which the browser makes the component.
 	ClientRefs map[*syntax.Ident]int
+	// ZodLiterals are the literals z.literal(NAME) reads of a const.
+	ZodLiterals map[*syntax.CallExpr]syntax.Expr
 	// ClassRefs are the classes the program uses as values.
 	ClassRefs []*ClassRef
 	Types     map[syntax.Expr]*Type
@@ -737,6 +739,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 		promiseCalls: map[*syntax.CallExpr]bool{},
 		Info: &Info{
 			Types:             map[syntax.Expr]*Type{},
+			ZodLiterals:       map[*syntax.CallExpr]syntax.Expr{},
 			Uses:              map[*syntax.Ident]*Symbol{},
 			Defs:              map[syntax.Stmt][]*Symbol{},
 			Calls:             map[*syntax.CallExpr]*CallInfo{},

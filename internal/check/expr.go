@@ -38,6 +38,9 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 			return Invalid
 		}
 		sym := c.scope.lookup(e.Name)
+		if sym == nil && c.declarePureConst(e.Name) {
+			sym = c.scope.lookup(e.Name)
+		}
 		if sym == nil {
 			c.unknownName(e.Pos, "name", e.Name)
 			return Invalid

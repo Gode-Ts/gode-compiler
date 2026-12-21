@@ -402,7 +402,12 @@ func (c *Checker) zodFactory(e *syntax.CallExpr, method string) *Type {
 		if !c.zodArgs(e, method, 1, Unknown) {
 			return Invalid
 		}
-		switch a := e.Args[0].(type) {
+		lit := c.literalConst(e.Args[0])
+		if lit != e.Args[0] {
+			// z.literal(TOKEN_TYPE): the literal the const holds.
+			c.Info.ZodLiterals[e] = lit
+		}
+		switch a := lit.(type) {
 		case *syntax.StringLit:
 			return zodSchema(&ZodInfo{Kind: "literal", Out: KeysOf(a.Value)})
 		case *syntax.NumberLit:
@@ -1191,6 +1196,53 @@ func (c *Checker) typeQuery(te *syntax.TypeExpr) *Type {
 		return sym.Type
 	}
 	return Invalid
+}
+
+// declarePureConst declares now the module's const name of literals
+// only, as const TOKEN_TYPE = "mobile" as const, which a schema or a
+// function read before the module's variables are reads: it reads
+// nothing, so its place among them changes nothing. False if name is
+// not one.
+func (c *Checker) declarePureConst(name string) bool {
+	top := c.topVars[name]
+	if top == nil || c.module.syms[name] != nil || !top.stmt.Const || top.done || top.busy || top.stmt.Value == nil || !pureLiteral(top.stmt.Value, 0) {
+		return false
+	}
+	for s := c.scope; s != nil && s != c.module; s = s.parent {
+		if s.later[name] {
+			return false // a local of the same name, declared later
+		}
+	}
+	top.busy = true
+	savedPath, savedScope, savedFn := c.path, c.scope, c.fn
+	c.path, c.scope, c.fn = top.path, c.module, nil
+	c.moduleVar(top.stmt)
+	c.path, c.scope, c.fn = savedPath, savedScope, savedFn
+	top.busy, top.done = false, true
+	return c.module.syms[name] != nil
+}
+
+// literalConst is the literal a module const of one holds, as
+// z.literal(TOKEN_TYPE) of const TOKEN_TYPE = "mobile" as const reads it;
+// e itself if it is not one.
+func (c *Checker) literalConst(e syntax.Expr) syntax.Expr {
+	id, ok := e.(*syntax.Ident)
+	if !ok || c.scope.lookup(id.Name) != c.module.syms[id.Name] {
+		return e
+	}
+	top := c.topVars[id.Name]
+	if top == nil || !top.stmt.Const || top.stmt.Value == nil {
+		return e
+	}
+	v := top.stmt.Value
+	if a, ok := v.(*syntax.AssertExpr); ok && a.Op == "const" {
+		v = a.X
+	}
+	switch v.(type) {
+	case *syntax.StringLit, *syntax.NumberLit, *syntax.BoolLit:
+		return v
+	}
+	return e
 }
 
 // pureLiteral reports whether e is made of literals only: strings,

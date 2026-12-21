@@ -561,7 +561,10 @@ Generated Go keeps TypeScript semantics where the languages differ:
   type, or a literal, is its type, as is `typeof subjectTypes` of a const
   of literals only (`{ employee: "employee" } as const`), so
   `(typeof subjectTypes)[keyof typeof subjectTypes]` is the union of its
-  values.
+  values. Such a const of literals is there for a schema or a function
+  read before the module's other variables (`z.infer<typeof schema>`,
+  `ReturnType<typeof f>`), and `z.literal(TOKEN_TYPE)` reads the literal
+  of `const TOKEN_TYPE = "mobile" as const`.
 - `import("./types").Row` and `import("pkg").Box<T>` as types, and
   `export type * from "./types"`. Type arguments of a tagged template,
   ``db.$queryRaw<Row[]>`...` ``, may span lines.
