@@ -674,7 +674,8 @@ Generated Go keeps TypeScript semantics where the languages differ:
   reads an `unknown` as `T` (the value itself when it is one, else its
   JSON decoded as `T`). `as const` and `satisfies T` check and keep the
   value's type, except that an array literal of elements of different
-  types `as const` is a tuple: `new Map(users.map((u) => [u.id, u] as
+  types `as const` is a tuple (not one of object literals of data only, a
+  catalog, which is an array of one type of them, as without `as const`): `new Map(users.map((u) => [u.id, u] as
   const))`.
 - An array literal of objects of data (literals, names, and arrays and
   objects of them) whose properties differ, as a catalog's fields, is of

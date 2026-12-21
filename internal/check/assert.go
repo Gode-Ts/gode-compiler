@@ -20,7 +20,11 @@ func (c *Checker) assertExpr(e *syntax.AssertExpr, expected *Type) *Type {
 	}
 	switch e.Op {
 	case "const":
-		if lit, ok := e.X.(*syntax.ArrayLit); ok && expected == nil && len(lit.Elems) >= 2 && len(lit.Elems) <= MaxTuple && !slices.ContainsFunc(lit.Elems, isSpread) {
+		if lit, ok := e.X.(*syntax.ArrayLit); ok && expected == nil && len(lit.Elems) >= 2 && !slices.ContainsFunc(lit.Elems, isDataObject) {
+			// A catalog, [{ id: "a", ids: [] }, { id: "b", ids: ["a"] }] as
+			// const: an array of one type of its objects, which find and
+			// map read, as without as const.
+		} else if lit, ok := e.X.(*syntax.ArrayLit); ok && expected == nil && len(lit.Elems) >= 2 && len(lit.Elems) <= MaxTuple && !slices.ContainsFunc(lit.Elems, isSpread) {
 			// [id, task] as const: a tuple, when its elements differ.
 			mark := len(c.diags)
 			types := make([]*Type, len(lit.Elems))
@@ -197,4 +201,11 @@ func recordFields(elem *Type, st *Struct) bool {
 		}
 	}
 	return len(st.Fields) > 0
+}
+
+// isDataObject reports whether e is not an object literal of data: an
+// array of such literals only, as const, is an array, not a tuple.
+func isDataObject(e syntax.Expr) bool {
+	o, ok := e.(*syntax.ObjectLit)
+	return !ok || !isDataExpr(o)
 }
