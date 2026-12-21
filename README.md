@@ -1541,7 +1541,8 @@ Results in unions, as TypeScript holds them:
 
 `import { randomUUID } from "node:crypto"` is Go's `crypto/rand`: a
 random UUID of version 4, also passed as a `() => string` (`deps.createId
-?? randomUUID`). `createHash(algorithm)` and `createHmac(algorithm, key)`
+?? randomUUID`), and so is Web Crypto's, `crypto.randomUUID()` or
+`globalThis.crypto.randomUUID()`. `createHash(algorithm)` and `createHmac(algorithm, key)`
 (md5, sha1, sha224, sha256, sha384, sha512) are Go's `crypto/sha256` and
 the others: `update(text)` adds a string's UTF-8 bytes and returns the
 hash, `digest("hex" | "base64" | "base64url" | "latin1")` its string.

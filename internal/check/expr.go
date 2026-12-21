@@ -1011,6 +1011,17 @@ func (c *Checker) call0(e *syntax.CallExpr, awaited bool) *Type {
 		c.args(e.Args)
 		return Invalid
 	case *syntax.MemberExpr:
+		if fn.Name == "randomUUID" && c.webCrypto(fn.X) {
+			// globalThis.crypto.randomUUID(), crypto.randomUUID(): Web
+			// Crypto's, which node:crypto's randomUUID is.
+			if len(e.Args) != 0 {
+				c.errorf(e.Pos, "GODE_TYPE_002", "randomUUID takes no arguments")
+				c.args(e.Args)
+			}
+			c.noAwait(e, awaited)
+			c.Info.Calls[e] = &CallInfo{Kind: CallLib, Builtin: "node:crypto.randomUUID"}
+			return String
+		}
 		if id, ok := fn.X.(*syntax.Ident); ok {
 			if sym := c.scope.lookup(id.Name); isNamespace(sym, id.Name) {
 				c.Info.Uses[id] = sym
@@ -1312,6 +1323,19 @@ func (c *Checker) valueCall(e *syntax.CallExpr, ft *Type, awaited bool) *Type {
 	}
 	c.noAwait(e, awaited)
 	return c.callArgs(e, ft.Func)
+}
+
+// webCrypto reports whether x is the global crypto: crypto, of no name of
+// the program, or globalThis.crypto.
+func (c *Checker) webCrypto(x syntax.Expr) bool {
+	switch x := x.(type) {
+	case *syntax.Ident:
+		return x.Name == "crypto" && c.scope.lookup("crypto") == nil
+	case *syntax.MemberExpr:
+		id, ok := x.X.(*syntax.Ident)
+		return ok && !x.Optional && x.Name == "crypto" && id.Name == "globalThis" && c.scope.lookup("globalThis") == nil
+	}
+	return false
 }
 
 func (c *Checker) args(args []syntax.Expr) {
