@@ -403,6 +403,20 @@ func (g *gen) numberFormatArgs(args []syntax.Expr) (string, string) {
 		}
 		for _, p := range args[1].(*syntax.ObjectLit).Props {
 			v := g.expr(p.Value)
+			if g.typeOf(p.Value).Kind == check.KNullable {
+				// An option that may be undefined: unset when it is.
+				g.helper("godeOptUnset")
+				unset := map[string]string{"style": `""`, "currency": `""`, "useGrouping": "0"}[p.Key]
+				conv := map[string]string{"useGrouping": "godeBoolOpt"}[p.Key]
+				if p.Key != "style" && p.Key != "currency" && p.Key != "useGrouping" {
+					unset, conv = "-1", "int"
+				}
+				if conv == "godeBoolOpt" {
+					g.helper("godeBoolOpt")
+				}
+				fields[names[p.Key]] = fmt.Sprintf("godeOptUnset(%s, %s, %s)", v, unset, map[string]string{"": "func(v string) string { return v }", "int": "func(v float64) int { return int(v) }", "godeBoolOpt": "godeBoolOpt"}[conv])
+				continue
+			}
 			switch p.Key {
 			case "style", "currency":
 			case "useGrouping":

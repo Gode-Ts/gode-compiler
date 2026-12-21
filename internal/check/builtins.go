@@ -1124,7 +1124,13 @@ func (c *Checker) numberFormatArgs(args []syntax.Expr) {
 				c.errorf(p.Pos, "GODE_SUBSET_001", "number format option %s is not supported", p.Key)
 				continue
 			}
-			c.want(p.Value, c.expr(p.Value, want), want)
+			t := c.expr(p.Value, want)
+			if t.Kind == KNullable && t.Undef && Identical(t.Elem, want) {
+				// maximumFractionDigits: opts?.digits: left out when
+				// undefined, as Intl reads it.
+				continue
+			}
+			c.want(p.Value, t, want)
 			if s, ok := p.Value.(*syntax.StringLit); ok && p.Key == "style" && s.Value != "decimal" && s.Value != "percent" && s.Value != "currency" {
 				c.errorf(p.Value.ExprPos(), "GODE_SUBSET_001", "number format style %q is not supported", s.Value)
 			}

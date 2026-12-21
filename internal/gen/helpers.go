@@ -3026,6 +3026,16 @@ func godeGen[T any](next func() (T, bool), stop func()) func() (T, bool) {
 	}
 }`},
 
+	"godeOptUnset": {code: `
+// godeOptUnset is an option that may be undefined: unset when it is,
+// else its value as godeNumOpts holds it.
+func godeOptUnset[T, R any](v *T, unset R, conv func(T) R) R {
+	if v == nil {
+		return unset
+	}
+	return conv(*v)
+}`},
+
 	"godeBoolOpt": {code: `
 // godeBoolOpt is a boolean option of godeNumOpts: 1 for true, 2 for false.
 func godeBoolOpt(b bool) int {

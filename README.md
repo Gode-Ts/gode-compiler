@@ -491,10 +491,14 @@ Generated Go keeps TypeScript semantics where the languages differ:
   options?)` with `format` write numbers as Node's ICU does: rounding the
   shortest decimal digits half away from zero, the locale's separators,
   grouping (including `es`'s from five digits and `en-IN`'s), minus sign,
-  and percent and currency patterns (14 currencies). The options are
+  and percent and currency patterns, with the separators of amounts
+  where a locale's differ (`de-AT`, `fr-CH`), for 36 currencies (those of
+  the Americas, the euro, the pound, the yen, the yuan, the rupee and
+  other common ones; another is written with its code). The options are
   `style` (decimal, percent, currency), `currency`, `minimum`/`maximum`
   `FractionDigits`, `SignificantDigits`, `minimumIntegerDigits` and
-  `useGrouping`. The formats of 67 locales are read from ICU (English,
+  `useGrouping`; one that may be `undefined`
+  (`maximumFractionDigits: opts?.digits`) is left out when it is. The formats of 67 locales are read from ICU (English,
   Spanish of Spain and of each American country, Portuguese, German,
   French, Italian, Dutch, Nordic and Slavic languages, Japanese, Chinese,
   Korean, Hindi, Hebrew, Arabic and more); another locale is written as
