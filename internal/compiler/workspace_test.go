@@ -485,3 +485,69 @@ func TestWorkspaceDormantConsts(t *testing.T) {
 		}
 	}
 }
+
+// TestWorkspaceReExportOfAnotherPackage: a package passes on names of
+// another package of the workspace, export { hash } from
+// "@w/contracts/password": they are compiled from its sources, not run as
+// an npm package, as Node runs them.
+func TestWorkspaceReExportOfAnotherPackage(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a Go program")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	ws := t.TempDir()
+	write := func(name, content string) {
+		p := filepath.Join(ws, name)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("pnpm-workspace.yaml", "packages:\n  - \"apps/*\"\n  - \"packages/*\"\n")
+	write("packages/contracts/package.json", `{"name": "@w/contracts", "type": "module", "exports": {".": "./src/index.ts", "./password": "./src/password.ts"}}`)
+	write("packages/contracts/src/index.ts", "export const contractsVersion = 1\n")
+	write("packages/contracts/src/password.ts", `export class PasswordService {
+  static readonly rounds = 3
+
+  hash(password: string): string {
+    return password.split("").reverse().join("") + ":" + PasswordService.rounds
+  }
+}
+
+export function hashPassword(password: string) {
+  return new PasswordService().hash(password)
+}
+`)
+	write("packages/auth/package.json", `{"name": "@w/auth", "type": "module", "exports": {".": "./src/index.ts", "./password": "./src/password.ts"}}`)
+	write("packages/auth/src/index.ts", "export const authVersion = 1\n")
+	write("packages/auth/src/password.ts", "export { hashPassword, PasswordService } from \"@w/contracts/password\"\n")
+	write("apps/app/package.json", `{"name": "app", "type": "module"}`)
+	write("apps/app/src/main.ts", `import { hashPassword, PasswordService } from "@w/auth/password"
+
+export function main(): void {
+  const h = hashPassword("abc")
+  console.log(h, h.length, new PasswordService().hash("xy"))
+}
+`)
+	for _, link := range []struct{ at, to string }{
+		{"apps/app/node_modules/@w/auth", "../../../../packages/auth"},
+		{"packages/auth/node_modules/@w/contracts", "../../../contracts"},
+	} {
+		os.MkdirAll(filepath.Dir(filepath.Join(ws, link.at)), 0o755)
+		os.Symlink(link.to, filepath.Join(ws, link.at))
+	}
+	app := filepath.Join(ws, "apps/app")
+	cfg := config.Default().WithPackage("main")
+	cfg.NPMRoot = app
+	result := compiler.CompileDir(filepath.Join(app, "src"), cfg)
+	if result.Diagnostics.HasErrors() || len(result.Diagnostics) > 0 {
+		t.Fatal(result.Diagnostics.String())
+	}
+	got, want := runBesideNode(t, node, app, result)
+	if !bytes.Equal(got, want) {
+		t.Errorf("output differs\n--- node\n%s--- go\n%s", want, got)
+	}
+}

@@ -519,7 +519,10 @@ Generated Go keeps TypeScript semantics where the languages differ:
   may be re-exported under another name (`export type { Ctx as
   TenantCtx } from "./ctx"`, also of a package): it is an alias of it.
   A package's file imports what another of its files re-exports from a
-  third package, and a const of literals two of its files export
+  third package; a name a package re-exports from another package of the
+  workspace (`export { hashPassword } from "@w/contracts/password"`) is
+  compiled from that one's sources, found where the re-exporting package
+  depends on it; and a const of literals two of its files export
   (`routeIds`) is each file's own.
   `import * as ns from "./lib/db"` reads its names as `ns.listTasks`,
   `new ns.Store()`, `x instanceof ns.DbError` and `ns.Row` as a type, as

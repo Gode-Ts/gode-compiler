@@ -619,12 +619,23 @@ func (w *workspace) rewrite(f *syntax.File) []*syntax.File {
 	var added []*syntax.File
 	local := map[string]string{}
 	kept := f.Imports[:0:0]
-	for _, imp := range f.Imports {
+	// The imports to read: the file's, and those of the names a package
+	// passes on from another, which may be the workspace's too.
+	queue := append([]*syntax.Import(nil), f.Imports...)
+	// from is where a passed-on import is looked up: in the package that
+	// passes it on, whose dependency it is.
+	from := map[*syntax.Import]string{}
+	for qi := 0; qi < len(queue); qi++ {
+		imp := queue[qi]
 		if !bareImport(imp.Source) {
 			kept = append(kept, imp)
 			continue
 		}
-		pkg, entry, isNew, ok := w.packageFor(f.Path, imp)
+		at := f.Path
+		if p, ok := from[imp]; ok {
+			at = p
+		}
+		pkg, entry, isNew, ok := w.packageFor(at, imp)
 		if !ok {
 			kept = append(kept, imp)
 			continue
@@ -680,9 +691,12 @@ func (w *workspace) rewrite(f *syntax.File) []*syntax.File {
 				return
 			}
 			if ref.npmSource != "" {
-				// A name the package passes on from an npm package: the
-				// file imports it from there.
-				kept = append(kept, &syntax.Import{Pos: imp.Pos, Names: []string{ref.npmName}, Locals: []string{as}, Source: ref.npmSource, TypeOnly: imp.TypeOnly})
+				// A name the package passes on from another package: the
+				// file imports it from there, a package of the workspace
+				// or of npm.
+				passed := &syntax.Import{Pos: imp.Pos, Names: []string{ref.npmName}, Locals: []string{as}, Source: ref.npmSource, TypeOnly: imp.TypeOnly}
+				from[passed] = filepath.Join(pkg.dir, "package.json")
+				queue = append(queue, passed)
 				return
 			}
 			if as != ref.local {
