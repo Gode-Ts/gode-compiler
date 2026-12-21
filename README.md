@@ -1410,7 +1410,9 @@ Supported: `string`, `number`, `int`, `boolean`, `date`, `literal`,
 value)`, a `Record<string, T>`, its keys read by the key schema; zod 3's
 `z.record(value)` too), `union` (also of `z.string()`
 and `z.date()`, a `string | Date`, of a literal and an array, `"*" |
-string[]`, and of objects with a literal key, read and narrowed by it),
+string[]`, of objects with a literal key, read and narrowed by it, and
+with `z.null()` or `z.undefined()` among its options, `z.union([z.string(),
+z.null(), z.undefined()])`, a `T | null` of the others),
 `discriminatedUnion` (its issue for a key no option has is zod's:
 `invalid_union` with zod 4, `invalid_union_discriminator` with zod 3), `unknown`, `any`, `null`,
 `undefined`, `preprocess`, the formats `email`, `url`, `uuid`, `guid` and

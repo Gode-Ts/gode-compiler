@@ -708,6 +708,15 @@ func (c *Checker) zodUnion(pos syntax.Pos, opts []*Type) *Type {
 }
 
 func (c *Checker) zodUnionType(pos syntax.Pos, ts []*Type) *Type {
+	if rest := slices.DeleteFunc(slices.Clone(ts), func(t *Type) bool { return t.Kind == KNull }); len(rest) < len(ts) && len(rest) > 0 {
+		// z.union([z.string(), z.null(), z.undefined()]): string | null,
+		// of the others.
+		t := c.zodUnionType(pos, rest)
+		if t == nil {
+			return nil
+		}
+		return NullableOf(t)
+	}
 	same := true
 	var keys []string
 	allKeys := true

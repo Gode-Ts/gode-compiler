@@ -1,0 +1,7 @@
+a {"subjectType":"resident","owner":"ana","done":true}
+b {"subjectType":null,"owner":null}
+c subjectType:invalid_type
+d owner:invalid_union
+e subjectType:invalid_union
+true 2026-01-01
+true ok
