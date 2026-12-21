@@ -1391,31 +1391,16 @@ func objectProp(e syntax.Expr, name string) syntax.Expr {
 	return nil
 }
 
-// zodIdents calls f with the names a schema's expression reads.
+// zodIdents calls f with the names a schema's expression reads, those
+// of the callbacks it takes included: refine((v) => { ... isPrivate(v)
+// ... }) reads isPrivate, declared before the schema is.
 func zodIdents(e syntax.Expr, f func(string)) {
-	switch x := e.(type) {
-	case *syntax.Ident:
-		f(x.Name)
-	case *syntax.MemberExpr:
-		zodIdents(x.X, f)
-	case *syntax.CallExpr:
-		zodIdents(x.Fn, f)
-		for _, a := range x.Args {
-			zodIdents(a, f)
+	syntax.Walk(e, func(n any) bool {
+		if id, ok := n.(*syntax.Ident); ok {
+			f(id.Name)
 		}
-	case *syntax.ArrowFunc:
-		if x.Expr != nil {
-			zodIdents(x.Expr, f)
-		}
-	case *syntax.ObjectLit:
-		for _, p := range x.Props {
-			zodIdents(p.Value, f)
-		}
-	case *syntax.ArrayLit:
-		for _, el := range x.Elems {
-			zodIdents(el, f)
-		}
-	}
+		return true
+	})
 }
 
 // isZodExpr reports whether e is a chain of calls on z, also on another

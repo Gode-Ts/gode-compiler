@@ -972,6 +972,11 @@ func (c *Checker) call0(e *syntax.CallExpr, awaited bool) *Type {
 			return Invalid
 		}
 		sym := c.scope.lookup(fn.Name)
+		if sym == nil && c.declareEarly(fn.Name) {
+			// A top-level function called before the functions are
+			// declared, as by the refine of a schema a type reads first.
+			sym = c.scope.lookup(fn.Name)
+		}
 		if sym == nil {
 			c.unknownName(fn.Pos, "function", fn.Name)
 			c.args(e.Args)
