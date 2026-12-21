@@ -3616,6 +3616,10 @@ func (c *Checker) narrowing(cond syntax.Expr, want bool) []*Symbol {
 				}
 			}
 		}
+		if m, ok := e.Fn.(*syntax.MemberExpr); ok && m.Optional && want {
+			// x?.trim() holds: x is there.
+			return append(c.narrowing(m.X, true), c.narrowGuard(e, want)...)
+		}
 		return c.narrowGuard(e, want)
 	case *syntax.BinaryExpr:
 		if lit, ok := e.X.(*syntax.StringLit); ok && e.Op == "in" {

@@ -73,7 +73,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
   (!cfg?.port) return`, `cfg.port` is a number. `m.groups` of a match
   narrows as a property does (`if (!m || !m.groups) continue`).
   `x?.kind === event.type`, of a value that is never undefined, narrows
-  `x` where it holds.
+  `x` where it holds. So does a call: `phone?.trim() ? phone.trim() :
+  null`. `cond ? x : null` keeps its null, which JSON writes, where
+  `cond ? x : undefined` is left out.
 - `K extends keyof T` and `T[K]` in the program's generic functions and
   methods: a call with a property's name, `prop(s, "size")` or
   `emit("saved", payload)`, makes an instance with `K` that name, where

@@ -508,9 +508,9 @@ func (c *Checker) unify(pos syntax.Pos, a, b, expected *Type) *Type {
 	case b.Kind == KInvalid:
 		return a
 	case a.Kind == KNull:
-		return NullableOf(b)
+		return nullOr(b, a)
 	case b.Kind == KNull:
-		return NullableOf(a)
+		return nullOr(a, b)
 	case a.Kind == KNullable && Assignable(b, a):
 		return a
 	case b.Kind == KNullable && Assignable(a, b):
@@ -3120,6 +3120,17 @@ func sameShape(a, b *Type) bool {
 		return true
 	}
 	return Identical(a, b)
+}
+
+// nullOr is t or the null n, of the other branch of a condition: null
+// written out (cond ? x : null) is a value JSON keeps, undefined is not.
+func nullOr(t, n *Type) *Type {
+	if !n.Undef {
+		if u := orNull(t); u != nil {
+			return u
+		}
+	}
+	return NullableOf(t)
 }
 
 // orNull is t or null.
