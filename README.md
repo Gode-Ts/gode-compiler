@@ -1837,7 +1837,10 @@ context and, for an `@Audited` handler, publishes its audit entry (with
 audit's `include`/`exclude` (a top-level name works), a `useFactory`
 with named `inject` (its values are passed in the inject's order), a
 destructured constructor or factory, building a handler with parameters
-and no providers, and a handler passed as `options.handler`.
+and no providers, and a handler passed as `options.handler`. Zentra 1's
+`@zentra-os/decorators` (with no `persistence.ts`) works too: a module's
+persistence is registered with `@zentra-os/db`'s `registerModulePersistence`,
+and `@Audited` takes no `command` or `output` selection, as in Zentra 1.
 `defineZentraPermissions` compiles from Zentra's own `permissions.ts`:
 `alertPermissions.keys.view` is typed by the keys of the permissions it
 was given.

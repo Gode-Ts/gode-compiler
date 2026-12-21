@@ -36,6 +36,9 @@ func providedSource(pkg *workspacePkg, path string) ([]byte, bool) {
 	}
 	if rel, err := filepath.Rel(pkg.dir, path); err == nil {
 		src, ok := zentraProvided[filepath.ToSlash(rel)]
+		if ok && zentraV1(pkg.dir) {
+			src, _ = zentraV1Source(filepath.ToSlash(rel), src)
+		}
 		return src, ok
 	}
 	return nil, false
