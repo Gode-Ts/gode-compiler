@@ -274,7 +274,7 @@ func (g *gen) convert(expr string, from, to *check.Type) string {
 		et := g.goType(to.Elem)
 		return fmt.Sprintf("func(v %s) %s {\nreturn godeRecordFrom([]string{%s}, []%s{%s})\n}(%s)", g.goType(from), g.goType(to), strings.Join(keys, ", "), et, strings.Join(vals, ", "), expr)
 	}
-	if !check.Identical(from, to) && check.DataCovariant(from, to) && !(from.Kind == check.KStruct && to.Kind == check.KRecord) {
+	if !check.Identical(from, to) && (check.DataCovariant(from, to) || g.narrow && check.DataNarrows(from, to)) && !(from.Kind == check.KStruct && to.Kind == check.KRecord) {
 		// Result<{ open: number }> as Result<JsonObject>: a copy, each
 		// property read as the other's.
 		return g.dataCopy(from, to) + "(" + expr + ")"
@@ -381,6 +381,9 @@ func (g *gen) convert(expr string, from, to *check.Type) string {
 // type to, check.DataCovariant's.
 func (g *gen) dataCopy(from, to *check.Type) string {
 	key := "copy " + nullMark(from) + g.convKey(from) + " as " + nullMark(to) + g.convKey(to)
+	if g.narrow {
+		key = "narrow " + key
+	}
 	if name, ok := g.encoders[key]; ok {
 		return name
 	}

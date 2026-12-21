@@ -742,10 +742,18 @@ func Assignable(src, dst *Type) bool {
 // the other its property names, and plain objects with the same
 // properties, each of which is read as the other's. Go copies it.
 func DataCovariant(src, dst *Type) bool {
-	return dataCovariant(src, dst, 0)
+	return dataCovariant(src, dst, 0, false)
 }
 
-func dataCovariant(src, dst *Type, depth int) bool {
+// DataNarrows reports data of type src that x as dst reads with fewer
+// properties, which TypeScript allows of an object that has more: Go
+// copies it as dst, its properties only, a copy writes to it do not
+// reach.
+func DataNarrows(src, dst *Type) bool {
+	return !Identical(src, dst) && dataCovariant(src, dst, 0, true)
+}
+
+func dataCovariant(src, dst *Type, depth int, narrow bool) bool {
 	if depth > 16 {
 		return false
 	}
@@ -755,7 +763,7 @@ func dataCovariant(src, dst *Type, depth int) bool {
 			// { publishedAt: Date | null, name: string | null }.
 			return true
 		}
-		return Identical(s, d) || dataCovariant(s, d, depth+1) || d.Kind == KUnknown && len(d.Members) == 0 && s.Kind != KVoid ||
+		return Identical(s, d) || dataCovariant(s, d, depth+1, narrow) || d.Kind == KUnknown && len(d.Members) == 0 && s.Kind != KVoid ||
 			s.Kind == KFunc && d.Kind == KFunc && resultFuncFits(s.Func, d.Func) ||
 			s.Kind == KStruct && d.Kind == KRecord && RecordFields(s.Struct, d.Elem)
 	}
@@ -782,14 +790,14 @@ func dataCovariant(src, dst *Type, depth int) bool {
 		return true
 	case src.Kind == KStruct && dst.Kind == KStruct:
 		s, d := src.Struct, dst.Struct
-		if !plainData(s) || !plainData(d) {
+		if !plainData(s) && !(narrow && copyable(s)) || !plainData(d) && !(narrow && copyable(d)) {
 			return false
 		}
 		// Properties d has not: s is copied as a d, keeping its own,
 		// as TypeScript lets an object with more be passed where fewer
 		// are read, when the properties of one or the other cannot be
 		// set, so that the copy need not share writes.
-		readonly := !slices.ContainsFunc(d.Fields, func(f *Field) bool { return !f.Readonly }) ||
+		readonly := narrow || !slices.ContainsFunc(d.Fields, func(f *Field) bool { return !f.Readonly }) ||
 			!slices.ContainsFunc(s.Fields, func(f *Field) bool { return !f.Readonly })
 		for _, g := range s.Fields {
 			if fieldOf(d, g.Name) == nil && !readonly {
@@ -822,6 +830,13 @@ func dataCovariant(src, dst *Type, depth int) bool {
 // methods to keep: data that can be copied property by property.
 func plainData(st *Struct) bool {
 	return st.Class == nil && !st.External && !st.Implemented && st.Embeds == nil
+}
+
+// copyable reports an object type, not a class's nor Go's, that can be
+// built property by property, as a copy: one that embeds the interface it
+// extends too.
+func copyable(st *Struct) bool {
+	return st.Class == nil && !st.External && !st.Implemented
 }
 
 // MemberNamed is the member of the union of objects t whose property disc

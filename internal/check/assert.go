@@ -114,6 +114,10 @@ func (c *Checker) assertExpr(e *syntax.AssertExpr, expected *Type) *Type {
 	case x.Kind == KNullable && Assignable(x.Elem, t):
 		c.Info.Asserts[e] = "nonnull"
 		return x.Elem
+	case DataNarrows(x, t):
+		// row as RideRow, of an object with more properties: a copy of
+		// RideRow's.
+		c.Info.Asserts[e] = "narrow"
 	case x.Kind == KUnknown && (NonNull(t).Kind == KError || classOf(NonNull(t)) != nil),
 		x.Kind == KError && classOf(NonNull(t)) != nil && classOf(NonNull(t)).Root().ErrorBase:
 		// e.cause as Error, x as HttpError: the value itself, nothing

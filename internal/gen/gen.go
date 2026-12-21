@@ -29,6 +29,10 @@ type Options struct {
 }
 
 type gen struct {
+	// narrow is set while x as T of an object with more properties is
+	// copied: its copies drop what T has not, at every depth.
+	narrow bool
+
 	// localWeb: the Web API's calls of gonext are gode's own (see
 	// Options.LocalWeb).
 	localWeb bool

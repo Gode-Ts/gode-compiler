@@ -182,6 +182,13 @@ func (g *gen) expr(e syntax.Expr) string {
 				x = "*" + paren(x)
 			}
 			return g.convert(x, xt.Elem, t)
+		case "narrow":
+			// row as RideRow: a copy of RideRow's properties.
+			x := g.expr(e.X)
+			saved := g.narrow
+			g.narrow = true
+			defer func() { g.narrow = saved }()
+			return g.convert(x, g.typeOf(e.X), t)
 		case "dynamic":
 			return g.asFromUnknown(g.expr(e.X), t)
 		case "raw":

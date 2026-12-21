@@ -107,7 +107,11 @@ Generated Go keeps TypeScript semantics where the languages differ:
   fewer is expected (`update(input)` of a `Fence & { reason: string }`
   where a `Fence` is read), when the properties of one or the other are
   `readonly` (an interface's methods are): it is copied as the narrower
-  type, which keeps only its own.
+  type, which keeps only its own. `x as T` reads such an object as `T`
+  whatever its properties are (`rows as RideRow[]` of a query's rows,
+  `row as PendingRow` of an interface that extends another): a copy of
+  `T`'s properties, at every depth, so `JSON.stringify` and `Object.keys`
+  of it see `T`'s only, and a write to it does not reach `x`.
 - A class field set to a literal `as const` (`readonly version = 2 as
   const`) has the literal's type.
 - A call of a generic function or method whose type parameter only an
