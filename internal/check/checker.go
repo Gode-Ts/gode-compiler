@@ -576,7 +576,10 @@ type Checker struct {
 	writingClasses map[string]bool
 	readOnlyVars   map[string]bool
 	writtenFields  map[string]bool // names of fields the program assigns
-	reactSuspense  bool            // Suspense is imported from react
+	// setFields are the property names the program sets anywhere, known
+	// before any type is resolved.
+	setFields     map[string]bool
+	reactSuspense bool // Suspense is imported from react
 	// goPkgs are the Go packages the program imports, and goTypeNames
 	// the types it names from them.
 	goPkgs      GoPackages
@@ -732,7 +735,12 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 	// if (manifest.isErr()) { throw manifest.error } at the top level.
 	topLevelGuards(files)
 	zodObjectSpreads(files)
+	// The properties the program sets, read as object types are
+	// resolved, before the checker's own pass over the writes.
+	early := &Checker{}
+	early.findWrites(files)
 	c := &Checker{
+		setFields:    early.writtenFields,
 		condCtx:      map[*syntax.BinaryExpr]bool{},
 		awaitable:    map[*syntax.CallExpr]bool{},
 		awaitPending: map[*syntax.CallExpr]string{},
@@ -1317,7 +1325,10 @@ func (c *Checker) fields(te *syntax.TypeExpr) []*Field {
 		} else {
 			typ = c.resolveType(f.Type)
 		}
-		field := &Field{Name: f.Name, GoName: names.Exported(f.Name), Type: typ, Optional: f.Optional, Readonly: f.Readonly}
+		// A property the program never sets is as readonly: an object
+		// with more may be passed as a copy, which need share no writes.
+		unset := c.setFields != nil && c.typeModule == "" && !c.setFields["*"] && !c.setFields[f.Name]
+		field := &Field{Name: f.Name, GoName: names.Exported(f.Name), Type: typ, Optional: f.Optional, Readonly: f.Readonly || unset}
 		if f.Computed {
 			// [key]: T, key a const of a symbol.
 			if !c.symbolConst(f.Name) {

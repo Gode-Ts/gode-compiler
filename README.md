@@ -116,7 +116,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
 - An object with more properties may be passed where an object type with
   fewer is expected (`update(input)` of a `Fence & { reason: string }`
   where a `Fence` is read), when the properties of one or the other are
-  `readonly` (an interface's methods are): it is copied as the narrower
+  `readonly` (an interface's methods are), or are never set by the
+  program (`enabled(row)` of a `Settings` where a `Pick<Settings,
+  "cashEnabled" | "qrEnabled">` is read): it is copied as the narrower
   type, which keeps only its own. `x as T` reads such an object as `T`
   whatever its properties are (`rows as RideRow[]` of a query's rows,
   `row as PendingRow` of an interface that extends another): a copy of
