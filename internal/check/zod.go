@@ -1186,10 +1186,21 @@ func (c *Checker) declareSchema(top *topVar, pos syntax.Pos) bool {
 	ok := true
 	zodIdents(top.stmt.Value, func(name string) {
 		dep := c.topVars[name]
-		if dep == nil || dep == top || dep.stmt.Value == nil {
+		if dep == nil {
+			// function optionalText(max: number) { return z.string()... }
+			c.declareEarly(name)
+			return
+		}
+		if dep == top || dep.stmt.Value == nil {
 			return
 		}
 		if c.isZodExpr(dep.stmt.Value) {
+			ok = c.declareSchema(dep, pos) && ok
+			return
+		}
+		if a, isArrow := dep.stmt.Value.(*syntax.ArrowFunc); isArrow && dep.stmt.Const && a.Expr != nil && c.isZodExpr(a.Expr) {
+			// const requiredText = (max: number) => z.string().max(max):
+			// a function of a schema, declared with what it reads.
 			ok = c.declareSchema(dep, pos) && ok
 			return
 		}
@@ -1284,6 +1295,10 @@ func zodIdents(e syntax.Expr, f func(string)) {
 		zodIdents(x.Fn, f)
 		for _, a := range x.Args {
 			zodIdents(a, f)
+		}
+	case *syntax.ArrowFunc:
+		if x.Expr != nil {
+			zodIdents(x.Expr, f)
 		}
 	case *syntax.ObjectLit:
 		for _, p := range x.Props {

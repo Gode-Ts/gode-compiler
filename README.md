@@ -1374,7 +1374,10 @@ if (!r.success) return r.error.flatten().fieldErrors.title?.[0]
 A schema may read another, as itself or through a const object of
 schemas and functions (`zp.requiredText` of `export const zp = {
 requiredText, page } as const`, as a package of primitives exports
-them), and may be written `schema as unknown as ZodType<string>`.
+them), and may be written `schema as unknown as ZodType<string>`. It may
+also call a function that returns a schema, `const requiredText = (max:
+number) => z.string().trim().min(1).max(max)` or a `function` that returns
+one, as `notes: requiredText(500).optional()`.
 
 Supported: `string`, `number`, `int`, `boolean`, `date`, `literal`,
 `enum` (of strings written in place, or of a `string[]`), `array`,
