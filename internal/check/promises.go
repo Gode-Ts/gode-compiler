@@ -1,6 +1,8 @@
 package check
 
 import (
+	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/Gode-Ts/gode-compiler/internal/syntax"
@@ -530,4 +532,163 @@ func (c *Checker) promiseMethod(e *syntax.CallExpr, m *syntax.MemberExpr, recv *
 		return Invalid
 	}
 	return recv
+}
+
+// asyncForwarders first reads ...args: Parameters<typeof f> passed on to
+// f as f's parameters (tupleRest). It makes async the functions and
+// methods that only return
+// a call of an async function of the program, as static render(...args:
+// Parameters<typeof View>) { return View(...args) } of an async View:
+// they return its promise, which TypeScript reads as Promise<T>, so the
+// caller awaits them. Their call is awaited. A function written with a
+// result type other than Promise<T> is left as it is.
+func asyncForwarders(files []*syntax.File, topFuncs map[string]topFunc) {
+	async := map[string]bool{}
+	for name, tf := range topFuncs {
+		if tf.decl.Async {
+			async[name] = true
+		}
+	}
+	forwards := func(isAsync bool, result *syntax.TypeExpr, body *syntax.Block) (*syntax.ReturnStmt, bool) {
+		if isAsync || body == nil || len(body.Stmts) != 1 {
+			return nil, false
+		}
+		if result != nil && !(result.Kind == syntax.TypeName && result.Name == "Promise") {
+			return nil, false
+		}
+		ret, ok := body.Stmts[0].(*syntax.ReturnStmt)
+		if !ok {
+			return nil, false
+		}
+		call, ok := ret.Value.(*syntax.CallExpr)
+		if !ok {
+			return nil, false
+		}
+		id, ok := call.Fn.(*syntax.Ident)
+		return ret, ok && async[id.Name]
+	}
+	await := func(ret *syntax.ReturnStmt) {
+		call := ret.Value.(*syntax.CallExpr)
+		ret.Value = &syntax.AwaitExpr{Pos: call.Pos, X: call}
+	}
+	for _, f := range files {
+		for _, fd := range f.Funcs {
+			tupleRest(&fd.Params, fd.Body, topFuncs)
+		}
+		for _, cd := range f.Classes {
+			for _, m := range cd.Methods {
+				tupleRest(&m.Params, m.Body, topFuncs)
+			}
+		}
+	}
+	for changed := true; changed; {
+		changed = false
+		for _, f := range files {
+			for _, fd := range f.Funcs {
+				if fd.Generator {
+					continue
+				}
+				if ret, ok := forwards(fd.Async, fd.Result, fd.Body); ok {
+					fd.Async = true
+					await(ret)
+					if tf, top := topFuncs[fd.Name]; top && tf.decl == fd {
+						async[fd.Name] = true
+					}
+					changed = true
+				}
+			}
+			for _, cd := range f.Classes {
+				for _, m := range cd.Methods {
+					if m.Kind != "method" || m.Generator || m.Abstract {
+						continue
+					}
+					if ret, ok := forwards(m.Async, m.Result, m.Body); ok {
+						m.Async = true
+						await(ret)
+						changed = true
+					}
+				}
+			}
+		}
+	}
+}
+
+// tupleRest rewrites ...args: Parameters<typeof f> of a function of the
+// program f, whose body only passes it on as f(...args) does: a parameter
+// for each of f's, of type Parameters<typeof f>[i], passed on in its
+// place. It reports whether it did.
+func tupleRest(params *[]*syntax.Param, body *syntax.Block, topFuncs map[string]topFunc) bool {
+	ps := *params
+	if len(ps) == 0 || body == nil {
+		return false
+	}
+	rest := ps[len(ps)-1]
+	te := rest.Type
+	if !rest.Rest || te == nil || te.Kind != syntax.TypeName || te.Name != "Parameters" || len(te.Args) != 1 ||
+		te.Args[0].Kind != syntax.TypeQuery || len(te.Args[0].Args) != 0 {
+		return false
+	}
+	tf, ok := topFuncs[te.Args[0].Name]
+	if !ok || len(tf.decl.TypeParams) > 0 {
+		return false
+	}
+	for _, p := range tf.decl.Params {
+		if p.Rest {
+			return false
+		}
+	}
+	// Every use of args is ...args as an argument.
+	uses, spreads := 0, 0
+	syntax.Walk(body, func(n any) bool {
+		switch x := n.(type) {
+		case *syntax.Ident:
+			if x.Name == rest.Name {
+				uses++
+			}
+		case *syntax.CallExpr:
+			for _, a := range x.Args {
+				if s, ok := a.(*syntax.SpreadExpr); ok {
+					if id, ok := s.X.(*syntax.Ident); ok && id.Name == rest.Name {
+						spreads++
+					}
+				}
+			}
+		}
+		return true
+	})
+	if uses == 0 || uses != spreads {
+		return false
+	}
+	var fixed []*syntax.Param
+	var names []string
+	for i, p := range tf.decl.Params {
+		name := fmt.Sprintf("__godeArg%d", i)
+		names = append(names, name)
+		fixed = append(fixed, &syntax.Param{Pos: rest.Pos, Name: name, Optional: p.Optional || p.Default != nil, Type: &syntax.TypeExpr{
+			Pos: te.Pos, Kind: syntax.TypeIndex, Elem: te,
+			Args: []*syntax.TypeExpr{{Pos: te.Pos, Kind: syntax.TypeLiteral, Name: strconv.Itoa(i)}},
+		}})
+	}
+	syntax.Walk(body, func(n any) bool {
+		call, ok := n.(*syntax.CallExpr)
+		if !ok {
+			return true
+		}
+		var args []syntax.Expr
+		for _, a := range call.Args {
+			if s, ok := a.(*syntax.SpreadExpr); ok {
+				if id, ok := s.X.(*syntax.Ident); ok && id.Name == rest.Name {
+					for _, name := range names {
+						args = append(args, &syntax.Ident{Pos: id.Pos, Name: name})
+					}
+					continue
+				}
+			}
+			args = append(args, a)
+		}
+		call.Args = args
+		return true
+	})
+	*params = append(ps[:len(ps)-1:len(ps)-1], fixed...)
+	return true
 }

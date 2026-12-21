@@ -813,6 +813,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 			}
 		}
 	}
+	asyncForwarders(files, c.topFuncs)
 	for _, f := range files {
 		c.path = f.Path
 		for _, imp := range f.Imports {

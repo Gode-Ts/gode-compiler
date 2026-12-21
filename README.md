@@ -632,6 +632,11 @@ Generated Go keeps TypeScript semantics where the languages differ:
   of a generic one, the type of that instance; `[string, ...string[]]`, a
   nonempty array, is an array, and in a library's types `[File[],
   ...unknown[]]` is the elements before the rest.
+- `...args: Parameters<typeof f>` of a function of the program, passed on
+  as `f(...args)`, is `f`'s parameters, each of its type. A function or
+  method that only returns a call of an async function, as `static
+  render(...args: Parameters<typeof View>) { return View(...args) }`,
+  returns its promise, so it is async: its callers await it.
 - `Awaited<T>` is what `T` settles to: `Awaited<ReturnType<typeof f>>` of
   an async `f` is the type it resolves to, of a `ResultAsync<T, E>` the
   `Result<T, E>`. `PromiseLike<T>` is a `Promise<T>`, and `TypeError`,
