@@ -234,6 +234,10 @@ type Info struct {
 	ClientRefs map[*syntax.Ident]int
 	// ZodLiterals are the literals z.literal(NAME) reads of a const.
 	ZodLiterals map[*syntax.CallExpr]syntax.Expr
+	// Settled are the arrows written for the arguments of a parameter
+	// declared Promise<T> (settledParams): gen runs each where its call
+	// is made and passes a function of what it gave, its value or error.
+	Settled map[*syntax.ArrowFunc]bool
 	// ClassRefs are the classes the program uses as values.
 	ClassRefs []*ClassRef
 	Types     map[syntax.Expr]*Type
@@ -580,7 +584,10 @@ type Checker struct {
 	writtenFields  map[string]bool // names of fields the program assigns
 	// setFields are the property names the program sets anywhere, known
 	// before any type is resolved.
-	setFields     map[string]bool
+	setFields map[string]bool
+	// settled are the parameters declared Promise<T> read as the promise
+	// they are (settledParams).
+	settled       map[*syntax.Param]bool
 	reactSuspense bool // Suspense is imported from react
 	// goPkgs are the Go packages the program imports, and goTypeNames
 	// the types it names from them.
@@ -737,11 +744,13 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 	// if (manifest.isErr()) { throw manifest.error } at the top level.
 	topLevelGuards(files)
 	zodObjectSpreads(files)
+	settled := settledParams(files)
 	// The properties the program sets, read as object types are
 	// resolved, before the checker's own pass over the writes.
 	early := &Checker{}
 	early.findWrites(files)
 	c := &Checker{
+		settled:      settled,
 		setFields:    early.writtenFields,
 		condCtx:      map[*syntax.BinaryExpr]bool{},
 		awaitable:    map[*syntax.CallExpr]bool{},
@@ -751,6 +760,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 		Info: &Info{
 			Types:             map[syntax.Expr]*Type{},
 			ZodLiterals:       map[*syntax.CallExpr]syntax.Expr{},
+			Settled:           map[*syntax.ArrowFunc]bool{},
 			Uses:              map[*syntax.Ident]*Symbol{},
 			Defs:              map[syntax.Stmt][]*Symbol{},
 			Calls:             map[*syntax.CallExpr]*CallInfo{},

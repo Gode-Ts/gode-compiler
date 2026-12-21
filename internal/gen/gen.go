@@ -32,6 +32,9 @@ type gen struct {
 	// narrow is set while x as T of an object with more properties is
 	// copied: its copies drop what T has not, at every depth.
 	narrow bool
+	// settling is the settled arrow (check.Info.Settled) being written as
+	// the function it is, before it is run.
+	settling *syntax.ArrowFunc
 
 	// localWeb: the Web API's calls of gonext are gode's own (see
 	// Options.LocalWeb).

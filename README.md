@@ -788,9 +788,18 @@ first: the function gets what it resolves to.
   not wait, takes an async function or one returning nothing, and is
   awaited; so does `(ctx) => T | Promise<T>` of a type parameter `T` of a
   generic function, which takes one returning a `T` too (of another type,
-  `R | Promise<R>` is `R`, which `instanceof Promise` tells apart). A call of an async function passed, in an async function, to a
+  `R | Promise<R>` is `R`, which `instanceof Promise` tells apart). A
+  parameter declared `Promise<T>` of a function the program only calls
+  (`ignoreError(cache.find(key), null)`) is the promise it is: its
+  argument runs where the call is made, as in JavaScript, and what it
+  gave, its value or its error, is read where the function reads it, so a
+  `try` around its `await` catches its error, and a promise awaited twice
+  ran once. Elsewhere (a method, a function used as a value) a call of an
+  async function passed, in an async function, to a
   parameter declared `Promise<T>` (`renderPage(loadContext(input),
-  render)`) is awaited where it is made: the parameter is `T`. A
+  render)`) is awaited where it is made: the parameter is `T`, and its
+  error is raised there. `undefined` is a value of `void`: the fallback of
+  a `Promise<void>` (`ignoreError(cache.recordHit(id), undefined)`). A
   Go function value of it takes the `context.Context` of its caller
   first, so it runs in the context of the code that calls it (its locks
   of module state included), wherever it was made.

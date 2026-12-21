@@ -1647,6 +1647,28 @@ func (g *gen) object(e *syntax.ObjectLit) string {
 // the caller passes it as, which may have more parameters than the arrow
 // declares.
 func (g *gen) arrow(e *syntax.ArrowFunc, want *check.Func) string {
+	if g.info.Settled[e] && g.settling != e {
+		// The argument of a parameter declared Promise<T>: run where the
+		// call is made, as JavaScript starts it, and passed as a function
+		// of what it gave, its value or its error, for the function to
+		// raise where it reads it.
+		outer := g.settling
+		g.settling = e
+		fn := g.arrow(e, want)
+		g.settling = outer
+		f := g.temp()
+		g.line("%s := %s", f, fn)
+		g.use("context")
+		res := g.info.Arrows[e].Type.Result
+		if res.Kind == check.KVoid {
+			err := g.temp()
+			g.line("%s := %s(ctx)", err, f)
+			return fmt.Sprintf("func(context.Context) error { return %s }", err)
+		}
+		v, err := g.temp(), g.temp()
+		g.line("%s, %s := %s(ctx)", v, err, f)
+		return fmt.Sprintf("func(context.Context) (%s, error) { return %s, %s }", g.goType(res), v, err)
+	}
 	if h := g.info.Hoists[e]; h != nil {
 		g.line("%s := %s", h.Sym.GoName, g.expr(h.Value))
 	}

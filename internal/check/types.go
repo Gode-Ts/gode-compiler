@@ -633,6 +633,10 @@ func Assignable(src, dst *Type) bool {
 		// React renders null as nothing: return null of a component.
 		return true
 	}
+	if dst.Kind == KVoid && src.Kind == KNull && src.Undef {
+		// undefined is the value of void: a fallback of a Promise<void>.
+		return true
+	}
 	if IsHTML(dst) && !IsHTML(src) {
 		// A node is HTML JSX made: a string becomes one in JSX, escaped.
 		return false
