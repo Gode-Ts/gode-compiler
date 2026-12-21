@@ -249,8 +249,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
   `opts: Options = { ... }`) in functions, methods, constructors and
   arrows kept as values: callers may leave the parameter out or pass
   `undefined`; the default, which may read earlier parameters, is
-  evaluated on each call. The type comes from the annotation or a
-  literal default. Object literals' methods (`pad(text: string, width =
+  evaluated on each call. The type comes from the annotation, a
+  literal default, or the return type a function of the program declares
+  (`pricing = pricingFor(service)`). Object literals' methods (`pad(text: string, width =
   6) { ... }`) are functions with defaults too, and so are callbacks whose
   parameter the expected type makes optional (`(text, times = 1) => ...`
   for `(text: string, times?: number) => string`). Callbacks given to

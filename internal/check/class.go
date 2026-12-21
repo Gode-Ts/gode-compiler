@@ -847,6 +847,14 @@ func (c *Checker) literalType(e syntax.Expr) *Type {
 				return ArrayOf(t)
 			}
 		}
+	case *syntax.CallExpr:
+		// pricing = pricingFor(serviceType): what a function of the
+		// program says it returns.
+		if id, ok := e.Fn.(*syntax.Ident); ok && c.scope.lookup(id.Name) == c.module.syms[id.Name] {
+			if tf, ok := c.topFuncs[id.Name]; ok && tf.decl.Result != nil && len(tf.decl.TypeParams) == 0 && !tf.decl.Async {
+				return c.resolveType(tf.decl.Result)
+			}
+		}
 	case *syntax.Ident:
 		// fallback = DEFAULT_MESSAGE: the type of a top-level constant
 		// given a literal, or one written.
