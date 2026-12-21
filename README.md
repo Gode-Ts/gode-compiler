@@ -933,9 +933,12 @@ string, a Set, a Map or an iterator, maybe with a function, or of
 `Object.values` on `Record<string, T>` and on objects whose properties
 have one type (those set, in order), `JSON.stringify` (also `JSON.stringify(v, null,
 space)`, indented as JavaScript does; replacers are not supported),
-`JSON.parse` (below), `split(sep, limit)`, `normalize()` (`"NFC"` and
-`"NFD"`, as Node's ICU, from tables built into the program; `"NFKC"` and
-`"NFKD"` are not supported), `console.*`,
+`JSON.parse` (below), `split(sep, limit)`, `normalize()` (`"NFC"`,
+`"NFD"`, `"NFKC"` and `"NFKD"`, as Node's ICU, from tables built into the
+program), `toUpperCase`/`toLowerCase` as JavaScript maps case (`ß` is
+`SS`, `Σ` ending a word is `ς`), and `toLocaleUpperCase`/`toLocaleLowerCase`
+with a written locale other than tr, az and lt, whose rules differ (zod's
+`.toLowerCase()` and `.toUpperCase()` still map one character to one), `console.*`,
 `Date` (above), `Object.keys`/`values` on `Record<string, T>`, the common string
 methods, and the common array methods (`map`, `filter`, `find`, `reduce`, ...)
 with inline arrow callbacks or functions passed by name (`xs.map(double)`,

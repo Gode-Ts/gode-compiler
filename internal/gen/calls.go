@@ -888,12 +888,18 @@ func (g *gen) stringMethod(e *syntax.CallExpr, method string) string {
 		if len(args) > 1 {
 			form = args[1]
 		}
+		if form == `"NFKC"` || form == `"NFKD"` {
+			g.helper("godeNormalizeCompat")
+			return "godeNormalizeCompat(" + recv + ", " + form + ")"
+		}
 		g.helper("godeNormalize")
 		return "godeNormalize(" + recv + ", " + form + ")"
-	case "toUpperCase":
-		return std("ToUpper")
-	case "toLowerCase":
-		return std("ToLower")
+	case "toUpperCase", "toLocaleUpperCase":
+		g.helper("godeToUpper")
+		return "godeToUpper(" + recv + ")"
+	case "toLowerCase", "toLocaleLowerCase":
+		g.helper("godeToLower")
+		return "godeToLower(" + recv + ")"
 	case "trim":
 		return std("TrimSpace")
 	case "trimStart":

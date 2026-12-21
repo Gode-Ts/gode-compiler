@@ -67,25 +67,29 @@ type methodSig struct {
 var stringMethods = map[string]methodSig{
 	"toUpperCase": {nil, 0, String},
 	"toLowerCase": {nil, 0, String},
-	"trim":        {nil, 0, String},
-	"trimStart":   {nil, 0, String},
-	"trimEnd":     {nil, 0, String},
-	"normalize":   {[]*Type{String}, 0, String},
-	"includes":    {[]*Type{String}, 1, Bool},
-	"startsWith":  {[]*Type{String}, 1, Bool},
-	"endsWith":    {[]*Type{String}, 1, Bool},
-	"indexOf":     {[]*Type{String}, 1, Number},
-	"lastIndexOf": {[]*Type{String}, 1, Number},
-	"slice":       {[]*Type{Number, Number}, 1, String},
-	"substring":   {[]*Type{Number, Number}, 1, String},
-	"split":       {[]*Type{String, Number}, 1, ArrayOf(String)},
-	"replace":     {[]*Type{String, String}, 2, String},
-	"replaceAll":  {[]*Type{String, String}, 2, String},
-	"repeat":      {[]*Type{Number}, 1, String},
-	"padStart":    {[]*Type{Number, String}, 1, String},
-	"padEnd":      {[]*Type{Number, String}, 1, String},
-	"charAt":      {[]*Type{Number}, 1, String},
-	"charCodeAt":  {[]*Type{Number}, 1, Number},
+	// toLocaleLowerCase(locale): toLowerCase but for the locales whose
+	// rules differ (tr, az, lt), which are not supported.
+	"toLocaleLowerCase": {[]*Type{String}, 0, String},
+	"toLocaleUpperCase": {[]*Type{String}, 0, String},
+	"trim":              {nil, 0, String},
+	"trimStart":         {nil, 0, String},
+	"trimEnd":           {nil, 0, String},
+	"normalize":         {[]*Type{String}, 0, String},
+	"includes":          {[]*Type{String}, 1, Bool},
+	"startsWith":        {[]*Type{String}, 1, Bool},
+	"endsWith":          {[]*Type{String}, 1, Bool},
+	"indexOf":           {[]*Type{String}, 1, Number},
+	"lastIndexOf":       {[]*Type{String}, 1, Number},
+	"slice":             {[]*Type{Number, Number}, 1, String},
+	"substring":         {[]*Type{Number, Number}, 1, String},
+	"split":             {[]*Type{String, Number}, 1, ArrayOf(String)},
+	"replace":           {[]*Type{String, String}, 2, String},
+	"replaceAll":        {[]*Type{String, String}, 2, String},
+	"repeat":            {[]*Type{Number}, 1, String},
+	"padStart":          {[]*Type{Number, String}, 1, String},
+	"padEnd":            {[]*Type{Number, String}, 1, String},
+	"charAt":            {[]*Type{Number}, 1, String},
+	"charCodeAt":        {[]*Type{Number}, 1, Number},
 }
 
 var arrayMethods = map[string]bool{
@@ -136,10 +140,23 @@ func (c *Checker) stringCall(e *syntax.CallExpr, method string) *Type {
 		return Invalid
 	}
 	c.Info.Calls[e] = &CallInfo{Kind: CallBuiltin, Builtin: "string." + method, Recv: String}
+	if (method == "toLocaleLowerCase" || method == "toLocaleUpperCase") && len(e.Args) > 0 {
+		// Only Turkish, Azerbaijani and Lithuanian case strings other than
+		// the default does: a locale written as it is, of none of them.
+		lit, ok := e.Args[0].(*syntax.StringLit)
+		lang := ""
+		if ok {
+			lang, _, _ = strings.Cut(strings.ToLower(lit.Value), "-")
+		}
+		if !ok || lang == "tr" || lang == "az" || lang == "lt" {
+			c.errorf(e.Args[0].ExprPos(), "GODE_SUBSET_001", "%s supports a locale written as it is, other than tr, az and lt", method)
+		}
+	}
 	if method == "normalize" && len(e.Args) > 0 {
-		// The canonical forms only: NFKC and NFKD are not supported.
-		if lit, ok := e.Args[0].(*syntax.StringLit); !ok || lit.Value != "NFC" && lit.Value != "NFD" {
-			c.errorf(e.Args[0].ExprPos(), "GODE_SUBSET_001", "normalize supports the forms \"NFC\" and \"NFD\", written as they are")
+		// The form is written as it is, so that the compatibility tables
+		// are only in the programs that use them.
+		if lit, ok := e.Args[0].(*syntax.StringLit); !ok || lit.Value != "NFC" && lit.Value != "NFD" && lit.Value != "NFKC" && lit.Value != "NFKD" {
+			c.errorf(e.Args[0].ExprPos(), "GODE_SUBSET_001", "normalize supports the forms \"NFC\", \"NFD\", \"NFKC\" and \"NFKD\", written as they are")
 		}
 	}
 	return c.fixedArgs(e, method, sig)
