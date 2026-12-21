@@ -628,6 +628,11 @@ func (c *Checker) mixedUnion(pos syntax.Pos, members []*Type) *Type {
 		return nil
 	}
 	plain := slices.DeleteFunc(slices.Clone(objs), func(o *Type) bool { return o.Kind == KArray })
+	if len(plain) == 2 && len(prims) == 0 && len(classes) == 0 && arrays == 0 && len(errs) == 0 && classAndRecord(plain[0], plain[1]) {
+		// Headers | Record<string, string>: instanceof tells the
+		// instance of the class apart.
+		return &Type{Kind: KOneOf, Members: plain}
+	}
 	// Members typeof, then Array.isArray, tell apart: of two kinds at
 	// least.
 	kinds := len(prims) + len(classes) + arrays + len(errs)
@@ -654,6 +659,21 @@ func (c *Checker) mixedUnion(pos syntax.Pos, members []*Type) *Type {
 	t := &Type{Kind: KOneOf, Members: append(append(append(prims, classes...), objs...), errs...)}
 	t.ReadFunc = len(classes) > 0 && classes[0].Kind == KFunc
 	return t
+}
+
+// classAndRecord reports an instance of a class of the program and a
+// Record, in either order.
+func classAndRecord(a, b *Type) bool {
+	instance := func(t *Type) bool {
+		return t.Kind == KStruct && t.Struct.Class != nil && !t.Struct.External && !t.Struct.Class.Hierarchy()
+	}
+	return instance(a) && b.Kind == KRecord || instance(b) && a.Kind == KRecord
+}
+
+// ClassOrRecord reports a union of an instance of a class and a Record,
+// as Headers | Record<string, string>, which instanceof tells apart.
+func ClassOrRecord(t *Type) bool {
+	return t.Kind == KOneOf && len(t.Members) == 2 && classAndRecord(t.Members[0], t.Members[1])
 }
 
 // MixedError is the error member of a mixed union, as of Client | Error;
@@ -692,6 +712,9 @@ func withoutMember(t *Type, k Kind) *Type {
 func IsMixedUnion(t *Type) bool {
 	if t.Kind != KOneOf || IsObjectUnion(t) {
 		return false
+	}
+	if ClassOrRecord(t) {
+		return true
 	}
 	prim, obj, result, class, arr, errT := false, false, false, false, false, false
 	for _, m := range t.Members {

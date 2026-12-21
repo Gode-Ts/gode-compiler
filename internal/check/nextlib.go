@@ -52,16 +52,20 @@ export type Metadata = {
   robots?: string
 }
 
+// HeadersInit is what headers are made from: other headers, or an object
+// of them.
+export type HeadersInit = Headers | Record<string, string>
+
 export interface ResponseInit {
   status?: number
   statusText?: string
-  headers?: Record<string, string>
+  headers?: HeadersInit
 }
 
 export interface RequestInit {
   method?: string
   body?: string
-  headers?: Record<string, string>
+  headers?: HeadersInit
 }
 
 // Headers are the request's (read through its handle) or a list of their
@@ -70,10 +74,22 @@ export class Headers {
   private handle: number
   private list: string[][]
 
-  constructor(init?: Record<string, string>) {
+  constructor(init?: HeadersInit) {
     this.handle = -1
     this.list = []
-    if (init !== undefined) {
+    if (init instanceof Headers) {
+      // A copy of them: each name once, its values joined.
+      const seen: string[] = []
+      for (const k of init.keys()) {
+        if (!seen.includes(k)) {
+          seen.push(k)
+          const v = init.get(k)
+          if (v !== null) {
+            this.list.push([k, v])
+          }
+        }
+      }
+    } else if (init !== undefined) {
       for (const k of Object.keys(init)) {
         this.list.push([k.toLowerCase(), init[k]])
       }
@@ -475,15 +491,7 @@ export class Response {
   }
 
   clone(): Response {
-    const r = new Response(this.bodyNull ? null : this.bodyText, { status: this.status, statusText: this.statusText })
-    r.headers = new Headers()
-    for (const k of this.headers.keys()) {
-      const v = this.headers.get(k)
-      if (v !== null && !r.headers.has(k)) {
-        r.headers.set(k, v)
-      }
-    }
-    return r
+    return new Response(this.bodyNull ? null : this.bodyText, { status: this.status, statusText: this.statusText, headers: this.headers })
   }
 
   static json<T>(data: T, init?: ResponseInit): Response {

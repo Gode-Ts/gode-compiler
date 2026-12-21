@@ -1510,6 +1510,11 @@ func oneOfExpected(e syntax.Expr, t *Type) *Type {
 		}
 		return want(KArray)
 	case *syntax.ObjectLit:
+		if u := NonNull(t); ClassOrRecord(u) {
+			// { "x-id": id } of Headers | Record<string, string>: never an
+			// instance of the class, so the Record.
+			return want(KRecord)
+		}
 		// Of a union of object types, the member the literal's
 		// discriminant names.
 		if o := ObjectPart(NonNull(t)); o != nil {

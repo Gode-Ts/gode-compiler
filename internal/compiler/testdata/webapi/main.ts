@@ -55,6 +55,23 @@ export async function main(): Promise<void> {
   search.append("tag", "c~")
   search.delete("page")
   console.log(search.toString(), search.getAll("tag").join("|"), search.get("tab"))
+  // Headers made from other headers, as a proxy forwards them.
+  const incoming = new Request("http://localhost/api/register", { method: "POST", headers: { "x-tenant": "t9", Accept: "text/plain" } })
+  const forward = new Headers(incoming.headers)
+  forward.set("x-forwarded-by", "gode")
+  const proxied = new Request("http://upstream/register", { method: "POST", headers: forward })
+  const back = new Response("{}", { status: 201, headers: { "content-type": "application/json", "x-trace": "1" } })
+  const relayed = new Response(back.body, { status: back.status, headers: back.headers })
+  console.log(proxied.headers.get("x-tenant"), proxied.headers.get("accept"), proxied.headers.get("x-forwarded-by"), incoming.headers.get("x-forwarded-by"), relayed.status, relayed.headers.get("x-trace"))
+  const failed = replyJson({ ok: false }, 400)
+  const withCors = replyJson({ ok: true }, 200, new Headers({ "access-control-allow-origin": "*" }))
+  console.log(failed.status, failed.headers.get("content-type"), await failed.text(), withCors.headers.get("access-control-allow-origin"))
   const redirect = Response.redirect("http://localhost/login", 303)
   console.log(redirect.status, redirect.headers.get("location"))
+}
+
+function replyJson(body: unknown, status: number, headers: HeadersInit = {}): Response {
+  const h = new Headers(headers)
+  h.set("content-type", "application/json")
+  return new Response(JSON.stringify(body), { status, headers: h })
 }

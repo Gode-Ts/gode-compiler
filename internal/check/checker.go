@@ -3675,7 +3675,7 @@ func (c *Checker) narrowing(cond syntax.Expr, want bool) []*Symbol {
 			if id, ok := e.X.(*syntax.Ident); ok {
 				if nt := c.Info.NarrowTypes[e]; nt != nil {
 					if sym := c.scope.lookup(id.Name); sym != nil && narrowable(sym) {
-						if u := NonNull(sym.Type); MixedError(u) != nil && IsMixedUnion(u) && slices.Contains(u.Members, nt) {
+						if u := NonNull(sym.Type); (MixedError(u) != nil || ClassOrRecord(u)) && IsMixedUnion(u) && slices.Contains(u.Members, nt) {
 							view := *sym
 							view.Type = withoutMember(u, nt.Kind)
 							if nt.Kind == KStruct {

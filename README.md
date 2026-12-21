@@ -568,6 +568,11 @@ Generated Go keeps TypeScript semantics where the languages differ:
   the other branch reads what is left. `return reject(error)` of a
   `reject<T = never>(cause): Promise<T>`, in an async function, infers
   `T` from what the function returns.
+- A union of a class and a Record, as `Headers | Record<string, string>`
+  (the Web API's `HeadersInit`): `x instanceof Headers` tells them apart,
+  and an object literal is the Record. `new Headers(request.headers)`,
+  `new Response(body, { headers: upstream.headers })` and
+  `headers: HeadersInit = {}` read so.
 - A callback that returns nothing where a generic one is expected, as
   `db.run(async (tx) => { ... })` of `run<R>(fn: (tx) => Promise<R>)`,
   makes `R` `void`.

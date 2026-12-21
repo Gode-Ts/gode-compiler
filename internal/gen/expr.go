@@ -780,7 +780,7 @@ func (g *gen) binary(e *syntax.BinaryExpr) string {
 			// handler instanceof C of a port: the instance it was made of.
 			return g.instanceOfAny(g.instanceSrc(x, xt), func(k *check.ClassInfo) bool { return k == ci })
 		}
-		if xt.Kind == check.KUnknown || check.MixedError(check.NonNull(xt)) != nil && check.IsMixedUnion(check.NonNull(xt)) {
+		if xt.Kind == check.KUnknown || (check.MixedError(check.NonNull(xt)) != nil || check.ClassOrRecord(check.NonNull(xt))) && check.IsMixedUnion(check.NonNull(xt)) {
 			// An unknown (or a client | Error) is one where Go holds one.
 			if ci == nil {
 				return fmt.Sprintf("func() bool { _, ok := %s.(error); return ok }()", x)
