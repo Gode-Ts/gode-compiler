@@ -632,6 +632,10 @@ Generated Go keeps TypeScript semantics where the languages differ:
   of a generic one, the type of that instance; `[string, ...string[]]`, a
   nonempty array, is an array, and in a library's types `[File[],
   ...unknown[]]` is the elements before the rest.
+- `Awaited<T>` is what `T` settles to: `Awaited<ReturnType<typeof f>>` of
+  an async `f` is the type it resolves to, of a `ResultAsync<T, E>` the
+  `Result<T, E>`. `PromiseLike<T>` is a `Promise<T>`, and `TypeError`,
+  `RangeError` and `SyntaxError` are `Error` types.
 - A `type` or `interface` declared in a function's body is the
   function's own (two functions may declare the same name). A generic function passed or stored as a value (`{ sortField }`)
   is its instance whose type parameters are their defaults or

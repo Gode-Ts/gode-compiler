@@ -530,6 +530,9 @@ type fieldWrite struct {
 }
 
 type Checker struct {
+	// awaitedReturn is set while the T of Awaited<T> resolves, where a
+	// ReturnType of an async function is the type it resolves to.
+	awaitedReturn bool
 	// jsxTag is set while a JSX element's tag is read: a component
 	// there is called, not a value.
 	jsxTag bool
@@ -1376,6 +1379,19 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 				return Invalid
 			}
 		}
+		if te.Name == "Awaited" && len(te.Args) == 1 && c.named[te.Name] == nil {
+			// Awaited<T>: what T settles to. A Promise<T> is T already;
+			// Awaited<ReturnType<typeof f>> of an async f is its result,
+			// and of a ResultAsync<T, E> the Result<T, E>.
+			saved := c.awaitedReturn
+			c.awaitedReturn = true
+			t := c.resolveType(te.Args[0])
+			c.awaitedReturn = saved
+			if IsResultLike(t) && t.Lib == LibResultAsync {
+				return resultLike(false, ResultValue(t), ResultError(t))
+			}
+			return t
+		}
 		if (te.Name == "Parameters" || te.Name == "ReturnType") && len(te.Args) == 1 && c.named[te.Name] == nil {
 			// Parameters<typeof f>, ReturnType<typeof f>: of a function
 			// of the program.
@@ -1400,6 +1416,10 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 						c.errorf(te.Pos, "GODE_TYPE_001", "ReturnType of a function whose result is not known here; give the function a return type")
 						return Invalid
 					}
+				}
+				if fn.Func.Async && c.awaitedReturn {
+					// Awaited<ReturnType<typeof f>>: what f resolves to.
+					return fn.Func.Result
 				}
 				if fn.Func.Async {
 					c.errorf(te.Pos, "GODE_TYPE_001", "ReturnType of an async function, a Promise, is not supported; write the type it resolves to")
@@ -1803,7 +1823,8 @@ func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 		// object: any value that is not a primitive, which gode holds
 		// as it holds unknown.
 		return Unknown
-	case "Error":
+	case "Error", "TypeError", "RangeError", "SyntaxError":
+		// TypeError and the others are Errors, which gode holds as one.
 		return ErrorT
 	case "ErrorOptions":
 		return c.errorOptionsType()
@@ -1889,7 +1910,7 @@ func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 			c.errorf(te.Pos, "GODE_TYPE_001", "Record keys must be string or symbol")
 		}
 		return RecordOf(c.resolveType(te.Args[1]))
-	case "Promise":
+	case "Promise", "PromiseLike":
 		// A promise the program is given, as Next.js passes a page its
 		// params, is already settled: Promise<T> is T, and await of it
 		// the value.
