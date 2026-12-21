@@ -713,6 +713,9 @@ func Assignable(src, dst *Type) bool {
 		// Person[] as Named[]: a new array of the same objects.
 		return true
 	}
+	if src.Kind == KFunc && dst.Kind == KFunc && RestFits(src.Func, dst.Func) {
+		return true
+	}
 	if src.Kind == KFunc && dst.Kind == KFunc && FewerParams(src.Func, dst.Func) {
 		return true
 	}
@@ -862,6 +865,37 @@ func SyncAsAsync(src, dst *Func) bool {
 		}
 	}
 	return true
+}
+
+// RestFits reports whether src, of parameters of unknown or of one rest
+// of unknown[], passes as dst, of one rest of unknown[], as a provider's
+// useFactory: (...dependencies: readonly unknown[]) => T takes () => T
+// and (publisher: unknown) => T. Each parameter is the argument at its
+// place, undefined where there is none, and a result passes as unknown.
+func RestFits(src, dst *Func) bool {
+	if !dst.Rest || len(dst.Params) != 1 || src.Async != dst.Async || src.Throws != dst.Throws ||
+		src.NPMCallback || dst.NPMCallback || src.Guard != nil {
+		return false
+	}
+	rest := dst.Params[0]
+	if rest.Kind != KArray || rest.Elem.Kind != KUnknown {
+		return false
+	}
+	if src.Rest {
+		if len(src.Params) != 1 || !Identical(src.Params[0], rest) {
+			return false
+		}
+	} else {
+		for _, p := range src.Params {
+			if p.Kind != KUnknown {
+				return false
+			}
+		}
+	}
+	if Identical(src.Result, dst.Result) && src.Rest {
+		return false // the same function type
+	}
+	return Identical(src.Result, dst.Result) || dst.Result.Kind == KUnknown && src.Result.Kind != KVoid
 }
 
 func FewerParams(src, dst *Func) bool {

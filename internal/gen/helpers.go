@@ -281,7 +281,7 @@ func godeBuilderString(b *strings.Builder, hint *atomic.Int64) string {
 	return b.String()
 }`},
 
-	"godeJS": {deps: []string{"godeRecord"}, imports: []string{"crypto/rand", "embed", "encoding/json", "errors", "fmt", "os", "runtime", "strconv", "strings", "sync", "sync/atomic", "github.com/dop251/goja"}, code: `
+	"godeJS": {deps: []string{"godeRecord"}, imports: []string{"context", "crypto/rand", "embed", "encoding/json", "errors", "fmt", "os", "runtime", "strconv", "strings", "sync", "sync/atomic", "github.com/dop251/goja"}, code: `
 //go:embed gode_npm_bundle.js
 var godeJSFiles embed.FS
 
@@ -311,6 +311,25 @@ type godeJSRT struct {
 	callbacks atomic.Int32
 	owner     atomic.Int64
 	ownerSet  bool
+	// ctx is the context of the async call to a package that runs, which
+	// the async callbacks it is given run in.
+	ctx context.Context
+}
+
+// godeJSWithCtx makes ctx the context of the async callbacks made until
+// the function it returns is called.
+func godeJSWithCtx(godeJS *godeJSRT, ctx context.Context) func() {
+	saved := godeJS.ctx
+	godeJS.ctx = ctx
+	return func() { godeJS.ctx = saved }
+}
+
+// godeJSCallbackCtx is the context an async callback made now runs in.
+func godeJSCallbackCtx(godeJS *godeJSRT) context.Context {
+	if godeJS.ctx != nil {
+		return godeJS.ctx
+	}
+	return context.Background()
 }
 
 var godeJSPool = func() []*godeJSRT {
@@ -1654,6 +1673,15 @@ func godeDeepEq(x, y reflect.Value) bool {
 		return x.Pointer() == y.Pointer()
 	}
 	return true
+}`},
+
+	"godeArgAt": {code: `
+// godeArgAt is the i-th of the arguments a, undefined (nil) past them.
+func godeArgAt(a []any, i int) any {
+	if i < len(a) {
+		return a[i]
+	}
+	return nil
 }`},
 
 	"godeHash": {imports: []string{"crypto/hmac", "crypto/md5", "crypto/sha1", "crypto/sha256", "crypto/sha512", "encoding/base64", "encoding/hex", "errors", "hash", "strings"}, code: `

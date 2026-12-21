@@ -1595,6 +1595,19 @@ func (l *loader) callback(t *syntax.TypeExpr, s *fileScope, sub substs) (*syntax
 	if t.Result == nil {
 		return nil, errors.New("callback has no return type")
 	}
+	if r := t.Result; r.Kind == syntax.TypeName && r.Name == "Promise" && len(r.Args) == 1 {
+		// An async callback: the program's async function, whose promise
+		// the package awaits.
+		res, err := l.lowerAt(resultPos, r.Args[0], s, sub, param)
+		if err != nil {
+			return nil, fmt.Errorf("callback result: %v", err)
+		}
+		if res.Kind == syntax.TypeName && res.Name == "undefined" {
+			res = named("void")
+		}
+		out.Result = named("Promise", res)
+		return out, nil
+	}
 	res, err := l.lowerAt(resultPos, t.Result, s, sub, param)
 	if err != nil {
 		return nil, fmt.Errorf("callback result: %v", err)

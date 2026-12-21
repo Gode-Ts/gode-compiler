@@ -70,8 +70,6 @@ export function f(): void { each([], (n: number) => {}) }`, "cannot be passed as
 export function f(): void { each([], (s, t) => {}) }`, "the callback takes at most 1 parameter(s)"},
 		"callback taking a function": {`import { nest } from "lib"
 export function f(): void { nest((g) => {}) }`, "callbacks that take functions cannot be passed to npm packages yet"},
-		"async callback": {`import { later } from "lib"
-export function f(): void {}`, "async callbacks cannot be passed to npm packages yet"},
 		"callback result": {`import { maker } from "lib"
 export function f(): void {}`, "() => string cannot be passed to or from an npm package yet"},
 		"not exported": {`import { hidden } from "lib"

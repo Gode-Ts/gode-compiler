@@ -29,6 +29,7 @@ import { note, tagged, describeNote, summary, Title } from "srckit"
 import type { Note } from "srckit"
 import ago from "plugkit/plugin/ago.js"
 import "plugkit/plugin/hello.js"
+import { executePaginatedQuery, guarded, afterAll } from "pagekit"
 
 // A plugin and settings, for every JavaScript runtime.
 plugkit.extend(ago, { suffix: " atrás" })
@@ -413,4 +414,40 @@ export async function main(): Promise<void> {
   console.log(describeNote(n), n.tags.length, n.tags[1].name, JSON.stringify(summary(n)))
   const title = Title.create("  mi tarea ")
   console.log(title.value, Title.create("x", "Etiqueta").upper())
+  await asyncCallbacks()
+}
+
+// Async callbacks a package awaits: each gets a promise, settled with
+// what the program's async function returns or throws.
+const pageRows = [{ id: 1 }, { id: 2 }, { id: 3 }]
+
+class PageStore {
+  async count(): Promise<number> {
+    return pageRows.length
+  }
+
+  async findMany(args: { skip: number; take: number }): Promise<{ id: number }[]> {
+    return pageRows.slice(args.skip, args.skip + args.take)
+  }
+}
+
+async function failing(): Promise<string> {
+  throw new Error("sin datos")
+}
+
+async function asyncCallbacks(): Promise<void> {
+  const store = new PageStore()
+  const page = await executePaginatedQuery({
+    count: () => store.count(),
+    findMany: ({ skip, take }) => store.findMany({ skip, take }),
+    page: 2,
+    pageSize: 2,
+  })
+  console.log(page.total, page.records.map((r) => r.id).join(","))
+  console.log(await guarded(async () => "listo"), await guarded(() => failing()))
+  const seen: number[] = []
+  const n = await afterAll(3, async (i) => {
+    seen.push(i * 10)
+  })
+  console.log(n, seen.join(","))
 }

@@ -184,8 +184,12 @@ func openResults(te *syntax.TypeExpr, vars map[string]bool, bind map[string]*Typ
 	cp := *te
 	switch te.Kind {
 	case syntax.TypeFunc:
-		if te.Result != nil && unbound(te.Result, vars, bind) {
-			cp.Result = &syntax.TypeExpr{Pos: te.Result.Pos, Kind: syntax.TypeName, Name: hole}
+		if r := te.Result; r != nil && unbound(r, vars, bind) {
+			cp.Result = &syntax.TypeExpr{Pos: r.Pos, Kind: syntax.TypeName, Name: hole}
+			if r.Kind == syntax.TypeName && r.Name == "Promise" && len(r.Args) == 1 {
+				// Still async: its arrow awaits what it returns.
+				cp.Result = &syntax.TypeExpr{Pos: r.Pos, Kind: syntax.TypeName, Name: "Promise", Args: []*syntax.TypeExpr{cp.Result}}
+			}
 		}
 	case syntax.TypeObject:
 		cp.Fields = nil

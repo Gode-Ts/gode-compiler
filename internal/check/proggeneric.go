@@ -166,6 +166,30 @@ func (c *Checker) progGenericCall(e *syntax.CallExpr, tmpl *FuncInfo, awaited bo
 			if p.Type != nil {
 				expected = c.paramExpected(p, bind, vars)
 			}
+			if _, obj := a.(*syntax.ObjectLit); expected == nil && step == 1 && obj && p.Type != nil && p.Type.Kind == syntax.TypeObject && hasArrow(a) {
+				// { count: () => ..., findMany: (args) => ... } for a T not
+				// inferred yet: typed as the type with T unknown and the
+				// results that need it left to the bodies, to infer T
+				// from, then typed again as the instance.
+				const hole = "__godeOpenResult"
+				open := map[string]*Type{hole: Invalid}
+				for k, t := range bind {
+					open[k] = t
+				}
+				for v := range vars {
+					if bind[v] == nil {
+						open[v] = Unknown
+					}
+				}
+				var shape *Type
+				mark := len(c.diags)
+				c.withTypeArgs(open, func() { shape = c.resolveType(openAsyncResults(p.Type, vars, bind, hole)) })
+				types[i] = c.expr(a, shape)
+				c.diags = c.diags[:mark]
+				c.inferFrom(p.Type, a, types[i], bind, vars)
+				retype[i] = true
+				continue
+			}
 			if expected == nil && step == 1 && p.Type != nil && !hasArrow(a) {
 				retype[i] = true
 				mark := len(c.diags)
@@ -311,6 +335,11 @@ func (c *Checker) paramExpected(p *syntax.Param, bind map[string]*Type, vars map
 		return nil
 	}
 	fn := &Func{Result: Invalid} // inferred from the arrow
+	if r := te.Result; r != nil && r.Kind == syntax.TypeName && r.Name == "Promise" && len(r.Args) == 1 {
+		// (db) => Promise<T>: an async function, whose arrow awaits
+		// db.findMany() and gives what it resolves to.
+		fn.Async = true
+	}
 	c.withTypeArgs(bind, func() {
 		for _, fp := range te.Params {
 			pt := c.resolveType(fp.Type)

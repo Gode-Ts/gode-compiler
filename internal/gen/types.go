@@ -253,6 +253,9 @@ func (g *gen) convert(expr string, from, to *check.Type) string {
 		// null as a React node: nothing.
 		return `""`
 	}
+	if f, t := check.NonNull(from), check.NonNull(to); f.Kind == check.KFunc && t.Kind == check.KFunc && !check.Identical(f, t) && check.RestFits(f.Func, t.Func) {
+		return g.restParams(expr, f.Func, t)
+	}
 	if f, t := check.NonNull(from), check.NonNull(to); f.Kind == check.KFunc && t.Kind == check.KFunc && !check.Identical(f, t) && check.FewerParams(f.Func, t.Func) {
 		return g.fewerParams(expr, f.Func, t)
 	}
@@ -476,6 +479,14 @@ func (g *gen) adaptCallback(expr string, nullable bool, src, want *check.Func, g
 			args[i] = fmt.Sprintf("p%d", i)
 		}
 	}
+	if want.Async {
+		// An async callback runs in the context it is called with.
+		g.use("context")
+		params = append([]string{"ctx context.Context"}, params...)
+		if src.Async {
+			args = append([]string{"ctx"}, args...)
+		}
+	}
 	call := f + "(" + strings.Join(args, ", ") + ")"
 	var body string
 	throws := src.Throws || src.Async
@@ -491,7 +502,7 @@ func (g *gen) adaptCallback(expr string, nullable bool, src, want *check.Func, g
 	default:
 		body = "r, err := " + call + "\nreturn " + g.convert("r", src.Result, want.Result) + ", err"
 	}
-	wrapper := fmt.Sprintf("func(%s)%s {\n%s\n}", strings.Join(params, ", "), strings.TrimPrefix(goType, "func("+strings.Join(paramTypes(g, want), ", ")+")"), body)
+	wrapper := fmt.Sprintf("func(%s)%s {\n%s\n}", strings.Join(params, ", "), g.funcValueResult(want), body)
 	if !nullable {
 		return wrapper
 	}
@@ -780,6 +791,38 @@ func (g *gen) fewerParams(expr string, from *check.Func, to *check.Type) string 
 	g.helper("godeAdapt")
 	gt := g.goType(to)
 	return fmt.Sprintf("godeAdapt(%s, %q, func(f %s) %s {\nreturn func(%s)%s {\n%s\n}\n})", expr, gt, g.goType(&check.Type{Kind: check.KFunc, Func: from}), gt, strings.Join(params, ", "), strings.TrimPrefix(gt, "func("+g.paramTypes(to.Func)+")"), body)
+}
+
+// restParams writes a function of parameters of unknown as one of type
+// to, of one rest of unknown[]: a closure that calls it with the
+// arguments at their places, nil (undefined) where there are fewer, and
+// gives its result as unknown.
+func (g *gen) restParams(expr string, from *check.Func, to *check.Type) string {
+	var params, args []string
+	if to.Func.Async {
+		params, args = append(params, "ctx context.Context"), append(args, "ctx")
+	}
+	params = append(params, "deps ...any")
+	if from.Rest {
+		args = append(args, "deps...")
+	} else {
+		g.helper("godeArgAt")
+		for i := range from.Params {
+			args = append(args, fmt.Sprintf("godeArgAt(deps, %d)", i))
+		}
+	}
+	call := "f(" + strings.Join(args, ", ") + ")"
+	body := "return " + call
+	if r := to.Func.Result; r.Kind == check.KUnknown && from.Result.Kind != check.KUnknown {
+		if from.Throws || from.Async {
+			v := "v"
+			body = fmt.Sprintf("%s, err := %s\nreturn %s, err", v, call, g.convert(v, from.Result, r))
+		} else {
+			body = "return " + g.convert(call, from.Result, r)
+		}
+	}
+	gt := g.goType(to)
+	return fmt.Sprintf("func(f %s) %s {\nif f == nil {\nreturn nil\n}\nreturn func(%s)%s {\n%s\n}\n}(%s)", g.goType(&check.Type{Kind: check.KFunc, Func: from}), gt, strings.Join(params, ", "), g.funcValueResult(to.Func), body, expr)
 }
 
 // paramTypes writes the Go parameter types of a function type.

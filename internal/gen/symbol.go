@@ -62,7 +62,7 @@ func (s *godeSymbol) KeyFor() *string {
 }
 
 func init() {
-	helperDefs["godeClass"] = helperDef{imports: []string{"fmt", "sync"}, deps: []string{"godeSymbol", "godeNamedError", "godeStructAs"}, code: `
+	helperDefs["godeClass"] = helperDef{imports: []string{"fmt", "sync"}, deps: []string{"godeSymbol", "godeNamedError", "godeStructAs", "godeArgAt"}, code: `
 // godeClass is a class of the program used as a value: JavaScript's
 // function, which the program passes, compares and reads the name of.
 type godeClass struct {
@@ -127,13 +127,6 @@ func godeCtorOf(v any) *godeCtor {
 	return nil
 }
 
-// godeArgAt is the i-th of the arguments a, undefined (nil) past them.
-func godeArgAt(a []any, i int) any {
-	if i < len(a) {
-		return a[i]
-	}
-	return nil
-}
 
 // godeArgsFrom is the arguments a from the i-th on.
 func godeArgsFrom(a []any, i int) []any {
@@ -164,6 +157,11 @@ func godeCtorFor(c *godeClass, key string, new func(args []any) (any, error)) *g
 	godeCtorsMu.Lock()
 	defer godeCtorsMu.Unlock()
 	if k := c.ctors[key]; k != nil {
+		if k.new == nil && new != nil {
+			// Read first as a token (inject: { clock: Clock }), it is
+			// built here.
+			k.new = new
+		}
 		return k
 	}
 	if c.ctors == nil {

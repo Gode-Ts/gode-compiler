@@ -66,7 +66,8 @@ type zentraRunCall struct {
 // zentraHandlers writes what the handler runtime needs of f's classes and
 // providers, and returns its ZentraHandlerRuntime.run calls; handlers
 // gets the names of the handler classes written with __zentraRun.
-func zentraHandlers(f *syntax.File, handlers map[string]bool) []zentraRunCall {
+// zentraPkg is whether f's package depends on @zentra-os/decorators.
+func zentraHandlers(f *syntax.File, handlers map[string]bool, zentraPkg bool) []zentraRunCall {
 	names := map[string]string{} // local name -> the package's
 	imported := map[string]string{}
 	zentra := false
@@ -113,10 +114,8 @@ func zentraHandlers(f *syntax.File, handlers map[string]bool) []zentraRunCall {
 			}
 		}
 	}
-	for _, s := range f.Stmts {
-		if v, ok := s.(*syntax.VarStmt); ok && zentraProvidersArray(f, v, zentra) {
-			need["ZentraProviderRegistration"] = true
-		}
+	if zentraProviderLists(f, zentra || zentraPkg) {
+		need["ZentraProviderRegistration"] = true
 	}
 	var calls []zentraRunCall
 	runtime := ""
@@ -292,47 +291,4 @@ func zentraHandlerResult(f *syntax.File, cd *syntax.ClassDecl) *syntax.TypeExpr 
 		}
 	}
 	return nil
-}
-
-// zentraProvidersArray types v, a const array of providers, as readonly
-// ZentraProviderRegistration[], and reports whether it did.
-func zentraProvidersArray(f *syntax.File, v *syntax.VarStmt, zentra bool) bool {
-	if !v.Const || v.Type != nil || v.Name == "" || !strings.HasSuffix(strings.ToLower(v.Name), "providers") {
-		return false
-	}
-	value := v.Value
-	if a, ok := value.(*syntax.AssertExpr); ok && a.Op == "const" {
-		value = a.X
-	}
-	arr, ok := value.(*syntax.ArrayLit)
-	if !ok || len(arr.Elems) == 0 {
-		return false
-	}
-	for _, e := range arr.Elems {
-		switch e := e.(type) {
-		case *syntax.Ident:
-		case *syntax.SpreadExpr:
-			if _, ok := e.X.(*syntax.Ident); !ok {
-				return false
-			}
-		case *syntax.ObjectLit:
-			provide := false
-			for _, p := range e.Props {
-				provide = provide || p.Key == "provide"
-			}
-			if !provide {
-				return false
-			}
-			zentra = true
-		default:
-			return false
-		}
-	}
-	if !zentra {
-		return false
-	}
-	written := zentraParse(f, "const __zentraProviders: readonly __ZentraProviderRegistration[] = []\n", v.Pos, nil)
-	v.Type = written.Stmts[0].(*syntax.VarStmt).Type
-	v.Value = arr
-	return true
 }

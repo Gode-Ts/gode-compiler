@@ -23,6 +23,8 @@ inside 1
 tx error rollback please
 after rollback 0
 committed 7 1
+tx array 3 1 ana@example.com
+tx array one true
 dup P2002 {"modelName":"Customer","target":["tenantId","email"]}
 missing update P2025
 missing find P2025

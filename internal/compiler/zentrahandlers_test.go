@@ -61,3 +61,26 @@ func TestZentraRuntime(t *testing.T) {
 		t.Errorf("output differs\n--- node\n%s--- go\n%s", want, got)
 	}
 }
+
+// TestZentraProviderLists runs a handler with a module's providers as
+// Zentra apps write them: one list without a type of classes, provider
+// objects of factories of different parameters and of values, and
+// spreads of other lists, one of another file's. Its output is Node's,
+// with Zentra's own packages.
+func TestZentraProviderLists(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a Go program")
+	}
+	app, _ := filepath.Abs(filepath.Join("testdata", "zentra-handlers", "apps", "providers"))
+	cfg := config.Default().WithPackage("main")
+	cfg.NPMRoot = app
+	result := compiler.CompileDir(filepath.Join(app, "src"), cfg)
+	if result.Diagnostics.HasErrors() {
+		t.Fatal(result.Diagnostics.String())
+	}
+	got := buildAndRun(t, app, result)
+	want, _ := os.ReadFile(filepath.Join(app, "main.out"))
+	if !bytes.Equal(got, want) {
+		t.Errorf("output differs\n--- node\n%s--- go\n%s", want, got)
+	}
+}

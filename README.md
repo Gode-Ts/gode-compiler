@@ -481,11 +481,21 @@ Generated Go keeps TypeScript semantics where the languages differ:
 - `encodeURIComponent`, `encodeURI`, `decodeURIComponent` and `decodeURI`
   work on UTF-8 as JavaScript does; decoding a malformed escape throws
   `URI malformed`.
+- A generic function given a callback that returns a `Promise<T>`, as
+  `this.read((db) => db.user.findMany())` of `read<T>(work: (db: Db) =>
+  Promise<T>)`, or an object of such callbacks, as `paginate({ count: () =>
+  ..., findMany: ({ skip, take }) => ... })`, infers `T` from what the
+  callbacks resolve to; the arrows await the async calls they return.
 - An arrow may take fewer parameters than the function type expected of
   it (`(req) => ...` for `(req: Request, params: P) => Response`); so may
   a named function or a function value, and one returning a value where
   the type returns nothing. Such a function is wrapped once, so it stays
-  the same function to `===` and `indexOf`.
+  the same function to `===` and `indexOf`. A function of parameters of
+  `unknown` (or of a rest of `unknown[]`) passes as one of a rest of
+  `unknown[]` returning `unknown`, as a provider's `useFactory:
+  createClock` for `(...dependencies: readonly unknown[]) => unknown`:
+  each parameter gets the argument at its place, `undefined` where there
+  are fewer.
 - A function kept in a Record is called as `handlers.save(x)`.
 - `unknown ?? d`, as `req.body.notes ?? ""`, gives `d` when the value is
   missing or null (it used to keep the value as it was).
@@ -1614,14 +1624,17 @@ number and list operations (`increment`, `decrement`, `multiply`,
 `divide`, `push`). Defaults made by the client (`cuid()`, `uuid()`,
 `nanoid()`, `now()`, `@updatedAt`) are made by gode's. The client also has
 `$transaction(async (tx) => ...)` with `isolationLevel`, `maxWait` and
-`timeout`, `$queryRaw`, `$executeRaw` (tagged, or of a `Prisma.sql`, with
+`timeout`, and its array form, `$transaction([prisma.user.count(),
+prisma.user.findMany()])`, whose queries of the client run one after
+another in one transaction and give a tuple of their results; `$queryRaw`, `$executeRaw` (tagged, or of a `Prisma.sql`, with
 `Prisma.join`, `Prisma.raw` and `Prisma.empty`), `$queryRawUnsafe`,
 `$executeRawUnsafe`, `$connect` and `$disconnect`, and `Prisma.dmmf`
 gives the schema's models and enums. Errors are thrown as Prisma's
 classes (`Prisma.PrismaClientKnownRequestError` with its `code` and
-`meta`: `P2002` with its `target`, `P2003`, `P2025`, ...). The array form
-of `$transaction`, `$extends`, `cursor`, `distinct` and middleware are not
-supported yet.
+`meta`: `P2002` with its `target`, `P2003`, `P2025`, ...). An array of
+`$transaction` of other values than queries of its client (a list built
+before), `$extends`, `cursor`, `distinct` and middleware are not supported
+yet.
 
 ## Workspaces (monorepos)
 
@@ -1764,9 +1777,14 @@ program runs, gode writes what it reads into the program: a handler's
 options get how to parse its input as the class it `handles`, how to run
 it, and how to build it from its constructor's parameters by name; a
 `@ZentraRepository`, `@ZentraAdapter`, `@ZentraStorage` or
-`@ZentraPublisher` class gets how to build it; a const named
-`...providers` (or `...Providers`) is a list of
-`ZentraProviderRegistration`; and `ZentraHandlerRuntime.run(Handler,
+`@ZentraPublisher` class gets how to build it; a module's lists of
+providers, consts of an array literal of classes, provider objects
+(`{ provide, useClass | useFactory | useValue, inject? }`) and spreads of
+other lists, are lists of `ZentraProviderRegistration` when they hold a
+provider object, are set as `providers`, are spread into such a list, or
+are named `...providers` (or `...Providers`) in a file that imports
+Zentra or of a package that depends on `@zentra-os/decorators`; and
+`ZentraHandlerRuntime.run(Handler,
 ...)` returns `ResultAsync<R, Error>` of the handler's own `R` (from
 `ZentraCommandHandlerBase<C, R>`, `ZentraQueryHandlerBase<Q, R>` or the
 `Result` its `execute` returns). `run` resolves the handler's providers
@@ -2143,8 +2161,13 @@ throw: the error crosses the package as a JavaScript exception, which the
 package can catch, and otherwise comes back as an error that `try/catch`
 catches. A callback may call npm code again. Objects a callback receives
 are copies, except JavaScript objects (classes), so changing them does not
-change the package's values. Callbacks cannot be async, nor take or return
-functions.
+change the package's values. A callback the package declares to return a
+`Promise<T>`, as `@zentra-os/db`'s `executePaginatedQuery({ count: () =>
+prisma.user.count(), findMany: ({ skip, take }) => ... })`, is an async
+function of the program: the package gets a promise, resolved with what it
+returns or rejected with what it throws, and it runs in the context of the
+async call it was given to (an arrow that returns an async call, as `() =>
+store.count()`, awaits it). Callbacks cannot take or return functions.
 
 Functions in options objects are callbacks too, as properties or methods of
 the object, of objects inside it, or of objects in its arrays:

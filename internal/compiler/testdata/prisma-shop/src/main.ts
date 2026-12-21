@@ -145,6 +145,18 @@ async function transactions(): Promise<void> {
   console.log("committed", made?.visits, (await prisma.customer.count()) - before)
 }
 
+// The array form: the queries run one after another in one transaction.
+async function txArrays(): Promise<void> {
+  const where = { tenantId: "t1" }
+  const [total, rows] = await prisma.$transaction([
+    prisma.customer.count({ where }),
+    prisma.customer.findMany({ where, orderBy: { email: "asc" }, take: 1 }),
+  ])
+  console.log("tx array", total, rows.length, rows[0]?.email)
+  const counted = await prisma.$transaction([prisma.order.count()] as const)
+  console.log("tx array one", counted[0] >= 0)
+}
+
 async function errors(): Promise<void> {
   try {
     await prisma.customer.create({ data: { tenantId: "t1", email: "ana@example.com" } })
@@ -192,6 +204,7 @@ export async function main(): Promise<void> {
   await reads()
   await writes()
   await transactions()
+  await txArrays()
   await errors()
   await deletes()
   await prisma.$disconnect()

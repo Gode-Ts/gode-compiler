@@ -1986,7 +1986,26 @@ func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type
 	// function is expected: an async arrow, which returns what f
 	// resolves to. Elsewhere, as p.then(() => f()), f's promise is read
 	// where the arrow is called.
-	c.awaitBody(e, c.awaitsBody || want != nil && want.Async && !want.NPMCallback || !inline && c.fn != nil && c.fn.async)
+	// Its parameters are known to awaitBody, which reads (db) =>
+	// db.findMany() as the async call it is.
+	outer := c.scope
+	c.scope = &scope{parent: outer, syms: map[string]*Symbol{}, fn: true}
+	for i, p := range e.Params {
+		var pt *Type
+		switch {
+		case p.Type != nil:
+			mark := len(c.diags)
+			pt = c.resolveType(p.Type)
+			c.diags = c.diags[:mark]
+		case want != nil && i < len(want.Params) && !p.Rest:
+			pt = want.Params[i]
+		}
+		if pt != nil && p.Name != "" {
+			c.scope.syms[p.Name] = &Symbol{Name: p.Name, GoName: goLocal(p.Name), Kind: SymParam, Type: pt}
+		}
+	}
+	c.awaitBody(e, c.awaitsBody || want != nil && want.Async || !inline && c.fn != nil && c.fn.async)
+	c.scope = outer
 	c.awaitsBody = false
 	fn := &Func{Async: e.Async}
 	info := &ArrowInfo{Type: fn, Handler: handler}
@@ -2139,7 +2158,7 @@ func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type
 	case want != nil && want.Result != nil && want.Result.Kind != KInvalid:
 		result = want.Result
 	}
-	if e.Async && !handler && (inline || npm) {
+	if e.Async && !handler && (inline || npm && !want.Async) {
 		c.errorf(e.Pos, "GODE_SUBSET_001", "async callbacks are not supported; use a for...of loop with await")
 	}
 	savedFn := c.fn

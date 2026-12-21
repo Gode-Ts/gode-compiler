@@ -519,10 +519,6 @@ func (c *Checker) npmCrosses(pos syntax.Pos, t *Type, result bool) bool {
 	if f := NonNull(t); f.Kind == KFunc && !result {
 		// A callback: JavaScript sends its arguments and gets its result.
 		fn := f.Func
-		if fn.Async {
-			c.errorf(pos, "GODE_SUBSET_001", "async callbacks cannot be passed to npm packages yet")
-			return true
-		}
 		for _, p := range fn.Params {
 			if NonNull(p).Kind == KFunc {
 				c.errorf(pos, "GODE_SUBSET_001", "callbacks that take functions cannot be passed to npm packages yet")
@@ -941,7 +937,7 @@ func callbackFits(src, dst *Type) bool {
 	}
 	want := NonNull(dst).Func
 	src = NonNull(src)
-	if src.Kind != KFunc || src.Func.Async || len(src.Func.Params) > len(want.Params) {
+	if src.Kind != KFunc || src.Func.Async != want.Async || len(src.Func.Params) > len(want.Params) {
 		return false
 	}
 	for i, p := range src.Func.Params {

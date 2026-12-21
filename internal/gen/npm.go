@@ -72,6 +72,10 @@ func (g *gen) npmFunc(fi *check.FuncInfo) {
 	g.line("}")
 	g.line("")
 	g.line("func %sHeld(%s)%s {", fi.GoName, strings.Join(append([]string{"godeJS *godeJSRT"}, sig...), ", "), g.results(fi.Type))
+	if fi.Type.Async {
+		// The async callbacks it is given run in its context.
+		g.line("defer godeJSWithCtx(godeJS, ctx)()")
+	}
 	ref := fi.NPM
 	params := fi.Params
 	first := 0
@@ -333,6 +337,11 @@ func (g *gen) objectToJS(x string, st *check.Struct) {
 // and an error it returns is thrown as a JavaScript exception.
 func (g *gen) callbackToJS(f string, fn *check.Func) {
 	g.line("if %s == nil {\nreturn goja.Undefined(), nil\n}", f)
+	if fn.Async {
+		// It runs in the context of the call it was given to, and gives
+		// JavaScript a promise, settled once it returns.
+		g.line("cbCtx := godeJSCallbackCtx(godeJS)")
+	}
 	g.line("return godeJS.vm.ToValue(func(call goja.FunctionCall) goja.Value {")
 	g.line("godeJSEnterCallback(godeJS)")
 	g.line("defer godeJSLeaveCallback(godeJS)")
@@ -347,6 +356,28 @@ func (g *gen) callbackToJS(f string, fn *check.Func) {
 		g.line("%s, err = %s(godeJS, call.Arguments[%d], %q)", args[i], g.fromJS(p), i, fmt.Sprintf("callback argument %d", i+1))
 		g.line("if err != nil {\npanic(godeJSThrow(godeJS, err))\n}")
 		g.line("}")
+	}
+	if fn.Async {
+		call := f + "(" + strings.Join(append([]string{"cbCtx"}, args...), ", ") + ")"
+		g.line("p, resolve, reject := godeJS.vm.NewPromise()")
+		if fn.Result.Kind == check.KVoid {
+			g.line("if err := %s; err != nil {\nreject(godeJSThrow(godeJS, err))\n} else {\nresolve(goja.Undefined())\n}", call)
+		} else {
+			g.line("r, err := %s", call)
+			g.line("if err != nil {\nreject(godeJSThrow(godeJS, err))\nreturn godeJS.vm.ToValue(p)\n}")
+			if k := fn.Result.Kind; k == check.KUnknown || k == check.KNullable {
+				missing := "goja.Null()"
+				if fn.NilUndefined {
+					missing = "goja.Undefined()"
+				}
+				g.line("if r == nil {\nresolve(%s)\nreturn godeJS.vm.ToValue(p)\n}", missing)
+			}
+			g.line("v, err := %s(godeJS, r)", g.toJS(fn.Result))
+			g.line("if err != nil {\nreject(godeJSThrow(godeJS, err))\n} else {\nresolve(v)\n}")
+		}
+		g.line("return godeJS.vm.ToValue(p)")
+		g.line("}), nil")
+		return
 	}
 	call := f + "(" + strings.Join(args, ", ") + ")"
 	if fn.Result.Kind == check.KVoid {

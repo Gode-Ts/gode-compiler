@@ -118,6 +118,18 @@ func (c *Checker) genericCall(pos syntax.Pos, args []syntax.Expr, tmpl *FuncInfo
 			if step == 2 || !unbound(p.Type, vars, bind) {
 				expected = c.expectedParam(g, p, bind, vars)
 			}
+			if _, obj := a.(*syntax.ObjectLit); expected == nil && step == 1 && obj && p.Type.Kind == syntax.TypeObject && hasArrow(a) {
+				// { count: () => ..., findMany: (args) => ... } for a T
+				// not inferred yet: typed as the type with T unknown and the
+				// results that need it left to the bodies, to infer T from,
+				// then typed again as the instance.
+				mark := len(c.diags)
+				types[i] = c.expr(a, c.openParam(g, p, bind, vars))
+				c.diags = c.diags[:mark]
+				c.inferFrom(p.Type, a, types[i], bind, vars)
+				retype[i] = true
+				continue
+			}
 			if expected == nil && step == 1 && (c.isGenericRef(g, p.Type) || mentionsTuple(p.Type)) && !hasArrow(a) {
 				retype[i] = true
 				mark := len(c.diags)
@@ -307,8 +319,13 @@ func (c *Checker) expectedParam(g *npmGeneric, p *syntax.Param, bind map[string]
 			}
 			fn.Result = Invalid // inferred from the callback
 			fn.NilUndefined = nilUndefined(te.Result)
-			if !unbound(te.Result, vars, bind) {
-				fn.Result = c.resolveType(te.Result)
+			r := te.Result
+			if r.Kind == syntax.TypeName && r.Name == "Promise" && len(r.Args) == 1 {
+				// An async callback.
+				fn.Async, r = true, r.Args[0]
+			}
+			if !unbound(r, vars, bind) {
+				fn.Result = c.resolveType(r)
 			}
 			t = &Type{Kind: KFunc, Func: fn}
 		} else {
@@ -320,6 +337,55 @@ func (c *Checker) expectedParam(g *npmGeneric, p *syntax.Param, bind map[string]
 		}
 	})
 	return t
+}
+
+// openParam is the type of p, an object type, for an object literal of
+// functions given before p's type parameters are inferred: those not
+// inferred yet unknown, and the results of its functions that need them
+// typed by the functions' bodies (a Promise<T[]> an async result so).
+func (c *Checker) openParam(g *npmGeneric, p *syntax.Param, bind map[string]*Type, vars map[string]bool) *Type {
+	const hole = "__godeOpenResult"
+	args := classArgs(g.ref, map[string]*Type{})
+	for k, t := range bind {
+		args[k] = t
+	}
+	for v := range vars {
+		if bind[v] == nil {
+			args[v] = Unknown
+		}
+	}
+	args[hole] = Invalid
+	var t *Type
+	c.inModule(g.module, args, func() { t = c.resolveType(openAsyncResults(p.Type, vars, bind, hole)) })
+	return t
+}
+
+// openAsyncResults is openResults keeping a Promise: the result of a
+// function type that needs type parameters not inferred yet is hole, or
+// Promise<hole> for a Promise.
+func openAsyncResults(te *syntax.TypeExpr, vars map[string]bool, bind map[string]*Type, hole string) *syntax.TypeExpr {
+	if te == nil {
+		return nil
+	}
+	cp := *te
+	switch te.Kind {
+	case syntax.TypeFunc:
+		if r := te.Result; r != nil && unbound(r, vars, bind) {
+			h := &syntax.TypeExpr{Pos: r.Pos, Kind: syntax.TypeName, Name: hole}
+			if r.Kind == syntax.TypeName && r.Name == "Promise" && len(r.Args) == 1 {
+				h = &syntax.TypeExpr{Pos: r.Pos, Kind: syntax.TypeName, Name: "Promise", Args: []*syntax.TypeExpr{h}}
+			}
+			cp.Result = h
+		}
+	case syntax.TypeObject:
+		cp.Fields = nil
+		for _, f := range te.Fields {
+			nf := *f
+			nf.Type = openAsyncResults(f.Type, vars, bind, hole)
+			cp.Fields = append(cp.Fields, &nf)
+		}
+	}
+	return &cp
 }
 
 func unbound(t *syntax.TypeExpr, vars map[string]bool, bind map[string]*Type) bool {

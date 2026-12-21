@@ -34,6 +34,44 @@ import (
 // that import them use the names so suffixed; diagnostics show the names as
 // written.
 
+// usesZentra reports whether the package a file is of, by the nearest
+// package.json, depends on @zentra-os/decorators.
+func (w *workspace) usesZentra(path string) bool {
+	if w.zentraDirs == nil {
+		w.zentraDirs = map[string]bool{}
+	}
+	var seen []string
+	uses := false
+	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
+		if v, ok := w.zentraDirs[dir]; ok {
+			uses = v
+			break
+		}
+		seen = append(seen, dir)
+		if data, err := os.ReadFile(filepath.Join(dir, "package.json")); err == nil {
+			var pkg struct {
+				Dependencies     map[string]string `json:"dependencies"`
+				DevDependencies  map[string]string `json:"devDependencies"`
+				PeerDependencies map[string]string `json:"peerDependencies"`
+			}
+			if json.Unmarshal(data, &pkg) == nil {
+				_, a := pkg.Dependencies[zentraDecorators]
+				_, b := pkg.DevDependencies[zentraDecorators]
+				_, c := pkg.PeerDependencies[zentraDecorators]
+				uses = a || b || c
+			}
+			break
+		}
+		if filepath.Dir(dir) == dir {
+			break
+		}
+	}
+	for _, d := range seen {
+		w.zentraDirs[d] = uses
+	}
+	return uses
+}
+
 // workspacePkg is a package of the monorepo compiled with the program.
 type workspacePkg struct {
 	name   string // as imported: @scope/pkg
@@ -454,7 +492,10 @@ type workspace struct {
 	pkgs     []*workspacePkg
 	used     map[string]bool
 	original map[string]string // names suffixed → as written
-	diags    diagnostics.List
+	// zentraDirs are the directories whose package depends on
+	// @zentra-os/decorators, or does not, as usesZentra read them.
+	zentraDirs map[string]bool
+	diags      diagnostics.List
 	// npm are the directories of linked packages to run as npm packages;
 	// asked, those imported.
 	npm, asked map[string]bool
@@ -536,7 +577,8 @@ func nativeWorkspace(files []*syntax.File, cfg config.Config, srcDir string, npm
 		f := queue[0]
 		queue = queue[1:]
 		w.diags = append(w.diags, zentraFields(f)...)
-		runs = append(runs, zentraHandlers(f, handlers)...)
+		prismaTxArrays(f)
+		runs = append(runs, zentraHandlers(f, handlers, w.usesZentra(f.Path))...)
 		queue = append(queue, w.moduleObjects(f)...)
 		added := w.rewrite(f)
 		queue = append(queue, added...)

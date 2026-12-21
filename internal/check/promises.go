@@ -106,6 +106,17 @@ func (c *Checker) awaitBody(e *syntax.ArrowFunc, always bool) {
 		// function declared so is (it returns the promise it got).
 		e.Async, always = true, true
 	}
+	if e.Expr == nil && e.Body != nil && len(e.Body.Stmts) > 0 {
+		// ({ skip, take }) => f(...), whose parameter was destructured
+		// into a block: its expression is the return it became.
+		if ret, ok := e.Body.Stmts[len(e.Body.Stmts)-1].(*syntax.ReturnStmt); ok && ret.Body {
+			if call, ok := ret.Value.(*syntax.CallExpr); ok && (e.Async || always) && c.asyncCallee(call) {
+				e.Async = true
+				ret.Value = &syntax.AwaitExpr{Pos: call.Pos, X: call}
+			}
+		}
+		return
+	}
 	switch body := e.Expr.(type) {
 	case *syntax.CallExpr:
 		if (e.Async || always) && c.asyncCallee(body) {
