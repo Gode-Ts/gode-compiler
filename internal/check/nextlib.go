@@ -7,6 +7,10 @@ package check
 // app or imports a next module. They read the request being served
 // through functions of github.com/Gode-Ts/gonext, by its handle.
 
+// GonextAppFile is the file gonext writes the functions that render an
+// app's files in.
+const GonextAppFile = "gode_gonext_app.tsx"
+
 // NextFile is the file NextSource is added as.
 const NextFile = "gode_next.tsx"
 

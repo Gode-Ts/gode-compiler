@@ -504,7 +504,7 @@ func (c *converter) topLevel(file *File, n *tree_sitter.Node, exported bool) {
 				}
 			case "statement_block":
 				if strings.HasPrefix(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(c.text(n)), "declare")), "global") {
-					c.declareGlobal(inner)
+					c.declareGlobal(file, inner)
 					continue
 				}
 				c.unsupported(inner, "declare form")
@@ -837,7 +837,7 @@ func (c *converter) moduleDecl(n *tree_sitter.Node) *ModuleDecl {
 func (c *converter) importStmt(n *tree_sitter.Node) *Import {
 	imp := &Import{Pos: c.pos(n), TypeOnly: hasToken(n, "type")}
 	if source := n.ChildByFieldName("source"); source != nil {
-		imp.Source = c.stringValue(source)
+		imp.Source = moduleName(c.stringValue(source))
 	}
 	for _, child := range namedChildren(n) {
 		if child.Kind() != "import_clause" {
@@ -878,7 +878,7 @@ func (c *converter) importStmt(n *tree_sitter.Node) *Import {
 func (c *converter) reExport(n *tree_sitter.Node) *ReExport {
 	re := &ReExport{Pos: c.pos(n), TypeOnly: hasToken(n, "type")}
 	if source := n.ChildByFieldName("source"); source != nil {
-		re.Source = c.stringValue(source)
+		re.Source = moduleName(c.stringValue(source))
 	}
 	clause := false
 	for _, child := range namedChildren(n) {
@@ -2237,9 +2237,19 @@ func (c *converter) functionExpr(n *tree_sitter.Node) *ArrowFunc {
 	return fn
 }
 
-// declareGlobal reads the vars of declare global { var x: T }.
-func (c *converter) declareGlobal(block *tree_sitter.Node) {
+// declareGlobal reads the vars of declare global { var x: T }, and its
+// interfaces and types (interface Window { ... }), declared types of the
+// file.
+func (c *converter) declareGlobal(file *File, block *tree_sitter.Node) {
 	for _, d := range namedChildren(block) {
+		if d.Kind() == "interface_declaration" || d.Kind() == "type_alias_declaration" {
+			before := len(file.Types)
+			c.topLevel(file, d, false)
+			for _, t := range file.Types[before:] {
+				t.Declare = true
+			}
+			continue
+		}
 		if d.Kind() != "variable_declaration" && d.Kind() != "lexical_declaration" {
 			if d.Kind() != "comment" {
 				c.unsupported(d, "declare global member")
@@ -2543,6 +2553,15 @@ func (c *converter) templateOf(n *tree_sitter.Node, raw bool) Expr {
 	}
 	t.Parts = append(t.Parts, part.String())
 	return t
+}
+
+// moduleName is the module an import names: next/server.js is next's
+// file of next/server, the module next/server.
+func moduleName(source string) string {
+	if strings.HasPrefix(source, "next/") && strings.HasSuffix(source, ".js") && !strings.Contains(strings.TrimPrefix(source, "next/"), "/") {
+		return strings.TrimSuffix(source, ".js")
+	}
+	return source
 }
 
 func (c *converter) stringValue(n *tree_sitter.Node) string {

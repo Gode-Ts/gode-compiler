@@ -44,9 +44,13 @@ func TestGonextAppRoutes(t *testing.T) {
 		`app.Route("GET", "/api/auth", GonextRoute4GET)`,
 		`app.Route("POST", "/api/auth", GonextRoute4POST)`,
 		`app.Route("DELETE", "/api/auth", GonextRoute4DELETE)`,
-		`app.Route("GET", "/api/tasks", GonextRoute5GET)`,
-		`app.Route("POST", "/api/tasks", GonextRoute5POST)`,
-		`app.Page("/tasks/[id]", []string{"app/layout"}, GonextPage6, GonextPage6Meta)`,
+		`app.Route("GET", "/api/drivers", GonextRoute5GET)`,
+		`app.Route("OPTIONS", "/api/drivers", GonextRoute5OPTIONS)`,
+		`app.Route("GET", "/api/drivers/[id]", GonextRoute6GET)`,
+		`app.Route("GET", "/api/plain", GonextRoute7GET)`,
+		`app.Route("GET", "/api/tasks", GonextRoute8GET)`,
+		`app.Route("POST", "/api/tasks", GonextRoute8POST)`,
+		`app.Page("/tasks/[id]", []string{"app/layout"}, GonextPage9, GonextPage9Meta)`,
 		`app.NotFound([]string{"app/layout"}, nil, nil)`,
 		`app.Action("createTask", GonextActionCreateTask)`,
 		`app.Middleware([]string{"/api/:path*"}, GonextMiddleware`,
@@ -192,6 +196,14 @@ func TestGonextServes(t *testing.T) {
 	expect("route of exported handlers, POST", code == 200 && page == `{"provider":"credentials","user":"ana"}`, code, page)
 	code, hdr, _ = do("DELETE", "/api/auth", "")
 	expect("route of an exported arrow", code == 204 && hdr.Get("x-method") == "DELETE", code, hdr)
+	code, _, page = do("GET", "/api/drivers", "")
+	expect("route of a handler a function makes", code == 200 && page == `{"apiId":"drivers.list","method":"GET","params":{}}`, code, page)
+	code, _, page = do("GET", "/api/drivers/42", "")
+	expect("route of a handler a function makes, with params", code == 200 && page == `{"apiId":"drivers.get","method":"GET","params":{"id":"42"}}`, code, page)
+	code, hdr, _ = do("OPTIONS", "/api/drivers", "")
+	expect("route of a handler that returns a Response", code == 204 && hdr.Get("access-control-allow-methods") == "GET, OPTIONS" && hdr.Get("x-path") == "/api/drivers", code, hdr)
+	code, _, page = do("GET", "/api/plain", "")
+	expect("route of a handler of one parameter", code == 200 && page == `{"plain":true,"method":"GET"}`, code, page)
 	code, _, robots := do("GET", "/robots.txt", "")
 	expect("public", code == 200 && robots == "User-agent: *\n", code, robots)
 }

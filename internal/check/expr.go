@@ -3,6 +3,7 @@ package check
 import (
 	"fmt"
 	"github.com/Gode-Ts/gode-compiler/internal/datefmt"
+	"path/filepath"
 	"slices"
 	"strconv"
 
@@ -1379,6 +1380,10 @@ func (c *Checker) awaitCall(call *syntax.CallExpr) *Type {
 		// await of a call that gives an unknown, as Promise<unknown> |
 		// unknown: what it gives, as gode settles what it awaits.
 		return t
+	case pending && filepath.Base(c.path) == GonextAppFile:
+		// gonext awaits what a route handler returns, as Next.js does: a
+		// Response or a Promise of one.
+		return t
 	case pending:
 		c.errorf(call.Pos, "GODE_TYPE_002", "%s", msg)
 	}
@@ -1602,6 +1607,12 @@ func (c *Checker) oneOf(e syntax.Expr, t *Type) {
 }
 
 func (c *Checker) callArgs(e *syntax.CallExpr, fn *Func) *Type {
+	if filepath.Base(c.path) == GonextAppFile && !fn.Rest && len(e.Args) > len(fn.Params) {
+		// gonext calls a route handler as Next.js does, with the request
+		// and the route's params: a handler that takes fewer leaves the
+		// rest, as JavaScript does.
+		e.Args = e.Args[:len(fn.Params)]
+	}
 	return c.argsFor(e.Pos, e.Args, fn)
 }
 

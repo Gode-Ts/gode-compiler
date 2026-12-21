@@ -23,7 +23,7 @@ import (
 // BuildGonextApp.
 
 // GonextFile is the file the compiler writes the app's functions in.
-const GonextFile = "gode_gonext_app.tsx"
+const GonextFile = check.GonextAppFile
 
 // appDir returns the app/ folder of the program in srcDir, "" when there
 // is none.
@@ -334,11 +334,10 @@ func prepareGonext(files []*syntax.File, app string) ([]*syntax.File, *syntax.Fi
 					args := []string{"NextRequest.gonextOfNext(h)", "__gonextProps(h)"}
 					if a, ok := v.Value.(*syntax.ArrowFunc); ok {
 						args = args[:min(len(a.Params), 2)]
-					} else {
-						// A handler of a package: (request), as Next.js
-						// calls it.
-						args = args[:1]
 					}
+					// Another handler, as a package's, gets (request,
+					// context), as Next.js calls it; one that takes fewer
+					// leaves the rest.
 					fmt.Fprintf(&src, "export async function %s(h: number): Promise<void> {\n  const res = await %s(%s)\n  res.gonextSend(h)\n}\n", w, v.Name, strings.Join(args, ", "))
 					routes = append(routes, gen.GonextRoute{Kind: "route", Method: m, Path: route, Func: w})
 					continue

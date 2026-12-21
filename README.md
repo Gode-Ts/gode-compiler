@@ -291,7 +291,8 @@ Generated Go keeps TypeScript semantics where the languages differ:
   functions they behave as.
 - `declare global { var x: T }` and `globalThis.x`, as a cache kept on the
   global object: the program's variable, which the file declaring it reads
-  and sets.
+  and sets. An `interface` or `type` there (`interface Window { ... }`, of
+  browser code) is a type of the file.
 - `{ ...s, x: v }` where `s` is a discriminated union (a name, a
   property path or an index): a copy of the member `s` holds, with
   properties every member requires, of one type, set; it keeps the
@@ -1154,8 +1155,12 @@ as a script that starts the server under tsx.
   `new Response(body, init)`, `Response.redirect`). `request.json<T>()`,
   `text()`, `formData()`, `headers.get()`, `nextUrl.searchParams`,
   `cookies`. The methods may be consts too: `export const GET = async
-  (request: Request) => ...`, or an auth library's handlers, `export const
-  { GET, POST } = handlers`, called with the request.
+  (request: Request) => ...`, an auth library's handlers, `export const
+  { GET, POST } = handlers`, or what a function makes, `export const GET =
+  ownerApi("drivers.list")`: called as Next.js calls them, with the request
+  and `{ params }` (a handler that takes fewer leaves the rest), and
+  awaited whether they return a `Response` or a `Promise` of one. `next/server.js`,
+  `next/navigation.js` and the other `.js` names are the same modules.
 - The Web API is not only for apps: a program, or a package it imports,
   that uses `Response`, `Request`, `Headers`, `URL`, `URLSearchParams` or
   `FormData` gets the same classes, as Go of the program (no gonext). It
