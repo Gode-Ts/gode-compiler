@@ -157,6 +157,21 @@ async function txArrays(): Promise<void> {
   console.log("tx array one", counted[0] >= 0)
 }
 
+type ShopDatabase = Pick<PrismaClient, "$queryRaw" | "customer">
+
+async function countIn(db: ShopDatabase, tenantId: string): Promise<number> {
+  const rows = await db.$queryRaw<{ n: number }[]>(Prisma.sql`SELECT COUNT(*)::int AS n FROM "Customer" WHERE "tenantId" = ${tenantId}`)
+  return rows[0]?.n ?? 0
+}
+
+async function picked(): Promise<void> {
+  const viaRaw = await countIn(prisma, "t1")
+  const viaTx = await prisma.$transaction(async (tx) => countIn(tx, "t1"))
+  const db: ShopDatabase = prisma
+  const viaDelegate = await db.customer.count({ where: { tenantId: "t1" } })
+  console.log("picked", viaRaw === viaTx, viaRaw === viaDelegate)
+}
+
 async function errors(): Promise<void> {
   try {
     await prisma.customer.create({ data: { tenantId: "t1", email: "ana@example.com" } })
@@ -205,6 +220,7 @@ export async function main(): Promise<void> {
   await writes()
   await transactions()
   await txArrays()
+  await picked()
   await errors()
   await deletes()
   await prisma.$disconnect()

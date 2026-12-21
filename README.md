@@ -45,7 +45,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
   their literal properties (`Extract<Context, { ok: true }>`, `Exclude<Shape,
   { kind: "circle" }>`): its members that have them, or not.
 - `Partial<T>`, `Required<T>`, `Readonly<T>`, `Pick<T, "a" | "b">` and
-  `Omit<T, "a">` of the program's object types; `interface B extends A,
+  `Omit<T, "a">` of the program's object types (a `Pick` of a class, as
+  `Pick<PrismaClient, "$queryRaw" | "user">`, is the class, whose
+  instances have its methods); `interface B extends A,
   Pick<C, "x">` (generic ones too) has their properties, then its own
   (also when `A`, through the types of its properties, names `B`; an
   `interface B extends A {}` that adds nothing is `A`, so an `A` passes

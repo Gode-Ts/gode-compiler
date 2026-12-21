@@ -1419,6 +1419,13 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 			x := NonNull(c.resolveType(te.Args[0]))
 			keys := c.literalKeys(te.Args[1])
 			var t *Type = Invalid
+			if x.Kind == KStruct && x.Struct.Class != nil && keys != nil && te.Name == "Pick" {
+				// Pick<PrismaClient, "$queryRaw" | "user"> of a class: of its
+				// instances, which have its methods, as itself. Its members
+				// may not be known yet; one it has not is an error where it
+				// is read.
+				return x
+			}
 			if x.Kind == KStruct && keys != nil {
 				var fields []*Field
 				for _, f := range x.Struct.Fields {
