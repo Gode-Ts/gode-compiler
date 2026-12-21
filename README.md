@@ -510,7 +510,10 @@ Generated Go keeps TypeScript semantics where the languages differ:
   missing or null (it used to keep the value as it was).
 - The files of a program import each other by name,
   `import { listTasks } from "./lib/db"`: they share one namespace, so an
-  import may not rename a name, and a file has no default import. A type
+  import may not rename a name, and a file has no default import. What a
+  file declares and does not export is its own: two files may each keep a
+  `getSecret`, a `const TTL`, an `interface Row` or a `class Cache` (whose
+  `constructor.name` stays `Cache`); two files may not export one name. A type
   may be re-exported under another name (`export type { Ctx as
   TenantCtx } from "./ctx"`, also of a package): it is an alias of it.
   A package's file imports what another of its files re-exports from a

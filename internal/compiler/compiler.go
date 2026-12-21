@@ -200,6 +200,9 @@ func compileOnce(sources []sourceFile, cfg config.Config, srcDir string, npmDirs
 		result.Diagnostics = append(result.Diagnostics, diags...)
 		return result, linked, asked
 	}
+	// What the program's files keep to themselves, named apart.
+	private := privateClashes(files)
+	defer func() { unrename(result.Diagnostics, private) }()
 	// The monorepo's own packages are compiled with the program.
 	nProgram := len(files)
 	var gonextOriginal map[string]string
@@ -302,23 +305,32 @@ func compileOnce(sources []sourceFile, cfg config.Config, srcDir string, npmDirs
 	}
 	info, diags := check.Check(files, libs...)
 	result.Diagnostics = append(result.Diagnostics, diags...)
-	for _, ci := range info.Classes {
-		// The classes of workspace packages and routes, renamed in the
-		// program, keep their names for JavaScript.
+	// The classes of workspace packages, routes and files that keep them
+	// to themselves, renamed in the program, keep their names for
+	// JavaScript.
+	written := func(n string) (string, bool) {
+		w, ok := n, false
 		for _, names := range []map[string]string{wsNames, gonextOriginal} {
-			if written, ok := names[ci.Name]; ok {
-				ci.Written = written
+			if o, found := names[w]; found {
+				w, ok = o, true
 			}
+		}
+		if o, found := private[w]; found {
+			w, ok = o, true
+		}
+		return w, ok
+	}
+	for _, ci := range info.Classes {
+		if w, ok := written(ci.Name); ok {
+			ci.Written = w
 		}
 	}
 	for _, r := range info.ClassRefs {
-		for _, names := range []map[string]string{wsNames, gonextOriginal} {
-			if written, ok := names[r.Name]; ok {
-				r.Written = written
-			}
-			if written, ok := names[r.Extends]; ok {
-				r.ExtendsWritten = written
-			}
+		if w, ok := written(r.Name); ok {
+			r.Written = w
+		}
+		if w, ok := written(r.Extends); ok {
+			r.ExtendsWritten = w
 		}
 	}
 	if diags.HasErrors() && !cfg.EmitOnError {
