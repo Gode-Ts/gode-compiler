@@ -1599,7 +1599,8 @@ const renamed = await repo
 ```
 
 `ResultAsync.fromPromise(p, toError)` holds what the promise `p` resolves
-to, or `toError` of the error it raises; `fromSafePromise(p)` one that
+to, or `toError` of the error it raises (nothing, of a `p.then(() =>
+undefined)` returned as a `ResultAsync<void, E>`); `fromSafePromise(p)` one that
 raises none; `ResultAsync.combine([a, b] as const)` the tuple of their
 values, or the first error in their order (`combine(rs)` of an array,
 the array of them; the Results must have one error type); and

@@ -542,6 +542,11 @@ func (c *Checker) resultAsyncStatic(e *syntax.CallExpr, method string) *Type {
 			hint = x.Members[0]
 		}
 		t = c.expr(e.Args[0], hint)
+		if hint != nil && hint.Kind == KVoid && t.Kind == KNull && t.Undef {
+			// p.then(() => undefined) where a ResultAsync<void, E> is
+			// returned: a promise of nothing.
+			t = Void
+		}
 	}
 	if vt != nil {
 		c.want(e.Args[0], t, vt)
