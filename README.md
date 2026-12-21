@@ -506,6 +506,8 @@ Generated Go keeps TypeScript semantics where the languages differ:
   each parameter gets the argument at its place, `undefined` where there
   are fewer.
 - A function kept in a Record is called as `handlers.save(x)`.
+- `name.trim() || null` (of a string or a number) is `string | null`:
+  null where the value is falsy, `""`, 0 or NaN.
 - `unknown ?? d`, as `req.body.notes ?? ""`, gives `d` when the value is
   missing or null (it used to keep the value as it was).
 - The files of a program import each other by name,

@@ -594,6 +594,10 @@ func (c *Checker) binary(e *syntax.BinaryExpr, expected *Type) *Type {
 		if x.Kind == KInvalid || y.Kind == KInvalid {
 			return Invalid
 		}
+		if nx := NonNull(x); e.Op == "||" && y.Kind == KNull && (nx.Kind == KString || nx.Kind == KNumber) {
+			// name.trim() || null: null where it is "" (or 0, NaN).
+			return orNull(nx)
+		}
 		c.errorf(e.Pos, "GODE_TYPE_002", "operator %s on %s and %s is not supported; compare explicitly", e.Op, x, y)
 		return Invalid
 	case "??":
