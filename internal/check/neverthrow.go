@@ -534,7 +534,14 @@ func (c *Checker) resultAsyncStatic(e *syntax.CallExpr, method string) *Type {
 		if call, ok := e.Args[0].(*syntax.CallExpr); ok {
 			c.promiseOK[call] = true
 		}
-		t = c.expr(e.Args[0], vt)
+		hint := vt
+		if x := c.resultExpected[e]; hint == nil && x != nil && IsResultLike(x) && len(x.Members) == 2 {
+			// return ResultAsync.fromPromise((async () => { ... })(), f)
+			// of a function returning ResultAsync<T, E>: the promise is
+			// of a T, which the arrow's returns are read as.
+			hint = x.Members[0]
+		}
+		t = c.expr(e.Args[0], hint)
 	}
 	if vt != nil {
 		c.want(e.Args[0], t, vt)

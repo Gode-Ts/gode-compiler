@@ -443,7 +443,11 @@ Generated Go keeps TypeScript semantics where the languages differ:
   `r.check(v)`, or returned by an expression, `handlers.get(k)!(x)` or
   `(custom ?? fallback)(x)`, are supported, as is an arrow called where it
   is written, `(async () => { ... })()`, as `ResultAsync.fromPromise`
-  takes it.
+  takes it. Where a type is expected of its call (a `return` of a
+  function's result, or the promise of a `fromPromise` a function returns
+  as its `ResultAsync<T, E>`), its returns are read as that type, as a
+  typed callback's are: `{ activeRide: ride, drivers: [] }` beside
+  `{ activeRide: null, drivers: list }`.
 - Generic functions: `function first<T>(xs: T[]): T | undefined`. Each
   call infers the type arguments from its arguments (plain ones first,
   then object and array literals, then arrows, whose results may complete

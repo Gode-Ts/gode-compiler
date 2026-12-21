@@ -1096,7 +1096,16 @@ func (c *Checker) call0(e *syntax.CallExpr, awaited bool) *Type {
 	case *syntax.CallExpr, *syntax.AssertExpr, *syntax.IndexExpr, *syntax.ArrowFunc, *syntax.BinaryExpr:
 		// handlers.get(k)!(x), makers[i](x), f(a)(b), (async () => {
 		// ... })(), (custom ?? fallback)(x): a function value.
-		t := c.expr(e.Fn, nil)
+		var want *Type
+		if a, ok := e.Fn.(*syntax.ArrowFunc); ok && len(a.Params) == 0 && a.Result == nil && len(e.Args) == 0 {
+			if x := c.resultExpected[e]; x != nil && x.Kind != KUnknown && x.Kind != KInvalid {
+				// (async () => { ... })() where a T is expected: an arrow
+				// returning T, whose returns are read as one, as a
+				// callback's are.
+				want = &Type{Kind: KFunc, Func: &Func{Result: x, Async: a.Async}}
+			}
+		}
+		t := c.expr(e.Fn, want)
 		switch {
 		case t.Kind == KFunc:
 			return c.valueCall(e, t, awaited)
