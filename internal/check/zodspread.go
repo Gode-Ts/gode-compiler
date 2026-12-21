@@ -31,9 +31,10 @@ func zodObjectSpreads(files []*syntax.File) {
 		if len(consts) == 0 {
 			continue
 		}
+		zs := zodLocals(f)
 		syntax.Walk(f, func(n any) bool {
 			call, ok := n.(*syntax.CallExpr)
-			if !ok || len(call.Args) == 0 || !zodObjectCall(call) {
+			if !ok || len(call.Args) == 0 || !zodObjectCall(call, zs) {
 				return true
 			}
 			lit, ok := call.Args[0].(*syntax.ObjectLit)
@@ -69,14 +70,14 @@ func zodObjectSpreads(files []*syntax.File) {
 }
 
 // zodObjectCall reports z.object(...), z.strictObject(...) or
-// z.looseObject(...).
-func zodObjectCall(call *syntax.CallExpr) bool {
+// z.looseObject(...), of a name zs holds for zod's z.
+func zodObjectCall(call *syntax.CallExpr, zs map[string]bool) bool {
 	m, ok := call.Fn.(*syntax.MemberExpr)
 	if !ok {
 		return false
 	}
 	x, ok := m.X.(*syntax.Ident)
-	if !ok || x.Name != "z" {
+	if !ok || !zs[x.Name] {
 		return false
 	}
 	switch m.Name {
@@ -116,4 +117,27 @@ func lastOfEach(props []*syntax.Prop) []*syntax.Prop {
 		out = append(out, p)
 	}
 	return out
+}
+
+// zodLocals are the names f gives zod's z: z, or the name a workspace
+// gave it where another file's z is of another module (z__1).
+func zodLocals(f *syntax.File) map[string]bool {
+	zs := map[string]bool{}
+	for _, imp := range f.Imports {
+		if imp.Source != "zod" && imp.Source != "zod/v3" {
+			continue
+		}
+		if imp.Namespace != "" {
+			zs[imp.Namespace] = true
+		}
+		if imp.Default != "" {
+			zs[imp.Default] = true
+		}
+		for i, name := range imp.Names {
+			if name == "z" && i < len(imp.Locals) {
+				zs[imp.Locals[i]] = true
+			}
+		}
+	}
+	return zs
 }

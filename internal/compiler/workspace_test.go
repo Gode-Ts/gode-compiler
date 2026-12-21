@@ -375,6 +375,32 @@ func TestWorkspaceLibraryNames(t *testing.T) {
 	}
 }
 
+// TestWorkspaceZodSpreadRenamed: a zod object that spreads a const of
+// schemas reads it where the workspace named its z apart (z__1), as z
+// from "zod" in the program and from "zod/v3" in a package.
+func TestWorkspaceZodSpreadRenamed(t *testing.T) {
+	ws := t.TempDir()
+	write := func(name, content string) {
+		p := filepath.Join(ws, name)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("pnpm-workspace.yaml", "packages:\n  - \"apps/*\"\n  - \"packages/*\"\n")
+	write("packages/v3/package.json", `{"name": "@w/v3", "exports": "./src/index.ts"}`)
+	write("packages/v3/src/index.ts", "import { z } from \"zod/v3\"\nconst fields = { brand: z.enum([\"a\", \"b\"]).optional() }\nexport const Login = z.strictObject({ ...fields, email: z.string().min(3) })\n")
+	write("apps/app/src/main.ts", "import { Login } from \"@w/v3\"\nimport { z } from \"zod\"\nconst base = { name: z.string() }\nconst Person = z.object({ ...base, age: z.number() })\nexport function main(): void {\n  console.log(Login.safeParse({ email: \"ana@x\", brand: \"a\" }).success, Login.safeParse({ email: \"ana@x\", brand: \"c\" }).success, Person.safeParse({ name: \"Ana\", age: 3 }).success)\n}\n")
+	os.MkdirAll(filepath.Join(ws, "apps/app/node_modules/@w"), 0o755)
+	os.Symlink(filepath.Join("..", "..", "..", "..", "packages", "v3"), filepath.Join(ws, "apps/app/node_modules/@w", "v3"))
+	cfg := config.Default().WithPackage("main")
+	cfg.NPMRoot = filepath.Join(ws, "apps/app")
+	result := compiler.CompileDir(filepath.Join(ws, "apps/app/src"), cfg)
+	if result.Diagnostics.HasErrors() {
+		t.Fatal(result.Diagnostics.String())
+	}
+}
+
 // TestWorkspaceReExportsOnDemand: a file a package only re-exports is
 // compiled once the program uses one of its names, as a bundler leaves
 // out what is not used; one that does something when it loads is
