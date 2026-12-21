@@ -596,6 +596,11 @@ Generated Go keeps TypeScript semantics where the languages differ:
   app is built, before it serves requests; elsewhere (a gonext app, a
   program) when the program starts, after the module variables are set, in
   source order. It cannot be an async call.
+- A top-level guard, `if (manifest.isErr()) { throw manifest.error }`
+  (an if of no else whose block only throws, its condition reading names,
+  properties and `isErr()`/`isOk()`), narrows the variables after it:
+  `export const zentraModule = manifest.value`. It throws where Node's
+  does, as the first variable after it is set.
 - Dates as a locale writes them: `d.toLocaleDateString(locales?, options?)`,
   `toLocaleTimeString`, `toLocaleString` and `new Intl.DateTimeFormat(...)`
   with `.format(d)`. The options are an object literal of literal values:

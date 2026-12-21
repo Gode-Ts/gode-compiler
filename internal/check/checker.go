@@ -727,6 +727,8 @@ type namedType struct {
 
 // Check type-checks the files of one package.
 func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
+	// if (manifest.isErr()) { throw manifest.error } at the top level.
+	topLevelGuards(files)
 	c := &Checker{
 		condCtx:      map[*syntax.BinaryExpr]bool{},
 		awaitable:    map[*syntax.CallExpr]bool{},
