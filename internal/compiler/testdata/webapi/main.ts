@@ -66,6 +66,13 @@ export async function main(): Promise<void> {
   const failed = replyJson({ ok: false }, 400)
   const withCors = replyJson({ ok: true }, 200, new Headers({ "access-control-allow-origin": "*" }))
   console.log(failed.status, failed.headers.get("content-type"), await failed.text(), withCors.headers.get("access-control-allow-origin"))
+  // fetch of a port nothing listens on.
+  try {
+    await fetch("http://127.0.0.1:1/health", { method: "POST", body: "{}", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(2_000) })
+    console.log("answered")
+  } catch (error) {
+    console.log(error instanceof Error ? `${error.name}: ${error.message}` : "other")
+  }
   const redirect = Response.redirect("http://localhost/login", 303)
   console.log(redirect.status, redirect.headers.get("location"))
 }

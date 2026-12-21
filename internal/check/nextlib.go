@@ -66,6 +66,42 @@ export interface RequestInit {
   method?: string
   body?: string
   headers?: HeadersInit
+  signal?: AbortSignal
+}
+
+// AbortSignal is a signal fetch gives up on: AbortSignal.timeout(ms)'s,
+// after ms milliseconds.
+export class AbortSignal {
+  private timeoutMs: number
+
+  constructor() {
+    this.timeoutMs = -1
+  }
+
+  static timeout(ms: number): AbortSignal {
+    const s = new AbortSignal()
+    s.timeoutMs = ms
+    return s
+  }
+
+  gonextTimeout(): number {
+    return this.timeoutMs
+  }
+}
+
+// fetch sends a request with Go's net/http: what it rejects with is a
+// TypeError, "fetch failed", or a TimeoutError of its signal's timeout.
+export async function fetch(input: string | URL, init?: RequestInit): Promise<Response> {
+  const url = typeof input === "string" ? input : input.href
+  const headers = new Headers(init?.headers)
+  const out = __gonextFetch(init?.method ?? "GET", url, headers.gonextFlat(), init?.body ?? null, init?.signal?.gonextTimeout() ?? -1)
+  const got = new Headers()
+  for (let i = 3; i + 1 < out.length; i += 2) {
+    got.append(out[i], out[i + 1])
+  }
+  const response = new Response(out[2], { status: Number(out[0]), statusText: out[1] })
+  response.headers = got
+  return response
 }
 
 // Headers are the request's (read through its handle) or a list of their

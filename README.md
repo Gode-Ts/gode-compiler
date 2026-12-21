@@ -1174,6 +1174,9 @@ as a script that starts the server under tsx.
   passes on, `null` of a response with none), `response.clone()`,
   `new URLSearchParams({ tab })` and its `set`, `append` and `delete`
   (written as the browser writes them, a space as `+`),
+  `fetch(url, { method, headers, body, signal: AbortSignal.timeout(ms) })`
+  (Go's net/http, waiting without the lock; it rejects with a TypeError,
+  "fetch failed", or a TimeoutError, as Node's; a string body only),
   `text()`, `formData()`, `headers.get()`, `nextUrl.searchParams`,
   `cookies`. The methods may be consts too: `export const GET = async
   (request: Request) => ...`, an auth library's handlers, `export const

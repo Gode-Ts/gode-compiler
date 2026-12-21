@@ -15,6 +15,13 @@ const GonextPkg = "github.com/Gode-Ts/gonext"
 // nextCall writes a call of the gonext runtime: the request the program
 // reads by its handle.
 func (g *gen) nextCall(e *syntax.CallExpr, name string) string {
+	if name == "__gonextFetch" {
+		// A request, in an app as in any program.
+		g.helper("godeFetch")
+		args := g.seq(len(e.Args), func(i int) string { return g.expr(e.Args[i]) })
+		call := fmt.Sprintf("godeFetch(%s, %s)", g.fn.ctx, strings.Join(args, ", "))
+		return g.checkErr(call, &check.Func{Result: check.ArrayOf(check.String), Throws: true})
+	}
 	if g.localWeb {
 		return g.localWebCall(e, name)
 	}
@@ -303,5 +310,62 @@ func godeWebQueryKeys(search string) []string {
 		}
 	}
 	return out
+}`}
+}
+
+func init() {
+	helperDefs["godeFetch"] = helperDef{deps: []string{"godeHeld", "godeNamedError"}, imports: []string{"context", "errors", "io", "net/http", "sort", "strconv", "strings", "time"}, code: `
+// godeFetch is fetch's request: sent with net/http while the function
+// waits without its lock. It gives the status, its text, the body and the
+// headers, a name and a value each; a TypeError, "fetch failed", when it
+// cannot be sent, and a TimeoutError when timeoutMs (-1 for none) passes
+// first.
+func godeFetch(ctx context.Context, method, url string, headers []string, body *string, timeoutMs float64) ([]string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	godeWait(ctx)
+	defer godeResume(ctx)
+	if timeoutMs >= 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(timeoutMs*float64(time.Millisecond)))
+		defer cancel()
+	}
+	var reader io.Reader
+	if body != nil {
+		reader = strings.NewReader(*body)
+	}
+	req, err := http.NewRequestWithContext(ctx, strings.ToUpper(method), url, reader)
+	if err != nil {
+		return nil, &godeNamedError{name: "TypeError", msg: "fetch failed"}
+	}
+	for i := 0; i+1 < len(headers); i += 2 {
+		req.Header.Add(headers[i], headers[i+1])
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err == nil {
+		defer resp.Body.Close()
+		var data []byte
+		data, err = io.ReadAll(resp.Body)
+		if err == nil {
+			text := strings.TrimSpace(strings.TrimPrefix(resp.Status, strconv.Itoa(resp.StatusCode)))
+			out := []string{strconv.Itoa(resp.StatusCode), text, string(data)}
+			names := make([]string, 0, len(resp.Header))
+			for name := range resp.Header {
+				names = append(names, name)
+			}
+			sort.Strings(names)
+			for _, name := range names {
+				for _, v := range resp.Header[name] {
+					out = append(out, strings.ToLower(name), v)
+				}
+			}
+			return out, nil
+		}
+	}
+	if errors.Is(err, context.DeadlineExceeded) && timeoutMs >= 0 {
+		return nil, &godeNamedError{name: "TimeoutError", msg: "The operation was aborted due to timeout"}
+	}
+	return nil, &godeNamedError{name: "TypeError", msg: "fetch failed"}
 }`}
 }

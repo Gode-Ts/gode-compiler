@@ -8,4 +8,5 @@ image-bytes no-store true image-bytes image/png
 tab=ratings+%28all%29%21&tag=a%26b&tag=c%7E a&b|c~ ratings (all)!
 t9 text/plain gode null 201 1
 400 application/json {"ok":false} *
+TypeError: fetch failed
 303 http://localhost/login

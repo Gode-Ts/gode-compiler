@@ -17,6 +17,10 @@ type ActionInfo struct {
 // program's types, which throw when it does not fit.
 var NextDecode = &FuncInfo{Name: "gonext", GoName: "gonext", Type: &Func{Result: String, Throws: true}}
 
+// nextFetchThrows stands for fetch's request, which rejects when it
+// cannot be sent or its signal's timeout comes first.
+var nextFetchThrows = &FuncInfo{Name: "fetch", GoName: "godeFetch", Type: &Func{Result: ArrayOf(String), Throws: true}}
+
 var nextIntrinsics = map[string]struct {
 	params []*Type
 	result *Type
@@ -36,6 +40,9 @@ var nextIntrinsics = map[string]struct {
 	"__gonextQueryAll":    {[]*Type{String, String}, ArrayOf(String)},
 	"__gonextQueryKeys":   {[]*Type{String}, ArrayOf(String)},
 	"__gonextCtxHandle":   {nil, Number},
+	// fetch's request, sent as the function waits without its lock:
+	// status, status text, body and the headers, name and value.
+	"__gonextFetch": {[]*Type{String, String, ArrayOf(String), NullableOf(String), Number}, ArrayOf(String)},
 	// <Suspense fallback={f}>{children}</Suspense>: the boundary's
 	// fallback, and its content, rendered apart and streamed.
 	"__gonextSuspense": {[]*Type{Number, HTML, {Kind: KFunc, Func: &Func{Async: true, Result: HTML}}}, HTML},
@@ -79,6 +86,11 @@ func (c *Checker) nextCall(e *syntax.CallExpr, name string) *Type {
 		if c.fn == nil || !c.fn.async {
 			c.errorf(e.Pos, "GODE_SUBSET_001", "%s is only valid inside async functions", name)
 		}
+	case "__gonextFetch":
+		if c.fn == nil || !c.fn.async {
+			c.errorf(e.Pos, "GODE_SUBSET_001", "%s is only valid inside async functions", name)
+		}
+		c.noteCall(e.Pos, nextFetchThrows)
 	case "__gonextProps", "__gonextArg":
 		if want == nil {
 			c.errorf(e.Pos, "GODE_TYPE_002", "%s needs the type expected of it", name)

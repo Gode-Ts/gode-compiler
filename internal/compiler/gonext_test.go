@@ -50,7 +50,9 @@ func TestGonextAppRoutes(t *testing.T) {
 		`app.Route("GET", "/api/plain", GonextRoute7GET)`,
 		`app.Route("GET", "/api/tasks", GonextRoute8GET)`,
 		`app.Route("POST", "/api/tasks", GonextRoute8POST)`,
-		`app.Page("/tasks/[id]", []string{"app/layout"}, GonextPage9, GonextPage9Meta)`,
+		`app.Route("GET", "/api/upstream", GonextRoute9GET)`,
+		`app.Route("GET", "/api/upstream/slow", GonextRoute10GET)`,
+		`app.Page("/tasks/[id]", []string{"app/layout"}, GonextPage11, GonextPage11Meta)`,
 		`app.NotFound([]string{"app/layout"}, nil, nil)`,
 		`app.Action("createTask", GonextActionCreateTask)`,
 		`app.Middleware([]string{"/api/:path*"}, GonextMiddleware`,
@@ -204,6 +206,8 @@ func TestGonextServes(t *testing.T) {
 	expect("route of a handler that returns a Response", code == 204 && hdr.Get("access-control-allow-methods") == "GET, OPTIONS" && hdr.Get("x-path") == "/api/drivers", code, hdr)
 	code, _, page = do("GET", "/api/plain", "")
 	expect("route of a handler of one parameter", code == 200 && page == `{"plain":true,"method":"GET"}`, code, page)
+	code, _, page = do("GET", "/api/upstream", "")
+	expect("route that fetches", code == 200 && page == `{"status":200,"ok":true,"type":"application/json","body":"{\"apiId\":\"drivers.list\",\"method\":\"GET\",\"params\":{}}","late":"TimeoutError: The operation was aborted due to timeout","closed":"TypeError: fetch failed"}`, code, page)
 	code, _, robots := do("GET", "/robots.txt", "")
 	expect("public", code == 200 && robots == "User-agent: *\n", code, robots)
 }
