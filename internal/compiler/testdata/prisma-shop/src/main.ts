@@ -172,6 +172,14 @@ async function picked(): Promise<void> {
   console.log("picked", viaRaw === viaTx, viaRaw === viaDelegate)
 }
 
+async function nullWhere(): Promise<void> {
+  const where = { tenantId: "t1", name: null }
+  const unnamed = await prisma.customer.count({ where })
+  const data = { name: null, visits: 1 }
+  const touched = await prisma.customer.updateMany({ where: { tenantId: "t1", email: "carla@example.com" }, data })
+  console.log("null where", unnamed, touched.count)
+}
+
 async function errors(): Promise<void> {
   try {
     await prisma.customer.create({ data: { tenantId: "t1", email: "ana@example.com" } })
@@ -221,6 +229,7 @@ export async function main(): Promise<void> {
   await transactions()
   await txArrays()
   await picked()
+  await nullWhere()
   await errors()
   await deletes()
   await prisma.$disconnect()

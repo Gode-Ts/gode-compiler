@@ -750,6 +750,11 @@ func dataCovariant(src, dst *Type, depth int) bool {
 		return false
 	}
 	elem := func(s, d *Type) bool {
+		if d.Kind == KNullable && (s.Kind == KNull || Identical(s, d.Elem)) {
+			// { publishedAt: null } or { name: "Ana" } read as a
+			// { publishedAt: Date | null, name: string | null }.
+			return true
+		}
 		return Identical(s, d) || dataCovariant(s, d, depth+1) || d.Kind == KUnknown && len(d.Members) == 0 && s.Kind != KVoid ||
 			s.Kind == KFunc && d.Kind == KFunc && resultFuncFits(s.Func, d.Func) ||
 			s.Kind == KStruct && d.Kind == KRecord && RecordFields(s.Struct, d.Elem)

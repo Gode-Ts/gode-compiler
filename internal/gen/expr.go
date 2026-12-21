@@ -933,10 +933,18 @@ func (g *gen) nullCompare(x string, xt, lit *check.Type, strict, negate bool) st
 	if negate {
 		op = "!="
 	}
-	if g.goType(xt) != "any" || xt.Kind == check.KNull {
+	if g.goType(xt) != "any" {
 		return paren(x) + " " + op + " nil"
 	}
 	g.helper("godeNull")
+	if xt.Kind == check.KNull && !(strict && lit.Undef) {
+		// null, as written or held in a property of null: nil or
+		// godeNull.
+		if negate {
+			return "!godeNullish(" + x + ")"
+		}
+		return "godeNullish(" + x + ")"
+	}
 	switch {
 	case !strict && negate:
 		return "!godeNullish(" + x + ")"
@@ -1069,6 +1077,11 @@ func (g *gen) coalesce(e *syntax.BinaryExpr, t *check.Type) string {
 		g.line("%s = %s", tmp, g.valueAs(e.Y, t))
 		g.line("}")
 		return tmp
+	}
+	if xt.Kind == check.KNull {
+		// A property of null, { content: null }: always the default.
+		g.line("_ = %s", g.expr(e.X))
+		return g.valueAs(e.Y, t)
 	}
 	if xt.Kind != check.KNullable {
 		return g.expr(e.X) // never null: the default is never used

@@ -221,6 +221,14 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 			}
 			return c.unify(e.Pos, branch(e.Then, true), otherwise, expected)
 		}
+		if expected == nil {
+			if m := c.mergedDataObjects([]syntax.Expr{e.Then, e.Else}); m != nil {
+				// cond ? { at: null } : { at: "2026-01-01", by }: objects
+				// of data of different properties, one type of both.
+				expected = m
+				return c.unify(e.Pos, branch(e.Then, true), branch(e.Else, false), m)
+			}
+		}
 		then := branch(e.Then, true)
 		otherwise := branch(e.Else, false)
 		if expected == nil {
@@ -1712,8 +1720,8 @@ func (c *Checker) object(e *syntax.ObjectLit, expected *Type) *Type {
 		t := c.expr(p.Value, nil)
 		switch t.Kind {
 		case KNull:
-			c.errorf(p.Pos, "GODE_TYPE_001", "cannot infer the type of %q from null; annotate the object", p.Key)
-			t = Invalid
+			// { publishedAt: null }: a property of null, as TypeScript
+			// reads it, which passes where a T | null is read.
 		case KVoid:
 			c.errorf(p.Pos, "GODE_TYPE_002", "%q gets a function result that is nothing", p.Key)
 			t = Invalid

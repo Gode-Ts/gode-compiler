@@ -670,7 +670,12 @@ Generated Go keeps TypeScript semantics where the languages differ:
   them, optional where one leaves it out, `T | null` where one is `null`
   and another a `T`, and `[]` of the other arrays' type. A property `null`
   in one and left out in another is not supported: gode holds one missing
-  value of a property.
+  value of a property. The branches of `cond ? { at: null } : { at: "x" }` are
+  of one such type too.
+- A property `null` of an object literal without a type, `const where = {
+  tenantId, publishedAt: null }`, is of the type `null`, as TypeScript
+  reads it: the object passes where a `{ publishedAt?: Date | null }` is
+  read (a Prisma `where` or `data`), as does a `T` where a `T | null` is.
 - Assignments are also values: `while ((m = re.exec(s)) !== null)`,
   `xs[i++]`, `a = b = 0`, `++x`, `x++` and `(total += x)`, in JavaScript's
   order of evaluation and only where `&&`, `||` and `?:` reach them. The
