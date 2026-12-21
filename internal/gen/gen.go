@@ -1486,9 +1486,10 @@ func (g *gen) parallel(v *syntax.VarStmt) {
 	syms := g.info.Defs[v]
 	arr := v.Value.(*syntax.AwaitExpr).X.(*syntax.CallExpr).Args[0].(*syntax.ArrayLit)
 	for _, elem := range arr.Elems {
-		if g.info.Calls[elem.(*syntax.CallExpr)].Func.UsesModuleState {
+		if ci := g.info.Calls[elem.(*syntax.CallExpr)]; ci == nil || ci.Func == nil || ci.Func.UsesModuleState || !ci.Func.Type.Async {
 			// JavaScript interleaves these calls but never runs them at the
-			// same time; in Go they would race on module state.
+			// same time; in Go they would race on module state. A call
+			// giving a ResultAsync holds its Result already.
 			g.groups--
 			for i, elem := range arr.Elems {
 				sym := syms[i]

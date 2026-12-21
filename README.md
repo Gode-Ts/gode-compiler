@@ -714,6 +714,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
   `[rows, total]`): the first error ends the rest through the context.
   `ResultAsync.fromPromise(Promise.all([f(), g()]), toError)` runs them so
   too, its value the tuple of their results and its error the first one.
+  A call that gives a `ResultAsync`, as `bus.execute<T>(...)`, is one of
+  them too, read as `await` reads it, as its `Result`; such calls run one
+  after another, as they hold their `Result` already.
   A callback that changes what it does not declare (assigns it, pushes to
   it, calls a method or a function value) runs on one element after
   another instead, in order, where Node interleaves them at each await.

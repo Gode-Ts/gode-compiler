@@ -3163,7 +3163,9 @@ func (c *Checker) parallelVar(v *syntax.VarStmt) {
 		if !ok {
 			c.errorf(elem.ExprPos(), "GODE_SUBSET_001", "Promise.all elements must be calls to async functions")
 		} else {
-			t = c.call(elemCall, true)
+			// A call of an async function, or one giving a ResultAsync,
+			// as await reads it: its Result.
+			t = c.awaitCall(elemCall)
 		}
 		syms[i] = &Symbol{Name: v.Names[i], GoName: goLocal(v.Names[i]), Kind: SymLocal, Type: t, Const: v.Const}
 	}

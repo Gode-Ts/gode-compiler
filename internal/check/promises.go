@@ -57,8 +57,12 @@ func (c *Checker) promiseAllAs(call *syntax.CallExpr, tuple bool) *Type {
 				c.errorf(el.ExprPos(), "GODE_SUBSET_001", "Promise.all elements must be calls to async functions")
 				continue
 			}
-			t := c.call(ec, true)
-			c.Info.Types[ec] = t
+			// A call of an async function, or one giving a ResultAsync,
+			// as await reads it: its Result.
+			t := c.awaitCall(ec)
+			if _, set := c.Info.Types[ec]; !set {
+				c.Info.Types[ec] = t
+			}
 			info.Calls = append(info.Calls, ec)
 			results = append(results, t)
 			switch {
