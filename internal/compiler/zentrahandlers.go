@@ -238,6 +238,13 @@ func zentraHandlerClass(f *syntax.File, cd *syntax.ClassDecl, call *syntax.CallE
 		return false
 	}
 	need["handler"] = true
+	result := zentraHandlerResult(f, cd)
+	// What execute's value is read as: undefined of a handler of nothing,
+	// ZentraCommandHandlerBase<C, void>, which gives no value.
+	value := "(value): unknown => value"
+	if result != nil && result.Kind == syntax.TypeName && (result.Name == "void" || result.Name == "undefined") {
+		value = "(): unknown => undefined"
+	}
 	src := fmt.Sprintf(`const __zentraHandler = {
   parse: (input: unknown): __ZentraHandlerResult<unknown, Error> => {
     if (input instanceof %[1]s) {
@@ -246,16 +253,15 @@ func zentraHandlerClass(f *syntax.File, cd *syntax.ClassDecl, call *syntax.CallE
     const parsed = %[1]s.create(input)
     return parsed.isOk() ? __zentraOk(parsed.value) : __zentraErr(parsed.error)
   },
-  execute: (handler: unknown, input: unknown): __ZentraResultAsync<unknown, Error> => (handler as %[2]s).execute(input as %[1]s).map((value): unknown => value),
+  execute: (handler: unknown, input: unknown): __ZentraResultAsync<unknown, Error> => (handler as %[2]s).execute(input as %[1]s).map(%[3]s),
   isHandler: (value: unknown): boolean => value instanceof %[2]s,
 }
-`, handles, cd.Name)
+`, handles, cd.Name, value)
 	written := zentraParse(f, src, cd.Pos, nil)
 	opts.Props = append(opts.Props, written.Stmts[0].(*syntax.VarStmt).Value.(*syntax.ObjectLit).Props...)
 	if glue := zentraClassGlue(f, cd); glue != nil {
 		opts.Props = append(opts.Props, &syntax.Prop{Pos: cd.Pos, Key: "gode", Value: glue})
 	}
-	result := zentraHandlerResult(f, cd)
 	if result == nil {
 		return false
 	}

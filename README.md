@@ -1819,7 +1819,8 @@ Zentra or of a package that depends on `@zentra-os/decorators`; and
 `ZentraHandlerRuntime.run(Handler,
 ...)` returns `ResultAsync<R, Error>` of the handler's own `R` (from
 `ZentraCommandHandlerBase<C, R>`, `ZentraQueryHandlerBase<Q, R>` or the
-`Result` its `execute` returns). `run` resolves the handler's providers
+`Result` its `execute` returns; `R` may be `void`, of a command that
+gives no value). `run` resolves the handler's providers
 (classes, `useClass`, `useValue`, `useFactory`, typed tokens, strings,
 symbols, singletons and transient ones; an `inject` array or a named one,
 whose names must follow the constructor's parameters, as in Zentra),

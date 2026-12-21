@@ -1,8 +1,8 @@
-CreateNoteCommandHandler
+CreateNoteCommandHandler,ClearNotesCommandHandler
 ListNoteQueryHandler
 notes.create-note command manual CreateNoteCommand
 notes.list-note query schedule
-CreateNoteCommandHandler
+CreateNoteCommandHandler,ClearNotesCommandHandler
 ListNoteQueryHandler
 CreateNoteCommandHandler
 none
@@ -14,7 +14,8 @@ Error: db down
 ZentraHandlerNotFoundError: Zentra handler "notes.missing" was not found
 n1,n2
 [{"id":"n1","tenantId":"t1","title":"Hola"}]
-CreateNoteCommandHandler
+true n2
+CreateNoteCommandHandler,ClearNotesCommandHandler
 ListNoteQueryHandler
 Zentra command handler "notes.create-note" is registered more than once
 ZentraModuleMetadataError: Missing ZentraModule metadata for PlainModule
