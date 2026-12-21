@@ -79,6 +79,17 @@ var unitless = map[string]bool{
 	"strokeDasharray": true, "strokeDashoffset": true, "strokeMiterlimit": true, "strokeOpacity": true, "strokeWidth": true,
 }
 
+// unitlessLiteral is unitless written as a Go map's entries, for the
+// helper that writes a style read as the program runs.
+func unitlessLiteral() string {
+	names := make([]string, 0, len(unitless))
+	for n := range unitless {
+		names = append(names, strconv.Quote(n)+": true")
+	}
+	sort.Strings(names)
+	return strings.Join(names, ", ")
+}
+
 var upper = regexp.MustCompile(`([A-Z])`)
 
 // cssName is a style property as CSS names it: fontSize is font-size,
@@ -345,6 +356,27 @@ func (g *gen) jsxStyle(w *jsxWriter, v syntax.Expr) {
 			g.jsxStyleObject(w, g.expr(v), t)
 			return
 		}
+		if t := g.typeOf(v); check.StyleRecord(check.NonNull(t)) {
+			// style={toneStyle(status)}, a CSSProperties: its properties
+			// as the program wrote them, read as it runs.
+			g.helper("godeStyleRecord")
+			g.use("strings")
+			attr := g.temp()
+			g.line("%s := \"\"", attr)
+			x := g.expr(v)
+			if t.Kind == check.KNullable {
+				g.line("if %s != nil {", x)
+				x = g.narrowTo(x, t, t.Elem)
+			} else {
+				g.line("{")
+			}
+			g.line("if css := godeStyleRecord(%s); css != \"\" {", x)
+			g.line("%s = %s + godeEscHTML(css) + %s", attr, strconv.Quote(` style="`), strconv.Quote(`"`))
+			g.line("}")
+			g.line("}")
+			w.code(attr)
+			return
+		}
 		g.jsxAttrValue(w, "style", "style", g.expr(v), g.typeOf(v), false)
 		return
 	}
@@ -467,6 +499,60 @@ func (g *gen) htmlNullable(x string, t *check.Type) string {
 }
 
 func init() {
+	helperDefs["godeStyleRecord"] = helperDef{imports: []string{"strings"}, deps: []string{"godeRecord", "godeCSSNum", "godeEscHTML"}, code: `
+// godeStyleRecord is the CSS of a style held in a Record, as React writes
+// it: each property in order, but those null, true or false, or "".
+func godeStyleRecord[T any](r *godeRecord[T]) string {
+	var parts []string
+	for _, k := range r.keys {
+		v, ok := r.Lookup(k)
+		if !ok {
+			continue
+		}
+		var css string
+		switch v := any(v).(type) {
+		case string:
+			if v == "" {
+				continue
+			}
+			css = strings.TrimSpace(v)
+		case float64:
+			unit := "px"
+			if godeUnitless[k] || strings.HasPrefix(k, "--") {
+				unit = ""
+			}
+			css = godeCSSNum(v, unit)
+		default:
+			continue
+		}
+		parts = append(parts, godeCSSName(k)+":"+css)
+	}
+	return strings.Join(parts, ";")
+}
+
+// godeCSSName is a style property as CSS names it: fontSize is
+// font-size, msTransform -ms-transform.
+func godeCSSName(p string) string {
+	if strings.HasPrefix(p, "--") {
+		return p
+	}
+	var b strings.Builder
+	for _, r := range p {
+		if r >= 'A' && r <= 'Z' {
+			b.WriteByte('-')
+			r += 'a' - 'A'
+		}
+		b.WriteRune(r)
+	}
+	s := b.String()
+	if strings.HasPrefix(s, "ms-") {
+		s = "-" + s
+	}
+	return s
+}
+
+var godeUnitless = map[string]bool{` + unitlessLiteral() + `}
+`}
 	helperDefs["godeCSSNum"] = helperDef{deps: []string{"godeNumStr"}, code: `
 // godeCSSNum is a number in a style, with its unit unless it is 0.
 func godeCSSNum(n float64, unit string) string {

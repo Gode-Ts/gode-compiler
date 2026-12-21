@@ -20,7 +20,7 @@ func IsHTML(t *Type) bool { return t != nil && t.Kind == KString && t.HTML }
 // reactExports are what the program may import of react and
 // react-dom/server.
 var reactExports = map[string]map[string]bool{
-	"react":            {"ReactNode": true, "ReactElement": true, "JSX": true, "Suspense": true},
+	"react":            {"ReactNode": true, "ReactElement": true, "JSX": true, "Suspense": true, "CSSProperties": true},
 	"react-dom/server": {"renderToStaticMarkup": true},
 }
 
@@ -61,7 +61,7 @@ func (c *Checker) jsxAttr(e *syntax.JSXElement, a *syntax.JSXAttr) {
 	case "style":
 		lit, ok := a.Value.(*syntax.ObjectLit)
 		if !ok {
-			if t := c.expr(a.Value, nil); NonNull(t).Kind != KString && t.Kind != KInvalid && !StyleObject(t) {
+			if t := c.expr(a.Value, nil); NonNull(t).Kind != KString && t.Kind != KInvalid && !StyleObject(t) && !StyleRecord(NonNull(t)) {
 				c.errorf(a.Value.ExprPos(), "GODE_SUBSET_001", "style is an object literal, as style={{ color: \"red\" }}, an object of strings and numbers, as style={styles.page}, or a string")
 			}
 			return
@@ -367,6 +367,33 @@ func (c *Checker) jsxSuspense(e *syntax.JSXElement) *Type {
 	c.expr(call, nil)
 	c.Info.JSX[e] = &JSXInfo{Call: call}
 	return HTML
+}
+
+// CSSProperties is React's CSSProperties: a Record of strings and
+// numbers, which keeps the order its properties are written in.
+var CSSProperties = RecordOf(&Type{Kind: KUnknown, Members: []*Type{String, Number}})
+
+// StyleRecord reports a Record a style can be read from, as a
+// CSSProperties: its values strings, numbers, or either.
+func StyleRecord(t *Type) bool {
+	if t.Kind != KRecord {
+		return false
+	}
+	switch e := t.Elem; e.Kind {
+	case KString, KNumber:
+		return true
+	case KUnknown:
+		if len(e.Members) == 0 {
+			return false
+		}
+		for _, m := range e.Members {
+			if m.Kind != KString && m.Kind != KNumber {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }
 
 // StyleObject reports an object type a style can be read from, as

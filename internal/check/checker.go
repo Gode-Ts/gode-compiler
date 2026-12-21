@@ -1841,6 +1841,9 @@ func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 		return c.dateFormatType()
 	case "React.ReactNode", "ReactNode", "JSX.Element", "React.JSX.Element", "React.ReactElement", "ReactElement":
 		return HTML
+	case "React.CSSProperties", "CSSProperties":
+		// A style: its properties, strings and numbers, in their order.
+		return CSSProperties
 	case "RegExpMatchArray", "RegExpExecArray":
 		return MatchArray
 	case "never":
