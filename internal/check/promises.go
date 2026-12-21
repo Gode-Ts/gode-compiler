@@ -18,10 +18,20 @@ type PromiseAllInfo struct {
 	Arrow  *syntax.ArrowFunc
 	Elem   *Type // of Array
 	Result *Type // of each call
+	// Tuple is the type of Promise.all([f(), g()]) of calls of results of
+	// different types: a tuple of them, each call's result its own.
+	Tuple  *Type
 	Shared bool
 }
 
 func (c *Checker) promiseAll(call *syntax.CallExpr) *Type {
+	return c.promiseAllAs(call, false)
+}
+
+// promiseAllAs is promiseAll; with tuple, Promise.all([f(), g()]) is a
+// tuple of their results also when they are of one type, as TypeScript
+// reads it.
+func (c *Checker) promiseAllAs(call *syntax.CallExpr, tuple bool) *Type {
 	fail := func(msg string) *Type {
 		c.errorf(call.Pos, "GODE_SUBSET_001", "%s", msg)
 		c.args(call.Args)
@@ -36,6 +46,8 @@ func (c *Checker) promiseAll(call *syntax.CallExpr) *Type {
 		if len(a.Elems) == 0 {
 			return fail("Promise.all needs calls of async functions")
 		}
+		var results []*Type
+		differ := false
 		for _, el := range a.Elems {
 			ec, ok := el.(*syntax.CallExpr)
 			if !ok {
@@ -46,15 +58,29 @@ func (c *Checker) promiseAll(call *syntax.CallExpr) *Type {
 			t := c.call(ec, true)
 			c.Info.Types[ec] = t
 			info.Calls = append(info.Calls, ec)
+			results = append(results, t)
 			switch {
 			case info.Result == nil:
 				info.Result = t
 			case !Identical(t, info.Result) && t.Kind != KInvalid:
-				c.errorf(el.ExprPos(), "GODE_SUBSET_001", "Promise.all of results of different types is only supported as const [a, b] = await Promise.all([...])")
+				differ = true
 			}
 		}
 		if info.Result == nil {
 			return Invalid
+		}
+		if differ || tuple && len(results) > 1 {
+			// [rows, total]: a tuple of the results.
+			for i, r := range results {
+				if r.Kind == KVoid {
+					c.errorf(info.Calls[i].Pos, "GODE_SUBSET_001", "Promise.all of results of different types needs calls that return values")
+					return Invalid
+				}
+			}
+			info.Tuple = TupleOf(results...)
+			c.Info.PromiseAll[call] = info
+			c.Info.Types[call] = info.Tuple
+			return info.Tuple
 		}
 	case *syntax.CallExpr:
 		m, ok := a.Fn.(*syntax.MemberExpr)

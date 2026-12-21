@@ -38,6 +38,9 @@ func (g *gen) promiseAll(pa *check.PromiseAllInfo) string {
 			gctx = fmt.Sprintf("gctx%d", g.groups)
 		}
 	}
+	if pa.Tuple != nil {
+		return g.promiseAllTuple(pa, shared, group, gctx, saved)
+	}
 	if pa.Arrow == nil {
 		if !void {
 			g.line("%s := make(%s, %d)", res, g.goType(check.ArrayOf(pa.Result)), len(pa.Calls))
@@ -162,4 +165,43 @@ func (g *gen) branch(parent string) {
 	if parent != "" {
 		g.line("defer godeJSBranch(%s)()", parent)
 	}
+}
+
+// promiseAllTuple is Promise.all([f(), g()]) of calls of results of
+// different types: each in its own branch, or one after another when they
+// share state, the first error raised; a tuple of their results.
+func (g *gen) promiseAllTuple(pa *check.PromiseAllInfo, shared bool, group, gctx, saved string) string {
+	vals := make([]string, len(pa.Calls))
+	for i := range pa.Calls {
+		vals[i] = g.temp()
+		g.line("var %s %s", vals[i], g.goType(pa.Tuple.Members[i]))
+	}
+	if shared {
+		for i, ec := range pa.Calls {
+			g.line("%s = %s", vals[i], g.valueAs(ec, pa.Tuple.Members[i]))
+		}
+	} else {
+		g.line("%s, %s := errgroup.WithContext(%s)", group, gctx, saved)
+		parent := g.branchParent()
+		if g.locking {
+			g.helper("godeHeld")
+			g.line("godeBranches(%s, %d)", saved, len(pa.Calls))
+		}
+		for i, ec := range pa.Calls {
+			g.line("%s.Go(func() error {", group)
+			g.branch(parent)
+			g.branchHeld(gctx)
+			g.fn.ctx = gctx
+			call, args := g.callParts(ec)
+			g.fn.ctx = saved
+			g.line("var err error")
+			g.line("%s, err = %s(%s)", vals[i], call, args)
+			g.line("return err")
+			g.line("})")
+		}
+		g.groupWait(saved, group)
+	}
+	res := g.temp()
+	g.line("%s := %s", res, g.tupleLit(vals, pa.Tuple))
+	return res
 }

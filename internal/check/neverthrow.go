@@ -209,6 +209,11 @@ func (c *Checker) resultFn(e *syntax.CallExpr, name string) *Type {
 		}
 	}
 	t := c.expr(e.Args[0], nil)
+	if u, ok := e.Args[0].(*syntax.NullLit); ok && u.Undefined && name == "ok" {
+		// ok(undefined): a Result of nothing, Result<void, never>, which
+		// a Result<void, E> takes.
+		return resultLike(async, Void, Never)
+	}
 	if t.Kind == KNull || t.Kind == KVoid {
 		c.errorf(e.Args[0].ExprPos(), "GODE_TYPE_001", "cannot infer the type of %s(...); give the Result a type", name)
 		return Invalid
@@ -519,10 +524,18 @@ func (c *Checker) resultAsyncStatic(e *syntax.CallExpr, method string) *Type {
 			et = c.resolveType(e.TypeArgs[1])
 		}
 	}
-	if call, ok := e.Args[0].(*syntax.CallExpr); ok {
-		c.promiseOK[call] = true
+	var t *Type
+	if call, ok := e.Args[0].(*syntax.CallExpr); ok && isPromiseAll(call.Fn) {
+		// fromPromise(Promise.all([a(), b()]), f): the calls run as an
+		// awaited Promise.all runs them, the first error raised.
+		t = c.promiseAllAs(call, true)
+		c.Info.Types[call] = t
+	} else {
+		if call, ok := e.Args[0].(*syntax.CallExpr); ok {
+			c.promiseOK[call] = true
+		}
+		t = c.expr(e.Args[0], vt)
 	}
-	t := c.expr(e.Args[0], vt)
 	if vt != nil {
 		c.want(e.Args[0], t, vt)
 	} else {

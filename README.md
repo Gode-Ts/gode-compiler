@@ -690,7 +690,10 @@ Generated Go keeps TypeScript semantics where the languages differ:
   an `errgroup`, unless they touch module state. So do
   `await Promise.all(xs.map(async (x) => ...))` (or `xs.map(f)`, or
   `(x) => f(x)`) and `await Promise.all([f(a), f(b)])`, read as an array of
-  results in order: the first error ends the rest through the context.
+  results in order (a tuple when they are of different types, as
+  `[rows, total]`): the first error ends the rest through the context.
+  `ResultAsync.fromPromise(Promise.all([f(), g()]), toError)` runs them so
+  too, its value the tuple of their results and its error the first one.
   A callback that changes what it does not declare (assigns it, pushes to
   it, calls a method or a function value) runs on one element after
   another instead, in order, where Node interleaves them at each await.
@@ -1445,7 +1448,8 @@ error, and `ok(v)`, `err(e)`, `isOk`, `isErr`, `value` and `error` (after
 `_unsafeUnwrap` and `_unsafeUnwrapErr` do what neverthrow does. Where a
 `Result` is expected, `ok(v)` and `err(e)` are checked against it, and the
 branches of `c ? ok(a) : err(b)` make one `Result`; `ok(undefined)` is a
-`Result<void, E>`.
+`Result<void, E>`, also where no `Result` is expected (as the result of an
+`andThen` callback), `Result<void, never>` there.
 
 A `ResultAsync<T, E>` is a promise of a `Result`. gode runs async code in
 order, so it holds the `Result` it settles to: `okAsync(v)` and
