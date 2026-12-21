@@ -215,8 +215,10 @@ func (c *Checker) progGenericCall(e *syntax.CallExpr, tmpl *FuncInfo, awaited bo
 	if awaited && c.awaitExpected[e] != nil {
 		exp = c.awaitExpected[e]
 	}
-	if exp != nil && fd.Result != nil && !fd.Async {
-		// What the call is expected to return infers the rest.
+	if exp != nil && fd.Result != nil && (!fd.Async || awaited) {
+		// What the call is expected to return infers the rest: of an
+		// awaited async one (await request.json() as Body), what its
+		// Promise resolves to.
 		open := map[string]bool{}
 		for name := range vars {
 			if bind[name] == nil {

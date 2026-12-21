@@ -1156,7 +1156,9 @@ as a script that starts the server under tsx.
 - `route.ts` exports `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD` and
   `OPTIONS`, of `(request: Request | NextRequest, { params })`, returning
   a `Response` or `NextResponse` (`NextResponse.json(data, { status })`,
-  `new Response(body, init)`, `Response.redirect`). `request.json<T>()`,
+  `new Response(body, init)`, `Response.redirect`). `request.json<T>()`
+  (or `request.json()` typed by what reads it: `(await request.json()) as
+  Body`, `const body: Body = await request.json()`), `request.clone()`,
   `text()`, `formData()`, `headers.get()`, `nextUrl.searchParams`,
   `cookies`. The methods may be consts too: `export const GET = async
   (request: Request) => ...`, an auth library's handlers, `export const

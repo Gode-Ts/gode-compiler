@@ -14,6 +14,24 @@ async function handle(request: Request): Promise<Response> {
   return Response.json({ created: body.title, method: request.method }, { status: 201 })
 }
 
+interface LoginBody {
+  email?: string
+  password?: string
+}
+
+// await request.json() typed by what reads it: an as, or an annotation.
+async function login(request: Request): Promise<string> {
+  const copy = request.clone()
+  let body: LoginBody
+  try {
+    body = (await request.json()) as LoginBody
+  } catch {
+    return "invalid"
+  }
+  const again: { email?: string } = await copy.json()
+  return `${body.email ?? "-"}/${body.password ? "***" : "-"}/${again.email ?? "-"}`
+}
+
 export async function main(): Promise<void> {
   const r = toErrorResponse(new Error("no such alert"))
   console.log(r.status, r.ok, r.headers.get("content-type"), await r.text())
@@ -23,6 +41,8 @@ export async function main(): Promise<void> {
   console.log(created.status, created.headers.get("content-type"), JSON.stringify(await created.json<{ created: string; method: string }>()))
   const url = new URL("/alerts?tenant=t1&tag=a&tag=b#top", "http://localhost:3000")
   console.log(url.href, url.pathname, url.searchParams.get("tenant"), url.searchParams.getAll("tag").join(","), url.hash)
+  console.log(await login(new Request("http://localhost/login", { method: "POST", body: JSON.stringify({ email: "a@b.c", password: "x" }) })))
+  console.log(await login(new Request("http://localhost/login", { method: "POST", body: "{nope" })))
   const redirect = Response.redirect("http://localhost/login", 303)
   console.log(redirect.status, redirect.headers.get("location"))
 }

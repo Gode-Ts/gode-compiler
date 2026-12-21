@@ -286,6 +286,15 @@ export class Request {
   async formData(): Promise<FormData> {
     return FormData.gonextOf(this.handle)
   }
+
+  // clone is the same request: gonext reads the body once and keeps it,
+  // so both can read it.
+  clone(): Request {
+    const r = new Request(this.url, { method: this.method, body: this.bodyText })
+    r.handle = this.handle
+    r.headers = this.headers
+    return r
+  }
 }
 
 export type RequestCookie = {

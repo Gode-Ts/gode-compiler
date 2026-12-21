@@ -2,4 +2,6 @@
 200 true text/plain;charset=UTF-8 hola
 201 application/json {"created":"Disk","method":"POST"}
 http://localhost:3000/alerts?tenant=t1&tag=a&tag=b#top /alerts t1 a,b #top
+a@b.c/***/a@b.c
+invalid
 303 http://localhost/login
