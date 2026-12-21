@@ -1159,6 +1159,19 @@ func (c *Checker) typeQuery(te *syntax.TypeExpr) *Type {
 		if t := c.literalType(top.stmt.Value); t != nil {
 			return t
 		}
+		if top.stmt.Const && !top.done && !top.busy && pureLiteral(top.stmt.Value, 0) {
+			// typeof subjectTypes, of const subjectTypes = { employee:
+			// "employee" } as const: declared now, as it reads nothing.
+			top.busy = true
+			savedPath, savedScope, savedFn := c.path, c.scope, c.fn
+			c.path, c.scope, c.fn = top.path, c.module, nil
+			c.moduleVar(top.stmt)
+			c.path, c.scope, c.fn = savedPath, savedScope, savedFn
+			top.busy, top.done = false, true
+			if sym := c.module.syms[te.Name]; sym != nil && sym.Type != nil {
+				return sym.Type
+			}
+		}
 		c.errorf(te.Pos, "GODE_TYPE_001", "typeof is supported of a zod schema declared at the top level, or of a variable in scope; give %s a type", te.Name)
 		return Invalid
 	}
@@ -1169,6 +1182,39 @@ func (c *Checker) typeQuery(te *syntax.TypeExpr) *Type {
 		return sym.Type
 	}
 	return Invalid
+}
+
+// pureLiteral reports whether e is made of literals only: strings,
+// numbers, booleans, null, and arrays and objects of them, as const or
+// not.
+func pureLiteral(e syntax.Expr, depth int) bool {
+	if depth > 8 {
+		return false
+	}
+	switch x := e.(type) {
+	case *syntax.StringLit, *syntax.NumberLit, *syntax.BoolLit, *syntax.NullLit:
+		return true
+	case *syntax.UnaryExpr:
+		_, num := x.X.(*syntax.NumberLit)
+		return x.Op == "-" && num
+	case *syntax.AssertExpr:
+		return x.Op == "const" && pureLiteral(x.X, depth+1)
+	case *syntax.ArrayLit:
+		for _, el := range x.Elems {
+			if !pureLiteral(el, depth+1) {
+				return false
+			}
+		}
+		return true
+	case *syntax.ObjectLit:
+		for _, p := range x.Props {
+			if p.Spread || p.KeyExpr != nil || !pureLiteral(p.Value, depth+1) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }
 
 // declareSchema declares a top-level schema before the other module

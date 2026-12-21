@@ -540,7 +540,10 @@ Generated Go keeps TypeScript semantics where the languages differ:
   each: gode compiles the modules with the program, which loads them as it
   starts. A non-async arrow annotated to return `Promise<T>` is async, as
   a function declared so is; `typeof VERSION` of a top-level const with a
-  type, or a literal, is its type.
+  type, or a literal, is its type, as is `typeof subjectTypes` of a const
+  of literals only (`{ employee: "employee" } as const`), so
+  `(typeof subjectTypes)[keyof typeof subjectTypes]` is the union of its
+  values.
 - `import("./types").Row` and `import("pkg").Box<T>` as types, and
   `export type * from "./types"`. Type arguments of a tagged template,
   ``db.$queryRaw<Row[]>`...` ``, may span lines.
