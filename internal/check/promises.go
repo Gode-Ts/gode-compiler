@@ -166,6 +166,13 @@ func (c *Checker) awaitBody(e *syntax.ArrowFunc, always bool) {
 
 // asyncCallee reports whether e calls an async function of the program.
 func (c *Checker) asyncCallee(e *syntax.CallExpr) bool {
+	if m, ok := e.Fn.(*syntax.MemberExpr); ok && !m.Optional && (m.Name == "then" || m.Name == "catch" || m.Name == "finally") {
+		// db.findMany(...).then((rows) => ...): a promise of the async
+		// call it follows.
+		if x, ok := m.X.(*syntax.CallExpr); ok && c.asyncCallee(x) {
+			return true
+		}
+	}
 	if m, ok := e.Fn.(*syntax.MemberExpr); ok && !m.Optional {
 		// this.renderPage(id), repo.load(id): an async method, or a
 		// property holding an async function.

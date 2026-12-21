@@ -810,7 +810,9 @@ first: the function gets what it resolves to.
   `return f()`; elsewhere it must be awaited. A function that returns a
   `Promise` without being `async` is async (`function unwrap<T>(r):
   Promise<T> { return r.match(...) }`), and so is an arrow `() => f()` of an
-  async `f` in an async function or where an async function is expected.
+  async `f` in an async function or where an async function is expected,
+  also when it goes on with `then`, `catch` or `finally`
+  (`({ skip, take }) => db.findMany({ skip, take }).then((rows) => ...)`).
   `then` and `catch` take one function.
 - Static methods can be generic: `static json<T>(data: T): Response`.
 - Tuples (`[number, number]`, `[string, T][]`, `[string, number?]`, up to 8
