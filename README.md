@@ -784,7 +784,8 @@ first: the function gets what it resolves to.
   order, so a promise is what it resolves to, or the error it raises where
   it is made: `Promise.reject(e)` raises `e` (`Promise.reject(e) as never`
   passes as any value), `p.then(f)` is `f` of `p`'s value (and of what `f`'s
-  promise resolves to), `p.catch(f)` is `f` of `p`'s error, if any, and
+  promise resolves to), `p.catch(f)` is `f` of `p`'s error, if any (a
+  `Promise<void>`'s may give `undefined`: `audit().catch(() => undefined)`), and
   `p.finally(f)` runs `f` after `p`. A call of an async function needs no
   `await` where its promise is consumed so: `f().then(...)`,
   `Promise.resolve(f())`, `ResultAsync.fromPromise(f(), toError)` and

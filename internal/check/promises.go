@@ -532,6 +532,10 @@ func (c *Checker) promiseMethod(e *syntax.CallExpr, m *syntax.MemberExpr, recv *
 		if j, ok := joinResultTypes(recv, res); ok {
 			return j
 		}
+		if recv.Kind == KVoid && res.Kind == KNull && res.Undef {
+			// audit(...).catch(() => undefined): nothing either way.
+			return Void
+		}
 		c.errorf(e.Pos, "GODE_TYPE_002", "catch: the value %s and what the function gives, %s, have no type in common", recv, res)
 		return Invalid
 	}
