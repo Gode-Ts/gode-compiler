@@ -404,8 +404,12 @@ func (g *gen) ident(e *syntax.Ident) string {
 				return "godeAsOr[" + g.goType(sym.Type) + "](" + sym.GoName + ")"
 			}
 			if ci := check.ClassOf(sym.Type); ci != nil && ci.Hierarchy() {
-				// client instanceof Failure, of Client | Error.
-				return sym.GoName + ".(godeIs" + ci.GoName + ").godeAs" + ci.GoName + "()"
+				// client instanceof Failure, of Client | Error, or value
+				// instanceof File, of string | Blob: the instance as the
+				// class it was made of, which the union may hold as its
+				// base.
+				g.helper("godeSelfOf")
+				return "godeSelfOf(" + sym.GoName + ").(godeIs" + ci.GoName + ").godeAs" + ci.GoName + "()"
 			}
 			// s.kind === "circle": the member's struct.
 			return sym.GoName + ".(" + g.goType(sym.Type) + ")"
@@ -790,8 +794,9 @@ func (g *gen) binary(e *syntax.BinaryExpr) string {
 			// handler instanceof C of a port: the instance it was made of.
 			return g.instanceOfAny(g.instanceSrc(x, xt), func(k *check.ClassInfo) bool { return k == ci })
 		}
-		if xt.Kind == check.KUnknown || (check.MixedError(check.NonNull(xt)) != nil || check.ClassOrRecord(check.NonNull(xt))) && check.IsMixedUnion(check.NonNull(xt)) {
-			// An unknown (or a client | Error) is one where Go holds one.
+		if xt.Kind == check.KUnknown || check.IsMixedUnion(check.NonNull(xt)) {
+			// An unknown, or a mixed union, client | Error or string |
+			// File, is one where Go holds one.
 			if ci == nil {
 				return fmt.Sprintf("func() bool { _, ok := %s.(error); return ok }()", x)
 			}
@@ -932,6 +937,14 @@ func (g *gen) equality(e *syntax.BinaryExpr) string {
 		}
 	}
 	v := g.operands(e)
+	if g.goType(x) == "any" && g.goType(y) != "any" && (x.Kind != check.KUnknown || y.Kind != check.KUnknown) {
+		// An unknown, or a mixed union, string | File, held as any:
+		// compared with a value of the primitive's own type.
+		return v[0] + " " + op + " any(" + g.typedConst(v[1], y) + ")"
+	}
+	if g.goType(y) == "any" && g.goType(x) != "any" && (x.Kind != check.KUnknown || y.Kind != check.KUnknown) {
+		return "any(" + g.typedConst(v[0], x) + ") " + op + " " + v[1]
+	}
 	if x.Kind == check.KUnknown && y.Kind != check.KUnknown {
 		// Go compares the any with a value of the primitive's own type:
 		// numbers are float64, as unknown values hold them.

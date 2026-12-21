@@ -53,20 +53,26 @@ func TestWebAPIOutsideGonext(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds a Go program")
 	}
-	src, err := os.ReadFile(filepath.Join("testdata", "webapi", "main.ts"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want, _ := os.ReadFile(filepath.Join("testdata", "webapi", "main.out"))
-	result := compileFiles(t, map[string]string{"main.ts": string(src)})
-	if result.Diagnostics.HasErrors() {
-		t.Fatal(result.Diagnostics.String())
-	}
-	if strings.Contains(result.Go, "gonext") && strings.Contains(result.Go, "github.com/Gode-Ts/gonext") {
-		t.Error("the program imports gonext: it is not a Next.js app")
-	}
-	if got := buildAndRun(t, t.TempDir(), result); !bytes.Equal(got, want) {
-		t.Errorf("output differs\n--- node\n%s--- go\n%s", want, got)
+	// webfiles: Blob, File and FormData's values of either; webstrings:
+	// string | File and objects with a toString() written in strings.
+	for _, dir := range []string{"webapi", "webfiles", "webstrings"} {
+		t.Run(dir, func(t *testing.T) {
+			src, err := os.ReadFile(filepath.Join("testdata", dir, "main.ts"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, _ := os.ReadFile(filepath.Join("testdata", dir, "main.out"))
+			result := compileFiles(t, map[string]string{"main.ts": string(src)})
+			if result.Diagnostics.HasErrors() {
+				t.Fatal(result.Diagnostics.String())
+			}
+			if strings.Contains(result.Go, "gonext") && strings.Contains(result.Go, "github.com/Gode-Ts/gonext") {
+				t.Error("the program imports gonext: it is not a Next.js app")
+			}
+			if got := buildAndRun(t, t.TempDir(), result); !bytes.Equal(got, want) {
+				t.Errorf("output differs\n--- node\n%s--- go\n%s", want, got)
+			}
+		})
 	}
 }
 

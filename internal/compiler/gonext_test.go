@@ -1,11 +1,14 @@
 package compiler_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net"
 	"net/http"
+	"net/textproto"
 	"net/url"
 	"os"
 	"os/exec"
@@ -50,9 +53,11 @@ func TestGonextAppRoutes(t *testing.T) {
 		`app.Route("GET", "/api/plain", GonextRoute7GET)`,
 		`app.Route("GET", "/api/tasks", GonextRoute8GET)`,
 		`app.Route("POST", "/api/tasks", GonextRoute8POST)`,
-		`app.Route("GET", "/api/upstream", GonextRoute9GET)`,
-		`app.Route("GET", "/api/upstream/slow", GonextRoute10GET)`,
-		`app.Page("/tasks/[id]", []string{"app/layout"}, GonextPage11, GonextPage11Meta)`,
+		`app.Route("POST", "/api/uploads", GonextRoute9POST)`,
+		`app.Route("PUT", "/api/uploads", GonextRoute9PUT)`,
+		`app.Route("GET", "/api/upstream", GonextRoute10GET)`,
+		`app.Route("GET", "/api/upstream/slow", GonextRoute11GET)`,
+		`app.Page("/tasks/[id]", []string{"app/layout"}, GonextPage12, GonextPage12Meta)`,
 		`app.NotFound([]string{"app/layout"}, nil, nil)`,
 		`app.Action("createTask", GonextActionCreateTask)`,
 		`app.Middleware([]string{"/api/:path*"}, GonextMiddleware`,
@@ -208,6 +213,20 @@ func TestGonextServes(t *testing.T) {
 	expect("route of a handler of one parameter", code == 200 && page == `{"plain":true,"method":"GET"}`, code, page)
 	code, _, page = do("GET", "/api/upstream", "")
 	expect("route that fetches", code == 200 && page == `{"status":200,"ok":true,"type":"application/json","body":"{\"apiId\":\"drivers.list\",\"method\":\"GET\",\"params\":{}}","late":"TimeoutError: The operation was aborted due to timeout","closed":"TypeError: fetch failed"}`, code, page)
+	var upload bytes.Buffer
+	mw := multipart.NewWriter(&upload)
+	mw.WriteField("kind", "driver")
+	mw.WriteField("title", "  Foto  ")
+	part, _ := mw.CreatePart(textproto.MIMEHeader{
+		"Content-Disposition": {`form-data; name="photo"; filename="cara.png"`},
+		"Content-Type":        {"image/png"},
+	})
+	part.Write([]byte("héllo"))
+	mw.Close()
+	code, _, page = do("POST", "/api/uploads", upload.String(), "Content-Type", mw.FormDataContentType())
+	expect("route of a multipart upload", code == 200 && page == `{"name":"cara.png","size":6,"type":"image/png","text":"héllo","role":"driver","title":"Foto","echoed":"héllo","echoedType":"image/png"}`, code, page)
+	code, _, page = do("POST", "/api/uploads", "kind=driver", "Content-Type", "application/x-www-form-urlencoded")
+	expect("route of an upload without its file", code == 400 && page == `{"error":"photo"}`, code, page)
 	code, _, robots := do("GET", "/robots.txt", "")
 	expect("public", code == 200 && robots == "User-agent: *\n", code, robots)
 }

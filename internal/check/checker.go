@@ -3717,11 +3717,11 @@ func (c *Checker) narrowing(cond syntax.Expr, want bool) []*Symbol {
 		}
 		if e.Op == "instanceof" && !want {
 			// client instanceof Error fails, of PrismaClient | Error: the
-			// client.
+			// client; entry instanceof File, of string | File: the string.
 			if id, ok := e.X.(*syntax.Ident); ok {
 				if nt := c.Info.NarrowTypes[e]; nt != nil {
 					if sym := c.scope.lookup(id.Name); sym != nil && narrowable(sym) {
-						if u := NonNull(sym.Type); (MixedError(u) != nil || ClassOrRecord(u)) && IsMixedUnion(u) && slices.Contains(u.Members, nt) {
+						if u := NonNull(sym.Type); IsMixedUnion(u) && slices.Contains(u.Members, nt) {
 							view := *sym
 							view.Type = withoutMember(u, nt.Kind)
 							if nt.Kind == KStruct {
@@ -4312,6 +4312,24 @@ func (c *Checker) narrowLiteralEq(x, lit syntax.Expr) []*Symbol {
 	}
 	nn := NonNull(sym.Type)
 	view := *sym
+	if IsMixedUnion(nn) {
+		// entry === "driver", of string | File: the string.
+		var prim *Type
+		switch lit.(type) {
+		case *syntax.StringLit:
+			prim = String
+		case *syntax.NumberLit:
+			prim = Number
+		case *syntax.BoolLit:
+			prim = Bool
+		default:
+			return nil
+		}
+		if !slices.ContainsFunc(nn.Members, func(m *Type) bool { return m.Kind == prim.Kind }) {
+			return nil
+		}
+		nn = prim
+	}
 	switch l := lit.(type) {
 	case *syntax.StringLit:
 		if nn.Kind != KString || IsHTML(nn) {
@@ -4322,7 +4340,7 @@ func (c *Checker) narrowLiteralEq(x, lit syntax.Expr) []*Symbol {
 		}
 		view.Type = KeysOf(l.Value)
 	case *syntax.NumberLit, *syntax.BoolLit:
-		if sym.Type.Kind != KNullable || (nn.Kind != KNumber && nn.Kind != KBool) {
+		if !IsMixedUnion(NonNull(sym.Type)) && sym.Type.Kind != KNullable || (nn.Kind != KNumber && nn.Kind != KBool) {
 			return nil
 		}
 		view.Type = nn

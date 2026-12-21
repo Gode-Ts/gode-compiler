@@ -206,7 +206,7 @@ func (g *gen) localWebCall(e *syntax.CallExpr, name string) string {
 		return "float64(-1)"
 	case "__gonextURL":
 		name = "__gonextURLPart"
-	case "__gonextReq", "__gonextHeader", "__gonextHeaderNames", "__gonextForm", "__gonextFormAll", "__gonextFormKeys",
+	case "__gonextReq", "__gonextHeader", "__gonextHeaderNames", "__gonextForm", "__gonextFormAll", "__gonextFormKeys", "__gonextFormFiles",
 		"__gonextCookie", "__gonextCookieNames", "__gonextSetCookie", "__gonextSend", "__gonextQueryGet", "__gonextQueryAll", "__gonextQueryKeys":
 	default:
 		panic("gen: " + name + " outside a Next.js app")
@@ -226,6 +226,7 @@ func godeWebHeaderNames(h float64) []string                { return nil }
 func godeWebForm(h float64, name string) *string           { return nil }
 func godeWebFormAll(h float64, name string) []string       { return nil }
 func godeWebFormKeys(h float64) []string                   { return nil }
+func godeWebFormFiles(h float64, name string) []string     { return nil }
 func godeWebCookie(h float64, name string) *string         { return nil }
 func godeWebCookieNames(h float64) []string                { return nil }
 func godeWebSend(h, status float64, headers []string, body string) {}

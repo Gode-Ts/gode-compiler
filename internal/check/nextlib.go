@@ -64,7 +64,7 @@ export interface ResponseInit {
 
 export interface RequestInit {
   method?: string
-  body?: string
+  body?: string | Blob
   headers?: HeadersInit
   signal?: AbortSignal
 }
@@ -94,7 +94,18 @@ export class AbortSignal {
 export async function fetch(input: string | URL, init?: RequestInit): Promise<Response> {
   const url = typeof input === "string" ? input : input.href
   const headers = new Headers(init?.headers)
-  const out = __gonextFetch(init?.method ?? "GET", url, headers.gonextFlat(), init?.body ?? null, init?.signal?.gonextTimeout() ?? -1)
+  const body = init?.body
+  let sent: string | null = null
+  if (typeof body === "string") {
+    sent = body
+  } else if (body instanceof Blob) {
+    // A Blob's bytes, of its type unless the headers name one.
+    sent = body.gonextBytes()
+    if (body.type !== "" && !headers.has("content-type")) {
+      headers.set("content-type", body.type)
+    }
+  }
+  const out = __gonextFetch(init?.method ?? "GET", url, headers.gonextFlat(), sent, init?.signal?.gonextTimeout() ?? -1)
   const got = new Headers()
   for (let i = 3; i + 1 < out.length; i += 2) {
     got.append(out[i], out[i + 1])
@@ -315,15 +326,91 @@ export class URL {
   }
 }
 
+// Blob is bytes of a type; Go holds them in a string.
+export class Blob {
+  size: number
+  readonly type: string
+  protected bytes: string
+  // tag is the name String() writes it with: [object Blob].
+  protected tag: string
+
+  constructor(parts?: (string | Blob)[], options?: { type?: string }) {
+    let bytes = ""
+    for (const p of parts ?? []) {
+      bytes += typeof p === "string" ? p : p.bytes
+    }
+    this.bytes = bytes
+    this.size = gonextUTF8Length(bytes)
+    this.type = (options?.type ?? "").toLowerCase()
+    this.tag = "Blob"
+  }
+
+  toString(): string {
+    return "[object " + this.tag + "]"
+  }
+
+  async text(): Promise<string> {
+    return this.bytes
+  }
+
+  gonextBytes(): string {
+    return this.bytes
+  }
+}
+
+// File is a Blob with a name, as a form posts one.
+export class File extends Blob {
+  readonly name: string
+  readonly lastModified: number
+
+  constructor(parts: (string | Blob)[], name: string, options?: { type?: string; lastModified?: number }) {
+    super(parts, { type: options?.type })
+    this.name = name
+    this.lastModified = options?.lastModified ?? Date.now()
+    this.tag = "File"
+  }
+
+  // gonextPosted is a file a form posted: its bytes, of size bytes.
+  static gonextPosted(name: string, type: string, bytes: string, size: number): File {
+    const f = new File([], name, { type })
+    f.bytes = bytes
+    f.size = size
+    return f
+  }
+}
+
+export type FormDataEntryValue = string | File
+
+// gonextUTF8Length is how many bytes UTF-8 writes s in.
+function gonextUTF8Length(s: string): number {
+  let n = 0
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i)
+    if (c < 0x80) {
+      n += 1
+    } else if (c < 0x800) {
+      n += 2
+    } else if (c >= 0xd800 && c < 0xdc00 && i + 1 < s.length) {
+      n += 4
+      i++
+    } else {
+      n += 3
+    }
+  }
+  return n
+}
+
 // FormData is the form a request posted (read through its handle) or
 // fields of its own.
 export class FormData {
   private handle: number
-  private list: string[][]
+  private names: string[]
+  private values: FormDataEntryValue[]
 
   constructor() {
     this.handle = -1
-    this.list = []
+    this.names = []
+    this.values = []
   }
 
   static gonextOf(handle: number): FormData {
@@ -332,23 +419,40 @@ export class FormData {
     return f
   }
 
-  get(name: string): string | null {
+  get(name: string): FormDataEntryValue | null {
     if (this.handle >= 0) {
-      return __gonextForm(this.handle, name)
-    }
-    for (const kv of this.list) {
-      if (kv[0] === name) {
-        return kv[1]
+      const v = __gonextForm(this.handle, name)
+      if (v !== null) {
+        return v
       }
+      const files = __gonextFormFiles(this.handle, name)
+      if (files.length >= 4) {
+        return File.gonextPosted(files[0], files[1], files[2], Number(files[3]))
+      }
+      return null
     }
-    return null
+    const i = this.names.indexOf(name)
+    return i >= 0 ? this.values[i] : null
   }
 
-  getAll(name: string): string[] {
+  getAll(name: string): FormDataEntryValue[] {
+    const out: FormDataEntryValue[] = []
     if (this.handle >= 0) {
-      return __gonextFormAll(this.handle, name)
+      for (const v of __gonextFormAll(this.handle, name)) {
+        out.push(v)
+      }
+      const files = __gonextFormFiles(this.handle, name)
+      for (let i = 0; i + 3 < files.length; i += 4) {
+        out.push(File.gonextPosted(files[i], files[i + 1], files[i + 2], Number(files[i + 3])))
+      }
+      return out
     }
-    return this.list.filter((kv) => kv[0] === name).map((kv) => kv[1])
+    for (let i = 0; i < this.names.length; i++) {
+      if (this.names[i] === name) {
+        out.push(this.values[i])
+      }
+    }
+    return out
   }
 
   has(name: string): boolean {
@@ -359,16 +463,49 @@ export class FormData {
     if (this.handle >= 0) {
       return __gonextFormKeys(this.handle)
     }
-    return this.list.map((kv) => kv[0])
+    return this.names.slice()
   }
 
-  set(name: string, value: string): void {
-    this.list = this.list.filter((kv) => kv[0] !== name)
-    this.list.push([name, value])
+  // set puts value where the first of name's values is, and drops the
+  // others; with none, it appends it.
+  set(name: string, value: string | Blob, filename?: string): void {
+    const entry = FormData.gonextEntry(value, filename)
+    const names: string[] = []
+    const values: FormDataEntryValue[] = []
+    let done = false
+    for (let i = 0; i < this.names.length; i++) {
+      if (this.names[i] !== name) {
+        names.push(this.names[i])
+        values.push(this.values[i])
+      } else if (!done) {
+        names.push(name)
+        values.push(entry)
+        done = true
+      }
+    }
+    if (!done) {
+      names.push(name)
+      values.push(entry)
+    }
+    this.names = names
+    this.values = values
   }
 
-  append(name: string, value: string): void {
-    this.list.push([name, value])
+  append(name: string, value: string | Blob, filename?: string): void {
+    this.names.push(name)
+    this.values.push(FormData.gonextEntry(value, filename))
+  }
+
+  // gonextEntry is the value a form holds: a string, or a File (of a
+  // Blob, named filename or "blob").
+  static gonextEntry(value: string | Blob, filename?: string): FormDataEntryValue {
+    if (typeof value === "string") {
+      return value
+    }
+    if (value instanceof File && filename === undefined) {
+      return value
+    }
+    return new File([value], filename ?? "blob", { type: value.type })
   }
 }
 
@@ -384,7 +521,8 @@ export class Request {
     this.method = init?.method ?? "GET"
     this.headers = new Headers(init?.headers)
     this.handle = -1
-    this.bodyText = init?.body ?? ""
+    const body = init?.body
+    this.bodyText = typeof body === "string" ? body : (body?.gonextBytes() ?? "")
   }
 
   static gonextOf(handle: number): Request {

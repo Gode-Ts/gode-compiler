@@ -157,6 +157,10 @@ func (c *Checker) assertExpr(e *syntax.AssertExpr, expected *Type) *Type {
 		// JSON.parse(text) as Shape, of object types a property tells
 		// apart: the one it names.
 		c.Info.Asserts[e] = "dynamic"
+	case x.Kind == KNullable && IsMixedUnion(x.Elem) && isPrimitive(t) && mixedHolds(x, t):
+		// form.get("title") as string, of string | File | null: the
+		// string it holds.
+		c.Info.Asserts[e] = "dynamic"
 	case x.Kind == KUnknown || x.Kind == KOneOf:
 		if !jsonReadable(NonNull(t), map[*Struct]bool{}) {
 			c.errorf(e.Pos, "GODE_SUBSET_001", "an unknown value can be read as %s only when JSON can hold it", t)

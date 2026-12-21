@@ -602,6 +602,13 @@ Generated Go keeps TypeScript semantics where the languages differ:
   and an object literal is the Record. `new Headers(request.headers)`,
   `new Response(body, { headers: upstream.headers })` and
   `headers: HeadersInit = {}` read so.
+- A union of a primitive and a class, as `string | File` or
+  `number | Money`: `x instanceof File` tells them apart (the other branch
+  reads the rest, also when the union holds a base class of the one
+  tested), `x === "driver"` compares the primitive and narrows to it,
+  `x as string` reads the string a nullable one holds, and `String(x)`,
+  `"a" + x` and `` `${x}` `` write the primitive or the object's
+  `toString()`, as an `unknown` holding an object does too.
 - A callback that returns nothing where a generic one is expected, as
   `db.run(async (tx) => { ... })` of `run<R>(fn: (tx) => Promise<R>)`,
   makes `R` `void`.
@@ -1238,8 +1245,12 @@ as a script that starts the server under tsx.
   which throws a `TypeError` ("Invalid URL") the program may catch,
   `fetch(url, { method, headers, body, signal: AbortSignal.timeout(ms) })`
   (Go's net/http, waiting without the lock; it rejects with a TypeError,
-  "fetch failed", or a TimeoutError, as Node's; a string body only),
-  `text()`, `formData()`, `headers.get()`, `nextUrl.searchParams`,
+  "fetch failed", or a TimeoutError, as Node's; the body a string, or a
+  `Blob` or `File` sent with its type), `text()`, `formData()` (of a
+  multipart form too: `form.get("photo")` is a `File`, with its `name`,
+  `size`, `type` and `text()`, which `instanceof File` tells from a
+  field's string; a `FormDataEntryValue` is `string | File`),
+  `headers.get()`, `nextUrl.searchParams`,
   `cookies`. The methods may be consts too: `export const GET = async
   (request: Request) => ...`, an auth library's handlers, `export const
   { GET, POST } = handlers`, or what a function makes, `export const GET =
@@ -1248,8 +1259,9 @@ as a script that starts the server under tsx.
   awaited whether they return a `Response` or a `Promise` of one. `next/server.js`,
   `next/navigation.js` and the other `.js` names are the same modules.
 - The Web API is not only for apps: a program, or a package it imports,
-  that uses `Response`, `Request`, `Headers`, `URL`, `URLSearchParams` or
-  `FormData` gets the same classes, as Go of the program (no gonext). It
+  that uses `Response`, `Request`, `Headers`, `URL`, `URLSearchParams`,
+  `FormData`, `Blob` or `File` gets the same classes, as Go of the program
+  (no gonext). It
   makes and reads responses (`new Response(JSON.stringify(e), { status:
   404, headers })`, `Response.json`, `Response.redirect`,
   `await response.text()`), requests and URLs; a program that declares or

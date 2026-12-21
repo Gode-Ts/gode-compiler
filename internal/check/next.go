@@ -31,6 +31,7 @@ var nextIntrinsics = map[string]struct {
 	"__gonextForm":        {[]*Type{Number, String}, NullableOf(String)},
 	"__gonextFormAll":     {[]*Type{Number, String}, ArrayOf(String)},
 	"__gonextFormKeys":    {[]*Type{Number}, ArrayOf(String)},
+	"__gonextFormFiles":   {[]*Type{Number, String}, ArrayOf(String)},
 	"__gonextCookie":      {[]*Type{Number, String}, NullableOf(String)},
 	"__gonextCookieNames": {[]*Type{Number}, ArrayOf(String)},
 	"__gonextSetCookie":   {[]*Type{Number, String, String, Number, String, Bool, Bool, String}, Void},

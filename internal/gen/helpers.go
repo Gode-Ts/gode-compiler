@@ -3219,6 +3219,9 @@ func godeStrPrim(v any) string {
 		return godeErrString(v)
 	case interface{ GodeSym() string }:
 		return v.GodeSym()
+	case interface{ ToString() string }:
+		// An object of a class with a toString(), as JavaScript calls it.
+		return v.ToString()
 	}
 	if r := reflect.ValueOf(v); r.Kind() == reflect.Slice {
 		parts := make([]string, r.Len())

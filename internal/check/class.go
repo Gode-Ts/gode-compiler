@@ -721,9 +721,10 @@ func (c *Checker) instanceOf(e *syntax.BinaryExpr) *Type {
 		return Bool
 	}
 	from := classOf(NonNull(x))
-	if u := NonNull(x); (MixedError(u) != nil || ClassOrRecord(u)) && IsMixedUnion(u) {
-		// client instanceof PrismaClient, of PrismaClient | Error, or
-		// init instanceof Headers, of Headers | Record<string, string>.
+	if u := NonNull(x); IsMixedUnion(u) {
+		// client instanceof PrismaClient, of PrismaClient | Error, init
+		// instanceof Headers, of Headers | Record<string, string>, or
+		// entry instanceof File, of string | File.
 		for _, m := range u.Members {
 			if k := classOf(m); k != nil && (ci.IsA(k) || k.IsA(ci)) {
 				c.Info.InstanceOf[e] = ci

@@ -457,6 +457,10 @@ func isPrintable(t *Type) bool {
 	case KUnknown:
 		return len(t.Members) > 0 // string | number
 	}
+	if IsMixedUnion(t) {
+		// string | File: the string, or the object's toString().
+		return true
+	}
 	if Stringer(t) != nil {
 		return true
 	}
@@ -696,6 +700,9 @@ func (c *Checker) binary(e *syntax.BinaryExpr, expected *Type) *Type {
 		case x.Kind == KUnknown && isPrimitive(y), y.Kind == KUnknown && isPrimitive(x):
 			// value === "a": an unknown value is compared with a string,
 			// number or boolean as JavaScript does.
+		case mixedHolds(x, y), mixedHolds(y, x):
+			// entry === "driver", of string | File: the union holds a
+			// string, compared as an unknown value is.
 		case IsClassValue(NonNull(x)) && IsClassValue(NonNull(y)):
 			// Classes, of a class type or not: the same class.
 		case Identical(NonNull(x), NonNull(y)):
@@ -714,6 +721,16 @@ func (c *Checker) binary(e *syntax.BinaryExpr, expected *Type) *Type {
 	}
 	c.errorf(e.Pos, "GODE_SUBSET_001", "unsupported operator %s", e.Op)
 	return Invalid
+}
+
+// mixedHolds reports whether x is a mixed union, maybe null, with a member
+// of y's primitive kind.
+func mixedHolds(x, y *Type) bool {
+	u := NonNull(x)
+	if !IsMixedUnion(u) || !isPrimitive(y) {
+		return false
+	}
+	return slices.ContainsFunc(u.Members, func(m *Type) bool { return m.Kind == NonNull(y).Kind })
 }
 
 func (c *Checker) member(e *syntax.MemberExpr) *Type {
