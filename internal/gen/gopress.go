@@ -24,6 +24,10 @@ func (g *gen) libType(t *check.Type) string {
 		g.helper("godeHash")
 		return "*godeHash"
 	}
+	if t.Lib == check.LibNodeBuffer {
+		g.helper("godeBuffer")
+		return "*godeBuffer"
+	}
 	g.use(gopressPkg)
 	switch t.Lib {
 	case check.LibResponse:
@@ -224,6 +228,9 @@ func (g *gen) libCall(e *syntax.CallExpr, ci *check.CallInfo) string {
 	if ci.Builtin == "node:crypto.randomUUID" {
 		g.helper("godeRandomUUID")
 		return "godeRandomUUID()"
+	}
+	if s, ok := g.bufferCall(e, ci.Builtin); ok {
+		return s
 	}
 	if b := strings.TrimSuffix(ci.Builtin, "!"); strings.HasPrefix(b, "node:crypto.") {
 		// Of a hash: ...Err, giving an error, where it may throw.

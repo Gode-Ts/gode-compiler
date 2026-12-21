@@ -2001,6 +2001,12 @@ func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 			return t
 		}
 	}
+	if te.Name == "Buffer" && len(te.Args) == 0 {
+		return BufferT // Node's
+	}
+	if te.Name == "BufferEncoding" && len(te.Args) == 0 {
+		return String // the name of one, checked where it is written out
+	}
 	if webOpaque[te.Name] && len(te.Args) == 0 {
 		// request: Request, of a fetch handler's context: a value the
 		// program keeps and passes, not one gode reads.

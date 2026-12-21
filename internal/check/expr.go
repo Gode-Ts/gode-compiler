@@ -894,6 +894,11 @@ func (c *Checker) memberOf(e *syntax.MemberExpr, x *Type) *Type {
 		}
 		c.errorf(e.Pos, "GODE_SUBSET_001", "only .message, .name, .cause and .stack are supported on errors")
 	case KLib:
+		if x.Lib == LibNodeBuffer && e.Name == "length" {
+			// buf.length: its bytes.
+			c.Info.Members[e] = &MemberInfo{Builtin: "node:buffer.length"}
+			return Number
+		}
 		if c.usedLib != nil {
 			if t, ok := c.usedLib.Member(c, e, x); ok {
 				return t
@@ -1012,6 +1017,11 @@ func (c *Checker) call0(e *syntax.CallExpr, awaited bool) *Type {
 		c.args(e.Args)
 		return Invalid
 	case *syntax.MemberExpr:
+		if c.globalBuffer(fn.X) {
+			// Buffer.from(text, "base64url"): Node's Buffer.
+			c.noAwait(e, awaited)
+			return c.bufferStatic(e, fn.Name)
+		}
 		if fn.Name == "randomUUID" && c.webCrypto(fn.X) {
 			// globalThis.crypto.randomUUID(), crypto.randomUUID(): Web
 			// Crypto's, which node:crypto's randomUUID is.
@@ -1201,6 +1211,10 @@ func (c *Checker) methodCall(e *syntax.CallExpr, fn *syntax.MemberExpr, recv *Ty
 			c.noAwait(e, awaited)
 			return c.numberCall(e, fn.Name)
 		case KLib:
+			if recv.Lib == LibNodeBuffer {
+				c.noAwait(e, awaited)
+				return c.bufferMethod(e, fn.Name)
+			}
 			if c.usedLib != nil {
 				if t, ok := c.usedLib.Call(c, e, recv, fn.Name); ok {
 					return t

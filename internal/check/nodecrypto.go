@@ -16,7 +16,7 @@ type NodeCrypto struct{}
 const LibNodeHash = "node:crypto.Hash"
 
 // nodeCryptoNames are the names gode supports.
-var nodeCryptoNames = map[string]bool{"randomUUID": true, "createHash": true, "createHmac": true}
+var nodeCryptoNames = map[string]bool{"randomUUID": true, "createHash": true, "createHmac": true, "randomBytes": true, "timingSafeEqual": true}
 
 const libNodeUtil = "node:util.fn"
 
@@ -52,7 +52,7 @@ func (NodeCrypto) Bind(c *Checker, imp *syntax.Import) bool {
 			local = imp.Locals[i]
 		}
 		if !nodeCryptoNames[name] {
-			c.errorf(imp.Pos, "GODE_BIND_003", "node:crypto's %q is not supported; gode supports randomUUID, createHash and createHmac", name)
+			c.errorf(imp.Pos, "GODE_BIND_003", "node:crypto's %q is not supported; gode supports randomUUID, createHash, createHmac, randomBytes and timingSafeEqual", name)
 			continue
 		}
 		c.Declare(&Symbol{Name: local, GoName: "godeRandomUUID", Kind: SymLib, Type: &Type{Kind: KLib, Lib: libNodeCrypto + "." + name}, Const: true})
@@ -156,6 +156,9 @@ func (NodeCrypto) Call(c *Checker, e *syntax.CallExpr, recv *Type, method string
 		c.args(e.Args)
 		c.Info.Calls[e] = &CallInfo{Kind: CallLib, Builtin: "node:util.isDeepStrictEqual"}
 		return Bool, true
+	}
+	if method == "" && recv.Kind == KLib && (recv.Lib == libNodeCrypto+".randomBytes" || recv.Lib == libNodeCrypto+".timingSafeEqual") {
+		return c.nodeBufferCall(e, strings.TrimPrefix(recv.Lib, libNodeCrypto+".")), true
 	}
 	if recv.Kind == KLib && recv.Lib == LibNodeHash && method != "" {
 		return c.nodeHashMethod(e, recv, method), true

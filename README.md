@@ -1578,9 +1578,14 @@ the others: `update(text)` adds a string's UTF-8 bytes and returns the
 hash, `digest("hex" | "base64" | "base64url" | "latin1")` its string.
 They throw as Node's do, an algorithm read at run time that is not one
 of them and a second digest, only where they can: a chain from
-`createHash("sha256")` has no error to check. Not supported yet:
-`digest()` of a Buffer, `update` of a Buffer, and the rest of
-node:crypto (`timingSafeEqual`, `randomBytes`, the ciphers).
+`createHash("sha256")` has no error to check. Node's `Buffer` is bytes:
+`Buffer.from(text, encoding?)` and `buf.toString(encoding?)` in utf8,
+base64, base64url, hex and latin1 (read leniently, as Node reads them,
+invalid UTF-8 as U+FFFD), `buf.length`, `Buffer.byteLength(text,
+encoding?)`; `randomBytes(n)` makes one, and `timingSafeEqual(a, b)`
+compares two, throwing a RangeError of different lengths. Not supported
+yet: `digest()` of a Buffer, `update` of a Buffer, the rest of `Buffer`
+(`concat`, `subarray`, indexing) and of node:crypto (the ciphers).
 `import { isDeepStrictEqual } from "node:util"`
 compares values as Node does: the same properties in any order, of equal
 values, numbers as `Object.is`.

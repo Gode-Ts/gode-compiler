@@ -55,7 +55,7 @@ export const b: Unwrap<Promise<string>> = "s"
 // v5, v7, validate, version, NIL and MAX, without options; instanceof Date of what may be a Date.
 func TestCheckDomainLibraries(t *testing.T) {
 	cases := []struct{ src, want string }{
-		{"import { timingSafeEqual } from \"node:crypto\"\n", "gode supports randomUUID, createHash and createHmac"},
+		{"import { scryptSync } from \"node:crypto\"\n", "gode supports randomUUID, createHash, createHmac, randomBytes and timingSafeEqual"},
 		{"import { createHash } from \"node:crypto\"\nexport const h: string = createHash(\"sha3-256\").update(\"a\").digest(\"hex\")\n", "algorithm \"sha3-256\" is not supported"},
 		{"import { createHash } from \"node:crypto\"\nexport const h: string = createHash(\"sha256\").update(\"a\").digest(\"utf16le\")\n", "encoding \"utf16le\" is not supported"},
 		{"import { createHmac } from \"node:crypto\"\nexport const h: string = createHmac(\"sha256\").digest(\"hex\")\n", "createHmac takes the algorithm and a string key"},

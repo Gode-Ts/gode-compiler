@@ -516,6 +516,9 @@ func (t *Type) str(seen map[*Struct]bool) string {
 			}
 			return name + args
 		}
+		if t.Lib == LibNodeBuffer {
+			return "Buffer"
+		}
 		return t.Lib
 	case KHandle:
 		return t.Class.Name

@@ -1276,6 +1276,10 @@ func (g *gen) memberRaw(e *syntax.MemberExpr) string {
 	if info := g.info.Members[e]; info != nil && info.Builtin == "class.subfield" {
 		return g.subfield(g.expr(e.X), info.Class, e.Name)
 	}
+	if info := g.info.Members[e]; info != nil && info.Builtin == "node:buffer.length" {
+		// buf.length: its bytes.
+		return "float64(len(" + paren(g.expr(e.X)) + ".b))"
+	}
 	if info := g.info.Members[e]; info != nil && info.Builtin == "class.name" {
 		x := e.X.(*syntax.MemberExpr).X
 		ci := check.ClassOf(g.typeOf(x))
