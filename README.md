@@ -422,8 +422,10 @@ Generated Go keeps TypeScript semantics where the languages differ:
   Go panic, and each call of a function value recovers it as an error
   that `try`/`catch` and the caller's error result carry on, as for the
   callbacks of built-in methods. Calls of a function kept in a property,
-  `r.check(v)`, or returned by an expression, `handlers.get(k)!(x)`, are
-  supported.
+  `r.check(v)`, or returned by an expression, `handlers.get(k)!(x)` or
+  `(custom ?? fallback)(x)`, are supported, as is an arrow called where it
+  is written, `(async () => { ... })()`, as `ResultAsync.fromPromise`
+  takes it.
 - Generic functions: `function first<T>(xs: T[]): T | undefined`. Each
   call infers the type arguments from its arguments (plain ones first,
   then object and array literals, then arrows, whose results may complete

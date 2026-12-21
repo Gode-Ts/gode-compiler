@@ -1063,8 +1063,9 @@ func (c *Checker) call0(e *syntax.CallExpr, awaited bool) *Type {
 		return c.methodCall(e, fn, recv, awaited)
 	}
 	switch e.Fn.(type) {
-	case *syntax.CallExpr, *syntax.AssertExpr, *syntax.IndexExpr:
-		// handlers.get(k)!(x), makers[i](x), f(a)(b): a function value.
+	case *syntax.CallExpr, *syntax.AssertExpr, *syntax.IndexExpr, *syntax.ArrowFunc, *syntax.BinaryExpr:
+		// handlers.get(k)!(x), makers[i](x), f(a)(b), (async () => {
+		// ... })(), (custom ?? fallback)(x): a function value.
 		t := c.expr(e.Fn, nil)
 		switch {
 		case t.Kind == KFunc:
