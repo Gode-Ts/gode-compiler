@@ -160,7 +160,7 @@ func TestGonextServes(t *testing.T) {
 		strings.Contains(home, `<form action="/_gonext/action/toggle?args=%5B%221%22%5D" method="post">`) &&
 		strings.Contains(home, `<form action="/_gonext/action/createTask" method="post">`), code, home)
 	code, _, page := do("GET", "/tasks/2", "")
-	expect("task", code == 200 && strings.Contains(page, "<title>Escribir gonext</title>") && strings.Contains(page, "<main><article><h1>Escribir gonext</h1><p>Estado: hecha</p></article></main>"), code, page)
+	expect("task", code == 200 && strings.Contains(page, "<title>Escribir gonext</title>") && strings.Contains(page, "<main><article><h1>Escribir gonext</h1><p>Estado: hecha</p>"+`<img alt="Logo" loading="lazy" width="40" height="40" decoding="async" data-nimg="1" style="color:transparent" src="/logo.png"/></article></main>`), code, page)
 	code, _, page = do("GET", "/tasks/99", "")
 	expect("notFound()", code == 404 && strings.Contains(page, "This page could not be found."), code, page)
 	code, hdr0, page := do("GET", "/api/old?q=PAN", "")

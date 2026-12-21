@@ -646,6 +646,8 @@ export type ImageProps = {
   height?: number
   className?: string
   priority?: boolean
+  // unoptimized: the src as it is, as gonext always writes it.
+  unoptimized?: boolean
 }
 
 export function Image({ src, alt, width, height, className, priority }: ImageProps): React.ReactNode {

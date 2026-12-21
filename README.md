@@ -1238,7 +1238,8 @@ as a script that starts the server under tsx.
   `next/cache`'s `revalidatePath` and `revalidateTag` (every request
   renders anew); `next/link`'s `Link` (an `<a>`, which the client script
   follows without loading the page, see below) and `next/image`'s
-  `Image` (an `<img>`). `import "./globals.css"` links the stylesheet in
+  `Image` (an `<img>` of its `src` as it is, as Next.js writes one
+  `unoptimized`, which it also takes). `import "./globals.css"` links the stylesheet in
   every page.
 - Each file's own names stay its own: the compiler renames those of the
   convention files apart, as the files of a program share their names

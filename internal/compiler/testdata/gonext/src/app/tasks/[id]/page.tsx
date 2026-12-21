@@ -1,3 +1,4 @@
+import Image from "next/image"
 import { notFound } from "next/navigation"
 import { findTask } from "@/lib/data"
 
@@ -17,6 +18,7 @@ export default async function TaskPage({ params }: Props) {
     <article>
       <h1>{task.title}</h1>
       <p>Estado: {task.done ? "hecha" : "pendiente"}</p>
+      <Image src="/logo.png" alt="Logo" width={40} height={40} unoptimized />
     </article>
   )
 }
