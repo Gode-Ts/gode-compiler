@@ -3758,6 +3758,10 @@ func (c *Checker) narrowing(cond syntax.Expr, want bool) []*Symbol {
 				return append(first, second...)
 			}
 		case "||":
+			if want {
+				// tab === "a" || tab === "b" holds: tab is one of the two.
+				return joinNarrowings(c.narrowing(e.X, true), c.narrowing(e.Y, true))
+			}
 			if !want {
 				first := c.narrowing(e.X, false)
 				c.push()
@@ -3791,6 +3795,13 @@ func (c *Checker) narrowing(cond syntax.Expr, want bool) []*Symbol {
 				}
 				if sym := c.narrowTypeof(e.Y, e.X); sym != nil {
 					return []*Symbol{sym}
+				}
+				// tab === "viajes" holds: tab is that string, not null.
+				if syms := c.narrowLiteralEq(e.X, e.Y); syms != nil {
+					return syms
+				}
+				if syms := c.narrowLiteralEq(e.Y, e.X); syms != nil {
+					return syms
 				}
 				// x?.kind === event.type holds, of a value that is never
 				// undefined: x is there.
@@ -4250,6 +4261,75 @@ func (c *Checker) narrowIsArray(x syntax.Expr) []*Symbol {
 		v.NarrowedFrom = sym.NarrowedFrom
 	}
 	return []*Symbol{&v}
+}
+
+// narrowLiteralEq narrows x where x === lit holds, of a literal: a
+// string or one of strings is that string, and a value that may be null
+// is not.
+func (c *Checker) narrowLiteralEq(x, lit syntax.Expr) []*Symbol {
+	id, ok := x.(*syntax.Ident)
+	if !ok {
+		return nil
+	}
+	sym := c.scope.lookup(id.Name)
+	if sym == nil || !narrowable(sym) {
+		return nil
+	}
+	nn := NonNull(sym.Type)
+	view := *sym
+	switch l := lit.(type) {
+	case *syntax.StringLit:
+		if nn.Kind != KString || IsHTML(nn) {
+			return nil
+		}
+		if nn.Keys != nil && !slices.Contains(nn.Keys, l.Value) {
+			return nil
+		}
+		view.Type = KeysOf(l.Value)
+	case *syntax.NumberLit, *syntax.BoolLit:
+		if sym.Type.Kind != KNullable || (nn.Kind != KNumber && nn.Kind != KBool) {
+			return nil
+		}
+		view.Type = nn
+	default:
+		return nil
+	}
+	if Identical(view.Type, sym.Type) {
+		return nil
+	}
+	view.NarrowedFrom = sym
+	if sym.NarrowedFrom != nil {
+		view.NarrowedFrom = sym.NarrowedFrom
+	}
+	return []*Symbol{&view}
+}
+
+// joinNarrowings is what a || b proves where it holds: the names both
+// narrow, each of either type, when one type holds both.
+func joinNarrowings(a, b []*Symbol) []*Symbol {
+	var out []*Symbol
+	for _, x := range a {
+		for _, y := range b {
+			if x.Name != y.Name {
+				continue
+			}
+			switch {
+			case Identical(x.Type, y.Type):
+				out = append(out, x)
+			case x.Type.Kind == KString && y.Type.Kind == KString && x.Type.Keys != nil && y.Type.Keys != nil:
+				view := *x
+				keys := slices.Clone(x.Type.Keys)
+				for _, k := range y.Type.Keys {
+					if !slices.Contains(keys, k) {
+						keys = append(keys, k)
+					}
+				}
+				view.Type = KeysOf(keys...)
+				out = append(out, &view)
+			}
+		}
+	}
+	return out
 }
 
 func (c *Checker) narrowIdent(id *syntax.Ident) []*Symbol {

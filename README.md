@@ -1081,6 +1081,11 @@ recursive, and console.log and JSON show them as Node does. Not supported:
 narrowing a property path (`a.shape.kind`; copy it to a local first),
 setting a property on the un-narrowed union, and `JSON.parse` into one.
 
+A string compared with a literal is that literal where it holds, and not
+`null`: `if (tab === "viajes" || tab === "valoraciones") return tab`, of
+a `string | undefined`, returns a `"viajes" | "valoraciones"`. A number
+or boolean that may be `null` compared with a literal is not `null`.
+
 Unions of `string`, `number` and `boolean` (maybe `| null`), as
 `type Cell = string | number`, hold any of their members, as an `any` in
 Go. `typeof c === "number"` narrows `c` to a number where it holds and

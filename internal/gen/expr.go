@@ -387,6 +387,12 @@ func (g *gen) ident(e *syntax.Ident) string {
 			return sym.GoName + ".(godeIs" + to.GoName + ").godeAs" + to.GoName + "()"
 		}
 		if f := check.NonNull(from.Type); (check.IsObjectUnion(f) || check.IsMixedUnion(f)) && sym.Type.Kind != check.KOneOf && sym.Type.Kind != check.KUnknown {
+			if sym.Type.Kind == check.KNullable && !sym.Type.Elem.IsReference() && g.goType(sym.Type) == "*"+g.goType(sym.Type.Elem) {
+				// Not an array, of string | string[] | undefined: the
+				// string the union holds, or nothing.
+				g.helper("godeAsPtr")
+				return "godeAsPtr[" + g.goType(sym.Type.Elem) + "](" + sym.GoName + ")"
+			}
 			if sym.Type.Kind == check.KNullable {
 				// Not a string, of string | Record | undefined: the
 				// Record, or nothing.

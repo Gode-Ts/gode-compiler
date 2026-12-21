@@ -1950,6 +1950,19 @@ func godeAsOr[T any](v any) T {
 	return t
 }`},
 
+	"godeAsPtr": {code: `
+// godeAsPtr is a T | undefined of a union that holds a T as itself: a
+// pointer to it, or nil.
+func godeAsPtr[T any](v any) *T {
+	switch t := v.(type) {
+	case *T:
+		return t
+	case T:
+		return &t
+	}
+	return nil
+}`},
+
 	"godeIndexOpt": {code: `
 // godeIndexOpt is xs[i] as T | undefined: nil past the end.
 func godeIndexOpt[T any](xs []T, i float64) *T {
