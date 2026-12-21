@@ -622,9 +622,11 @@ Generated Go keeps TypeScript semantics where the languages differ:
   does, as the first variable after it is set.
 - Dates as a locale writes them: `d.toLocaleDateString(locales?, options?)`,
   `toLocaleTimeString`, `toLocaleString` and `new Intl.DateTimeFormat(...)`
-  with `.format(d)`. The options are an object literal of literal values:
+  with `.format(d)` and `.formatToParts(d)` (`Intl.DateTimeFormatPart`s,
+  `{ type, value }`). The options are an object literal of literal values:
   weekday, year, month (numeric, 2-digit, short, long), day, hour, minute,
-  second, hour12, dateStyle, timeStyle and timeZone (UTC or an IANA name;
+  second, hour12, hourCycle (h11, h12, h23, h24; hour12 wins when both are
+  given), dateStyle, timeStyle and timeZone (UTC or an IANA name;
   the local zone when left out). timeZone may be a string known as the
   program runs, `{ timeZone }` of a variable: a zone Go does not know is
   UTC there, where Node throws a RangeError. The formats of 66 locales come from

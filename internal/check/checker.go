@@ -571,6 +571,8 @@ type Checker struct {
 	enums         map[string]*enumInfo
 	numberFormat  *Type // Intl.NumberFormat, once used
 	dateFormat    *Type // Intl.DateTimeFormat, once used
+	// dateFormatPart is Intl.DateTimeFormatPart, once used.
+	dateFormatPart *Type
 	// writtenVars and writingClasses are what findWrites found.
 	writtenVars    map[string]bool
 	writingClasses map[string]bool
@@ -1854,6 +1856,10 @@ func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 		return c.numberFormatType()
 	case "Intl.DateTimeFormat":
 		return c.dateFormatType()
+	case "Intl.DateTimeFormatPart":
+		return c.dateFormatPartType()
+	case "Intl.DateTimeFormatPartTypes":
+		return DateTimeFormatPartTypes
 	case "React.ReactNode", "ReactNode", "JSX.Element", "React.JSX.Element", "React.ReactElement", "ReactElement":
 		return HTML
 	case "React.CSSProperties", "CSSProperties":

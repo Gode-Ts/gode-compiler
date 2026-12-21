@@ -288,7 +288,11 @@ func (g *gen) expr(e syntax.Expr) string {
 				g.line("%s := %s", tmp, locales)
 				locales = tmp
 			}
-			return fmt.Sprintf("(&GodeIntlDateTimeFormat{Format: func(d *godeDate) string { return godeDateFormat(d, %s, %s, %s) }})", locales, table, zone)
+			g.helper("godeDateParts")
+			part := strings.TrimPrefix(g.goType(check.ArrayOf(g.typeOf(e).Struct.Fields[1].Type.Func.Result.Elem)), "[]")
+			return fmt.Sprintf("(&GodeIntlDateTimeFormat{Format: func(d *godeDate) string { return godeDateFormat(d, %s, %s, %s) }, "+
+				"FormatToParts: func(d *godeDate) []%s { var out []%s; for _, p := range godeDateParts(d, %s, %s, %s) { out = append(out, &%s{Type: p[0], Value: p[1]}) }; return out }})",
+				locales, table, zone, part, part, locales, table, zone, strings.TrimPrefix(part, "*"))
 		}
 		if (e.Name == "Map" || e.Name == "Set") && g.info.News[e] == nil {
 			return g.newCollection(e)

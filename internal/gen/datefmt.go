@@ -16,6 +16,7 @@ import (
 // datefmt, which the program carries for the locales the call may use.
 
 func init() {
+	helperDefs["godeDateParts"] = helperDef{deps: []string{"godeDateFormat"}}
 	helperDefs["godeDateFormat"] = helperDef{imports: []string{"math", "os", "strconv", "strings", "sync", "time"}, deps: []string{"godeDate"}, code: `
 // godeDateTable is how locales write dates with one set of options: a
 // template by locale, whose fields are between \x01 marks, and the lists
@@ -80,6 +81,19 @@ func godeDateFormat(d *godeDate, locales []string, t *godeDateTable, zone string
 	if math.IsNaN(d.ms) {
 		return "Invalid Date"
 	}
+	var b strings.Builder
+	for _, p := range godeDateParts(d, locales, t, zone) {
+		b.WriteString(p[1])
+	}
+	return b.String()
+}
+
+// godeDateParts are the parts of a date's text, as formatToParts gives
+// them: each a type (year, month, literal...) and its text.
+func godeDateParts(d *godeDate, locales []string, t *godeDateTable, zone string) [][2]string {
+	if math.IsNaN(d.ms) {
+		return [][2]string{{"literal", "Invalid Date"}}
+	}
 	tmpl := ""
 	for _, tag := range append(locales, godeDateLocale(), "en-US") {
 		if loc, ok := t.find(tag); ok {
@@ -104,59 +118,68 @@ func godeDateFormat(d *godeDate, locales []string, t *godeDateTable, zone string
 		}
 		return strconv.Itoa(n)
 	}
-	var b strings.Builder
+	var parts [][2]string
+	add := func(typ, text string) {
+		if typ == "literal" && len(parts) > 0 && parts[len(parts)-1][0] == "literal" {
+			parts[len(parts)-1][1] += text
+			return
+		}
+		parts = append(parts, [2]string{typ, text})
+	}
 	for i, s := range strings.Split(tmpl, "\x01") {
 		if i%2 == 0 {
-			b.WriteString(s)
+			if s != "" {
+				add("literal", s)
+			}
 			continue
 		}
-		v := -1
+		v, typ := -1, ""
 		switch s[0] {
 		case 'Y':
-			b.WriteString(strconv.Itoa(y))
+			add("year", strconv.Itoa(y))
 		case 'y':
-			b.WriteString(two(((y % 100) + 100) % 100))
+			add("year", two(((y%100)+100)%100))
 		case 'M':
-			v = mo + 1
+			v, typ = mo+1, "month"
 		case 'd':
-			v = day
+			v, typ = day, "day"
 		case 'N':
 			n, _ := strconv.Atoi(s[1:])
-			b.WriteString(t.names[n][mo])
+			add("month", t.names[n][mo])
 		case 'W':
 			n, _ := strconv.Atoi(s[1:])
-			b.WriteString(t.names[n][wd])
+			add("weekday", t.names[n][wd])
 		case 'A':
 			n, _ := strconv.Atoi(s[1:])
-			b.WriteString(t.names[n][h/12])
+			add("dayPeriod", t.names[n][h/12])
 		case 'H':
-			v = h
+			v, typ = h, "hour"
 		case 'k':
-			v = h
+			v, typ = h, "hour"
 			if v == 0 {
 				v = 24
 			}
 		case 'h':
-			v = h % 12
+			v, typ = h%12, "hour"
 			if v == 0 {
 				v = 12
 			}
 		case 'K':
-			v = h % 12
+			v, typ = h%12, "hour"
 		case 'm':
-			v = int(f[4])
+			v, typ = int(f[4]), "minute"
 		case 's':
-			v = int(f[5])
+			v, typ = int(f[5]), "second"
 		}
 		if v >= 0 {
 			if len(s) == 2 {
-				b.WriteString(two(v))
+				add(typ, two(v))
 			} else {
-				b.WriteString(strconv.Itoa(v))
+				add(typ, strconv.Itoa(v))
 			}
 		}
 	}
-	return b.String()
+	return parts
 }
 `}
 }
@@ -167,7 +190,7 @@ func (g *gen) dateTable(f *check.DateFormat) string {
 	if len(locs) == 0 {
 		locs = datefmt.Locales()
 	}
-	id := f.Key + "|" + strings.Join(locs, ",")
+	id := f.Key + "|" + f.HourCycle + "|" + strings.Join(locs, ",")
 	if name, ok := g.dateTables[id]; ok {
 		return name
 	}
@@ -182,6 +205,7 @@ func (g *gen) dateTable(f *check.DateFormat) string {
 		if !ok || seen[loc] {
 			continue
 		}
+		tmpl = hourCycle(tmpl, f.HourCycle)
 		seen[loc] = true
 		fmt.Fprintf(&b, "\t\t%q: %s,\n", loc, strconv.Quote(tmpl))
 		for _, n := range datefmt.NameRefs(tmpl) {
@@ -204,6 +228,27 @@ func (g *gen) dateTable(f *check.DateFormat) string {
 	b.WriteString("\t},\n}\n")
 	g.unionCode = append(g.unionCode, b.String())
 	return name
+}
+
+// hourCycle counts a template's hour as the hourCycle option says: h23
+// from 0 to 23 (H), h24 from 1 to 24 (k), h12 from 1 to 12 (h), h11
+// from 0 to 11 (K). The template is hour12's, which has the day period
+// the cycles of 12 hours need.
+func hourCycle(tmpl, cycle string) string {
+	c := map[string]string{"h23": "H", "h24": "k", "h12": "h", "h11": "K"}[cycle]
+	if c == "" {
+		return tmpl
+	}
+	fields := strings.Split(tmpl, "\x01")
+	for i := 1; i < len(fields); i += 2 {
+		switch fields[i] {
+		case "H", "k", "h", "K":
+			fields[i] = c
+		case "HH", "kk", "hh", "KK":
+			fields[i] = c + c
+		}
+	}
+	return strings.Join(fields, "\x01")
 }
 
 // dateFormat is the Go of a date format's call: a function of the date,

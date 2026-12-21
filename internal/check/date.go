@@ -122,6 +122,9 @@ type DateFormat struct {
 	// Zone is a time zone known as the program runs: timeZone of a
 	// string, as { timeZone } of a variable.
 	Zone syntax.Expr
+	// HourCycle is the hourCycle option, h11, h12, h23 or h24, which sets
+	// how the hour is counted when hour12 is not given.
+	HourCycle string
 }
 
 // dateFormatArgs checks (locales?, options?) of a Date's toLocale methods
@@ -199,6 +202,21 @@ func (c *Checker) dateFormatArgs(at syntax.Expr, args []syntax.Expr, kind int, w
 			}
 		}
 	}
+	if hc, ok := opts["hourCycle"]; ok {
+		// hourCycle: "h23" is hour12: false, as the table has it, with
+		// its hour counted so; hour12, if given, is what counts.
+		delete(opts, "hourCycle")
+		switch hc {
+		case "h11", "h12", "h23", "h24":
+		default:
+			c.errorf(at.ExprPos(), "GODE_SUBSET_001", "%s: hourCycle %q is not supported; use h11, h12, h23 or h24", what, hc)
+			return
+		}
+		if _, set := opts["hour12"]; !set {
+			opts["hour12"] = fmt.Sprint(hc == "h11" || hc == "h12")
+			f.HourCycle = hc
+		}
+	}
 	key, err := datefmt.Key(kind, opts)
 	if err != nil {
 		c.errorf(at.ExprPos(), "GODE_SUBSET_001", "%s: %v", what, err)
@@ -208,14 +226,37 @@ func (c *Checker) dateFormatArgs(at syntax.Expr, args []syntax.Expr, kind int, w
 	c.Info.DateFormats[at] = f
 }
 
+// DateTimeFormatPartTypes are the types of the parts formatToParts
+// gives.
+var DateTimeFormatPartTypes = KeysOf("day", "dayPeriod", "era", "fractionalSecond", "hour", "literal", "minute", "month", "relatedYear", "second", "timeZoneName", "weekday", "year", "yearName", "unknown")
+
 // dateFormatType is Intl.DateTimeFormat: an object whose format writes a
-// date as the locales and options it was made with say.
+// date as the locales and options it was made with say, and whose
+// formatToParts gives the parts of that text.
 func (c *Checker) dateFormatType() *Type {
 	if c.dateFormat == nil {
+		part := c.dateFormatPartType()
 		format := &Type{Kind: KFunc, Func: &Func{Params: []*Type{DateT}, Names: []string{"date"}, Result: String}}
-		st := &Struct{Name: "DateTimeFormat", GoName: "GodeIntlDateTimeFormat", Fields: []*Field{{Name: "format", GoName: "Format", Type: format}}}
+		parts := &Type{Kind: KFunc, Func: &Func{Params: []*Type{DateT}, Names: []string{"date"}, Result: ArrayOf(part)}}
+		st := &Struct{Name: "DateTimeFormat", GoName: "GodeIntlDateTimeFormat", Fields: []*Field{
+			{Name: "format", GoName: "Format", Type: format, Readonly: true},
+			{Name: "formatToParts", GoName: "FormatToParts", Type: parts, Readonly: true},
+		}}
 		c.dateFormat = &Type{Kind: KStruct, Struct: st}
 		c.Info.Structs = append(c.Info.Structs, st)
 	}
 	return c.dateFormat
+}
+
+// dateFormatPartType is Intl.DateTimeFormatPart: { type, value }.
+func (c *Checker) dateFormatPartType() *Type {
+	if c.dateFormatPart == nil {
+		st := &Struct{Name: "DateTimeFormatPart", GoName: "GodeIntlDateTimeFormatPart", Fields: []*Field{
+			{Name: "type", GoName: "Type", Type: DateTimeFormatPartTypes},
+			{Name: "value", GoName: "Value", Type: String},
+		}}
+		c.dateFormatPart = &Type{Kind: KStruct, Struct: st}
+		c.Info.Structs = append(c.Info.Structs, st)
+	}
+	return c.dateFormatPart
 }
