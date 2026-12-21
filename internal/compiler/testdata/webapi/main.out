@@ -4,4 +4,6 @@
 http://localhost:3000/alerts?tenant=t1&tag=a&tag=b#top /alerts t1 a,b #top
 a@b.c/***/a@b.c
 invalid
+image-bytes no-store true image-bytes image/png
+tab=ratings+%28all%29%21&tag=a%26b&tag=c%7E a&b|c~ ratings (all)!
 303 http://localhost/login

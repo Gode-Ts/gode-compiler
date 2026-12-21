@@ -43,6 +43,18 @@ export async function main(): Promise<void> {
   console.log(url.href, url.pathname, url.searchParams.get("tenant"), url.searchParams.getAll("tag").join(","), url.hash)
   console.log(await login(new Request("http://localhost/login", { method: "POST", body: JSON.stringify({ email: "a@b.c", password: "x" }) })))
   console.log(await login(new Request("http://localhost/login", { method: "POST", body: "{nope" })))
+  // A body passed on, as a proxy does, a clone, and a query built up.
+  const upstream = new Response("image-bytes", { status: 200, headers: { "content-type": "image/png" } })
+  const copy = upstream.clone()
+  const forwarded = new Response(upstream.body, { status: 200, headers: { "cache-control": "no-store" } })
+  console.log(await forwarded.text(), forwarded.headers.get("cache-control"), new Response(null).body === null, await copy.text(), copy.headers.get("content-type"))
+  const search = new URLSearchParams({ tab: "trips y más" })
+  search.set("page", "2")
+  search.append("tag", "a&b")
+  search.set("tab", "ratings (all)!")
+  search.append("tag", "c~")
+  search.delete("page")
+  console.log(search.toString(), search.getAll("tag").join("|"), search.get("tab"))
   const redirect = Response.redirect("http://localhost/login", 303)
   console.log(redirect.status, redirect.headers.get("location"))
 }

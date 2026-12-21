@@ -135,12 +135,73 @@ export class Headers {
   }
 }
 
+// gonextQueryEncode writes a name or value of a query as URLSearchParams
+// does: as application/x-www-form-urlencoded, a space as +.
+function gonextQueryEncode(s: string): string {
+  return encodeURIComponent(s)
+    .replaceAll("%20", "+")
+    .replaceAll("!", "%21")
+    .replaceAll("'", "%27")
+    .replaceAll("(", "%28")
+    .replaceAll(")", "%29")
+    .replaceAll("~", "%7E")
+}
+
+function gonextQueryPair(name: string, value: string): string {
+  return gonextQueryEncode(name) + "=" + gonextQueryEncode(value)
+}
+
+// gonextQueryName is the name of a part of a query, name=value.
+function gonextQueryName(part: string): string {
+  const eq = part.indexOf("=")
+  return decodeURIComponent((eq >= 0 ? part.slice(0, eq) : part).replaceAll("+", " "))
+}
+
 export class URLSearchParams {
   private query: string
 
-  constructor(init?: string) {
-    const q = init ?? ""
-    this.query = q.startsWith("?") ? q.slice(1) : q
+  constructor(init?: string | Record<string, string>) {
+    if (init === undefined) {
+      this.query = ""
+      return
+    }
+    if (typeof init === "string") {
+      this.query = init.startsWith("?") ? init.slice(1) : init
+      return
+    }
+    this.query = Object.keys(init)
+      .map((k) => gonextQueryPair(k, init[k]))
+      .join("&")
+  }
+
+  // set replaces the first value of name, and drops the others, or adds it
+  // at the end.
+  set(name: string, value: string): void {
+    const out: string[] = []
+    let done = false
+    for (const part of this.query === "" ? [] : this.query.split("&")) {
+      if (gonextQueryName(part) === name) {
+        if (!done) {
+          out.push(gonextQueryPair(name, value))
+          done = true
+        }
+        continue
+      }
+      out.push(part)
+    }
+    if (!done) {
+      out.push(gonextQueryPair(name, value))
+    }
+    this.query = out.join("&")
+  }
+
+  append(name: string, value: string): void {
+    const pair = gonextQueryPair(name, value)
+    this.query = this.query === "" ? pair : this.query + "&" + pair
+  }
+
+  delete(name: string): void {
+    this.query = (this.query === "" ? [] : this.query.split("&")).filter((part) => gonextQueryName(part) !== name).join("&")
   }
 
   get(name: string): string | null {
@@ -381,9 +442,11 @@ export class Response {
   statusText: string
   headers: Headers
   private bodyText: string
+  private bodyNull: boolean
 
   constructor(body?: string | null, init?: ResponseInit) {
     this.bodyText = body ?? ""
+    this.bodyNull = body === undefined || body === null
     this.status = init?.status ?? 200
     this.statusText = init?.statusText ?? ""
     this.headers = new Headers(init?.headers)
@@ -403,6 +466,24 @@ export class Response {
 
   async json<T>(): Promise<T> {
     return JSON.parse(this.bodyText) as T
+  }
+
+  // body is the response's body, read whole, which new Response(body,
+  // init) passes on; null of one made with none.
+  get body(): string | null {
+    return this.bodyNull ? null : this.bodyText
+  }
+
+  clone(): Response {
+    const r = new Response(this.bodyNull ? null : this.bodyText, { status: this.status, statusText: this.statusText })
+    r.headers = new Headers()
+    for (const k of this.headers.keys()) {
+      const v = this.headers.get(k)
+      if (v !== null && !r.headers.has(k)) {
+        r.headers.set(k, v)
+      }
+    }
+    return r
   }
 
   static json<T>(data: T, init?: ResponseInit): Response {

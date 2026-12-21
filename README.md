@@ -1159,6 +1159,10 @@ as a script that starts the server under tsx.
   `new Response(body, init)`, `Response.redirect`). `request.json<T>()`
   (or `request.json()` typed by what reads it: `(await request.json()) as
   Body`, `const body: Body = await request.json()`), `request.clone()`,
+  `response.body` (the body read whole, which `new Response(body, init)`
+  passes on, `null` of a response with none), `response.clone()`,
+  `new URLSearchParams({ tab })` and its `set`, `append` and `delete`
+  (written as the browser writes them, a space as `+`),
   `text()`, `formData()`, `headers.get()`, `nextUrl.searchParams`,
   `cookies`. The methods may be consts too: `export const GET = async
   (request: Request) => ...`, an auth library's handlers, `export const
