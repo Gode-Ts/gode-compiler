@@ -1,0 +1,6 @@
+a@b.co mv 0 web {"brandId":"mv","channel":"web","email":"a@b.co"}
+false
+false
+{"token":"t","contractVersion":2,"channel":"app"} token,contractVersion,channel
+false
+3

@@ -1452,7 +1452,10 @@ requiredText, page } as const`, as a package of primitives exports
 them), and may be written `schema as unknown as ZodType<string>`. It may
 also call a function that returns a schema, `const requiredText = (max:
 number) => z.string().trim().min(1).max(max)` or a `function` that returns
-one, as `notes: requiredText(500).optional()`.
+one, as `notes: requiredText(500).optional()`. An object may spread a
+const of its file of `name: schema` properties, `z.object({ ...authFields,
+email: z.string() })`: gode writes a copy of each property in place, a
+property written after the spread replacing the one of its name.
 
 Supported: `string`, `number`, `int`, `boolean`, `date`, `literal`,
 `enum` (of strings written in place, or of a `string[]`), `array`,

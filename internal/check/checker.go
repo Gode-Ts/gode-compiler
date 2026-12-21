@@ -731,6 +731,7 @@ type namedType struct {
 func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 	// if (manifest.isErr()) { throw manifest.error } at the top level.
 	topLevelGuards(files)
+	zodObjectSpreads(files)
 	c := &Checker{
 		condCtx:      map[*syntax.BinaryExpr]bool{},
 		awaitable:    map[*syntax.CallExpr]bool{},
