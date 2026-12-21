@@ -740,8 +740,14 @@ first: the function gets what it resolves to.
   JSON decoded as `T`). `as const` and `satisfies T` check and keep the
   value's type, except that an array literal of elements of different
   types `as const` is a tuple (not one of object literals of data only, a
-  catalog, which is an array of one type of them, as without `as const`): `new Map(users.map((u) => [u.id, u] as
+  catalog, which is an array of one type of them, as without `as const`, nor
+  one of classes): `new Map(users.map((u) => [u.id, u] as
   const))`.
+- An array literal of different classes of the program, as a module lists
+  its handlers (`const driverApis = [AcceptApi, RejectApi] as const`), is
+  an array of classes: spread where a class type is expected
+  (`apis: [...driverApis, ...fleetApis]`), each is that class, and `.name`
+  reads its name. Their statics are read on the class itself.
 - An array literal of objects of data (literals, names, and arrays and
   objects of them) whose properties differ, as a catalog's fields, is of
   one type of them all, as TypeScript reads it: each property of any of

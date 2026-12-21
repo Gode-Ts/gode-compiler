@@ -1895,6 +1895,31 @@ func (c *Checker) structLiteral(e *syntax.ObjectLit, target *Type) *Type {
 	return target
 }
 
+// AnyClass is the type of a class of the program, whatever its instances
+// and statics: a class type of no properties.
+var AnyClass = &Type{Kind: KCtor, Struct: &Struct{}}
+
+// classList reports whether es are two or more classes of the program,
+// not all the same, as a module lists its handlers.
+func (c *Checker) classList(es []syntax.Expr) bool {
+	if len(es) < 2 {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, x := range es {
+		id, ok := x.(*syntax.Ident)
+		if !ok {
+			return false
+		}
+		sym := c.scope.lookup(id.Name)
+		if sym == nil || sym.Kind != SymClass || c.genericClasses[id.Name] != nil {
+			return false
+		}
+		seen[id.Name] = true
+	}
+	return len(seen) > 1
+}
+
 func (c *Checker) array(e *syntax.ArrayLit, expected *Type) *Type {
 	expected = jsonArgTarget(expected, true)
 	if expected == pairHint && len(e.Elems) == 2 && !slices.ContainsFunc(e.Elems, isSpread) {
@@ -1949,6 +1974,14 @@ func (c *Checker) array(e *syntax.ArrayLit, expected *Type) *Type {
 			}
 			return ArrayOf(m)
 		}
+	}
+	if expected == nil && elemHint == nil && c.classList(e.Elems) {
+		// [AcceptApi, RejectApi], classes a module lists: an array of
+		// classes, each read as its class type.
+		for _, x := range e.Elems {
+			c.want(x, c.expr(x, AnyClass), AnyClass)
+		}
+		return ArrayOf(AnyClass)
 	}
 	first := c.expr(e.Elems[0], elemHint)
 	for _, x := range e.Elems[1:] {

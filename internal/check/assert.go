@@ -20,10 +20,11 @@ func (c *Checker) assertExpr(e *syntax.AssertExpr, expected *Type) *Type {
 	}
 	switch e.Op {
 	case "const":
-		if lit, ok := e.X.(*syntax.ArrayLit); ok && expected == nil && len(lit.Elems) >= 2 && !slices.ContainsFunc(lit.Elems, isDataObject) {
+		if lit, ok := e.X.(*syntax.ArrayLit); ok && expected == nil && len(lit.Elems) >= 2 && (!slices.ContainsFunc(lit.Elems, isDataObject) || c.classList(lit.Elems)) {
 			// A catalog, [{ id: "a", ids: [] }, { id: "b", ids: ["a"] }] as
-			// const: an array of one type of its objects, which find and
-			// map read, as without as const.
+			// const, or a list of classes, [AcceptApi, RejectApi] as const:
+			// an array of one type of them, which find and map read, as
+			// without as const.
 		} else if lit, ok := e.X.(*syntax.ArrayLit); ok && expected == nil && len(lit.Elems) >= 2 && len(lit.Elems) <= MaxTuple && !slices.ContainsFunc(lit.Elems, isSpread) {
 			// [id, task] as const: a tuple, when its elements differ.
 			mark := len(c.diags)
