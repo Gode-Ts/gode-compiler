@@ -790,7 +790,8 @@ first: the function gets what it resolves to.
   async function: an async arrow or an async function passes as one.
   `() => Promise<void> | void`, as a publisher's `publish` that may or may
   not wait, takes an async function or one returning nothing, and is
-  awaited; so does `(ctx) => T | Promise<T>` of a type parameter `T` of a
+  awaited (a method written so, `publish(e): Promise<void> | void { ... }`,
+  is async, as one of `Promise<void>` is); so does `(ctx) => T | Promise<T>` of a type parameter `T` of a
   generic function, which takes one returning a `T` too (of another type,
   `R | Promise<R>` is `R`, which `instanceof Promise` tells apart). A
   parameter declared `Promise<T>` of a function the program only calls

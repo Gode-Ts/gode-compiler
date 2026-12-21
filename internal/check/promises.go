@@ -133,9 +133,10 @@ func (c *Checker) promiseAllAs(call *syntax.CallExpr, tuple bool) *Type {
 // f returns, as async (x) => await f(x). A non-async arrow that is
 // new Promise((r) => setTimeout(r, ms)) becomes async () => { await ... }.
 func (c *Checker) awaitBody(e *syntax.ArrowFunc, always bool) {
-	if r := e.Result; !e.Async && r != nil && r.Kind == syntax.TypeName && r.Name == "Promise" && len(r.Args) == 1 {
+	if r := e.Result; !e.Async && r != nil && (r.Kind == syntax.TypeName && r.Name == "Promise" && len(r.Args) == 1 || maybePromise(r, nil) != nil) {
 		// (): Promise<Api> => load(), not async: an async arrow, as a
-		// function declared so is (it returns the promise it got).
+		// function declared so is (it returns the promise it got). So is
+		// a method of Promise<void> | void, a publisher's publish.
 		e.Async, always = true, true
 	}
 	if e.Expr == nil && e.Body != nil && len(e.Body.Stmts) > 0 {

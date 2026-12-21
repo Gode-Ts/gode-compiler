@@ -2233,6 +2233,8 @@ func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type
 	switch {
 	case e.Result != nil && e.Async && e.Result.Kind == syntax.TypeName && e.Result.Name == "Promise" && len(e.Result.Args) == 1:
 		result = c.resolveType(e.Result.Args[0])
+	case e.Result != nil && e.Async && maybePromise(e.Result, nil) != nil:
+		result = c.resolveType(maybePromise(e.Result, nil))
 	case e.Result != nil:
 		result = c.resolveType(e.Result)
 		fn.Guard = c.guard(fn.Names, e.Result)
