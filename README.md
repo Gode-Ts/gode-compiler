@@ -645,7 +645,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
 - `Awaited<T>` is what `T` settles to: `Awaited<ReturnType<typeof f>>` of
   an async `f` is the type it resolves to, of a `ResultAsync<T, E>` the
   `Result<T, E>`. `PromiseLike<T>` is a `Promise<T>`, and `TypeError`,
-  `RangeError` and `SyntaxError` are `Error` types.
+  `RangeError` and `SyntaxError` are `Error` types. An async call passed
+where a function takes a `Promise<T>` or `PromiseLike<T>` is awaited
+first: the function gets what it resolves to.
 - A `type` or `interface` declared in a function's body is the
   function's own (two functions may declare the same name). A generic function passed or stored as a value (`{ sortField }`)
   is its instance whose type parameters are their defaults or

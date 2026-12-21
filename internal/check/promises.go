@@ -206,7 +206,7 @@ func (c *Checker) awaitPromiseArgs(e *syntax.CallExpr, fi *FuncInfo) {
 		return
 	}
 	for i, p := range fi.Decl.Params {
-		if i >= len(e.Args) || p.Rest || p.Type == nil || p.Type.Kind != syntax.TypeName || p.Type.Name != "Promise" {
+		if i >= len(e.Args) || p.Rest || p.Type == nil || p.Type.Kind != syntax.TypeName || p.Type.Name != "Promise" && p.Type.Name != "PromiseLike" {
 			continue
 		}
 		if call, ok := e.Args[i].(*syntax.CallExpr); ok && c.asyncCallee(call) {
