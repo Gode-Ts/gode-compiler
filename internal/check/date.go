@@ -119,6 +119,9 @@ var localeKinds = map[string]int{
 type DateFormat struct {
 	Key, TimeZone string
 	Locales       []string
+	// Zone is a time zone known as the program runs: timeZone of a
+	// string, as { timeZone } of a variable.
+	Zone syntax.Expr
 }
 
 // dateFormatArgs checks (locales?, options?) of a Date's toLocale methods
@@ -185,7 +188,13 @@ func (c *Checker) dateFormatArgs(at syntax.Expr, args []syntax.Expr, kind int, w
 			case *syntax.BoolLit:
 				opts[p.Key] = fmt.Sprint(v.Value)
 			default:
-				c.expr(p.Value, nil)
+				t := c.expr(p.Value, nil)
+				if p.Key == "timeZone" && t.Kind == KString {
+					// { timeZone } of a variable: loaded as the program
+					// runs.
+					f.Zone = p.Value
+					continue
+				}
 				c.errorf(p.Value.ExprPos(), "GODE_SUBSET_001", "date format option %s must be written as a literal", p.Key)
 			}
 		}

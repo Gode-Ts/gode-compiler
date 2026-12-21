@@ -591,7 +591,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
   with `.format(d)`. The options are an object literal of literal values:
   weekday, year, month (numeric, 2-digit, short, long), day, hour, minute,
   second, hour12, dateStyle, timeStyle and timeZone (UTC or an IANA name;
-  the local zone when left out). The formats of 66 locales come from
+  the local zone when left out). timeZone may be a string known as the
+  program runs, `{ timeZone }` of a variable: a zone Go does not know is
+  UTC there, where Node throws a RangeError. The formats of 66 locales come from
   Node's ICU (internal/datefmt, made by gen.mjs); a literal locale gode
   does not know is an error, and with no locales the default one is read
   from LC_ALL, LC_MESSAGES or LANG, as Node does.

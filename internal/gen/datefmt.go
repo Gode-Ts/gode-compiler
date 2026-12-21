@@ -224,8 +224,19 @@ func (g *gen) dateFormat(at syntax.Expr, args []syntax.Expr) (locales, table, zo
 			}
 		}
 	}
-	if f.TimeZone != "" && f.TimeZone != "UTC" {
+	if f.TimeZone != "" && f.TimeZone != "UTC" || f.Zone != nil {
 		g.use("_ time/tzdata")
+	}
+	if f.Zone != nil {
+		// A time zone known as the program runs, read where the format
+		// is made.
+		zone = g.expr(f.Zone)
+		if !isSimple(zone) {
+			tmp := g.temp()
+			g.line("%s := %s", tmp, zone)
+			zone = tmp
+		}
+		return locales, g.dateTable(f), zone
 	}
 	return locales, g.dateTable(f), strconv.Quote(f.TimeZone)
 }
