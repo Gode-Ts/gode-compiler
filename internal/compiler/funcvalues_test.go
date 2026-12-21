@@ -69,3 +69,36 @@ func TestWebAPIOutsideGonext(t *testing.T) {
 		t.Errorf("output differs\n--- node\n%s--- go\n%s", want, got)
 	}
 }
+
+// TestDefaultReadsVariableOfItsFile: a module variable calls a function of
+// a file checked after its own, whose parameter's default reads a variable
+// of that file: the variable is declared first. The output is Node's.
+func TestDefaultReadsVariableOfItsFile(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a Go program")
+	}
+	result := compileFiles(t, map[string]string{
+		"main.ts": `import { messageOf } from "./zerrors"
+
+const first = messageOf(42)
+const second = messageOf(new Error("disk full"))
+
+export async function main(): Promise<void> {
+  console.log(first, "|", second, "|", messageOf(null, "fallback"))
+}
+`,
+		"zerrors.ts": `export const DEFAULT_MESSAGE = "Unexpected error"
+
+export function messageOf(cause: unknown, fallbackMessage = DEFAULT_MESSAGE) {
+  return cause instanceof Error && cause.message.length > 0 ? cause.message : fallbackMessage
+}
+`,
+	})
+	if result.Diagnostics.HasErrors() {
+		t.Fatal(result.Diagnostics.String())
+	}
+	want := "Unexpected error | disk full | fallback\n"
+	if got := string(buildAndRun(t, t.TempDir(), result)); got != want {
+		t.Errorf("output = %q, want %q", got, want)
+	}
+}

@@ -2171,6 +2171,13 @@ func (c *Checker) ensureBody(fi *FuncInfo) {
 		// A function read by a module variable is checked before the
 		// variables of other files it reads are: they come first.
 		c.scope, c.fn = c.module, nil
+		for _, p := range fi.Decl.Params {
+			if p.Default != nil {
+				// fallbackMessage = DEFAULT_MESSAGE: its default reads
+				// them too.
+				c.varsFirst(p.Default, c.varsBusy, true)
+			}
+		}
 		c.varsFirst(fi.Decl.Body, c.varsBusy, true)
 	}
 	c.funcBody(fi)
