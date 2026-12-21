@@ -65,7 +65,15 @@ Generated Go keeps TypeScript semantics where the languages differ:
   supported). `x ?? y` of a number and a string is a `number | string`.
 - `a && b` and `a || b` of operands of different types are supported where
   they are only tested, as conditions (`if (cur && cur.length > 9)`,
-  `while`, `!`, `?:`): each operand is tested as JavaScript does.
+  `while`, `!`, `?:`): each operand is tested as JavaScript does. So is
+  `a && b` of operands of one type, as `row.bucket && row.key ? ... : null`
+  of strings that may be null. `where?.status !== undefined` narrows
+  `where` too, and so does `where?.status === undefined` where it fails,
+  as in `where?.status === undefined || r.status === where.status`.
+- Indexed access types read a property or a method of the program's
+  classes, also before the class's members are declared:
+  `NonNullable<Parameters<Client["ride"]["count"]>[0]>["where"]` is the
+  type of the method's first parameter's `where`.
 - A non-null assertion binds as in TypeScript: `1 - d!.getTime()` and
   `1 + m.get(k)! * 2` (tree-sitter's grammar reads them as `(1 - d)!...`;
   the parser puts the `!` back on its operand).

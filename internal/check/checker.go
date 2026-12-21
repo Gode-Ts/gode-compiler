@@ -3831,9 +3831,17 @@ func (c *Checker) narrowing(cond syntax.Expr, want bool) []*Symbol {
 				return c.narrowIdent(id)
 			}
 			if m, ok := e.X.(*syntax.MemberExpr); ok && isNullLit(e.Y) {
+				if m.Optional {
+					// where?.status !== undefined: where is there, and
+					// so is where.status.
+					return c.narrowing(m, true)
+				}
 				return c.narrowPath(m)
 			}
 			if m, ok := e.Y.(*syntax.MemberExpr); ok && isNullLit(e.X) {
+				if m.Optional {
+					return c.narrowing(m, true)
+				}
 				return c.narrowPath(m)
 			}
 		}
@@ -4575,6 +4583,44 @@ func (c *Checker) indexType(te *syntax.TypeExpr) *Type {
 					ft = f.Type
 					if f.Optional {
 						ft = NullableOf(ft)
+					}
+				}
+			}
+			if ft == nil && x.Struct.Class != nil {
+				// Client["ride"]["count"]: the method's function type.
+				if fi := x.Struct.Class.Method(key); fi != nil && fi.Type != nil {
+					ft = &Type{Kind: KFunc, Func: fi.Type}
+				} else {
+					// Read before the class's members are declared: the
+					// property's type or the method's signature, as written.
+					for k := x.Struct.Class; k != nil && ft == nil; k = k.Parent {
+						if k.Decl == nil {
+							continue
+						}
+						for _, f := range k.Decl.Fields {
+							if f.Name != key || f.Static || f.Private {
+								continue
+							}
+							switch {
+							case f.Type != nil:
+								ft = c.resolveType(f.Type)
+							case f.Value != nil:
+								ft = c.literalType(f.Value)
+							}
+							if ft != nil && f.Optional {
+								ft = NullableOf(ft)
+							}
+							break
+						}
+						for _, m := range k.Decl.Methods {
+							if ft != nil {
+								break
+							}
+							if m.Name == key && !m.Static && m.Kind == "method" && len(m.TypeParams) == 0 {
+								ft = &Type{Kind: KFunc, Func: c.signature(m.Pos, m.Name, m.Params, m.Result, m.Async, false)}
+								break
+							}
+						}
 					}
 				}
 			}
