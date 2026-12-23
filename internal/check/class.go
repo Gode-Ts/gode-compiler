@@ -1587,7 +1587,14 @@ func (c *Checker) classRef(name string) *Type {
 	} else {
 		return Invalid
 	}
-	r := &ClassRef{Name: name, GoName: "godeClass" + goName, Extends: decl.Extends, Class: c.classes[name]}
+	ci := c.classes[name]
+	if gc := c.genericClasses[name]; ci == nil && gc != nil && !slices.ContainsFunc(gc.decl.TypeParams, func(tp *syntax.TypeParam) bool { return tp.Default == nil }) {
+		// A generic class of defaults as a value, as a decorator or a
+		// container takes it: its instance of the defaults, as
+		// TypeScript, erasing them, has one class.
+		ci = c.classInstance(gc.decl.Pos, gc, nil)
+	}
+	r := &ClassRef{Name: name, GoName: "godeClass" + goName, Extends: decl.Extends, Class: ci}
 	r.typ = &Type{Kind: KClassRef, Ref: r}
 	if c.classRefs == nil {
 		c.classRefs = map[string]*ClassRef{}

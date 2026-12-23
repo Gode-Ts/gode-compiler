@@ -494,7 +494,11 @@ Generated Go keeps TypeScript semantics where the languages differ:
   defineMetadata(target, key, metadata)`), and the class, passed as an
   `object`, reads back what it was given under a symbol as `(target as
   Record<symbol, M | undefined>)[key]`: `undefined` for a class, or any
-  other value, that has nothing there.
+  other value, that has nothing there. A generic class whose type
+  parameters all have defaults (`class UnitOfWork<TTx = Prisma.
+  TransactionClient>`), decorated or used as a value (in a list of
+  providers), is its instance of the defaults, as TypeScript, erasing
+  them, has one class.
   Decorators of members (but Zentra's validation decorators, below) and
   parameters, and one that returns a class, are not supported yet. Node
   does not run decorators: the tests compare with `tsx`.
