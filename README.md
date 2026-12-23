@@ -227,7 +227,11 @@ Generated Go keeps TypeScript semantics where the languages differ:
   reads such an element as undefined; `??` on a value that is never null,
   allowed as in TypeScript, is that value.
 - Optional fields and `T | null` are pointers (or nil-able Go types), with
-  `json:",omitempty"` on optional fields. Checks such as `x !== null`,
+  `json:",omitempty"` on optional fields. `x?: T | undefined` is `x?: T`,
+  and an object of one passes where the other is read. A property both
+  optional and nullable, `x?: string | null`, does not tell `null` from
+  missing yet: `{ x: null }` is written as `{}`, and `x === null` of it
+  is reported. Checks such as `x !== null`,
   `if (!x) return` (or `break`, `continue`) and `x ?? fallback` narrow
   them, and so does the condition of `while` and `for` in the loop body:
   `for (let n = head; n !== null; n = n.next)`, `for (let k: string |
@@ -360,7 +364,8 @@ Generated Go keeps TypeScript semantics where the languages differ:
 - `const { f } = await import("pkg")`, or `const m = await import("pkg")`
   and `m.f`: the module is imported with the program, as gode compiles
   it then, and its names are read where the code reads them; a module's
-  effects run at start, not at the `import()`.
+  effects run at start, not at the `import()`. So are the next modules,
+  `await import("next/headers.js")` as `import("next/headers")`.
 - Function expressions, `function name(...) { ... }` as a value (a
   factory's `return async function action(...) { ... }`), when they read
   no `this`, no `arguments` and not their own name: they are the arrow

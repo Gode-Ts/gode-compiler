@@ -57,7 +57,8 @@ func TestGonextAppRoutes(t *testing.T) {
 		`app.Route("PUT", "/api/uploads", GonextRoute9PUT)`,
 		`app.Route("GET", "/api/upstream", GonextRoute10GET)`,
 		`app.Route("GET", "/api/upstream/slow", GonextRoute11GET)`,
-		`app.Page("/tasks/[id]", []string{"app/layout"}, GonextPage12, GonextPage12Meta)`,
+		`app.Route("GET", "/api/zip", GonextRoute12GET)`,
+		`app.Page("/tasks/[id]", []string{"app/layout"}, GonextPage13, GonextPage13Meta)`,
 		`app.NotFound([]string{"app/layout"}, nil, nil)`,
 		`app.Action("createTask", GonextActionCreateTask)`,
 		`app.Middleware([]string{"/api/:path*"}, GonextMiddleware`,
@@ -211,6 +212,8 @@ func TestGonextServes(t *testing.T) {
 	expect("route of a handler that returns a Response", code == 204 && hdr.Get("access-control-allow-methods") == "GET, OPTIONS" && hdr.Get("x-path") == "/api/drivers", code, hdr)
 	code, _, page = do("GET", "/api/plain", "")
 	expect("route of a handler of one parameter", code == 200 && page == `{"plain":true,"method":"GET"}`, code, page)
+	code, _, page = do("GET", "/api/zip", "", "x-real-ip", " 10.0.0.7 ")
+	expect("next/headers.js imported as the program runs", code == 200 && page == `{"ip":"10.0.0.7"}`, code, page)
 	code, _, page = do("GET", "/api/upstream", "")
 	expect("route that fetches", code == 200 && page == `{"status":200,"ok":true,"type":"application/json","body":"{\"apiId\":\"drivers.list\",\"method\":\"GET\",\"params\":{}}","late":"TimeoutError: The operation was aborted due to timeout","closed":"TypeError: fetch failed"}`, code, page)
 	var upload bytes.Buffer

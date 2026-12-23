@@ -831,10 +831,16 @@ func dataCovariant(src, dst *Type, depth int, narrow bool) bool {
 			if g == nil || g.Optional && !f.Optional || g.Literal != f.Literal {
 				return false
 			}
-			if g.Optional && f.Optional && !Identical(g.Type, f.Type) {
+			if g.Optional && f.Optional && !Identical(optionalCore(g.Type), optionalCore(f.Type)) {
 				// Go holds an optional property as a pointer; only one
 				// of the same type is copied as it is.
 				return false
+			}
+			if g.Optional && f.Optional {
+				if !elem(optionalCore(g.Type), optionalCore(f.Type)) {
+					return false
+				}
+				continue
 			}
 			if !elem(g.Type, f.Type) {
 				return false
@@ -843,6 +849,15 @@ func dataCovariant(src, dst *Type, depth int, narrow bool) bool {
 		return true
 	}
 	return false
+}
+
+// optionalCore is the type of an optional property: payload?: T |
+// undefined is payload?: T.
+func optionalCore(t *Type) *Type {
+	if t.Kind == KNullable && t.Undef {
+		return t.Elem
+	}
+	return t
 }
 
 // plainData reports an object type, not a class's nor Go's, with no

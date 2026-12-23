@@ -171,9 +171,9 @@ func (c *converter) dynamicImports(file *File) {
 		alias := aliases[key]
 		if alias == "" {
 			alias = fmt.Sprintf("gode_dyn%d", len(aliases)+1)
-			if relativeImport(src) || strings.HasPrefix(src, "@/") {
+			if relativeImport(src) || strings.HasPrefix(src, "@/") || src == "next" || strings.HasPrefix(src, "next/") {
 				// A file of the program, which shares its names: the
-				// name itself.
+				// name itself (gode's next modules are such files too).
 				alias = m.Name
 			}
 			aliases[key] = alias
@@ -1973,7 +1973,7 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 				}
 				name := c.temp("import")
 				src := c.text(a[0])
-				c.imports[name] = src[1 : len(src)-1]
+				c.imports[name] = moduleName(src[1 : len(src)-1])
 				return &Ident{Pos: pos, Name: name}
 			}
 			c.unsupported(n, "import() of a module not named by a string")
