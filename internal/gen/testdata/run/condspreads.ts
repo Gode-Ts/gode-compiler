@@ -13,7 +13,18 @@ function binding(meta: Meta) {
   }
 }
 
+// One spread only, of a choice on a value that may be null, the same key
+// in the object and in a branch.
+function respond(distributionId: string | null, tenantId: string): string {
+  return JSON.stringify({
+    ok: true,
+    tenantId,
+    ...(distributionId ? { contractVersion: 2, distributionId, tenantId } : {}),
+  })
+}
+
 export function main(): void {
+  console.log(respond("movitaxi-cliente", "t1"), respond(null, "t2"))
   const a = binding({ id: "a", tags: [] })
   const b = binding({ id: "b", source: "billing", retry: { attempts: 3 }, tags: ["x", "y"] })
   console.log(JSON.stringify(a), a.source === undefined, a.tags.length)

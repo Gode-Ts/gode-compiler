@@ -432,6 +432,13 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 				c.awaitExpected = map[*syntax.CallExpr]*Type{}
 			}
 			c.awaitExpected[call] = expected
+			if m, ok := call.Fn.(*syntax.MemberExpr); ok && (m.Name == "catch" || m.Name == "finally") {
+				// await request.json().catch(() => ({})) as T: the promise
+				// it follows resolves to T too.
+				if inner, ok := m.X.(*syntax.CallExpr); ok {
+					c.awaitExpected[inner] = expected
+				}
+			}
 		}
 		return c.awaitCall(call)
 	case *syntax.ObjectLit:
@@ -583,6 +590,17 @@ func (c *Checker) unify(pos syntax.Pos, a, b, expected *Type) *Type {
 		// ok ? ok(v) : err(e): a Result of both.
 		if t, ok := joinResultTypes(a, b); ok {
 			return t
+		}
+		if e, ok := joinResultTypes(ResultError(a), ResultError(b)); ok {
+			// live ? parseMap(x) : parseRequests(x): a Result of either
+			// value, the union of the two objects or unknown, which Go
+			// holds alike.
+			va, vb := ResultValue(a), ResultValue(b)
+			v := c.objectsUnion(pos, va, vb)
+			if v == nil {
+				v = Unknown
+			}
+			return resultLike(IsResultAsync(a) || IsResultAsync(b), v, e)
 		}
 	case expected == nil || NonNull(expected).Kind == KUnknown:
 		// ok ? n : "none": number | string.
@@ -2751,7 +2769,7 @@ func (c *Checker) spreadObject(e *syntax.ObjectLit) (*Type, bool) {
 	if len(spreads) == 0 {
 		return nil, false
 	}
-	if len(spreads) == 1 {
+	if len(spreads) == 1 && !isLiteralChoice(spreads[0].Value) {
 		base := c.expr(spreads[0].Value, nil)
 		if base.Kind == KNullable && (base.Elem.Kind == KRecord || base.Elem.Kind == KStruct) {
 			// ...(input.context ?? {}), written ...input.context: of
@@ -2954,6 +2972,18 @@ func (c *Checker) condSpreadType(e *syntax.ObjectLit) *Type {
 		}
 	}
 	return &Type{Kind: KStruct, Struct: st}
+}
+
+// isLiteralChoice reports whether x is c ? { ... } : { ... }, a choice of
+// two object literals, which condSpreadType reads when spread.
+func isLiteralChoice(x syntax.Expr) bool {
+	ce, ok := x.(*syntax.CondExpr)
+	if !ok {
+		return false
+	}
+	_, a := ce.Then.(*syntax.ObjectLit)
+	_, b := ce.Else.(*syntax.ObjectLit)
+	return a && b
 }
 
 // isEmptyArray reports whether x is the literal [].

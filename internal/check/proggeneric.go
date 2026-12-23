@@ -239,10 +239,13 @@ func (c *Checker) progGenericCall(e *syntax.CallExpr, tmpl *FuncInfo, awaited bo
 		}
 	}
 	exp := c.resultExpected[e]
-	if awaited && c.awaitExpected[e] != nil {
+	// await request.json().catch(...) as T: the call the catch follows is
+	// read as awaited, for what it resolves to.
+	resolves := awaited || c.promiseOK[e] && c.awaitExpected[e] != nil
+	if resolves && c.awaitExpected[e] != nil {
 		exp = c.awaitExpected[e]
 	}
-	if exp != nil && fd.Result != nil && (!fd.Async || awaited) {
+	if exp != nil && fd.Result != nil && (!fd.Async || resolves) {
 		// What the call is expected to return infers the rest: of an
 		// awaited async one (await request.json() as Body), what its
 		// Promise resolves to.
@@ -255,7 +258,7 @@ func (c *Checker) progGenericCall(e *syntax.CallExpr, tmpl *FuncInfo, awaited bo
 		if len(open) > 0 {
 			mark := len(c.diags)
 			res := fd.Result
-			if res.Kind == syntax.TypeName && res.Name == "Promise" && len(res.Args) == 1 && awaited {
+			if res.Kind == syntax.TypeName && res.Name == "Promise" && len(res.Args) == 1 && resolves {
 				// return reject(error) of a function returning
 				// Promise<T>, in an async one: what it returns is T's.
 				res = res.Args[0]

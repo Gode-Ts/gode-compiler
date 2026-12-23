@@ -892,7 +892,8 @@ first: the function gets what it resolves to.
 - An object written without a type may spread a choice of two object
   literals (`{ id, ...(meta.source ? { source: meta.source } : {}) }`):
   the properties of a branch are optional, and set only when it is
-  taken. `return []` beside `return [entry]`, and `cond ? [x] : []`, are
+  taken, also when it is the only spread and its condition narrows a
+  value that may be `null` (`...(id ? { id } : {})`). `return []` beside `return [entry]`, and `cond ? [x] : []`, are
   arrays of the other's type.
 - A plain object whose properties are all required and of type `T` can
   be passed or assigned where a `Record<string, T>` is expected. It is
@@ -913,7 +914,10 @@ first: the function gets what it resolves to.
   types `as const` is a tuple (not one of object literals of data only, a
   catalog, which is an array of one type of them, as without `as const`, nor
   one of classes): `new Map(users.map((u) => [u.id, u] as
-  const))`.
+  const))`. One of rows, array literals of one length (`[["movitaxi-cliente",
+  a], ["apex-cliente", b]] as const`), is an array of tuples, each place
+  of the type its elements share, which `for (const [id, tenant] of ...)`
+  reads.
 - An array literal of different classes of the program, as a module lists
   its handlers (`const driverApis = [AcceptApi, RejectApi] as const`), is
   an array of classes: spread where a class type is expected
@@ -1467,9 +1471,10 @@ as a script that starts the server under tsx.
   a `Response` or `NextResponse` (`NextResponse.json(data, { status })`,
   `new Response(body, init)`, `Response.redirect`). `request.json<T>()`
   (or `request.json()` typed by what reads it: `(await request.json()) as
-  Body`, `const body: Body = await request.json()`), `request.clone()`,
-  `response.body` (the body read whole, which `new Response(body, init)`
-  passes on, `null` of a response with none), `response.clone()`,
+  Body`, `const body: Body = await request.json()`, `(await
+  request.json().catch(() => ({}))) as Body`), `request.clone()`,
+  `response.body` (a stream, see below; `null` of a response with none),
+  `response.clone()`,
   `new URLSearchParams({ tab })` and its `set`, `append` and `delete`
   (written as the browser writes them, a space as `+`), a URL's
   `username` and `password`, and `new URL(text)` of what is not a URL,
@@ -1987,7 +1992,9 @@ error, and `ok(v)`, `err(e)`, `isOk`, `isErr`, `value` and `error` (after
 `isOk`/`isErr`), `map`, `mapErr`, `andThen`, `orElse`, `match`, `unwrapOr`,
 `_unsafeUnwrap` and `_unsafeUnwrapErr` do what neverthrow does. Where a
 `Result` is expected, `ok(v)` and `err(e)` are checked against it, and the
-branches of `c ? ok(a) : err(b)` make one `Result`; `ok(undefined)` is a
+branches of `c ? ok(a) : err(b)` make one `Result`, as do those of
+`live ? parseMap(x) : parseRequests(x)`, Results of different values: one
+of either, the union of the two objects (or `unknown`); `ok(undefined)` is a
 `Result<void, E>`, also where no `Result` is expected (as the result of an
 `andThen` callback), `Result<void, never>` there.
 

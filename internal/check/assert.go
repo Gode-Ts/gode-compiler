@@ -34,6 +34,14 @@ func (c *Checker) assertExpr(e *syntax.AssertExpr, expected *Type) *Type {
 			// which passes as an array of any type.
 			return c.expr(e.X, emptyElem)
 		}
+		if lit, ok := e.X.(*syntax.ArrayLit); ok && expected == nil {
+			if row := c.constRows(lit); row != nil {
+				// [["movitaxi-cliente", a], ["apex-cliente", b]] as const:
+				// an array of tuples, which for (const [id, tenant] of ...)
+				// reads each part of, as TypeScript reads readonly tuples.
+				return c.expr(e.X, ArrayOf(row))
+			}
+		}
 		if lit, ok := e.X.(*syntax.ArrayLit); ok && expected == nil && len(lit.Elems) >= 2 && (!slices.ContainsFunc(lit.Elems, isDataObject) || c.classList(lit.Elems)) {
 			// A catalog, [{ id: "a", ids: [] }, { id: "b", ids: ["a"] }] as
 			// const, or a list of classes, [AcceptApi, RejectApi] as const:
@@ -317,6 +325,39 @@ func recordFields(elem *Type, st *Struct) bool {
 		}
 	}
 	return len(st.Fields) > 0
+}
+
+// constRows is the tuple each row of an as const array of array literals
+// of one length is, [string, string] of [["a", x], ["b", y]]: of the type
+// of each place, the same in every row; nil of other arrays.
+func (c *Checker) constRows(lit *syntax.ArrayLit) *Type {
+	n := -1
+	for _, el := range lit.Elems {
+		row, ok := el.(*syntax.ArrayLit)
+		if !ok || slices.ContainsFunc(row.Elems, isSpread) || n >= 0 && len(row.Elems) != n {
+			return nil
+		}
+		n = len(row.Elems)
+	}
+	if n < 2 || n > MaxTuple {
+		return nil
+	}
+	mark := len(c.diags)
+	defer func() { c.diags = c.diags[:mark] }()
+	places := make([]*Type, n)
+	for _, el := range lit.Elems {
+		for i, x := range el.(*syntax.ArrayLit).Elems {
+			t := NonNull(c.expr(x, nil))
+			if t.Kind == KString {
+				t = String // the type, not the literal
+			}
+			if t.Kind == KInvalid || places[i] != nil && !Identical(places[i], t) {
+				return nil
+			}
+			places[i] = t
+		}
+	}
+	return TupleOf(places...)
 }
 
 // isDataObject reports whether e is not an object literal of data: an
