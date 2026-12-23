@@ -1251,7 +1251,25 @@ func (c *Checker) findWrites(files []*syntax.File) {
 				}
 				if m, ok := n.Fn.(*syntax.MemberExpr); ok && m.Name == "assign" && len(n.Args) >= 1 {
 					if _, lit := n.Args[0].(*syntax.ObjectLit); !lit {
-						c.writtenFields["*"] = true // Object.assign(x, ...)
+						// Object.assign(x, { parseResult }): the properties
+						// of its sources, any when one is not a literal.
+						for _, a := range n.Args[1:] {
+							o, ok := a.(*syntax.ObjectLit)
+							if !ok {
+								c.writtenFields["*"] = true
+								break
+							}
+							for _, p := range o.Props {
+								if p.Spread || p.KeyExpr != nil {
+									c.writtenFields["*"] = true
+									continue
+								}
+								c.writtenFields[p.Key] = true
+							}
+						}
+						if len(n.Args) == 1 {
+							c.writtenFields["*"] = true
+						}
 					}
 				}
 				if m, ok := n.Fn.(*syntax.MemberExpr); ok && m.Name == "stringify" && len(n.Args) >= 1 {

@@ -549,9 +549,28 @@ func (pkg *workspacePkg) wake(path, name string) []string {
 }
 
 // pureValue reports whether making e does nothing but make it: an
-// object or array literal of names, literals and such literals.
+// object or array literal of names, literals and such literals; or
+// Object.assign(schema, { parseResult }) of a name and such objects, which
+// sets properties of schema only the const it makes reads.
 func pureValue(e syntax.Expr) bool {
 	switch e := e.(type) {
+	case *syntax.CallExpr:
+		m, ok := e.Fn.(*syntax.MemberExpr)
+		if !ok || m.Name != "assign" || len(e.Args) < 2 {
+			return false
+		}
+		if id, ok := m.X.(*syntax.Ident); !ok || id.Name != "Object" {
+			return false
+		}
+		if _, ok := e.Args[0].(*syntax.Ident); !ok {
+			return false
+		}
+		for _, a := range e.Args[1:] {
+			if _, ok := a.(*syntax.ObjectLit); !ok || !pureValue(a) {
+				return false
+			}
+		}
+		return true
 	case *syntax.ObjectLit:
 		for _, p := range e.Props {
 			if p.KeyExpr != nil || !pureLeaf(p.Value) {

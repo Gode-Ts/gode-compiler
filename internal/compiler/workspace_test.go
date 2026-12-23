@@ -459,7 +459,9 @@ func TestWorkspaceReExportsOnDemand(t *testing.T) {
 }
 
 // TestWorkspaceDormantConsts: an index's export const all = { a, b } as
-// const compiles the files of a and b only once the program uses it; the
+// const compiles the files of a and b only once the program uses it, and
+// export const greeter = Object.assign(greet, { again }) is compiled only
+// once used; the
 // package's types read the Web's Request, typeof a const array, and
 // properties keyed by a const symbol of another file.
 func TestWorkspaceDormantConsts(t *testing.T) {
@@ -481,7 +483,7 @@ func TestWorkspaceDormantConsts(t *testing.T) {
 		}
 		write("pnpm-workspace.yaml", "packages:\n  - \"apps/*\"\n  - \"packages/*\"\n")
 		write("packages/lib/package.json", `{"name": "@w/lib", "type": "module", "exports": "./src/index.ts"}`)
-		write("packages/lib/src/index.ts", "import { greet } from \"./greet.ts\"\nimport { Bag } from \"./bag.ts\"\nexport { greet } from \"./greet.ts\"\nexport type { Ctx, Kind, Tagged } from \"./types.ts\"\nexport { metaKey } from \"./keys.ts\"\n\nexport const all = { greet, Bag, id: \"lib\" } as const\n")
+		write("packages/lib/src/index.ts", "import { greet } from \"./greet.ts\"\nimport { Bag } from \"./bag.ts\"\nexport { greet } from \"./greet.ts\"\nexport type { Ctx, Kind, Tagged } from \"./types.ts\"\nexport { metaKey } from \"./keys.ts\"\n\nexport const all = { greet, Bag, id: \"lib\" } as const\n\n// gode does not compile Object.assign: only what uses greeter would.\nexport const greeter = Object.assign(greet, { again: greet })\n")
 		write("packages/lib/src/greet.ts", "export function greet(name: string): string {\n  return \"hi \" + name\n}\n")
 		write("packages/lib/src/keys.ts", "export const metaKey = Symbol.for(\"lib/meta\")\n")
 		write("packages/lib/src/types.ts", "import type { metaKey } from \"./keys.ts\"\n\nexport const kinds = [\"page\", \"widget\"] as const\nexport type Kind = (typeof kinds)[number]\nexport interface Ctx {\n  readonly request?: Request\n  readonly kind: Kind\n}\nexport type Tagged = (new (...args: any[]) => unknown) & { readonly [metaKey]?: string }\n")

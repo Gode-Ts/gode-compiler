@@ -77,6 +77,9 @@ type Symbol struct {
 	InKey bool
 	// GoObj is what a SymGo names in its Go package.
 	GoObj types.Object
+	// Cond is the condition a const holds, const isPassenger = passenger
+	// !== null: testing the name narrows as the condition does.
+	Cond syntax.Expr
 	// Of is the property a const was read from, props.kind of const
 	// { kind } = props: comparing it narrows props as the property would.
 	Of *syntax.MemberExpr
@@ -3302,6 +3305,11 @@ func (c *Checker) localVar(v *syntax.VarStmt) {
 	if lit, ok := v.Value.(*syntax.StringLit); ok && v.Const && v.Type == nil {
 		sym.Key = lit.Value
 	}
+	if _, isBool := v.Value.(*syntax.BinaryExpr); isBool && v.Const && v.Type == nil && typ.Kind == KBool {
+		// const isPassenger = passenger !== null: a condition that
+		// narrows where the name is tested.
+		sym.Cond = v.Value
+	}
 	if m, ok := v.Value.(*syntax.MemberExpr); ok && v.Const && !m.Optional && PathKey(m) != "" {
 		// const { kind } = props: kind === "passenger" narrows props.
 		sym.Of = m
@@ -3848,6 +3856,17 @@ func (c *Checker) narrowing(cond syntax.Expr, want bool) []*Symbol {
 			return c.narrowing(e.X, !want)
 		}
 	case *syntax.Ident:
+		if sym := c.scope.lookup(e.Name); sym != nil && sym.Cond != nil && sym.Const && NonNull(sym.Type).Kind == KBool {
+			// const isPassenger = passenger !== null; isPassenger ? ...:
+			// the condition, of consts, as TypeScript's aliased ones.
+			var out []*Symbol
+			for _, n := range c.narrowing(sym.Cond, want) {
+				if orig := c.scope.lookup(n.Name); orig != nil && orig.Const || strings.Contains(n.Name, ".") && constRoot(c, n.Name) {
+					out = append(out, n)
+				}
+			}
+			return out
+		}
 		if want {
 			return c.narrowIdent(e)
 		}
@@ -4663,6 +4682,13 @@ func (c *Checker) narrowIdent(id *syntax.Ident) []*Symbol {
 		view.NarrowedFrom = sym.NarrowedFrom
 	}
 	return []*Symbol{&view}
+}
+
+// constRoot reports whether the path key a.b starts at a const.
+func constRoot(c *Checker, key string) bool {
+	root, _, _ := strings.Cut(key, ".")
+	sym := c.scope.lookup(root)
+	return sym != nil && sym.Const
 }
 
 // PathKey names a.b.c, a property reached through names only: "" for

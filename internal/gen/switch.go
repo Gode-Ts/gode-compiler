@@ -184,7 +184,7 @@ func (g *gen) unionGetter(u *check.Type, f *check.Field) string {
 		case mf == nil || mf.Type.Kind == check.KNull:
 			// A union told apart by f: undefined on this member.
 			fmt.Fprintf(&b, "\tcase %s:\n\t\treturn %s\n", g.goType(m), g.zero(t))
-		case mf.Optional == f.Optional:
+		case mf.Optional == f.Optional && check.Identical(mf.Type, f.Type):
 			fmt.Fprintf(&b, "\tcase %s:\n\t\treturn x.%s\n", g.goType(m), f.GoName)
 		default:
 			fmt.Fprintf(&b, "\tcase %s:\n\t\treturn %s\n", g.goType(m), g.convert("x."+mf.GoName, mf.Type, t))

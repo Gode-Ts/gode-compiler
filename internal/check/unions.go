@@ -537,6 +537,15 @@ func commonField(t *Type, name string) (*Field, *Type) {
 			typ = first.Type
 			continue
 		}
+		if f.Optional == first.Optional && !f.Optional && f.Type.Kind == KStruct && typ.Kind == KStruct && (EmbedsStruct(f.Type.Struct, typ.Struct) || EmbedsStruct(typ.Struct, f.Type.Struct)) {
+			// stats: Stats in one member, DriverStats extends Stats in
+			// another: a Stats.
+			if EmbedsStruct(typ.Struct, f.Type.Struct) {
+				typ = f.Type
+			}
+			first = &Field{Name: first.Name, GoName: first.GoName, Type: typ, Readonly: first.Readonly}
+			continue
+		}
 		if f.Optional != first.Optional || !Identical(f.Type, first.Type) {
 			return nil, nil
 		}

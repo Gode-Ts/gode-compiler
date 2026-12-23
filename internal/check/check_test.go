@@ -395,3 +395,29 @@ export function main(): void {
 		}
 	}
 }
+
+// TestCheckObjectAssignWritesItsKeys: Object.assign(x, { parseResult })
+// writes parseResult only, so an object with more properties still passes,
+// copied, where fewer are read.
+func TestCheckObjectAssignWritesItsKeys(t *testing.T) {
+	_, diags := checkSrc(t, `
+type Point = { latitude: number; longitude: number }
+type Place = { label: string; latitude: number; longitude: number }
+function key(p: Point): string {
+  return String(p.latitude)
+}
+function parse(text: string): number {
+  return Number(text)
+}
+const parser = Object.assign(parse, { parseResult: 1 })
+function f(origin: Place): string {
+  return key(origin)
+}
+`)
+	if strings.Contains(diags, "expected Point") {
+		t.Errorf("a Place should pass as a Point:\n%s", diags)
+	}
+	if !strings.Contains(diags, "Object.assign() is not supported") {
+		t.Errorf("want the error of Object.assign:\n%s", diags)
+	}
+}

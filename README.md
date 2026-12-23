@@ -118,7 +118,8 @@ Generated Go keeps TypeScript semantics where the languages differ:
   where a `Fence` is read), when the properties of one or the other are
   `readonly` (an interface's methods are), or are never set by the
   program (`enabled(row)` of a `Settings` where a `Pick<Settings,
-  "cashEnabled" | "qrEnabled">` is read): it is copied as the narrower
+  "cashEnabled" | "qrEnabled">` is read; `Object.assign(x, { a })` sets
+  `a`, one of a source that is not an object literal any property): it is copied as the narrower
   type, which keeps only its own. So is a function's result: a `(ctx:
   Ctx) => { actorUserId: string; tenantId: string }` may be passed where
   a `(ctx: Ctx) => AuditContext | null` is read, a synchronous function
@@ -1309,7 +1310,12 @@ property path is narrowed too (`profile.api.mode === "exact" &&
 (`if (local?.api.mode !== "local") return` leaves `local` there and
 `local.api` the local members), until the path is assigned; a const
 destructured from it narrows it too, as TypeScript's do (`const { kind }
-= props; kind === "passenger" ? props.profile : null`). `a ?? b` of two
+= props; kind === "passenger" ? props.profile : null`), and a const of
+a condition does where it is tested, as TypeScript's aliased conditions
+(`const isPassenger = passenger !== null; isPassenger ? passenger.status
+: ...`, of consts). A property of a type in one member that extends its
+type in another (`stats: Stats` and `stats: DriverStats`) reads as the
+base. `a ?? b` of two
 object types, or unions of them, is either (`passengerProfile ??
 driverProfile`, a `Passenger | Driver | null`). An object
 literal is of the first member that has its properties and whose types
@@ -2355,7 +2361,8 @@ no Zentra app uses, are not compiled yet.
 
 An exported const of a package file that the rest of it does not read,
 made of names and literals (an index's `export const all = { a, b } as
-const`), is compiled once the program uses it, with the files of the
+const`, or `Object.assign(schema, { parseResult })` of such objects), is
+compiled once the program uses it, with the files of the
 names it holds; the functions it holds are checked once the variables
 of other files they read are. A package's code may make and read the
 Web's `Request` and `Response` (see the Web API above), and its types
