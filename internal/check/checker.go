@@ -90,6 +90,10 @@ type FuncInfo struct {
 	// function of the program.
 	TypeArgs    map[string]*Type
 	progGeneric *progGeneric
+	// Erased is, of a generic method of a class, its instance with each
+	// type parameter unknown, as TypeScript erases them: what a port's
+	// generic function, one for every type, calls (AdaptsTo).
+	Erased *FuncInfo
 	// Super is the name super in a method of a class that extends
 	// another; Abstract marks a method without a body.
 	Super    *Symbol
@@ -198,6 +202,12 @@ type CallInfo struct {
 	Inner   *Type
 	// Go is set for CallGo.
 	Go *GoCall
+	// Erased is set for a call of a generic method of an object type
+	// whose instance Go holds otherwise than the method, which is one
+	// function for every type, its type parameters unknown: each
+	// argument is the method's, and the result is read as the
+	// instance's, Instance.
+	Erased, Instance *Func
 }
 
 // MemberInfo is the resolution of a member access that is not a call.
@@ -247,8 +257,9 @@ type Info struct {
 	Members   map[*syntax.MemberExpr]*MemberInfo
 	Arrows    map[*syntax.ArrowFunc]*ArrowInfo
 	// Asserts says how each x as T converts x: "same" (x is a T),
-	// "nonnull" (x! or x as T, with x a T | null), or "dynamic" (an
-	// unknown read as T).
+	// "nonnull" (x! or x as T, with x a T | null), "dynamic" (an
+	// unknown read as T), or "adapt" (y as unknown as T, of y an
+	// instance of a class that passes as the port T: its value of y).
 	Asserts map[*syntax.AssertExpr]string
 	// TypeofFuncs are the typeof f of a generic function f: "function".
 	TypeofFuncs map[*syntax.UnaryExpr]bool

@@ -801,6 +801,11 @@ func (c *Checker) namespaceCall(e *syntax.CallExpr, ns, method string) *Type {
 		if v := fieldsType(t); v != nil {
 			return ArrayOf(TupleOf(String, v))
 		}
+		if t.Kind == KUnknown && len(t.Members) == 0 {
+			// Of an unknown value typeof told is an object: the
+			// properties it has, of unknown values.
+			return ArrayOf(TupleOf(String, Unknown))
+		}
 		if t.Kind != KRecord {
 			if t.Kind != KInvalid {
 				c.errorf(e.Pos, "GODE_SUBSET_001", "Object.entries is only supported on Record<string, T> and on objects whose properties have one type")
@@ -878,6 +883,13 @@ func (c *Checker) namespaceCall(e *syntax.CallExpr, ns, method string) *Type {
 		}
 		if v := fieldsType(t); method == "values" && v != nil {
 			return ArrayOf(v)
+		}
+		if t.Kind == KUnknown && len(t.Members) == 0 {
+			// Of an unknown value typeof told is an object.
+			if method == "keys" {
+				return ArrayOf(String)
+			}
+			return ArrayOf(Unknown)
 		}
 		if t.Kind != KRecord {
 			if t.Kind != KInvalid {

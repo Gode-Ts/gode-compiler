@@ -63,6 +63,9 @@ func (g *gen) call(e *syntax.CallExpr) string {
 		fn, args := g.callParts(e)
 		return g.checkErr(fn+"("+args+")", ci.Func.Type)
 	case check.CallValue:
+		if ci.Erased != nil && !ci.Erased.Rest && !ci.Instance.Rest {
+			return g.erasedCall(e, ci)
+		}
 		ft := g.valueFunc(e.Fn, g.typeOf(e.Fn).Func)
 		f := g.expr(e.Fn)
 		args := g.argsOf(e.Args, ft)
@@ -774,6 +777,23 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 		if st := g.typeOf(e.Args[0]); st.Kind == check.KStruct {
 			return g.objectFields(arg(0), st.Struct, g.typeOf(e).Elem, name == "Object.entries")
 		}
+	}
+	if (name == "Object.entries" || name == "Object.keys" || name == "Object.values") && len(e.Args) == 1 && g.typeOf(e.Args[0]).Kind == check.KUnknown {
+		// Of an unknown object: the properties it has, as { ...v } reads
+		// them.
+		t := g.typeOf(e).Elem
+		out := g.temp()
+		g.line("%s := []%s{}", out, g.goType(t))
+		elem := "v"
+		switch name {
+		case "Object.entries":
+			elem = g.tupleLit([]string{"k", "v"}, t)
+		case "Object.keys":
+			elem = "k"
+		}
+		g.helper("godeEntriesOf")
+		g.line("godeEntriesOf(%s, func(k string, v any) {\n_, _ = k, v\n%s = append(%s, %s)\n})", arg(0), out, out, elem)
+		return out
 	}
 	switch name {
 	case "Object.entries":

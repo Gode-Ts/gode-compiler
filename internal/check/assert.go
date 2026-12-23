@@ -161,6 +161,18 @@ func (c *Checker) assertExpr(e *syntax.AssertExpr, expected *Type) *Type {
 	// JSON.parse(text) as T decodes T; an object or array literal takes
 	// T's shape.
 	x := c.expr(e.X, t)
+	if inner, ok := e.X.(*syntax.AssertExpr); ok && inner.Op == "as" && e.Op == "as" && x.Kind == KUnknown && len(x.Members) == 0 && t.Kind == KStruct {
+		// client as unknown as OutboxClient, of an instance of a class
+		// that passes as the port by its shape: the port's value of the
+		// instance (AdaptsTo).
+		if s := c.Info.Types[inner.X]; s != nil && s.Kind == KStruct && classOf(s) != nil && !Assignable(s, t) {
+			c.eraseMethods(e.Pos, s)
+			if AdaptsTo(s, t) {
+				c.Info.Asserts[e] = "adapt"
+				return t
+			}
+		}
+	}
 	switch {
 	case t.Kind == KInvalid || x.Kind == KInvalid:
 		c.Info.Asserts[e] = "same"
@@ -184,6 +196,10 @@ func (c *Checker) assertExpr(e *syntax.AssertExpr, expected *Type) *Type {
 		// (await auth()) as AdminActionSession | null, of a session whose
 		// user has more properties: a copy of the type's.
 		c.Info.Asserts[e] = "narrow"
+	case x.Kind == KString && t.Kind == KString && len(t.Keys) > 0 && Assignable(t, x):
+		// raw as Status, of a string, Status a union of string literals
+		// (as statuses.includes(raw as Status) tests it): the string.
+		c.Info.Asserts[e] = "same"
 	case Assignable(x, t):
 		c.Info.Asserts[e] = "same"
 		if x.Kind == KUnknown && t.Kind != KUnknown {
@@ -248,6 +264,11 @@ func (c *Checker) assertExpr(e *syntax.AssertExpr, expected *Type) *Type {
 		// user as AppUser, of next-auth's User: the object, read as the
 		// type of more properties it is (Go copies what it has).
 		c.Info.Asserts[e] = "downcast"
+	case x.Kind == KUnknown && len(x.Members) == 0 && NonNull(t).Kind == KFunc && NonNull(t).Func.Generic == nil:
+		// args[i] as () => string, of the arguments a container passes
+		// a class's constructor: the function itself, nothing (so the
+		// parameter's default) where it is not one.
+		c.Info.Asserts[e] = "dynamic"
 	case x.Kind == KUnknown || x.Kind == KOneOf:
 		if !jsonReadable(NonNull(t), map[*Struct]bool{}) {
 			c.errorf(e.Pos, "GODE_SUBSET_001", "an unknown value can be read as %s only when JSON can hold it", t)

@@ -7,13 +7,13 @@ import (
 // A generic method of an object type of the program, as a port's
 //
 //	run<T>(input: { work: (tx: Tx) => ResultAsync<T, Error> }): ResultAsync<T, Error>
+//	$transaction<T>(work: (tx: Tx) => Promise<T>): Promise<T>
 //
-// is one Go function for every T: its type parameters may only be in
-// Result and ResultAsync types, whose Go type does not depend on them.
-// The method's type is it with them unknown, which values implementing
-// it are checked against; each call infers them, or takes them as
-// written, and is checked as the instance, whose arguments are converted
-// to the method's and whose result is the instance's.
+// is one Go function for every T, as TypeScript erases T: the method's
+// type is it with them unknown, which values implementing it are checked
+// against; each call infers them, or takes them as written, and is
+// checked as the instance, whose arguments are converted to the method's
+// and whose result, an any where T was, is read as the instance's.
 type GenericFunc struct {
 	decl  *syntax.TypeExpr // the syntax.TypeFunc
 	outer map[string]*Type
@@ -40,17 +40,14 @@ func (c *Checker) genericFuncType(te *syntax.TypeExpr) *Type {
 	if erased.Kind != KFunc {
 		return erased
 	}
-	mark := len(c.diags)
-	probe := with(String)
-	c.diags = c.diags[:mark]
-	if !sameRepr(erased, probe) {
-		c.errorf(te.Pos, "GODE_SUBSET_001", "a generic method of an object type can use its type parameters only in Result and ResultAsync types, as run<T>(work: () => ResultAsync<T, Error>): ResultAsync<T, Error>")
-		return Invalid
-	}
 	fn := *erased.Func
 	fn.Generic = &GenericFunc{decl: te, outer: c.typeArgs, path: c.path}
 	return &Type{Kind: KFunc, Func: &fn}
 }
+
+// SameRepr reports whether Go holds values of a and b alike, as a call of
+// a generic method passes them (sameRepr).
+func SameRepr(a, b *Type) bool { return sameRepr(a, b) }
 
 // sameRepr reports whether a and b have the same Go type, but for the
 // values of Results, which Go keeps as any.

@@ -480,6 +480,9 @@ func (c *Checker) useSymbol(id *syntax.Ident, sym *Symbol) {
 }
 
 func (c *Checker) want(e syntax.Expr, got, want *Type) {
+	if !Assignable(got, want) && classOf(got) != nil {
+		c.eraseMethods(e.ExprPos(), got)
+	}
 	if !Assignable(got, want) && !(got.Kind != KNullable && AdaptsTo(got, NonNull(want))) {
 		c.errorf(e.ExprPos(), "GODE_TYPE_002", "expected %s, got %s", want, got)
 	}
@@ -667,6 +670,9 @@ func (c *Checker) binary(e *syntax.BinaryExpr, expected *Type) *Type {
 		if !Assignable(y, x) {
 			if u := primUnion([]*Type{x.Elem, y}, false); u != nil {
 				return u // port ?? "-": a number or a string
+			}
+			if y.Kind != KNullable && classOf(y) != nil {
+				c.eraseMethods(e.Y.ExprPos(), y)
 			}
 			if y.Kind != KNullable && AdaptsTo(y, NonNull(x)) {
 				// input.pubsub ?? new PubSub(): an instance of a class,
@@ -1453,7 +1459,11 @@ func (c *Checker) valueCall(e *syntax.CallExpr, ft *Type, awaited bool) *Type {
 		}
 	}
 	if ft.Func.Generic != nil {
+		erased := ft.Func
 		ft = c.genericValueCall(e, ft.Func.Generic)
+		if ft.Kind == KFunc && !sameRepr(&Type{Kind: KFunc, Func: erased}, ft) {
+			c.Info.Calls[e].Erased, c.Info.Calls[e].Instance = erased, ft.Func
+		}
 	}
 	if ft.Func.Async && !ft.Func.NPMCallback {
 		// An async arrow: awaited, it returns its result or its error.

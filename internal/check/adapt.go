@@ -1,5 +1,11 @@
 package check
 
+import (
+	"sort"
+
+	"github.com/Gode-Ts/gode-compiler/internal/syntax"
+)
+
 // AdaptsTo reports whether an instance of a class, src, passes as dst, an
 // object type of the program that no class implements, by its shape, as
 // TypeScript lets it: a port of properties holding functions, each a
@@ -19,8 +25,8 @@ func adaptsTo(src, dst *Type, depth int) bool {
 	}
 	for _, f := range dst.Struct.Fields {
 		ft := NonNull(f.Type)
-		if m := ci.Method(f.Name); m != nil {
-			if ft.Kind != KFunc || !methodAdaptsAt(m.Type, ft.Func, depth) {
+		if m := AdaptedMethod(ci, f.Name); m != nil {
+			if m.Type == nil || ft.Kind != KFunc || !methodAdaptsAt(m.Type, ft.Func, depth) {
 				return false
 			}
 			continue
@@ -39,6 +45,67 @@ func adaptsTo(src, dst *Type, depth int) bool {
 		}
 	}
 	return true
+}
+
+// AdaptedMethod is the method name of ci that a port's function calls:
+// of a generic method, its instance of unknown types (eraseMethods).
+func AdaptedMethod(ci *ClassInfo, name string) *FuncInfo {
+	m := ci.Method(name)
+	if m != nil && m.Erased != nil {
+		return m.Erased
+	}
+	return m
+}
+
+// eraseMethods makes, for each generic method of the class of t and of
+// those it extends, and of the classes of their properties (a client's
+// delegates), its instance with the type parameters unknown, which a
+// port's generic function calls, as $transaction<T> of a Prisma client
+// read as a port's $transaction<TValue>: one function for every type.
+func (c *Checker) eraseMethods(pos syntax.Pos, t *Type) {
+	c.eraseMethodsAt(pos, t, map[*ClassInfo]bool{}, 0)
+}
+
+func (c *Checker) eraseMethodsAt(pos syntax.Pos, t *Type, seen map[*ClassInfo]bool, depth int) {
+	if depth > 4 {
+		return
+	}
+	for k := classOf(t); k != nil && !seen[k]; k = k.Parent {
+		seen[k] = true
+		if k.Struct != nil {
+			for _, f := range k.Struct.Fields {
+				if !f.Private && f.Type != nil && classOf(NonNull(f.Type)) != nil {
+					c.eraseMethodsAt(pos, NonNull(f.Type), seen, depth+1)
+				}
+			}
+		}
+		names := make([]string, 0, len(k.Methods))
+		for name := range k.Methods {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			m := k.Methods[name]
+			if m.progGeneric == nil || m.Erased != nil || m.progGeneric.outer != nil {
+				continue
+			}
+			bind := map[string]*Type{}
+			for _, tp := range m.progGeneric.decl.TypeParams {
+				bind[tp.Name] = Unknown
+			}
+			mark := len(c.diags)
+			inst := c.progInstance(pos, m, bind)
+			if inst != nil {
+				c.funcResult(inst)
+			}
+			if len(c.diags) > mark {
+				// Its body does not check at unknown types.
+				c.diags = c.diags[:mark]
+				continue
+			}
+			m.Erased = inst
+		}
+	}
 }
 
 // ClassField is the property name of an instance of ci, of its class or
@@ -69,7 +136,7 @@ func methodAdaptsAt(m, f *Func, depth int) bool {
 		return false
 	}
 	for i, mp := range m.Params {
-		if !Assignable(f.Params[i], mp) && !ShapeConverts(f.Params[i], mp) {
+		if !Assignable(f.Params[i], mp) && !ShapeConverts(f.Params[i], mp) && !callbackAdapts(f.Params[i], mp, depth) {
 			return false
 		}
 	}
@@ -77,6 +144,30 @@ func methodAdaptsAt(m, f *Func, depth int) bool {
 		return true
 	}
 	return Assignable(m.Result, f.Result) || ShapeConverts(m.Result, f.Result) || m.Result.Kind != KNullable && adaptsTo(m.Result, NonNull(f.Result), depth+1)
+}
+
+// CallbackAdapts reports whether given, a function a port's function is
+// passed, stands for taken, the one the method takes: each argument the
+// method calls it with passes as given's, an instance of a class as a
+// port (work(tx) of $transaction, tx the client, given a port's
+// transaction), and what it gives as taken's.
+func CallbackAdapts(given, taken *Type) bool { return callbackAdapts(given, taken, 0) }
+
+func callbackAdapts(given, taken *Type, depth int) bool {
+	if given.Kind != KFunc || taken.Kind != KFunc || depth > 4 {
+		return false
+	}
+	g, t := given.Func, taken.Func
+	if g.Async != t.Async || g.Throws != t.Throws || g.Rest || t.Rest || g.NPMCallback || t.NPMCallback || g.Generic != nil || len(g.Params) > len(t.Params) {
+		return false
+	}
+	for j, gp := range g.Params {
+		tp := t.Params[j]
+		if !Assignable(tp, gp) && !(tp.Kind != KNullable && adaptsTo(tp, NonNull(gp), depth+1)) {
+			return false
+		}
+	}
+	return t.Result.Kind == KVoid || Assignable(g.Result, t.Result) || ShapeConverts(g.Result, t.Result)
 }
 
 // ShapeConverts reports whether a value of the data type a is read as b

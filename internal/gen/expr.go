@@ -191,6 +191,10 @@ func (g *gen) expr(e syntax.Expr) string {
 			return g.convert(x, g.typeOf(e.X), t)
 		case "dynamic":
 			return g.asFromUnknown(g.expr(e.X), t)
+		case "adapt":
+			// client as unknown as Port: the port's value of the instance.
+			inner := e.X.(*syntax.AssertExpr).X
+			return g.adaptClass(g.typeOf(inner), t) + "(" + g.expr(inner) + ")"
 		case "members":
 			return g.resultUnionAs(g.expr(e.X), g.typeOf(e.X), t)
 		case "globalThis":

@@ -324,7 +324,13 @@ Generated Go keeps TypeScript semantics where the languages differ:
   read as the port's, each property is the instance's, made the port's in
   turn, and an override in a class under it is the one called. What it
   reads are copies, of the properties the types name: an object the method
-  returns with more properties than the port's type has them left out.
+  returns with more properties than the port's type has them left out. A
+  function the port's method is given is called with what the class's
+  passes made the port's in turn (`$transaction(async (tx) => ...)`, `tx`
+  the client made the port's transaction). `client as unknown as
+  OutboxClient` makes the port's value too, of a client whose class does
+  not name the port; a port that extends another (`interface Client
+  extends Tx`) holds the other's methods too.
 - `f?.(x)` and `obj.onDone?.(x)` call a function that may be undefined,
   giving `undefined` when it is; `console.log` writes a function kept in
   a property as `[Function: name]`.
@@ -796,15 +802,21 @@ Generated Go keeps TypeScript semantics where the languages differ:
   the same instance of every override under it, with one Go name, so a
   call through the base dispatches. A type argument is also inferred from
   a class that `implements Visitor<number>`.
-- An interface or object type may have a generic method whose type
-  parameters are only in `Result` and `ResultAsync` types, as a unit of
+- An interface or object type may have a generic method, as a unit of
   work's `run<T>(input: { work: (tx: Tx) => ResultAsync<T, Error> }):
-  ResultAsync<T, Error>`: Go keeps a Result's value as `any`, so it is one
-  Go function for every `T`. Each call infers `T`, also from the results
-  of the arrows it is given, or takes it as written (`uow.run<string>(...)`);
-  an object literal implements it with a generic method (`run<T>(input) {
-  ... }`), checked once with `T` unknown. Elsewhere, as `get<T>(key):
-  T`, the method is an error. A property of a generic function type
+  ResultAsync<T, Error>` or a Prisma client's port's `$queryRaw<T>(query):
+  Promise<T>` and `$transaction<T>(work: (tx: Tx) => Promise<T>):
+  Promise<T>`: as TypeScript erases `T`, it is one Go function for every
+  `T`, `T` an `any` in it. Each call infers `T`, also from the results
+  of the arrows it is given, or takes it as written (`uow.run<string>(...)`),
+  passes its arguments as the method's (an arrow giving a `number` made
+  one giving the `any`) and reads what it gives as `T` (an array of rows
+  `$queryRaw<Row[]>` gives, as `x as Row[]` reads it); an object literal
+  implements it with a generic method (`run<T>(input) { ... }`), checked
+  once with `T` unknown, and so does a class passed by its shape (below),
+  its generic methods (`$transaction<R>`, and those of the classes of its
+  properties, a client's delegates) called with their type parameters
+  unknown. A property of a generic function type
   (`exec: <T>(fn: (ctx: Ctx) => Promise<T>) => Promise<T>`) is called as
   a generic function is, with `T` inferred from each call, and a generic
   alias of a function, an object or an intersection type
@@ -868,7 +880,10 @@ first: the function gets what it resolves to.
   conversion when `x` is a `T` (`[] as string[]`, `JSON.parse(text) as
   Conf`, which decodes a `Conf`), drops `null` from a `T | null`, and
   reads an `unknown` as `T` (the value itself when it is one, else its
-  JSON decoded as `T`). `as const` and `satisfies T` check and keep the
+  JSON decoded as `T`; a function type, as `deps[0] as () => string`, the
+  function itself, or `undefined` when it is not one). A `string` read as
+  a union of string literals (`raw as Status`, `statuses.includes(raw as
+  Status)`) is the string. `as const` and `satisfies T` check and keep the
   value's type, except that an array literal of elements of different
   types `as const` is a tuple (not one of object literals of data only, a
   catalog, which is an array of one type of them, as without `as const`, nor
@@ -1102,7 +1117,9 @@ functions and the constants), `toFixed`, `toPrecision`, `toExponential` and
 string, a Set, a Map or an iterator, maybe with a function, or of
 `{ length: n }` with a function), `Object.entries` and
 `Object.values` on `Record<string, T>` and on objects whose properties
-have one type (those set, in order), `JSON.stringify` (also `JSON.stringify(v, null,
+have one type (those set, in order), and with `Object.keys` on an
+`unknown` that `typeof value === "object"` told is an object (its
+properties, of unknown values, as `{ ...value }` reads them), `JSON.stringify` (also `JSON.stringify(v, null,
 space)`, indented as JavaScript does; replacers are not supported),
 `JSON.parse` (below), `split(sep, limit)`, `normalize()` (`"NFC"`,
 `"NFD"`, `"NFKC"` and `"NFKD"`, as Node's ICU, from tables built into the

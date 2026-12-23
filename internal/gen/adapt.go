@@ -25,14 +25,14 @@ func (g *gen) adaptClass(from, to *check.Type) string {
 	ci := check.ClassOf(from)
 	g.line("func %s(v %s) %s {", name, g.goType(from), g.goType(to))
 	g.line("if v == nil {\nreturn nil\n}")
-	var fields []string
+	set := map[string]string{}
 	for _, f := range to.Struct.Fields {
-		if m := ci.Method(f.Name); m != nil {
+		if m := check.AdaptedMethod(ci, f.Name); m != nil {
 			recv := "v"
 			if ci.Dispatches(m.MemberKey()) {
 				recv = "v.godeSelf.(" + virtName(m) + ")"
 			}
-			fields = append(fields, f.GoName+": "+g.adaptMethod(recv, m, check.NonNull(f.Type)))
+			set[f.GoName] = g.adaptMethod(recv, m, check.NonNull(f.Type))
 			continue
 		}
 		sf := check.ClassField(ci, f.Name)
@@ -43,9 +43,11 @@ func (g *gen) adaptClass(from, to *check.Type) string {
 		if f.Optional {
 			dt = check.NullableOf(dt)
 		}
-		fields = append(fields, f.GoName+": "+g.convert("v."+sf.GoName, sf.Type, dt))
+		set[f.GoName] = g.convert("v."+sf.GoName, sf.Type, dt)
 	}
-	g.line("return &%s{%s}", strings.TrimPrefix(g.goType(to), "*"), strings.Join(fields, ", "))
+	// Of a port that extends another, the other's inside the struct it
+	// embeds.
+	g.line("return &%s{%s}", strings.TrimPrefix(g.goType(to), "*"), keyedFields(to.Struct, set))
 	g.line("}")
 	g.out = saved
 	g.encoderSrc.WriteString("\n" + body.String())
@@ -134,6 +136,9 @@ func (g *gen) shapeConvert(x string, from, to *check.Type) string {
 	if check.Assignable(from, to) {
 		return g.convert(x, from, to)
 	}
+	if check.CallbackAdapts(from, to) {
+		return g.callbackAdapt(x, from.Func, to.Func)
+	}
 	if t := check.NonNull(to); from.Kind != check.KNullable && check.AdaptsTo(from, t) {
 		// An instance of a class, made the port's value.
 		return g.adaptClass(from, t) + "(" + x + ")"
@@ -193,7 +198,7 @@ func (g *gen) shapeCopy(from, to *check.Type) string {
 	default:
 		lit := strings.TrimPrefix(g.goType(to), "*")
 		g.line("if v == nil {\nreturn nil\n}")
-		var fields []string
+		set := map[string]string{}
 		for _, f := range to.Struct.Fields {
 			src := check.ClassFieldOf(from.Struct, f.Name)
 			if src == nil {
@@ -206,12 +211,50 @@ func (g *gen) shapeCopy(from, to *check.Type) string {
 			if f.Optional {
 				dt = check.NullableOf(dt)
 			}
-			fields = append(fields, f.GoName+": "+g.shapeConvert("v."+src.GoName, st, dt))
+			set[f.GoName] = g.shapeConvert("v."+src.GoName, st, dt)
 		}
-		g.line("return &%s{%s}", lit, strings.Join(fields, ", "))
+		g.line("return &%s{%s}", lit, keyedFields(to.Struct, set))
 	}
 	g.line("}")
 	g.out = saved
 	g.encoderSrc.WriteString("\n" + body.String())
 	return name
+}
+
+// callbackAdapt is the function f, given to a port's function, as the one
+// the method takes (check.CallbackAdapts): each argument the method
+// passes read as f's, an instance as the port's value of it, and what f
+// gives as the method's.
+func (g *gen) callbackAdapt(f string, given, taken *check.Func) string {
+	var params, args []string
+	if taken.Async {
+		g.use("context")
+		params, args = append(params, "ctx context.Context"), append(args, "ctx")
+	}
+	for i, p := range taken.Params {
+		name := fmt.Sprintf("p%d", i)
+		params = append(params, name+" "+g.goType(p))
+		if i < len(given.Params) {
+			args = append(args, g.shapeConvert(name, p, given.Params[i]))
+		}
+	}
+	call := "f(" + strings.Join(args, ", ") + ")"
+	var body string
+	switch {
+	case taken.Result.Kind == check.KVoid && given.Result.Kind == check.KVoid:
+		body = call
+		if taken.Async {
+			body = "return " + call
+		}
+	case taken.Result.Kind == check.KVoid:
+		body = "_ = " + call
+		if taken.Async {
+			body = "_, err := " + call + "\nreturn err"
+		}
+	case taken.Async:
+		body = fmt.Sprintf("r, err := %s\nif err != nil {\nreturn %s, err\n}\nreturn %s, nil", call, g.zero(taken.Result), g.shapeConvert("r", given.Result, taken.Result))
+	default:
+		body = "return " + g.shapeConvert(call, given.Result, taken.Result)
+	}
+	return fmt.Sprintf("func(f %s) %s {\nif f == nil {\nreturn nil\n}\nreturn func(%s)%s {\n%s\n}\n}(%s)", g.goType(&check.Type{Kind: check.KFunc, Func: given}), g.goType(&check.Type{Kind: check.KFunc, Func: taken}), strings.Join(params, ", "), g.funcValueResult(taken), body, f)
 }
