@@ -419,6 +419,29 @@ func TestGonextTable(t *testing.T) {
 	}
 }
 
+// TestGonextNarrowProps serves a page that gives a component records of
+// more properties than it reads, of which the program sets a property
+// elsewhere: the component renders a copy of each, as its props.
+func TestGonextNarrowProps(t *testing.T) {
+	app, _ := filepath.Abs("testdata/gonext-narrow-props")
+	cfg := config.Default().WithPackage("main").WithFramework("gonext")
+	result := compiler.CompileDir(filepath.Join(app, "src"), cfg)
+	if result.Diagnostics.HasErrors() {
+		t.Fatalf("diagnostics:\n%s", result.Diagnostics.String())
+	}
+	base := serveGonext(t, result, nil, t.TempDir())
+	resp, err := http.Get(base + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	want := `<main><ul data-owner="u1"><li>Básico: 9</li><li>Pro: 29</li></ul></main>`
+	if !strings.Contains(string(b), want) {
+		t.Errorf("page:\n%s\nwant:\n%s", b, want)
+	}
+}
+
 // TestGonextClientActions compiles an app whose client component imports
 // server actions, a function and a const that a function made: the browser
 // gets stubs that call the server, and none of the actions' code.

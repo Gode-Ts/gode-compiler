@@ -304,6 +304,10 @@ type Info struct {
 	// { ...(args.where as object | undefined), tenantId }: their
 	// properties are read when it runs.
 	UnknownSpreads map[syntax.Expr]bool
+	// NarrowValues are the props given a component, in JSX, of objects
+	// with more properties than it reads: Go copies them as its, as x as
+	// T does, which the render reads at once.
+	NarrowValues map[syntax.Expr]bool
 	// ConstActions are the server actions declared as consts, by name,
 	// which the app serves.
 	ConstActions []string
@@ -731,6 +735,8 @@ type Checker struct {
 	// setFields are the property names the program sets anywhere, known
 	// before any type is resolved.
 	setFields map[string]bool
+	// jsxProps are the object literals of the props JSX gives a component.
+	jsxProps map[*syntax.ObjectLit]bool
 	// settled are the parameters declared Promise<T> read as the promise
 	// they are (settledParams).
 	settled       map[*syntax.Param]bool
@@ -900,6 +906,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 	c := &Checker{
 		settled:      settled,
 		setFields:    early.writtenFields,
+		jsxProps:     map[*syntax.ObjectLit]bool{},
 		condCtx:      map[*syntax.BinaryExpr]bool{},
 		awaitable:    map[*syntax.CallExpr]bool{},
 		awaitPending: map[*syntax.CallExpr]string{},
@@ -919,6 +926,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 			TypeofFuncs:       map[*syntax.UnaryExpr]bool{},
 			LitSpreads:        map[syntax.Expr]bool{},
 			UnknownSpreads:    map[syntax.Expr]bool{},
+			NarrowValues:      map[syntax.Expr]bool{},
 			Arrows:            map[*syntax.ArrowFunc]*ArrowInfo{},
 			Parallel:          map[*syntax.VarStmt]bool{},
 			PromiseAll:        map[*syntax.CallExpr]*PromiseAllInfo{},

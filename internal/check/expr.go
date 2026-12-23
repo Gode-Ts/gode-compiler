@@ -1987,10 +1987,7 @@ func (c *Checker) object(e *syntax.ObjectLit, expected *Type) *Type {
 				}
 				if st := NonNull(t); st.Kind == KStruct && !st.Struct.External && st.Struct.Class == nil && target.Elem.Kind == KUnknown && len(target.Elem.Members) == 0 {
 					// { ...context, zentra } of a Record<string, unknown>:
-					// the object's properties.
-					if t.Kind == KNullable {
-						c.errorf(p.Value.ExprPos(), "GODE_TYPE_002", "%s may be undefined; check it first", describe(p.Value))
-					}
+					// the object's properties, none of undefined.
 					continue
 				}
 				c.want(p.Value, t, target)
@@ -2165,7 +2162,14 @@ func (c *Checker) structLiteral(e *syntax.ObjectLit, target *Type) *Type {
 			c.oneOf(p.Value, ft)
 			continue
 		}
-		c.want(p.Value, c.expr(p.Value, ft), ft)
+		vt := c.expr(p.Value, ft)
+		if c.jsxProps[e] && !Assignable(vt, ft) && DataNarrows(vt, ft) {
+			// <PlanList plans={plans} /> of records with more properties:
+			// a copy, which the render reads at once.
+			c.Info.NarrowValues[p.Value] = true
+			continue
+		}
+		c.want(p.Value, vt, ft)
 	}
 	if !spread && !c.asLits[e] {
 		for _, f := range target.Struct.Fields {

@@ -125,6 +125,13 @@ func (g *gen) valueAs(e syntax.Expr, t *check.Type) string {
 			return "godeIndexOpt(" + v[0] + ", " + v[1] + ")"
 		}
 	}
+	if g.info.NarrowValues[e] {
+		// A prop of an object with more properties: a copy of the
+		// component's.
+		saved := g.narrow
+		g.narrow = true
+		defer func() { g.narrow = saved }()
+	}
 	return g.convert(g.expr(e), g.typeOf(e), t)
 }
 
@@ -1591,9 +1598,14 @@ func (g *gen) object(e *syntax.ObjectLit) string {
 					g.line("godeEntriesOf(%s, func(k string, v any) {\n%s.Set(k, %s)\n})", src, tmp, g.convert("v", check.Unknown, t.Elem))
 					continue
 				}
-				if st := g.typeOf(p.Value); st.Kind == check.KStruct {
-					// An object's properties, those it has.
+				if st := check.NonNull(g.typeOf(p.Value)); st.Kind == check.KStruct {
+					// An object's properties, those it has; of undefined,
+					// none.
 					g.fresh(src, st)
+					maybe := g.typeOf(p.Value).Kind == check.KNullable
+					if maybe {
+						g.line("if %s != nil {", src)
+					}
 					for _, f := range st.Struct.Fields {
 						if f.GoName == "" || f.Private {
 							continue
@@ -1607,6 +1619,9 @@ func (g *gen) object(e *syntax.ObjectLit) string {
 							set = fmt.Sprintf("if %s.%s != nil {\n%s\n}", src, f.GoName, set)
 						}
 						g.line("%s", set)
+					}
+					if maybe {
+						g.line("}")
 					}
 					continue
 				}

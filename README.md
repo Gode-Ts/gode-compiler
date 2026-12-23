@@ -138,6 +138,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
   a `(ctx: Ctx) => AuditContext | null` is read, a synchronous function
   of the same parameters whose result Go copies as the narrower type
   (one that is async or throws, or takes a rest parameter, is an error).
+  A prop given a component in JSX (`<PlanList plans={plans} />` of
+  records with more properties) is such a copy whatever properties the
+  program sets, as the render reads it at once.
   `x as T` reads such an object as `T`
   whatever its properties are (`rows as RideRow[]` of a query's rows,
   `row as PendingRow` of an interface that extends another): a copy of
@@ -167,7 +170,8 @@ Generated Go keeps TypeScript semantics where the languages differ:
   properties, so `{ ok: true } & TData` of a `TData` that defaults to it
   is `{ ok: true }`. `...(x ?? {})` and `...(x || {})` are `...x`, which
   spreads nothing of undefined, also into a `Record` from one that may be
-  undefined. `JSON.stringify` leaves out a function a `Record<string,
+  undefined, a `Record` or an object (`{ ...input.where, status }` of a
+  Prisma `where`). `JSON.stringify` leaves out a function a `Record<string,
   unknown>` holds, as JavaScript does.
 - An object literal given for a generic interface of the program
   (`create({ schema, authorize: (credentials) => authenticate(credentials)

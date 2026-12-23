@@ -256,6 +256,7 @@ func (c *Checker) jsxComponent(e *syntax.JSXElement) *Type {
 	call := &syntax.CallExpr{Pos: e.Pos, Fn: fn}
 	if len(ft.Func.Params) > 0 {
 		obj := &syntax.ObjectLit{Pos: e.Pos}
+		c.jsxProps[obj] = true
 		for _, a := range e.Attrs {
 			if a.Spread {
 				obj.Props = append(obj.Props, &syntax.Prop{Pos: a.Pos, Value: a.Value, Spread: true})
