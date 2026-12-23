@@ -738,6 +738,10 @@ type Checker struct {
 	setFields map[string]bool
 	// jsxProps are the object literals of the props JSX gives a component.
 	jsxProps map[*syntax.ObjectLit]bool
+	// readParams caches readsParam; callee is the function of the
+	// program a call being checked calls.
+	readParams map[paramKey]bool
+	callee     *FuncInfo
 	// settled are the parameters declared Promise<T> read as the promise
 	// they are (settledParams).
 	settled       map[*syntax.Param]bool

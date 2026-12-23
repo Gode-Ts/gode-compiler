@@ -141,6 +141,12 @@ Generated Go keeps TypeScript semantics where the languages differ:
   A prop given a component in JSX (`<PlanList plans={plans} />` of
   records with more properties) is such a copy whatever properties the
   program sets, as the render reads it at once.
+  So is the argument of a function of the program that only reads its
+  parameter (`buildLookupKey(input)`): through its properties, a spread,
+  or passed on to another that only reads it, never written nor kept.
+  Where the function writes to its parameter (`input.origin = ...`) and
+  the argument is of another type, which Go would pass as a copy the
+  writes do not reach, gode reports an error instead.
   `x as T` reads such an object as `T`
   whatever its properties are (`rows as RideRow[]` of a query's rows,
   `row as PendingRow` of an interface that extends another): a copy of

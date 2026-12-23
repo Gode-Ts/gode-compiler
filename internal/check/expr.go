@@ -1856,6 +1856,14 @@ func (c *Checker) callArgs(e *syntax.CallExpr, fn *Func) *Type {
 		// rest, as JavaScript does.
 		e.Args = e.Args[:len(fn.Params)]
 	}
+	saved := c.callee
+	c.callee = nil
+	if id, ok := e.Fn.(*syntax.Ident); ok {
+		if sym := c.scope.lookup(id.Name); sym != nil && sym.Kind == SymFunc && sym.Func != nil && sym.Func.Type == fn {
+			c.callee = sym.Func
+		}
+	}
+	defer func() { c.callee = saved }()
 	return c.argsFor(e.Pos, e.Args, fn)
 }
 
@@ -1891,6 +1899,8 @@ func requiredArgs(fn *Func) int {
 }
 
 func (c *Checker) argsFor(pos syntax.Pos, args []syntax.Expr, fn *Func) *Type {
+	callee := c.callee
+	c.callee = nil
 	if fn.Rest {
 		// ...xs: T[]: the arguments from there on are the elements of an
 		// array literal, spreads included.
@@ -1930,7 +1940,20 @@ func (c *Checker) argsFor(pos syntax.Pos, args []syntax.Expr, fn *Func) *Type {
 			}
 			continue
 		}
-		c.want(a, c.expr(a, fn.Params[i]), fn.Params[i])
+		at := c.expr(a, fn.Params[i])
+		if callee != nil && !Assignable(at, fn.Params[i]) && DataNarrows(at, fn.Params[i]) && c.readsParam(callee.Decl, i) {
+			// buildLookupKey(input), of an object with more properties,
+			// a function that only reads it: a copy of its type's.
+			c.Info.NarrowValues[a] = true
+			continue
+		}
+		if callee != nil && NonNull(at).Kind == KStruct && NonNull(fn.Params[i]).Kind == KStruct && !Identical(NonNull(at), NonNull(fn.Params[i])) && DataCovariant(at, fn.Params[i]) && writesParam(callee.Decl, i) {
+			// Go passes a copy as the parameter's type, which the writes
+			// of the function would not reach.
+			c.errorf(a.ExprPos(), "GODE_SUBSET_001", "%s writes to its parameter, of type %s: pass an object of that type, as Go would pass a copy of this %s that the writes do not reach", callee.Name, fn.Params[i], at)
+			continue
+		}
+		c.want(a, at, fn.Params[i])
 	}
 	return fn.Result
 }
