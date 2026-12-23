@@ -151,7 +151,21 @@ Generated Go keeps TypeScript semantics where the languages differ:
 - `new Map(xs.map((x) => [k, v]))` and `Object.fromEntries(...)`: the
   `[k, v]` a callback returns there is a pair, `[K, V]`.
 - A `const` arrow with its parameter and result types written may call
-  itself: `const visit = (n: string): string[] => ... visit(d) ...`.
+  itself: `const visit = (n: string): string[] => ... visit(d) ...`. A
+  function may use a `const` arrow of its block declared after it, as
+  JavaScript lets it once the arrow is set (`const cleanup = () => {
+  ... abortFromClient ... }; const abortFromClient = () => { cleanup() }`),
+  when the arrow's parameters are typed and its result is written or it
+  returns nothing: Go declares it first and sets it where it is.
+- Timers: `setTimeout(f, ms)` and `setInterval(f, ms)` call `f` later, on
+  its own, holding the module lock as a function that touches module
+  state does (an `async` `f` lets go of it while it awaits), and give an
+  id, a number, which `clearTimeout(id)` and `clearInterval(id)` cancel
+  it by; `ReturnType<typeof setTimeout>` is that number. A program's
+  `main` returns once the timers still set have fired, as Node runs until
+  then. Arguments for `f` after `ms` are not supported, nor are Node's
+  `unref()` and `refresh()` of a timer; an error an `async` `f` rejects
+  with ends the program, as Node's unhandled rejection does.
 - `m.get(k) ?? []` of a Set or Map is an empty one of its kind, which
   iterates as `[]` does (TypeScript lets the program only iterate it).
 - Iterators driven by hand: `it.next()` on a generator or an iterator
@@ -1280,12 +1294,23 @@ as a script that starts the server under tsx.
   `next/navigation.js` and the other `.js` names are the same modules.
 - The Web API is not only for apps: a program, or a package it imports,
   that uses `Response`, `Request`, `Headers`, `URL`, `URLSearchParams`,
-  `FormData`, `Blob` or `File` gets the same classes, as Go of the program
-  (no gonext). It
+  `FormData`, `Blob`, `File`, `AbortController`, `AbortSignal` or
+  `DOMException` gets the same classes, as Go of the program (no
+  gonext). It
   makes and reads responses (`new Response(JSON.stringify(e), { status:
   404, headers })`, `Response.json`, `Response.redirect`,
   `await response.text()`), requests and URLs; a program that declares or
   imports one of these names keeps its own.
+- `new AbortController()`, its `signal` and `abort(reason)`;
+  `AbortSignal.abort(reason)`, and a signal's `aborted`, `reason` (a
+  `DOMException` AbortError when no reason is given), `onabort`,
+  `addEventListener("abort", f, { once })`, `removeEventListener` and
+  `throwIfAborted()` (which throws an `Error` of its reason's text when the
+  reason is not an `Error`, as gode throws Errors only). A listener takes
+  no event. `new DOMException(message, name)` is an `Error` of that name.
+  `new Request(request, { signal })` copies a request, init's over it;
+  `request.signal` is the one its init gives. The signal of a request
+  gonext serves never aborts yet: the client going away does not reach it.
 - Server actions: the async functions a `"use server"` file exports, or
   whose body starts with `"use server"`. `<form action={create}>` posts the
   form to the action, which gets its `FormData`;

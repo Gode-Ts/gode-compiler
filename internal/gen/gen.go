@@ -625,6 +625,12 @@ func (g *gen) lockedWrapper(fi *check.FuncInfo, impl string) {
 		args = append(args, p.GoName)
 	}
 	g.line("%s {", g.signature(fi, fi.GoName))
+	if g.info.UsesTimers && fi.Name == "main" && fi.Owner == nil {
+		// Node runs until the timers set have fired: main waits for them
+		// once it lets go of the lock.
+		g.helper("godeTimers")
+		g.line("defer godeTimersWait()")
+	}
 	if fi.Type.Async {
 		// Its awaits let go of the lock while they wait.
 		g.helper("godeHeld")
@@ -663,6 +669,13 @@ func endsInExit(stmts []syntax.Stmt) bool {
 // ---- statements ----
 
 func (g *gen) stmts(list []syntax.Stmt) {
+	for _, s := range list {
+		// An arrow a function before it uses: declared first.
+		if v, ok := s.(*syntax.VarStmt); ok && g.info.EarlyArrows[v] {
+			sym := g.info.Defs[v][0]
+			g.line("var %s %s", sym.GoName, g.goType(sym.Type))
+		}
+	}
 	for _, s := range list {
 		g.stmt(s)
 	}
@@ -845,7 +858,9 @@ func (g *gen) localVar(v *syntax.VarStmt, simple bool) {
 		}
 		return
 	}
-	if g.info.SelfRefs[v] {
+	if g.info.EarlyArrows[v] {
+		g.line("%s = %s", sym.GoName, g.valueAs(v.Value, t))
+	} else if g.info.SelfRefs[v] {
 		g.line("var %s %s", sym.GoName, g.goType(t))
 		g.line("%s = %s", sym.GoName, g.valueAs(v.Value, t))
 	} else if v.Value == nil {

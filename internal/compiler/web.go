@@ -8,7 +8,7 @@ import (
 
 // webNames are the Web API's globals that gode's Next.js library
 // declares, which any program may use.
-var webNames = map[string]bool{"Request": true, "Response": true, "Headers": true, "URL": true, "URLSearchParams": true, "FormData": true, "fetch": true, "AbortSignal": true, "Blob": true, "File": true, "FormDataEntryValue": true}
+var webNames = map[string]bool{"Request": true, "Response": true, "Headers": true, "URL": true, "URLSearchParams": true, "FormData": true, "fetch": true, "AbortSignal": true, "AbortController": true, "DOMException": true, "AddEventListenerOptions": true, "Blob": true, "File": true, "FormDataEntryValue": true}
 
 // usesWeb reports whether a program that is not a Next.js app uses the
 // Web API (new Response(body, init), a Request parameter, new URL(...)),

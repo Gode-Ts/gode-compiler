@@ -55,7 +55,7 @@ func TestWebAPIOutsideGonext(t *testing.T) {
 	}
 	// webfiles: Blob, File and FormData's values of either; webstrings:
 	// string | File and objects with a toString() written in strings.
-	for _, dir := range []string{"webapi", "webfiles", "webstrings", "webtypeof"} {
+	for _, dir := range []string{"webapi", "webfiles", "webstrings", "webtypeof", "webabort"} {
 		t.Run(dir, func(t *testing.T) {
 			src, err := os.ReadFile(filepath.Join("testdata", dir, "main.ts"))
 			if err != nil {

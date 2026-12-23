@@ -42,6 +42,9 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 			sym = c.scope.lookup(e.Name)
 		}
 		if sym == nil {
+			sym = c.earlyArrow(e.Name)
+		}
+		if sym == nil {
 			c.unknownName(e.Pos, "name", e.Name)
 			return Invalid
 		}
@@ -993,6 +996,9 @@ func (c *Checker) call0(e *syntax.CallExpr, awaited bool) *Type {
 			// A top-level function called before the functions are
 			// declared, as by the refine of a schema a type reads first.
 			sym = c.scope.lookup(fn.Name)
+		}
+		if sym == nil {
+			sym = c.earlyArrow(fn.Name)
 		}
 		if sym == nil {
 			c.unknownName(fn.Pos, "function", fn.Name)

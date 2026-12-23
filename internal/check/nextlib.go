@@ -69,13 +69,40 @@ export interface RequestInit {
   signal?: AbortSignal
 }
 
-// AbortSignal is a signal fetch gives up on: AbortSignal.timeout(ms)'s,
-// after ms milliseconds.
+// DOMException is the Web API's error of a name: an AbortError or a
+// TimeoutError of a signal.
+export class DOMException extends Error {
+  constructor(message?: string, name?: string) {
+    super(message ?? "")
+    this.name = name ?? "Error"
+  }
+}
+
+export interface AddEventListenerOptions {
+  once?: boolean
+}
+
+interface GodeAbortListener {
+  listener: () => void
+  once: boolean
+}
+
+// AbortSignal tells whoever listens that an operation was given up on:
+// its controller's abort(reason), or AbortSignal.timeout(ms)'s, which
+// fetch gives up after.
 export class AbortSignal {
+  aborted: boolean
+  reason: unknown
+  onabort: (() => void) | null
   private timeoutMs: number
+  private listeners: GodeAbortListener[]
 
   constructor() {
+    this.aborted = false
+    this.reason = undefined
+    this.onabort = null
     this.timeoutMs = -1
+    this.listeners = []
   }
 
   static timeout(ms: number): AbortSignal {
@@ -84,8 +111,70 @@ export class AbortSignal {
     return s
   }
 
+  static abort(reason?: unknown): AbortSignal {
+    const s = new AbortSignal()
+    s.gonextAbort(reason)
+    return s
+  }
+
+  addEventListener(type: string, listener: () => void, options?: AddEventListenerOptions | boolean): void {
+    if (type !== "abort" || this.listeners.some((l) => l.listener === listener)) {
+      return
+    }
+    const once = typeof options === "object" && options.once === true
+    this.listeners.push({ listener: listener, once: once })
+  }
+
+  removeEventListener(type: string, listener: () => void): void {
+    if (type === "abort") {
+      this.listeners = this.listeners.filter((l) => l.listener !== listener)
+    }
+  }
+
+  // throwIfAborted throws the reason: gode throws Errors only, so a
+  // reason of another kind is thrown as an Error of its text.
+  throwIfAborted(): void {
+    if (!this.aborted) {
+      return
+    }
+    const reason = this.reason
+    if (reason instanceof Error) {
+      throw reason
+    }
+    throw new Error(String(reason))
+  }
+
+  gonextAbort(reason?: unknown): void {
+    if (this.aborted) {
+      return
+    }
+    this.aborted = true
+    this.reason = reason === undefined ? new DOMException("This operation was aborted", "AbortError") : reason
+    const listeners = this.listeners
+    this.listeners = listeners.filter((l) => !l.once)
+    if (this.onabort !== null) {
+      this.onabort()
+    }
+    for (const l of listeners) {
+      l.listener()
+    }
+  }
+
   gonextTimeout(): number {
     return this.timeoutMs
+  }
+}
+
+// AbortController aborts its signal.
+export class AbortController {
+  readonly signal: AbortSignal
+
+  constructor() {
+    this.signal = new AbortSignal()
+  }
+
+  abort(reason?: unknown): void {
+    this.signal.gonextAbort(reason)
   }
 }
 
@@ -529,16 +618,30 @@ export class Request {
   method: string
   url: string
   headers: Headers
+  // signal is the one init gives; a request gonext serves has its own.
+  signal: AbortSignal
   protected handle: number
   private bodyText: string
 
-  constructor(input: string, init?: RequestInit) {
+  constructor(input: string | Request, init?: RequestInit) {
+    if (input instanceof Request) {
+      // new Request(request, { signal }): a copy of it, init's over it.
+      this.url = input.url
+      this.method = init?.method ?? input.method
+      this.headers = init?.headers !== undefined ? new Headers(init.headers) : input.headers
+      this.handle = init?.body !== undefined ? -1 : input.handle
+      const body = init?.body
+      this.bodyText = body === undefined ? input.bodyText : typeof body === "string" ? body : body.gonextBytes()
+      this.signal = init?.signal ?? input.signal
+      return
+    }
     this.url = input
     this.method = init?.method ?? "GET"
     this.headers = new Headers(init?.headers)
     this.handle = -1
     const body = init?.body
     this.bodyText = typeof body === "string" ? body : (body?.gonextBytes() ?? "")
+    this.signal = init?.signal ?? new AbortSignal()
   }
 
   static gonextOf(handle: number): Request {
@@ -567,6 +670,7 @@ export class Request {
     const r = new Request(this.url, { method: this.method, body: this.bodyText })
     r.handle = this.handle
     r.headers = this.headers
+    r.signal = this.signal
     return r
   }
 }

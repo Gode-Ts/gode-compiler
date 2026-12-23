@@ -1,0 +1,6 @@
+http://x/sse false
+first aborted: TimeoutError: SSE connection rotation
+second: true client gone 1
+third: false
+thrown: AbortError: This operation was aborted
+true AbortError: This operation was aborted

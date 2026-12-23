@@ -1,0 +1,8 @@
+before 0 true
+fired a
+tick 1
+saved 2
+tick 2
+fired b
+tick 3
+last a,b 3 2

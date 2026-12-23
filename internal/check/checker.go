@@ -262,6 +262,9 @@ type Info struct {
 	// Sleeps await new Promise((r) => setTimeout(r, ms)), by ms.
 	PromiseAll map[*syntax.CallExpr]*PromiseAllInfo
 	Sleeps     map[*syntax.NewExpr]syntax.Expr
+	// UsesTimers is set when the program calls setTimeout or setInterval:
+	// its main waits for them, as Node does.
+	UsesTimers bool
 	Funcs      []*FuncInfo
 	Structs    []*Struct // named program structs in declaration order
 	Classes    []*ClassInfo
@@ -307,6 +310,10 @@ type Info struct {
 	// SelfRefs are the variables holding an arrow that calls itself:
 	// declared before the arrow is set.
 	SelfRefs map[*syntax.VarStmt]bool
+	// EarlyArrows are the variables holding an arrow that a function
+	// declared before them uses (cleanup calls abortFromClient, declared
+	// after it): Go declares them first, and sets them where they are.
+	EarlyArrows map[*syntax.VarStmt]bool
 	// Hoists are the callbacks made of a call's result, xs.sort(byKeys(f)):
 	// the call runs once, into Sym, before the method's.
 	Hoists map[*syntax.ArrowFunc]*Hoist
@@ -388,6 +395,9 @@ type scope struct {
 	// fn marks a function's own scope: its body runs later, so a name
 	// declared after the function is set by then.
 	fn bool
+	// arrows are the consts of later holding an arrow whose type its
+	// syntax gives, which a function declared before them may use.
+	arrows map[string]*syntax.VarStmt
 }
 
 // tdz reports a use of name before its declaration in an enclosing block
@@ -406,6 +416,82 @@ func (c *Checker) tdz(pos syntax.Pos, name string) bool {
 		}
 	}
 	return false
+}
+
+// earlyArrow declares name, used in a function, of a const declared after
+// that function in a block around it that holds an arrow whose type its
+// syntax gives: its body runs once the const is set, as JavaScript allows.
+func (c *Checker) earlyArrow(name string) *Symbol {
+	inFunc := false
+	for s := c.scope; s != nil; s = s.parent {
+		if _, ok := s.syms[name]; ok {
+			return nil
+		}
+		if s.later[name] {
+			v := s.arrows[name]
+			if v == nil || !inFunc {
+				return nil
+			}
+			a := v.Value.(*syntax.ArrowFunc)
+			fn := &Func{Result: Void, Async: a.Async}
+			if r := a.Result; r != nil {
+				if a.Async && r.Kind == syntax.TypeName && r.Name == "Promise" && len(r.Args) == 1 {
+					r = r.Args[0]
+				}
+				fn.Result = c.resolveType(r)
+			}
+			for _, p := range a.Params {
+				pt := c.resolveType(p.Type)
+				if p.Optional {
+					pt = UndefOf(pt)
+				}
+				fn.Params = append(fn.Params, pt)
+				fn.Names = append(fn.Names, p.Name)
+				fn.Rest = p.Rest
+			}
+			sym := &Symbol{Name: name, GoName: goLocal(name), Kind: SymLocal, Type: &Type{Kind: KFunc, Func: fn}, Const: true}
+			s.syms[name] = sym
+			c.Info.Defs[v] = []*Symbol{sym}
+			c.Info.EarlyArrows[v] = true
+			return sym
+		}
+		if s.fn {
+			inFunc = true
+		}
+	}
+	return nil
+}
+
+// syntaxTyped reports whether an arrow's type is in its syntax: its
+// parameters typed, and its result too or nothing it returns.
+func syntaxTyped(a *syntax.ArrowFunc) bool {
+	if a.Ref != nil {
+		return false
+	}
+	for _, p := range a.Params {
+		if p.Type == nil || p.Default != nil || p.Destructure != nil {
+			return false
+		}
+	}
+	if a.Result != nil {
+		return true
+	}
+	if a.Body == nil {
+		return false
+	}
+	returns := false
+	syntax.Walk(a.Body, func(n any) bool {
+		switch x := n.(type) {
+		case *syntax.ArrowFunc:
+			return false
+		case *syntax.ReturnStmt:
+			if x.Value != nil {
+				returns = true
+			}
+		}
+		return !returns
+	})
+	return !returns
 }
 
 // unknownName reports a name that is not declared where it is used: a
@@ -785,6 +871,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 			JSX:               map[*syntax.JSXElement]*JSXInfo{},
 			Actions:           map[*syntax.JSXAttr]*ActionInfo{},
 			SelfRefs:          map[*syntax.VarStmt]bool{},
+			EarlyArrows:       map[*syntax.VarStmt]bool{},
 			IndexMembers:      map[*syntax.IndexExpr]*syntax.MemberExpr{},
 			News:              map[*syntax.NewExpr]*FuncInfo{},
 			ClientRefs:        map[*syntax.Ident]int{},
@@ -2646,6 +2733,12 @@ func (c *Checker) block(b *syntax.Block, newScope bool) {
 			for _, name := range declNames(v) {
 				own.later[name] = true
 			}
+			if a, ok := v.Value.(*syntax.ArrowFunc); ok && v.Const && v.Names == nil && v.Type == nil && syntaxTyped(a) {
+				if own.arrows == nil {
+					own.arrows = map[string]*syntax.VarStmt{}
+				}
+				own.arrows[v.Name] = v
+			}
 		}
 	}
 	for i := 0; i < len(b.Stmts); i++ {
@@ -3070,6 +3163,12 @@ func (c *Checker) localVar(v *syntax.VarStmt) {
 			}
 		}
 		c.tupleVar(v)
+		return
+	}
+	if c.Info.EarlyArrows[v] {
+		// Declared already, for a function before it that uses it.
+		sym := c.Info.Defs[v][0]
+		c.want(v.Value, c.expr(v.Value, sym.Type), sym.Type)
 		return
 	}
 	if self := c.selfArrow(v); self != nil {

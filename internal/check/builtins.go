@@ -30,6 +30,9 @@ func universe() *scope {
 	for fn := range authIntrinsics {
 		s.syms[fn] = &Symbol{Name: fn, Kind: SymGlobalFunc, Type: Invalid, Const: true}
 	}
+	for _, fn := range timerFuncs {
+		s.syms[fn] = &Symbol{Name: fn, Kind: SymGlobalFunc, Type: TimerType(fn), Const: true}
+	}
 	s.syms["NaN"] = &Symbol{Name: "NaN", GoName: "math.NaN()", Kind: SymGlobalConst, Type: Number, Const: true}
 	s.syms["Infinity"] = &Symbol{Name: "Infinity", GoName: "math.Inf(1)", Kind: SymGlobalConst, Type: Number, Const: true}
 	return s
@@ -527,6 +530,9 @@ func (c *Checker) globalCall(e *syntax.CallExpr, name string) *Type {
 	}
 	if IsAuthIntrinsic(name) {
 		return c.authCall(e, name)
+	}
+	if IsTimerFunc(name) {
+		return c.timerCall(e, name)
 	}
 	switch name {
 	case "__godeSqliteOpen", "__godeSqliteExec", "__godeSqliteRun", "__godeSqliteRows":

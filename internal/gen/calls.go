@@ -392,6 +392,28 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 	if check.IsNextIntrinsic(name) {
 		return g.nextCall(e, name)
 	}
+	if check.IsTimerFunc(name) {
+		g.helper("godeTimers")
+		args := g.seq(len(e.Args), func(i int) string {
+			return g.convert(g.expr(e.Args[i]), g.typeOf(e.Args[i]), check.TimerType(name).Func.Params[i])
+		})
+		switch name {
+		case "setTimeout", "setInterval":
+			ms := "nil"
+			if len(args) > 1 {
+				ms = args[1]
+			}
+			if ft := g.typeOf(e.Args[0]); ft.Kind == check.KFunc && ft.Func.Async {
+				g.helper("godeHeld")
+				return fmt.Sprintf("godeSetTimerAsync(%s, %s, %t)", g.expr(e.Args[0]), ms, name == "setInterval")
+			}
+			return fmt.Sprintf("godeSetTimer(%s, %s, %t)", args[0], ms, name == "setInterval")
+		}
+		if len(args) == 0 {
+			return ""
+		}
+		return "godeClearTimer(" + args[0] + ")"
+	}
 	if check.IsAuthIntrinsic(name) {
 		// next-auth's runtime: Auth.js's session tokens and CSRF hashes.
 		g.helper("godeAuthJS")
