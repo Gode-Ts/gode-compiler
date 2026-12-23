@@ -2783,7 +2783,9 @@ func IsRecordLookup(info *Info, e syntax.Expr) bool {
 	switch e := e.(type) {
 	case *syntax.IndexExpr:
 		t := info.Types[e.X]
-		return t != nil && t.Kind == KRecord
+		// rec?.[k] of a Record that may be undefined too: Go's Lookup
+		// reads none of a nil one.
+		return t != nil && (t.Kind == KRecord || e.Optional && t.Kind == KNullable && t.Elem.Kind == KRecord)
 	case *syntax.MemberExpr:
 		m := info.Members[e]
 		return m != nil && m.Builtin == "record.key"

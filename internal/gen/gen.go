@@ -1293,8 +1293,11 @@ func (g *gen) returnStmt(s *syntax.ReturnStmt) {
 		}
 	}
 	if fn.result.Kind == check.KVoid {
-		// `return voidCall()` returns nothing
-		g.exprStmt(s.Value)
+		// `return voidCall()` returns nothing; async () => undefined,
+		// nothing to run.
+		if _, null := s.Value.(*syntax.NullLit); !null && !isUndefined(s.Value) {
+			g.exprStmt(s.Value)
+		}
 		if fn.hasErr {
 			g.line("return nil")
 		} else {

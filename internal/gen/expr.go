@@ -1101,13 +1101,20 @@ func (g *gen) coalesce(e *syntax.BinaryExpr, t *check.Type) string {
 	}
 	if check.IsRecordLookup(g.info, e.X) {
 		var m, key string
+		var rec syntax.Expr
 		switch x := e.X.(type) {
 		case *syntax.IndexExpr:
-			m, key = g.expr(x.X), g.expr(x.Index)
+			m, key, rec = g.expr(x.X), g.expr(x.Index), x.X
 		case *syntax.MemberExpr:
-			m, key = g.expr(x.X), strconv.Quote(x.Name)
+			m, key, rec = g.expr(x.X), strconv.Quote(x.Name), x.X
 		}
 		elem := g.typeOf(e.X)
+		if rt := check.NonNull(g.typeOf(rec)); rt.Kind == check.KRecord {
+			// params?.driverId of a Record<string, string> that may be
+			// undefined: Lookup reads none of a nil Record, and gives a
+			// value of the Record's type.
+			elem = rt.Elem
+		}
 		g.line("var %s %s", tmp, g.goType(t))
 		present := "ok"
 		if elem.Kind == check.KNullable || elem.Kind == check.KUnknown && len(elem.Members) == 0 {
@@ -1377,6 +1384,11 @@ func (g *gen) memberRaw(e *syntax.MemberExpr) string {
 	}
 	t := g.typeOf(e)
 	xt := g.typeOf(e.X)
+	if rec := check.NonNull(xt); rec.Kind == check.KRecord && !check.IsSymbolRecord(rec) && g.info.Members[e] != nil && g.info.Members[e].Builtin == "record.key" {
+		// params?.driverId: undefined when the Record is, or has not
+		// the key (Lookup reads none of a nil Record).
+		return g.optRecordKey(g.expr(e.X), strconv.Quote(e.Name), rec, t)
+	}
 	x := g.expr(e.X)
 	if !isSimple(x) {
 		tx := g.temp()
@@ -1391,6 +1403,17 @@ func (g *gen) memberRaw(e *syntax.MemberExpr) string {
 	g.line("var %s %s", tmp, g.goType(t))
 	g.line("if %s != nil {", x)
 	g.line("%s = %s", tmp, g.convert(g.memberOn(recv, e), g.memberType(e), t))
+	g.line("}")
+	return tmp
+}
+
+// optRecordKey reads the key of the Record rec (nil or not) as t, the
+// value or undefined: rec?.k and rec?.[k].
+func (g *gen) optRecordKey(rec, key string, rt, t *check.Type) string {
+	tmp := g.temp()
+	g.line("var %s %s", tmp, g.goType(t))
+	g.line("if v, ok := %s.Lookup(%s); ok {", rec, key)
+	g.line("%s = %s", tmp, g.convert("v", rt.Elem, t))
 	g.line("}")
 	return tmp
 }
@@ -1986,6 +2009,11 @@ func (g *gen) index(e *syntax.IndexExpr) string {
 		return g.indexOn(g.expr(e.X), xt, e)
 	}
 	t := g.typeOf(e)
+	if rec := check.NonNull(xt); rec.Kind == check.KRecord && !check.IsSymbolRecord(rec) && check.NonNull(g.typeOf(e.Index)).Kind == check.KString {
+		// params?.["k"]: undefined when the Record is, or has not the key.
+		x := g.expr(e.X)
+		return g.optRecordKey(x, g.expr(e.Index), rec, t)
+	}
 	x := g.expr(e.X)
 	if !isSimple(x) {
 		tx := g.temp()

@@ -1331,6 +1331,8 @@ A `Record<string, T>` keeps JavaScript's key order: `Object.keys`,
 `Object.values` and JSON list array indexes (`"2"`, `"10"`) ascending and
 then the other keys as they were added; assigning an existing key keeps
 its place. In Go it is a `*godeRecord[T]`, a map with its keys in order.
+`params?.driverId` and `params?.[key]` of a Record that may be undefined
+are `undefined` when it is, or has not the key, with `??` too.
 
 An `unknown` (Go's `any`) holds `null` and `undefined` apart, as
 JavaScript does: `undefined` is `nil`, as a property that is not set or a
