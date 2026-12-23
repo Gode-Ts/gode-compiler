@@ -1511,6 +1511,12 @@ func (g *gen) object(e *syntax.ObjectLit) string {
 			if p.Spread {
 				src := g.temp()
 				g.line("%s := %s", src, g.expr(p.Value))
+				if g.info.UnknownSpreads[p.Value] {
+					// An unknown value's properties, those it has.
+					g.helper("godeEntriesOf")
+					g.line("godeEntriesOf(%s, func(k string, v any) {\n%s.Set(k, %s)\n})", src, tmp, g.convert("v", check.Unknown, t.Elem))
+					continue
+				}
 				if st := g.typeOf(p.Value); st.Kind == check.KStruct {
 					// An object's properties, those it has.
 					for _, f := range st.Struct.Fields {

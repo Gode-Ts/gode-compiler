@@ -200,6 +200,10 @@ export function f(): boolean { return same(1, "a") }`, `cannot infer T: it is bo
 export function f(): number { return same("x", "y") ? 1 : map([1], (n) => n * 2)[0] }`, ""},
 		"generic callback result": {`import { map } from "gen"
 export function f(): string[] { return map([1], (n) => n * 2) }`, "type number[] is not assignable to string[]"},
+		"one or many": {`import { Poppins } from "fontkit"
+export function f(): string { return Poppins({ subsets: ["latin"], weight: ["400", "500"], variable: "--font-x" }).className + Poppins({ weight: "100", style: "italic" }).className }`, ""},
+		"one or many wrong member": {`import { Poppins } from "fontkit"
+export function f(): string { return Poppins({ weight: [400] }).className }`, "GODE_TYPE_002"},
 		"own declaration wins": {`import textcase from "textcase"
 export function f(): number { return textcase(2) }`, ""},
 	}

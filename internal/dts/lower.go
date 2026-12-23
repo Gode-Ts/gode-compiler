@@ -1041,6 +1041,11 @@ func (l *loader) lowerType(t *syntax.TypeExpr, s *fileScope, sub substs, m mode)
 			switch {
 			case len(kept) == 0 || l.sameKind(kept[0], lm):
 				kept = append(kept, lm)
+			case m == param && l.oneOrMany(kept, lm):
+				// '400' | '500' | Array<'400' | '500'>, as next/font's
+				// weight: one value, or an array of them; the program
+				// passes either.
+				kept = append(kept, lm)
 			case m != param && isDate(lm) && allPrimitive(kept):
 				// date-fns's DateArg, Date | number | string, in an
 				// object: a Date, as JSON would make one a string. A
@@ -1938,6 +1943,31 @@ func hasMethods(fields []rawField) bool {
 
 // sameKind reports whether two lowered union members can form one gode
 // type: literals of one primitive with each other or that primitive.
+// oneOrMany reports whether arr, beside the members kept, is an array of
+// their kind of primitive, and none is an array yet: T | T[].
+func (l *loader) oneOrMany(kept []*syntax.TypeExpr, arr *syntax.TypeExpr) bool {
+	var elem *syntax.TypeExpr
+	switch {
+	case arr.Kind == syntax.TypeArray:
+		elem = arr.Elem
+	case arr.Kind == syntax.TypeName && (arr.Name == "Array" || arr.Name == "ReadonlyArray") && len(arr.Args) == 1:
+		elem = arr.Args[0]
+	}
+	if elem == nil || len(kept) == 0 {
+		return false
+	}
+	kind := l.kindOf(kept[0], 0)
+	if kind != "string" && kind != "number" && kind != "boolean" || l.kindOf(elem, 0) != kind {
+		return false
+	}
+	for _, k := range kept {
+		if l.kindOf(k, 0) != kind {
+			return false
+		}
+	}
+	return true
+}
+
 func (l *loader) sameKind(a, b *syntax.TypeExpr) bool {
 	return l.kindOf(a, 0) != "" && l.kindOf(a, 0) == l.kindOf(b, 0)
 }

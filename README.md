@@ -811,6 +811,11 @@ first: the function gets what it resolves to.
   (`static readonly message = MESSAGE`).
 - Records spread into an object written without a type make a Record
   (`{ ...context, extra: 1 }`), and `cond ? { a: s } : record` is one.
+  So does an `unknown` value, as `{ ...(args.where as object | undefined),
+  tenantId }`: the properties it has when the program runs are copied, a
+  Record's entries or an object's (an optional one when it is set), and
+  nothing of `undefined` or `null`. The keys written after it are typed,
+  the spread ones are `unknown`.
 - An object written without a type may spread a choice of two object
   literals (`{ id, ...(meta.source ? { source: meta.source } : {}) }`):
   the properties of a branch are optional, and set only when it is
@@ -1973,9 +1978,17 @@ another in one transaction and give a tuple of their results; `$queryRaw`, `$exe
 `$executeRawUnsafe`, `$connect` and `$disconnect`, and `Prisma.dmmf`
 gives the schema's models and enums. Errors are thrown as Prisma's
 classes (`Prisma.PrismaClientKnownRequestError` with its `code` and
-`meta`: `P2002` with its `target`, `P2003`, `P2025`, ...). An array of
+`meta`: `P2002` with its `target`, `P2003`, `P2025`, ...).
+`$extends({ query: { $allModels: { $allOperations({ model, operation,
+args, query }) { ... } } } })` gives a client of the same connection whose
+queries the extension sees first: it may change `args` (as
+@zentra-os/db's tenant extensions set the `tenantId` of what is read and
+written), throw, or return `query(args)`. A client extended twice runs its
+extensions in the order they were added, as Prisma does, and a
+transaction of an extended client keeps them. An array of
 `$transaction` of other values than queries of its client (a list built
-before), `$extends`, `cursor`, `distinct` and middleware are not supported
+before), other extensions (`model`, `result`, `client`, and `query` of one
+model or operation: `$extends` throws, naming the one it supports), `cursor`, `distinct` and middleware are not supported
 yet.
 
 ## Workspaces (monorepos)
@@ -2289,7 +2302,11 @@ undefined) or has one of them as a property that is there, an object
 where a `Record` is expected, and a function returning a `Result` where
 one returning another it passes as is expected: an object literal with
 arrows given to a generic function, `run({ name, run: () => okAsync(1) })`
-for `Input<T>`, is typed before `T` is known. A
+for `Input<T>`, is typed before `T` is known. A parameter that takes a value or an
+array of values of its kind, as next/font's `weight: '400' | '500' |
+Array<'400' | '500'>`, takes either, so `Poppins({ weight: ["400",
+"500"], variable: "--font-poppins" })` is typed as it is in TypeScript.
+A
 const of data, such as `const emptyResult: Result<JsonObject>`, is read once
 as its type.
 

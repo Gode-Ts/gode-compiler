@@ -40,6 +40,77 @@ func init() {
 	}
 	src = strings.Replace(src, decode, "func godePDecode[T any](data []byte) (T, error) {\n\treturn godeJSONParse[T](string(data))\n}", 1)
 	helperDefs["godePrisma"] = helperDef{imports: imports, deps: []string{"godeJSONParse", "godeJSON"}, code: src}
+	helperDefs["godePrismaHook"] = helperDef{imports: []string{"reflect", "strings"}, deps: []string{"godeGetProp", "godeJSONParse", "godeRecord"}, code: `
+// godePHook is the query extension of $extends(ext), ext.query.$allModels.
+// $allOperations, as a function of type F, nil when ext has none: it is
+// called with F's params, read as the extension's, property by property.
+func godePHook[F any](ext any) F {
+	var zero F
+	fv := reflect.ValueOf(godeGetProp(godeGetProp(godeGetProp(ext, "query"), "$allModels"), "$allOperations"))
+	ft := reflect.TypeOf(zero)
+	if !fv.IsValid() || fv.Kind() != reflect.Func || fv.IsNil() || ft == nil || fv.Type().NumIn() != 1 || ft.NumIn() != 1 {
+		return zero
+	}
+	in := fv.Type().In(0)
+	return reflect.MakeFunc(ft, func(args []reflect.Value) []reflect.Value {
+		arg := godePAs(args[0], in)
+		res := fv.Call([]reflect.Value{arg})
+		out := make([]reflect.Value, ft.NumOut())
+		for j := range out {
+			out[j] = reflect.New(ft.Out(j)).Elem()
+			if j < len(res) && res[j].IsValid() && res[j].Type().AssignableTo(ft.Out(j)) {
+				out[j].Set(res[j])
+			}
+		}
+		return out
+	}).Interface().(F)
+}
+
+// godePAs is the object v as the object type t, the properties t names
+// that v has, by their keys.
+func godePAs(v reflect.Value, t reflect.Type) reflect.Value {
+	if v.Type().AssignableTo(t) {
+		return v
+	}
+	if v.Kind() != reflect.Pointer || t.Kind() != reflect.Pointer || v.Elem().Kind() != reflect.Struct || t.Elem().Kind() != reflect.Struct {
+		return reflect.Zero(t)
+	}
+	src, out := v.Elem(), reflect.New(t.Elem())
+	keys := map[string]reflect.Value{}
+	for i := 0; i < src.NumField(); i++ {
+		if f := src.Type().Field(i); f.IsExported() {
+			keys[godePFieldKey(f)] = src.Field(i)
+		}
+	}
+	dst := out.Elem()
+	for i := 0; i < dst.NumField(); i++ {
+		f := dst.Type().Field(i)
+		if sv, ok := keys[godePFieldKey(f)]; ok && f.IsExported() && sv.Type().AssignableTo(f.Type) {
+			dst.Field(i).Set(sv)
+		}
+	}
+	return out
+}
+
+func godePFieldKey(f reflect.StructField) string {
+	if key := f.Tag.Get("godekey"); key != "" {
+		return key
+	}
+	if key, _, _ := strings.Cut(f.Tag.Get("json"), ","); key != "" && key != "-" {
+		return key
+	}
+	return f.Name
+}
+
+// godePArgs is the JSON of a query's arguments as a Record, as an
+// extension reads and changes them.
+func godePArgs(args string) *godeRecord[any] {
+	if r, err := godeJSONParse[*godeRecord[any]](args); err == nil && r != nil {
+		return r
+	}
+	return godeRecordFrom[any](nil, nil)
+}
+`}
 }
 
 // prismaCall is the Go of a call of a runtime function of a Prisma client.
@@ -63,6 +134,15 @@ func (g *gen) prismaCall(e *syntax.CallExpr, name string) string {
 		return throws("godePrismaBegin(ctx, "+arg(0)+", "+json(1)+")", check.Number)
 	case "__godePrismaEnd":
 		return throws("godePrismaEnd("+arg(0)+", "+arg(1)+")", check.Void)
+	case "__godePrismaHook":
+		g.helper("godePrismaHook")
+		return "godePHook[" + g.goType(check.NonNull(g.typeOf(e))) + "](" + g.convert(arg(0), g.typeOf(e.Args[0]), check.Unknown) + ")"
+	case "__godePrismaAs":
+		t := g.typeOf(e)
+		return throws("godePDecode["+g.goType(t)+"]([]byte("+json(0)+"))", t)
+	case "__godePrismaArgs":
+		g.helper("godePrismaHook")
+		return "godePArgs(" + json(0) + ")"
 	}
 	return "nil"
 }

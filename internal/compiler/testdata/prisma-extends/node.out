@@ -1,0 +1,16 @@
+created t1 ana@example.com
+t1 rows [{"email":"ana@example.com","tenantId":"t1"},{"email":"beto@example.com","tenantId":"t1"}]
+t1 count 2
+all count 3
+guarded count 2
+refused Missing tenantId in Customer.findMany
+in tx 3
+scoped Customer.create
+scoped Customer.create
+scoped Customer.findMany
+scoped Customer.count
+scoped Customer.count
+net Customer.count
+net Customer.findMany
+scoped Customer.create
+scoped Customer.count

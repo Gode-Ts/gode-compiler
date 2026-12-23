@@ -1830,6 +1830,12 @@ func (c *Checker) object(e *syntax.ObjectLit, expected *Type) *Type {
 			}
 			if p.Spread {
 				t := c.expr(p.Value, target)
+				if st := NonNull(t); st.Kind == KUnknown && len(st.Members) == 0 && !st.JSONArg && target.Elem.Kind == KUnknown && len(target.Elem.Members) == 0 {
+					// { ...(args.where as object | undefined), tenantId }:
+					// the properties the value has when it runs.
+					c.Info.UnknownSpreads[p.Value] = true
+					continue
+				}
 				if st := NonNull(t); st.Kind == KStruct && !st.Struct.External && st.Struct.Class == nil && target.Elem.Kind == KUnknown && len(target.Elem.Members) == 0 {
 					// { ...context, zentra } of a Record<string, unknown>:
 					// the object's properties.
@@ -2548,6 +2554,14 @@ func (c *Checker) spreadObject(e *syntax.ObjectLit) (*Type, bool) {
 			return Invalid, true
 		case KRecord:
 			return c.object(e, base), true
+		case KUnknown:
+			if len(base.Members) == 0 {
+				// { ...(x as object), key }: a Record of what x has
+				// and the keys.
+				return c.object(e, RecordOf(Unknown)), true
+			}
+			c.errorf(spreads[0].Pos, "GODE_TYPE_002", "cannot spread a %s into an object", base)
+			return Invalid, true
 		case KStruct:
 			all := true
 			for _, p := range e.Props {

@@ -20,7 +20,7 @@ func universe() *scope {
 		"encodeURIComponent", "encodeURI", "decodeURIComponent", "decodeURI", "structuredClone",
 		"__godeSqliteOpen", "__godeSqliteExec", "__godeSqliteRun", "__godeSqliteRows",
 		"__godePinoBase", "__godePinoBindings", "__godePinoWrite",
-		"__godePrismaOpen", "__godePrismaQuery", "__godePrismaRaw", "__godePrismaBegin", "__godePrismaEnd",
+		"__godePrismaOpen", "__godePrismaQuery", "__godePrismaRaw", "__godePrismaBegin", "__godePrismaEnd", "__godePrismaHook", "__godePrismaAs", "__godePrismaArgs",
 		"__godeProcessEnviron", "__godeProcessArgv", "__godeProcessInfo", "__godeProcessExit", "__godeProcessUptime"} {
 		s.syms[fn] = &Symbol{Name: fn, Kind: SymGlobalFunc, Type: Invalid, Const: true}
 	}
@@ -539,7 +539,7 @@ func (c *Checker) globalCall(e *syntax.CallExpr, name string) *Type {
 		return c.sqliteCall(e, name)
 	case "__godePinoBase", "__godePinoBindings", "__godePinoWrite":
 		return c.pinoCall(e, name)
-	case "__godePrismaOpen", "__godePrismaQuery", "__godePrismaRaw", "__godePrismaBegin", "__godePrismaEnd":
+	case "__godePrismaOpen", "__godePrismaQuery", "__godePrismaRaw", "__godePrismaBegin", "__godePrismaEnd", "__godePrismaHook", "__godePrismaAs", "__godePrismaArgs":
 		return c.prismaCall(e, name)
 	case "__godeProcessEnviron", "__godeProcessArgv", "__godeProcessInfo", "__godeProcessExit", "__godeProcessUptime":
 		return c.processCall(e, name)

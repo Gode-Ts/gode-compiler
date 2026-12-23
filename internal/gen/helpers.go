@@ -1858,6 +1858,55 @@ func godeHasProp(v any, key string) bool {
 	return godeMethodByKey(rv, key).IsValid()
 }`},
 
+	"godeEntriesOf": {imports: []string{"reflect", "strings"}, deps: []string{"godeObjectAs", "godeJSON"}, code: `
+// godeEntriesOf calls f with each property v has, as { ...v } copies
+// them: a Record's entries, an object's set properties (an optional one
+// when it is set), a map's entries; nothing of null or undefined.
+func godeEntriesOf(v any, f func(k string, v any)) {
+	if r, ok := v.(godeJSONKeyed); ok {
+		if rv := reflect.ValueOf(v); rv.Kind() == reflect.Pointer && rv.IsNil() {
+			return
+		}
+		for _, k := range r.Keys() {
+			f(k, r.GetAny(k))
+		}
+		return
+	}
+	rv := reflect.ValueOf(v)
+	for rv.IsValid() && (rv.Kind() == reflect.Interface || rv.Kind() == reflect.Pointer) {
+		if rv.IsNil() {
+			return
+		}
+		rv = rv.Elem()
+	}
+	switch rv.Kind() {
+	case reflect.Struct:
+		for i := 0; i < rv.NumField(); i++ {
+			sf := rv.Type().Field(i)
+			if !sf.IsExported() {
+				continue
+			}
+			fv := rv.Field(i)
+			_, opts, _ := strings.Cut(sf.Tag.Get("json"), ",")
+			if strings.Contains(opts, "omitempty") && (fv.Kind() == reflect.Pointer || fv.Kind() == reflect.Interface || fv.Kind() == reflect.Func) && fv.IsNil() {
+				continue
+			}
+			if fv.Kind() == reflect.Func && fv.IsNil() {
+				continue
+			}
+			f(godeFieldKey(sf), fv.Interface())
+		}
+	case reflect.Map:
+		if rv.Type().Key().Kind() != reflect.String {
+			return
+		}
+		for _, k := range rv.MapKeys() {
+			f(k.String(), rv.MapIndex(k).Interface())
+		}
+	}
+}
+`},
+
 	"godeObjectAs": {imports: []string{"reflect", "strings"}, code: `
 // godeMethodByKey is the method of rv a property key names: key with its
 // first letter up, or, as gode names $disconnect and getId, the method

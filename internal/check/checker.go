@@ -256,6 +256,10 @@ type Info struct {
 	// ...{ a: 1 } or ...(ok ? { a: 1 } : {}): their properties set the
 	// fields as properties do, where the condition says.
 	LitSpreads map[syntax.Expr]bool
+	// UnknownSpreads are the unknown values spread into a Record, as
+	// { ...(args.where as object | undefined), tenantId }: their
+	// properties are read when it runs.
+	UnknownSpreads map[syntax.Expr]bool
 	// Parallel marks `const [a, b] = await Promise.all([...])` statements.
 	Parallel map[*syntax.VarStmt]bool
 	// PromiseAll describes await Promise.all(...) read as an array, and
@@ -860,6 +864,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 			Asserts:           map[*syntax.AssertExpr]string{},
 			TypeofFuncs:       map[*syntax.UnaryExpr]bool{},
 			LitSpreads:        map[syntax.Expr]bool{},
+			UnknownSpreads:    map[syntax.Expr]bool{},
 			Arrows:            map[*syntax.ArrowFunc]*ArrowInfo{},
 			Parallel:          map[*syntax.VarStmt]bool{},
 			PromiseAll:        map[*syntax.CallExpr]*PromiseAllInfo{},

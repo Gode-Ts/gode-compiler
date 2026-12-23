@@ -681,7 +681,7 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 			fn += "[" + g.goType(g.typeOf(e).Elem) + "]"
 		}
 		return g.checkErr(fn+"("+strings.Join(args, ", ")+")", &check.Func{Result: g.typeOf(e), Throws: true})
-	case "__godePrismaOpen", "__godePrismaQuery", "__godePrismaRaw", "__godePrismaBegin", "__godePrismaEnd":
+	case "__godePrismaOpen", "__godePrismaQuery", "__godePrismaRaw", "__godePrismaBegin", "__godePrismaEnd", "__godePrismaHook", "__godePrismaAs", "__godePrismaArgs":
 		return g.prismaCall(e, name)
 	case "__godeProcessEnviron", "__godeProcessArgv", "__godeProcessInfo", "__godeProcessExit", "__godeProcessUptime":
 		g.helper("godeProcess")

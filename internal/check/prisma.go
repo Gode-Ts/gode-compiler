@@ -18,7 +18,7 @@ import (
 var PrismaCall = &FuncInfo{Name: "prisma", GoName: "prisma", Type: &Func{Result: String, Throws: true}}
 
 // PrismaIntrinsics are the runtime functions.
-var PrismaIntrinsics = []string{"__godePrismaOpen", "__godePrismaQuery", "__godePrismaRaw", "__godePrismaBegin", "__godePrismaEnd"}
+var PrismaIntrinsics = []string{"__godePrismaOpen", "__godePrismaQuery", "__godePrismaRaw", "__godePrismaBegin", "__godePrismaEnd", "__godePrismaHook", "__godePrismaAs", "__godePrismaArgs"}
 
 func isPrismaIntrinsic(name string) bool {
 	return strings.HasPrefix(name, "__godePrisma")
@@ -31,6 +31,11 @@ func (c *Checker) prismaCall(e *syntax.CallExpr, name string) *Type {
 		"__godePrismaRaw":   {Number, String, ArrayOf(Unknown), Bool},
 		"__godePrismaBegin": {Number, Unknown},
 		"__godePrismaEnd":   {Number, Bool},
+		// The query extension of $extends's argument, the value a query
+		// of one gives read as T, and a query's arguments as a Record.
+		"__godePrismaHook": {Unknown},
+		"__godePrismaAs":   {Unknown},
+		"__godePrismaArgs": {Unknown},
 	}[name]
 	if params == nil || len(e.Args) != len(params) {
 		c.errorf(e.Pos, "GODE_TYPE_002", "%s takes %d arguments", name, len(params))
@@ -45,7 +50,7 @@ func (c *Checker) prismaCall(e *syntax.CallExpr, name string) *Type {
 		c.want(a, c.expr(a, params[i]), params[i])
 	}
 	c.Info.UsesPrisma = true
-	if name != "__godePrismaOpen" {
+	if name != "__godePrismaOpen" && name != "__godePrismaHook" && name != "__godePrismaArgs" {
 		c.noteCall(e.Pos, PrismaCall)
 	}
 	if c.fn != nil {
@@ -59,7 +64,15 @@ func (c *Checker) prismaCall(e *syntax.CallExpr, name string) *Type {
 	switch name {
 	case "__godePrismaOpen", "__godePrismaBegin":
 		return Number
-	case "__godePrismaQuery", "__godePrismaRaw":
+	case "__godePrismaArgs":
+		return RecordOf(Unknown)
+	case "__godePrismaHook":
+		if len(e.TypeArgs) != 1 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "%s takes the type of the hook", name)
+			return Invalid
+		}
+		return NullableOf(c.resolveType(e.TypeArgs[0]))
+	case "__godePrismaQuery", "__godePrismaRaw", "__godePrismaAs":
 		if len(e.TypeArgs) != 1 {
 			c.errorf(e.Pos, "GODE_TYPE_002", "%s takes the type of what it gives, as %s<T>(...)", name, name)
 			return Invalid

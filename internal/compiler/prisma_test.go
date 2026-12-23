@@ -100,6 +100,26 @@ func TestPrismaClient(t *testing.T) {
 	if v := result.GoRequires["github.com/lib/pq"]; v == "" {
 		t.Errorf("GoRequires = %v: the program needs the PostgreSQL driver", result.GoRequires)
 	}
+	url := shopDatabase(t, base, "gode_prisma_client_test")
+	run := exec.Command(buildPrismaProgram(t, result))
+	run.Env = append(os.Environ(), "SHOP_DATABASE_URL="+url)
+	got, err := run.CombinedOutput()
+	if err != nil {
+		t.Fatalf("go program: %v\n%s", err, got)
+	}
+	want, err := os.ReadFile(filepath.Join("testdata", "prisma-shop", "node.out"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(want) {
+		t.Errorf("output differs from Prisma's\n--- prisma\n%s--- gode\n%s", want, got)
+	}
+}
+
+// shopDatabase makes the schema named schema in the database at base,
+// with the tables of testdata/shop, and gives the URL of a client of it.
+func shopDatabase(t *testing.T, base, schema string) string {
+	t.Helper()
 	// A schema of its own, with the tables `prisma db push` made.
 	ddl, err := os.ReadFile(filepath.Join("..", "prisma", "testdata", "shop", "schema.sql"))
 	if err != nil {
@@ -117,14 +137,15 @@ func TestPrismaClient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
-	const schema = "gode_prisma_client_test"
 	for _, q := range []string{"DROP SCHEMA IF EXISTS " + schema + " CASCADE", "CREATE SCHEMA " + schema} {
 		if _, err := db.Exec(q); err != nil {
 			t.Fatal(err)
 		}
 	}
-	defer db.Exec("DROP SCHEMA IF EXISTS " + schema + " CASCADE")
+	t.Cleanup(func() {
+		db.Exec("DROP SCHEMA IF EXISTS " + schema + " CASCADE")
+		db.Close()
+	})
 	tx, err := db.Begin()
 	if err != nil {
 		t.Fatal(err)
@@ -144,19 +165,75 @@ func TestPrismaClient(t *testing.T) {
 	} else {
 		url += "?schema=" + schema
 	}
+	return url
+}
 
+// TestPrismaExtends: $extends({ query: { $allModels: { $allOperations } } }),
+// as @zentra-os/db's tenant extensions: one that sets the tenant of what
+// it reads and writes, a fail-closed one on top of it, the extensions of a
+// transaction's client, run in the order Prisma runs them.
+func TestPrismaExtends(t *testing.T) {
+	base := os.Getenv("GODE_TEST_POSTGRES_URL")
+	if base == "" {
+		t.Skip("GODE_TEST_POSTGRES_URL is not set")
+	}
+	if testing.Short() {
+		t.Skip("builds a Go program")
+	}
+	app := t.TempDir()
+	copyTree(t, filepath.Join("testdata", "prisma-extends"), app)
+	result := compiler.CompileDir(filepath.Join(app, "src"), config.Default().WithPackage("main"))
+	if result.Diagnostics.HasErrors() {
+		t.Fatal(result.Diagnostics.String())
+	}
+	url := shopDatabase(t, base, "gode_prisma_extends_test")
 	run := exec.Command(buildPrismaProgram(t, result))
 	run.Env = append(os.Environ(), "SHOP_DATABASE_URL="+url)
 	got, err := run.CombinedOutput()
 	if err != nil {
 		t.Fatalf("go program: %v\n%s", err, got)
 	}
-	want, err := os.ReadFile(filepath.Join("testdata", "prisma-shop", "node.out"))
+	want, err := os.ReadFile(filepath.Join("testdata", "prisma-extends", "node.out"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if string(got) != string(want) {
 		t.Errorf("output differs from Prisma's\n--- prisma\n%s--- gode\n%s", want, got)
+	}
+}
+
+// TestPrismaOtherExtensions: an extension gode's client does not run is
+// refused when it is added, not left out unseen.
+func TestPrismaOtherExtensions(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a Go program")
+	}
+	app := t.TempDir()
+	copyTree(t, filepath.Join("testdata", "prisma-extends", "generated"), filepath.Join(app, "generated"))
+	src := `import { PrismaClient } from "../generated/prisma/shop/index"
+
+export async function main(): Promise<void> {
+  const prisma = new PrismaClient({ datasourceUrl: "postgresql://localhost/none" })
+  try {
+    prisma.$extends({ query: { customer: { findMany: () => 0 } } })
+    console.log("accepted")
+  } catch (e) {
+    console.log(e instanceof Error ? e.message : "refused")
+  }
+}
+`
+	os.MkdirAll(filepath.Join(app, "src"), 0o755)
+	os.WriteFile(filepath.Join(app, "src", "main.ts"), []byte(src), 0o644)
+	result := compiler.CompileDir(filepath.Join(app, "src"), config.Default().WithPackage("main"))
+	if result.Diagnostics.HasErrors() {
+		t.Fatal(result.Diagnostics.String())
+	}
+	got, err := exec.Command(buildPrismaProgram(t, result)).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, got)
+	}
+	if want := "gode: this Prisma extension is not supported; only $extends({ query: { $allModels: { $allOperations } } }) is\n"; string(got) != want {
+		t.Errorf("output %q, want %q", got, want)
 	}
 }
 

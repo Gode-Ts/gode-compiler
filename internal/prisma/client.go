@@ -131,15 +131,35 @@ func Client(s *Schema) string {
 		w("export type %s%sScalarFieldEnum = %s\n\n", Prefix, m.Name, quotedNames(m.Scalars()))
 		// The delegate: the model's, whose methods the checker types by
 		// their arguments.
-		w("export class %s extends %sDelegate {\n  constructor(h: number) {\n    super(h, %q)\n  }\n}\n\n", DelegateName(m.Name), Prefix, m.Name)
+		w("export class %s extends %sDelegate {\n  constructor(h: number, hooks: %sPrismaQueryHook[]) {\n    super(h, %q, hooks)\n  }\n}\n\n", DelegateName(m.Name), Prefix, Prefix, m.Name)
 	}
+	// A query extension, $extends({ query: { $allModels: {
+	// $allOperations } } }): what it is called with, and the extensions of
+	// a client, each called with the query of the next (the first one
+	// registered runs first, as Prisma's do), the last one's running it.
+	w("export interface %[1]sPrismaQueryParams {\n  model?: string\n  operation: string\n  args: Record<string, unknown>\n  query: (args: Record<string, unknown>) => unknown\n}\n", Prefix)
+	w("export type %[1]sPrismaQueryHook = (params: %[1]sPrismaQueryParams) => unknown\n\n", Prefix)
 	w("export class %sDelegate {\n", Prefix)
-	w("  constructor(private readonly h: number, private readonly model: string) {}\n")
+	w("  constructor(private readonly h: number, private readonly model: string, private readonly hooks: %sPrismaQueryHook[]) {}\n", Prefix)
 	for _, a := range Actions {
 		w("  async %s<T>(args?: __GodeJSON): Promise<T> {\n", a)
-		w("    try {\n      return __godePrismaQuery<T>(this.h, this.model, %q, args)\n", a)
+		w("    try {\n")
+		w("      if (this.hooks.length > 0) {\n        return __godePrismaAs<T>(await this.hooked(%q, args))\n      }\n", a)
+		w("      return __godePrismaQuery<T>(this.h, this.model, %q, args)\n", a)
 		w("    } catch (e) {\n      throw %serror(e)\n    }\n  }\n", Prefix)
 	}
+	w(`  private async hooked(operation: string, args?: __GodeJSON): Promise<unknown> {
+    const h = this.h
+    const model = this.model
+    let query = (a: Record<string, unknown>): unknown => __godePrismaQuery<unknown>(h, model, operation, a)
+    for (let i = this.hooks.length - 1; i >= 0; i--) {
+      const hook: %[1]sPrismaQueryHook = this.hooks[i]
+      const next = query
+      query = (a: Record<string, unknown>): unknown => hook({ model, operation, args: a, query: next })
+    }
+    return query(__godePrismaArgs(args))
+  }
+`, Prefix)
 	w("}\n\n")
 	w(`export interface %[1]sArgs {
   where?: __GodeJSON
@@ -356,12 +376,18 @@ export interface %[1]sPrismaClientOptions {
 		w("  readonly %s: %s\n", Property(m.Name), DelegateName(m.Name))
 	}
 	w("  private readonly h: number\n")
-	w("  constructor(options?: %sPrismaClientOptions, handle?: number) {\n", Prefix)
+	w("  private readonly hooks: %sPrismaQueryHook[]\n", Prefix)
+	w("  constructor(options?: %[1]sPrismaClientOptions, handle?: number, hooks?: %[1]sPrismaQueryHook[]) {\n", Prefix)
 	w("    this.h = handle ?? __godePrismaOpen(%sschema, options?.datasourceUrl ?? options?.datasources?.db?.url ?? \"\")\n", Prefix)
+	w("    this.hooks = hooks ?? []\n")
 	for _, m := range s.Models {
-		w("    this.%s = new %s(this.h)\n", Property(m.Name), DelegateName(m.Name))
+		w("    this.%s = new %s(this.h, this.hooks)\n", Property(m.Name), DelegateName(m.Name))
 	}
 	w("  }\n")
+	// $extends({ query: { $allModels: { $allOperations } } }): a client
+	// of the same connection whose queries the extension sees first.
+	// Another extension throws, not to be left out unseen.
+	w("  $extends(...extensions: unknown[]): %[1]sPrismaClient {\n    const hook = __godePrismaHook<%[1]sPrismaQueryHook>(extensions[0])\n    if (hook === null) {\n      throw new Error(\"gode: this Prisma extension is not supported; only $extends({ query: { $allModels: { $allOperations } } }) is\")\n    }\n    return new %[1]sPrismaClient(undefined, this.h, [...this.hooks, hook])\n  }\n", Prefix)
 	w(`  async $connect(): Promise<void> {}
   async $disconnect(): Promise<void> {}
   async $transaction<R>(fn: (tx: %[1]sPrismaClient) => Promise<R>, options?: %[1]sTransactionOptions): Promise<R> {
@@ -371,7 +397,7 @@ export interface %[1]sPrismaClientOptions {
     } catch (e) {
       throw %[1]serror(e)
     }
-    const tx = new %[1]sPrismaClient(undefined, h)
+    const tx = new %[1]sPrismaClient(undefined, h, this.hooks)
     let rolledBack = false
     try {
       return await fn(tx)
