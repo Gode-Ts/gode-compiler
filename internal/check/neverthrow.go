@@ -127,8 +127,20 @@ func (Neverthrow) Member(c *Checker, e *syntax.MemberExpr, recv *Type) (*Type, b
 	case "value":
 		// r.value, read where r.isOk() holds: the value, and T's zero
 		// value where it does not.
-		c.Info.Members[e] = &MemberInfo{Lib: "neverthrow.value"}
-		return ResultValue(recv), true
+		info := &MemberInfo{Lib: "neverthrow.value"}
+		c.Info.Members[e] = info
+		v := ResultValue(recv)
+		if key := PathKey(e); key != "" && IsObjectUnion(v) {
+			// r.value.version === 2 narrowed the union r.value is: the
+			// members it may be, or the one, which Go asserts the any as.
+			if sym := c.scope.lookup(key); sym != nil && sym.NarrowedFrom != nil && Identical(sym.NarrowedFrom.Type, v) && sym.Type != v {
+				if sym.Type.Kind == KStruct {
+					info.NarrowedTo = sym.Type
+				}
+				return sym.Type, true
+			}
+		}
+		return v, true
 	case "error":
 		c.Info.Members[e] = &MemberInfo{Lib: "neverthrow.error"}
 		return ResultError(recv), true

@@ -466,7 +466,7 @@ func (c *Checker) zodFactory(e *syntax.CallExpr, method string) *Type {
 		case *syntax.StringLit:
 			return zodSchema(&ZodInfo{Kind: "literal", Out: KeysOf(a.Value)})
 		case *syntax.NumberLit:
-			return zodSchema(&ZodInfo{Kind: "literal", Out: Number})
+			return zodSchema(&ZodInfo{Kind: "literal", Out: NumLitOf(a.Text)})
 		case *syntax.BoolLit:
 			return zodSchema(&ZodInfo{Kind: "literal", Out: Bool})
 		}

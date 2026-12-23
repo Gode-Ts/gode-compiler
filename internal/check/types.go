@@ -83,6 +83,10 @@ type Type struct {
 	// Keys are the strings a KString may be, for a literal ("name") or
 	// keyof X in the declarations of a package; nil for any string.
 	Keys []string
+	// NumLit is the number a KNumber of a literal type is, as written
+	// (contractVersion: 2, z.literal(2)): a test of it narrows a union.
+	// It is a number all the same, of any other.
+	NumLit string
 	// Undef marks a KNullable whose missing value is undefined rather than
 	// null: T | undefined, an optional field or parameter, x?.y, find().
 	// console.log prints it so.
@@ -173,6 +177,20 @@ func UndefOf(t *Type) *Type {
 // KeysOf is the type of a string that is one of keys.
 func KeysOf(keys ...string) *Type {
 	return &Type{Kind: KString, Keys: keys}
+}
+
+// NumLitOf is the number type of the literal text, 2 of contractVersion: 2.
+func NumLitOf(text string) *Type {
+	return &Type{Kind: KNumber, NumLit: numLitKey(text)}
+}
+
+// numLitKey is text as a number, read so that 2 and 2.0 are one.
+func numLitKey(text string) string {
+	v, err := strconv.ParseFloat(strings.ReplaceAll(text, "_", ""), 64)
+	if err != nil {
+		return text
+	}
+	return strconv.FormatFloat(v, 'g', -1, 64)
 }
 
 // JSClass is a class or interface of an npm package whose values the

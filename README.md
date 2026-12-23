@@ -104,6 +104,12 @@ Generated Go keeps TypeScript semantics where the languages differ:
 - Unions told apart by a boolean, `type Result<T> = { ok: true; value: T }
   | { ok: false; error: string }`: `if (r.ok)`, `!r.ok`, `r.ok ===
   false` and `r.ok ? ... : ...` narrow `r`.
+- Unions told apart by a number literal type, as versions of a contract
+  (`{ contractVersion: 2; tenantId: string } | { sub: string;
+  contractVersion?: 1 }`, also of `z.literal(2)`): `x.contractVersion ===
+  2` and `!== 2` narrow `x` to the members whose version may be 2, or
+  another (one of another literal, of any number, or optional), also
+  where `x` is a `Result`'s value (`claims.value.contractVersion !== 2`).
 - Unions of two object types told apart by a property one has and the
   other has not, or has as `undefined`, as Standard Schema's `{ value: T;
   issues?: undefined } | { issues: Issue[] }`: `if (r.issues)` (of an
@@ -916,8 +922,8 @@ first: the function gets what it resolves to.
   one of classes): `new Map(users.map((u) => [u.id, u] as
   const))`. One of rows, array literals of one length (`[["movitaxi-cliente",
   a], ["apex-cliente", b]] as const`), is an array of tuples, each place
-  of the type its elements share, which `for (const [id, tenant] of ...)`
-  reads.
+  of the type its elements share (the literals, when all are, as a
+  `z.enum`'s members), which `for (const [id, tenant] of ...)` reads.
 - An array literal of different classes of the program, as a module lists
   its handlers (`const driverApis = [AcceptApi, RejectApi] as const`), is
   an array of classes: spread where a class type is expected

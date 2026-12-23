@@ -345,16 +345,31 @@ func (c *Checker) constRows(lit *syntax.ArrayLit) *Type {
 	mark := len(c.diags)
 	defer func() { c.diags = c.diags[:mark] }()
 	places := make([]*Type, n)
+	lits := make([][]string, n) // a place's literals, while all are
 	for _, el := range lit.Elems {
 		for i, x := range el.(*syntax.ArrayLit).Elems {
 			t := NonNull(c.expr(x, nil))
 			if t.Kind == KString {
-				t = String // the type, not the literal
+				// "apex-cliente" in each row: one of the literals, as
+				// TypeScript reads as const; any string once one is not.
+				if s, ok := x.(*syntax.StringLit); ok && (places[i] == nil || lits[i] != nil) {
+					if !slices.Contains(lits[i], s.Value) {
+						lits[i] = append(lits[i], s.Value)
+					}
+				} else {
+					lits[i] = nil
+				}
+				t = String
 			}
 			if t.Kind == KInvalid || places[i] != nil && !Identical(places[i], t) {
 				return nil
 			}
 			places[i] = t
+		}
+	}
+	for i, ks := range lits {
+		if ks != nil {
+			places[i] = KeysOf(ks...)
 		}
 	}
 	return TupleOf(places...)

@@ -1748,7 +1748,7 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 		case len(te.Name) > 0 && te.Name[0] == '"':
 			return String
 		default:
-			return Number
+			return NumLitOf(te.Name)
 		}
 	case syntax.TypeUnion:
 		var rest []*Type

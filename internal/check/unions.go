@@ -607,7 +607,7 @@ func (c *Checker) unionSubjectAt(x syntax.Expr, through bool) (cur, root *Symbol
 		if key == "" || t == nil || x.Optional && !through {
 			return nil, nil
 		}
-		if info := c.Info.Members[x]; info == nil || info.Field == nil {
+		if info := c.Info.Members[x]; info == nil || info.Field == nil && info.Lib != "neverthrow.value" {
 			return nil, nil
 		}
 		if sym := c.scope.lookup(key); sym != nil && sym.NarrowedFrom != nil {
@@ -686,11 +686,51 @@ func (c *Checker) narrowDisc(left, right syntax.Expr, eq bool) []*Symbol {
 	if b, isBool := right.(*syntax.BoolLit); isBool {
 		return c.narrowUnion(m, []string{strconv.FormatBool(b.Value)}, !eq)
 	}
+	if n, isNum := c.literalConst(right).(*syntax.NumberLit); isNum && !n.BigInt {
+		return c.narrowNumLit(m, numLitKey(n.Text), !eq)
+	}
 	lit, isLit := right.(*syntax.StringLit)
 	if !isLit {
 		return nil
 	}
 	return c.narrowUnion(m, []string{lit.Value}, !eq)
+}
+
+// narrowNumLit narrows the name x of x.version === 2 to the members whose
+// version may be 2, a number of that literal or of any, and of !== to
+// those whose version may be another: of other literals, of any, or
+// optional. Of a union some member of which has the property of a literal
+// type, as { contractVersion: 2 } | { contractVersion?: 1 }.
+func (c *Checker) narrowNumLit(m *syntax.MemberExpr, lit string, not bool) []*Symbol {
+	sym, root := c.unionSubjectAt(m.X, !not)
+	if sym == nil || !IsObjectUnion(sym.Type) {
+		return nil
+	}
+	typed := false
+	var out []*Type
+	for _, mt := range sym.Type.Members {
+		f := fieldOf(mt.Struct, m.Name)
+		var own string
+		if f != nil && NonNull(f.Type).Kind == KNumber {
+			own = NonNull(f.Type).NumLit
+			typed = typed || own != ""
+		}
+		may := f != nil && NonNull(f.Type).Kind == KNumber && (own == "" || own == lit)
+		if not {
+			may = f == nil || f.Optional || f.Type.Kind == KNullable || NonNull(f.Type).Kind != KNumber || own != lit
+		}
+		if may {
+			out = append(out, mt)
+		}
+	}
+	if !typed || len(out) == 0 || len(out) == len(sym.Type.Members) {
+		return nil
+	}
+	t := out[0]
+	if len(out) > 1 {
+		t = &Type{Kind: KOneOf, Members: out}
+	}
+	return unionView(sym, root, t)
 }
 
 // narrowUnion narrows the name x of x.kind to the members whose kind is
