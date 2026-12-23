@@ -933,6 +933,15 @@ func (c *Checker) classMember(e *syntax.MemberExpr, ci *ClassInfo) (*Type, bool)
 // classMethodCall checks p.method(...) on a class instance.
 func (c *Checker) classMethodCall(e *syntax.CallExpr, fn *syntax.MemberExpr, ci *ClassInfo, awaited bool) (*Type, bool) {
 	fi := ci.Method(fn.Name)
+	if fi == nil && ci.Ctor == nil && ci.Decl != nil {
+		// x.toString() in code checked before the classes' members (a
+		// getter a type reads): x's class's, now, as newClass does.
+		saved := c.path
+		c.path = ci.path
+		c.programClassMembers(ci, ci.Decl)
+		c.path = saved
+		fi = ci.Method(fn.Name)
+	}
 	if fi == nil {
 		return nil, false
 	}

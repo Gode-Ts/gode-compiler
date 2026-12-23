@@ -486,6 +486,9 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 			return fmt.Sprintf("func(v *%s) float64 { if v == nil { return %s }; return %s }(%s)", g.goType(at.Elem), missing, conv, x)
 		}
 		switch g.typeOf(e.Args[0]).Kind {
+		case check.KUnknown:
+			g.helper("godeAnyNum")
+			return "godeAnyNum(" + g.toAny(x, g.typeOf(e.Args[0])) + ")"
 		case check.KString:
 			g.helper("godeToNumber")
 			return "godeToNumber(" + x + ")"
@@ -1144,7 +1147,16 @@ func (g *gen) arrayMethod(e *syntax.CallExpr, recvType *check.Type, method strin
 		parts, x := g.temp(), g.temp()
 		g.line("%s := make([]string, 0, len(%s))", parts, recv)
 		g.line("for _, %s := range %s {", x, recv)
-		g.line("%s = append(%s, %s)", parts, parts, g.strOf(x, elem))
+		if elem.Kind == check.KNullable && !elem.Elem.IsReference() {
+			// null and undefined are written as "".
+			g.line("if %s == nil {", x)
+			g.line("%s = append(%s, \"\")", parts, parts)
+			g.line("continue")
+			g.line("}")
+			g.line("%s = append(%s, %s)", parts, parts, g.strOf("(*"+x+")", elem.Elem))
+		} else {
+			g.line("%s = append(%s, %s)", parts, parts, g.strOf(x, elem))
+		}
 		g.line("}")
 		g.use("strings")
 		return fmt.Sprintf("strings.Join(%s, %s)", parts, sep)

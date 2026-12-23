@@ -858,7 +858,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
   `"undefined"` then (`"object"` for `null`).
 - `Parameters<typeof f>` and `ReturnType<typeof f>` of a function of the
   program (not an async one), also of one declared further on or in
-  another file whose result is inferred from its body, and `typeof f<T>`
+  another file whose result is inferred from its body (which may call
+  methods of classes, as `url.searchParams.set`, read before the rest of
+  the program), and `typeof f<T>`
   of a generic one, the type of that instance, and `Parameters<typeof f>`
   of a generic one, `f`'s parameters with each type parameter as its
   constraint; `[string, ...string[]]`, a
@@ -885,7 +887,11 @@ first: the function gets what it resolves to.
 - `Number(x)` of a value that may be missing is `NaN` where it is
   undefined (`const [, year] = match` of a group that did not take part)
   and `0` where it is null. `match[i]` read directly as a `string` is `""`
-  for such a group, not `undefined`.
+  for such a group, not `undefined`. `Number(x)` of an `unknown`
+  (`Number(body.vehicleYear)` of a JSON body) converts what it holds as
+  JavaScript does: a string's number, `0` of `null` and `""`, `1` of
+  `true`, an array of one element that element's, `NaN` of `undefined`
+  and of objects.
 - A static field may read a module constant of a literal value
   (`static readonly message = MESSAGE`).
 - Records spread into an object written without a type make a Record
@@ -924,6 +930,10 @@ first: the function gets what it resolves to.
   a], ["apex-cliente", b]] as const`), is an array of tuples, each place
   of the type its elements share (the literals, when all are, as a
   `z.enum`'s members), which `for (const [id, tenant] of ...)` reads.
+- An array literal of elements of different primitive types, or of
+  `null` (`["Content-Type", auth ? "Authorization" : null]`, `[bucket,
+  key, sizeBytes]`), is an array of their union, `(string | null)[]`,
+  `(string | number)[]`; `join` writes `null` and `undefined` as `""`.
 - An array literal of different classes of the program, as a module lists
   its handlers (`const driverApis = [AcceptApi, RejectApi] as const`), is
   an array of classes: spread where a class type is expected

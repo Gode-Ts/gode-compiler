@@ -276,7 +276,8 @@ func (c *Checker) arrayCall(e *syntax.CallExpr, recv *Type, method string) *Type
 		return Number
 	case "join":
 		extra(1)
-		if !isPrintable(elem) {
+		if p := elem; !isPrintable(p) && !(p.Kind == KNullable && !p.Elem.IsReference() && isPrintable(p.Elem)) {
+			// (string | null)[]: null and undefined are written as "".
 			c.errorf(e.Pos, "GODE_TYPE_002", "join needs an array of strings, numbers or booleans")
 		}
 		if len(e.Args) == 1 {
@@ -609,6 +610,10 @@ func (c *Checker) globalCall(e *syntax.CallExpr, name string) *Type {
 		}
 		if u := NonNull(t); u.Kind == KBigInt {
 			// Number(b), Number(b ?? 0n): its value, the nearest number.
+			return Number
+		}
+		if t.Kind == KUnknown {
+			// Number(body.vehicleYear) of a JSON body: of what it holds.
 			return Number
 		}
 		if t.Kind != KString && t.Kind != KNumber && t.Kind != KBool && t.Kind != KInvalid {

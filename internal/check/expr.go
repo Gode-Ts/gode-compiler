@@ -2266,6 +2266,17 @@ func (c *Checker) array(e *syntax.ArrayLit, expected *Type) *Type {
 		}
 		return ArrayOf(AnyClass)
 	}
+	if expected == nil && elemHint == nil && len(e.Elems) > 1 {
+		if j := c.joinedElems(e.Elems); j != nil {
+			// ["Content-Type", auth ? "Authorization" : null] or [id,
+			// size]: of one type of them all, string | null, string |
+			// number.
+			for _, x := range e.Elems {
+				c.want(x, c.expr(x, j), j)
+			}
+			return ArrayOf(j)
+		}
+	}
 	first := c.expr(e.Elems[0], elemHint)
 	for _, x := range e.Elems[1:] {
 		t := c.expr(x, first)
@@ -2278,6 +2289,44 @@ func (c *Checker) array(e *syntax.ArrayLit, expected *Type) *Type {
 		return Invalid
 	}
 	return ArrayOf(first)
+}
+
+// joinedElems is the type elements of different types join in, of
+// primitives and null: string | null, string | number. nil when they are
+// all of one type, or of types that do not join.
+func (c *Checker) joinedElems(elems []syntax.Expr) *Type {
+	mark := len(c.diags)
+	defer func() { c.diags = c.diags[:mark] }()
+	var j *Type
+	mixed := false
+	for _, x := range elems {
+		t := c.expr(x, nil)
+		if t.Kind == KString && len(t.Keys) > 0 {
+			t = String // the type, not the literal
+		}
+		switch base := NonNull(t); {
+		case t.Kind == KNull, base.Kind == KString, base.Kind == KNumber, base.Kind == KBool, isPrimUnion(base):
+		default:
+			return nil
+		}
+		if j == nil {
+			j = t
+			continue
+		}
+		if Identical(j, t) {
+			continue
+		}
+		mixed = true
+		before := len(c.diags)
+		j = c.unify(x.ExprPos(), j, t, nil)
+		if len(c.diags) > before || j.Kind == KInvalid {
+			return nil
+		}
+	}
+	if !mixed || j == nil || j.Kind == KNull {
+		return nil
+	}
+	return j
 }
 
 func isSpread(x syntax.Expr) bool {

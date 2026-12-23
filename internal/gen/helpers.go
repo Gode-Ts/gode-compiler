@@ -1188,6 +1188,45 @@ func godeBoolNum(b bool) float64 {
 	return 0
 }`},
 
+	"godeAnyNum": {deps: []string{"godeNull", "godeToNumber"}, imports: []string{"math", "time"}, code: `
+// godeAnyNum is Number(v) of an unknown: NaN of undefined and of objects,
+// 0 of null and "", a string's number, a date's milliseconds, an array
+// of one element that element's.
+func godeAnyNum(v any) float64 {
+	switch x := v.(type) {
+	case nil:
+		return math.NaN()
+	case godeNullT:
+		return 0
+	case float64:
+		return x
+	case int:
+		return float64(x)
+	case int64:
+		return float64(x)
+	case string:
+		return godeToNumber(x)
+	case bool:
+		if x {
+			return 1
+		}
+		return 0
+	case time.Time:
+		return float64(x.UnixMilli())
+	case []any:
+		switch len(x) {
+		case 0:
+			return 0
+		case 1:
+			if s, ok := x[0].(string); ok {
+				return godeToNumber(s)
+			}
+			return godeAnyNum(x[0])
+		}
+	}
+	return math.NaN()
+}`},
+
 	"godeToNumber": {imports: []string{"math", "strconv", "strings"}, code: `
 // godeToNumber converts a string to a number as Number(s) does.
 func godeToNumber(s string) float64 {
