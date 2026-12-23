@@ -84,6 +84,13 @@ func (g *gen) erasedFunc(f string, from, to *check.Func, toErased bool) string {
 		if to.Async {
 			body = "_, err := " + call + "\nreturn err"
 		}
+	case from.Result.Kind == check.KVoid:
+		// async (tx) => { ... } for work: (tx) => Promise<TValue>, of a
+		// TValue void: undefined, which an any holds as nil.
+		body = fmt.Sprintf("%s\nreturn %s", call, g.zero(to.Result))
+		if to.Async {
+			body = fmt.Sprintf("if err := %s; err != nil {\nreturn %s, err\n}\nreturn %s, nil", call, g.zero(to.Result), g.zero(to.Result))
+		}
 	case to.Async:
 		body = fmt.Sprintf("r, err := %s\nif err != nil {\nreturn %s, err\n}\nreturn %s, nil", call, g.zero(to.Result), result("r"))
 	default:
@@ -108,6 +115,14 @@ func (g *gen) erasedCall(e *syntax.CallExpr, ci *check.CallInfo) string {
 		args = append([]string{g.ctx()}, args...)
 	}
 	call := g.checkErr(f+"("+strings.Join(args, ", ")+")", ft)
+	if ci.Instance.Result.Kind == check.KVoid && ft.Result.Kind != check.KVoid {
+		// $transaction(async (tx) => { ... }): its TValue void, the
+		// undefined the method gives is dropped.
+		if call != "" {
+			g.line("_ = %s", call)
+		}
+		return ""
+	}
 	if ci.Instance.Result.Kind == check.KVoid || ft.Result.Kind == check.KVoid {
 		return call
 	}

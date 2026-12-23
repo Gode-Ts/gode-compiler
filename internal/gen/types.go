@@ -353,6 +353,12 @@ func (g *gen) convert(expr string, from, to *check.Type) string {
 		// holds as the slice either way.
 		return g.dataCopy(from, to.Elem) + "(" + expr + ")"
 	}
+	if to.Kind == check.KNullable && from.Kind == check.KStruct && to.Elem.Kind == check.KStruct && !check.Identical(from, to.Elem) && (check.DataCovariant(from, to.Elem) || g.narrow && check.DataNarrows(from, to.Elem)) {
+		// a snapshot of more properties for pricing = pricingFor(kind), a
+		// parameter that may be left out: a copy, which Go holds as the
+		// pointer either way.
+		return g.dataCopy(from, to.Elem) + "(" + expr + ")"
+	}
 	if from.Kind == check.KNull {
 		if to.Kind == check.KStruct && to.Struct.External {
 			return g.zero(to)

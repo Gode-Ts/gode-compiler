@@ -13,6 +13,9 @@ import (
 // method's and what the method gives as the port's, and each other
 // property is the instance's, made the port's in turn.
 func (g *gen) adaptClass(from, to *check.Type) string {
+	if check.ClassOf(from) == nil && check.PortAdapts(from, to) {
+		return g.adaptPort(from, to)
+	}
 	key := "adapt " + g.convKey(from) + " as " + g.convKey(to)
 	if name, ok := g.encoders[key]; ok {
 		return name
@@ -261,4 +264,42 @@ func (g *gen) callbackAdapt(f string, given, taken *check.Func) string {
 		body = "return " + g.shapeConvert(call, given.Result, taken.Result)
 	}
 	return fmt.Sprintf("func(f %s) %s {\nif f == nil {\nreturn nil\n}\nreturn func(%s)%s {\n%s\n}\n}(%s)", g.goType(&check.Type{Kind: check.KFunc, Func: given}), g.goType(&check.Type{Kind: check.KFunc, Func: taken}), strings.Join(params, ", "), g.funcValueResult(taken), body, f)
+}
+
+// adaptPort is the function that makes the value of the port to of one of
+// the port from, check.PortAdapts's: its functions, each called with
+// what to's passes and giving what it gives read as to's.
+func (g *gen) adaptPort(from, to *check.Type) string {
+	key := "adapt " + g.convKey(from) + " as " + g.convKey(to)
+	if name, ok := g.encoders[key]; ok {
+		return name
+	}
+	name := fmt.Sprintf("godeAdapt%d", len(g.encoders)+1)
+	g.encoders[key] = name
+	var body strings.Builder
+	saved := g.out
+	g.out = &body
+	g.line("func %s(v %s) %s {", name, g.goType(from), g.goType(to))
+	g.line("if v == nil {\nreturn nil\n}")
+	set := map[string]string{}
+	for _, f := range to.Struct.Fields {
+		sf := check.ClassFieldOf(from.Struct, f.Name)
+		if sf == nil {
+			continue // an optional one it has not: undefined
+		}
+		st, ft := check.NonNull(sf.Type), check.NonNull(f.Type)
+		switch {
+		case check.Identical(sf.Type, f.Type):
+			set[f.GoName] = "v." + sf.GoName
+		case st.Kind == check.KFunc:
+			set[f.GoName] = g.adaptMethod("v", &check.FuncInfo{GoName: sf.GoName, Type: st.Func}, ft)
+		default:
+			set[f.GoName] = g.adaptPort(st, ft) + "(v." + sf.GoName + ")"
+		}
+	}
+	g.line("return &%s{%s}", strings.TrimPrefix(g.goType(to), "*"), keyedFields(to.Struct, set))
+	g.line("}")
+	g.out = saved
+	g.encoderSrc.WriteString("\n" + body.String())
+	return name
 }

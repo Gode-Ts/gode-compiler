@@ -19,6 +19,9 @@ func AdaptsTo(src, dst *Type) bool {
 }
 
 func adaptsTo(src, dst *Type, depth int) bool {
+	if portAdapts(src, dst, depth) {
+		return true
+	}
 	ci := classOf(src)
 	if depth > 4 || ci == nil || src.Kind != KStruct || dst.Kind != KStruct || dst.Struct.Class != nil || dst.Struct.External || dst.Struct.Implemented || len(dst.Struct.Fields) == 0 || Assignable(src, dst) {
 		return false
@@ -246,4 +249,50 @@ func shapeConverts(a, b *Type, depth int) bool {
 // ClassFieldOf is the property name of the object type st.
 func ClassFieldOf(st *Struct, name string) *Field {
 	return fieldOf(st, name)
+}
+
+// PortAdapts reports whether src, an object type of the program of
+// functions (a port, not a class's), passes as dst, another port of some
+// of its functions, as TypeScript lets it: each of dst's a function of
+// src's taking what dst's passes and giving what it gives read as dst's
+// (OutboxTransaction as DeadLetterTransaction, whose outbox.findUnique
+// gives a row of fewer properties), or a property of the same type, or
+// an object of functions passing so in turn. Go makes dst's value of src,
+// of src's functions.
+func PortAdapts(src, dst *Type) bool { return portAdapts(src, dst, 0) }
+
+func portAdapts(src, dst *Type, depth int) bool {
+	port := func(t *Type) bool {
+		return t.Kind == KStruct && t.Struct.Class == nil && !t.Struct.External && len(t.Struct.Fields) > 0
+	}
+	if depth > 4 || !port(src) || !port(dst) || Identical(src, dst) || dst.Struct.Implemented || src.Struct.Implemented {
+		return false
+	}
+	funcs := false
+	for _, f := range dst.Struct.Fields {
+		g := fieldOf(src.Struct, f.Name)
+		if g == nil || g.Private {
+			if f.Optional {
+				continue
+			}
+			return false
+		}
+		if g.Optional && !f.Optional {
+			return false
+		}
+		gt, ft := NonNull(g.Type), NonNull(f.Type)
+		switch {
+		case Identical(g.Type, f.Type):
+		case g.Optional || g.Type.Kind == KNullable:
+			// One that may be undefined: only as it is.
+			return false
+		case gt.Kind == KFunc && ft.Kind == KFunc && gt.Func.Generic == nil && ft.Func.Generic == nil && methodAdaptsAt(gt.Func, ft.Func, depth):
+			funcs = true
+		case portAdapts(gt, ft, depth+1):
+			funcs = true
+		default:
+			return false
+		}
+	}
+	return funcs
 }

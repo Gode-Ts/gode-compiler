@@ -679,6 +679,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
   callbacks resolve to; the arrows await the async calls they return. A
   callback that returns `null` in some branches and one type `T` in the
   others returns `T | null`.
+- An object of more properties for a parameter that may be left out,
+  whose type its default gives (`pricing = pricingFor(kind)`), is a copy
+  of the parameter's type, as for one that may not.
 - `Object.entries(events) as Array<[string, EntryDef]>`, of entries of
   more properties: each tuple copied as the other, its object of the
   type's properties.
@@ -889,7 +892,13 @@ Generated Go keeps TypeScript semantics where the languages differ:
   (`Result<PrismaClient>` as `Result<TransactionRunner<Tx>>`), and of
   optional parameters the port does not pass (`options?`, undefined); so
   does a class that `implements` the interface with a generic method of
-  its own. A property of a generic function type
+  its own. An object of functions passes as another such port of
+  some of its functions too (`OutboxTransaction` as the
+  `DeadLetterTransaction` it extends at another type argument, whose
+  `findUnique` gives a row of fewer properties): Go makes the port's value
+  of its functions, each giving what it gives read as the port's. A
+  callback that returns nothing given such a generic method
+  (`$transaction(async (tx) => { ... })`) gives `undefined`. A property of a generic function type
   (`exec: <T>(fn: (ctx: Ctx) => Promise<T>) => Promise<T>`) is called as
   a generic function is, with `T` inferred from each call, and a generic
   alias of a function, an object or an intersection type

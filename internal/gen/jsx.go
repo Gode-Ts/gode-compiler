@@ -252,6 +252,7 @@ func (g *gen) jsxElement(w *jsxWriter, e *syntax.JSXElement) {
 		for _, a := range e.Attrs {
 			if a.Name == "value" && a.Value != nil {
 				w.flush()
+				w.builder() // declared before the branches write to it
 				g.line("if %s == %s {", g.jsxSelect, g.str(a.Value))
 				w.code(`" selected=\"\""`)
 				g.line("}")
@@ -322,6 +323,7 @@ func (g *gen) jsxAttr(w *jsxWriter, tag string, a *syntax.JSXAttr) {
 		tmp := g.temp()
 		g.line("%s := %s", tmp, x)
 		w.flush()
+		w.builder() // declared before the branches write to it
 		g.line("if %s != nil {", tmp)
 		g.jsxAttrValue(w, name, a.Name, g.narrowTo(tmp, t, t.Elem), t.Elem, booleanish)
 		w.flush()
@@ -338,6 +340,7 @@ func (g *gen) jsxSpread(w *jsxWriter, v syntax.Expr) {
 	obj := g.temp()
 	g.line("%s := %s", obj, g.expr(v))
 	w.flush()
+	w.builder() // declared before the branches write to it
 	g.line("if %s != nil {", obj)
 	for _, f := range t.Struct.Fields {
 		ft := f.Type
@@ -352,6 +355,7 @@ func (g *gen) jsxSpread(w *jsxWriter, v syntax.Expr) {
 		booleanish := booleanishAttrs[f.Name] || strings.HasPrefix(f.Name, "aria-") || strings.HasPrefix(f.Name, "data-")
 		if ft.Kind == check.KNullable {
 			w.flush()
+			w.builder() // declared before the branches write to it
 			g.line("if %s != nil {", x)
 			g.jsxSpreadValue(w, name, f.Name, g.narrowTo(x, ft, ft.Elem), ft.Elem, booleanish)
 			w.flush()
@@ -372,6 +376,7 @@ func (g *gen) jsxSpreadValue(w *jsxWriter, name, prop, x string, t *check.Type, 
 	case prop == "style" && check.StyleRecord(t):
 		g.helper("godeStyleRecord")
 		w.flush()
+		w.builder() // declared before the branches write to it
 		g.line("if css := godeStyleRecord(%s); css != \"\" {", x)
 		w.lit(` style="`)
 		w.code("godeEscHTML(css)")
@@ -390,6 +395,7 @@ func (g *gen) jsxAttrValue(w *jsxWriter, name, prop, x string, t *check.Type, bo
 		switch {
 		case booleanAttrs[prop] || booleanAttrs[name]:
 			w.flush()
+			w.builder() // declared before the branches write to it
 			g.line("if %s {", x)
 			w.lit(" " + name + `=""`)
 			w.flush()
@@ -650,6 +656,7 @@ func (g *gen) jsxChild(w *jsxWriter, e syntax.Expr) {
 		}
 	case *syntax.CondExpr:
 		w.flush()
+		w.builder() // declared before the branches write to it
 		g.line("if %s {", g.cond(e.Cond))
 		g.jsxChild(w, e.Then)
 		w.flush()
@@ -673,6 +680,7 @@ func (g *gen) jsxChild(w *jsxWriter, e syntax.Expr) {
 			_ = id
 			cond := g.truthOf(x, xt)
 			w.flush()
+			w.builder() // declared before the branches write to it
 			if e.Op == "&&" {
 				g.line("if %s {", cond)
 				g.jsxChild(w, e.Y)
@@ -703,6 +711,7 @@ func (g *gen) jsxChild(w *jsxWriter, e syntax.Expr) {
 			tmp := g.temp()
 			g.line("%s := %s", tmp, x)
 			w.flush()
+			w.builder() // declared before the branches write to it
 			g.line("if %s != nil {", tmp)
 			g.jsxValue(w, g.narrowTo(tmp, xt, check.NonNull(xt)), check.NonNull(xt))
 			w.flush()
@@ -733,6 +742,7 @@ func (g *gen) jsxValue(w *jsxWriter, x string, t *check.Type) {
 		tmp := g.temp()
 		g.line("%s := %s", tmp, x)
 		w.flush()
+		w.builder() // declared before the branches write to it
 		g.line("if %s != nil {", tmp)
 		g.jsxValue(w, g.narrowTo(tmp, t, t.Elem), t.Elem)
 		w.flush()
@@ -740,6 +750,7 @@ func (g *gen) jsxValue(w *jsxWriter, x string, t *check.Type) {
 	case check.KArray:
 		v := g.temp()
 		w.flush()
+		w.builder() // declared before the loop writes to it
 		g.line("for _, %s := range %s {", v, x)
 		g.jsxValue(w, v, t.Elem)
 		w.flush()

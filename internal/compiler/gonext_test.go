@@ -442,6 +442,33 @@ func TestGonextNarrowProps(t *testing.T) {
 	}
 }
 
+// TestGonextNodeCoalesce renders a ReactNode prop given x ?? "fallback",
+// of a property of a union of objects that may be null: the HTML of
+// either, built in one place.
+func TestGonextNodeCoalesce(t *testing.T) {
+	app, _ := filepath.Abs("testdata/gonext-node-coalesce")
+	cfg := config.Default().WithPackage("main").WithFramework("gonext")
+	result := compiler.CompileDir(filepath.Join(app, "src"), cfg)
+	if result.Diagnostics.HasErrors() {
+		t.Fatalf("diagnostics:\n%s", result.Diagnostics.String())
+	}
+	base := serveGonext(t, result, nil, t.TempDir())
+	resp, err := http.Get(base + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	for _, want := range []string{
+		`<section><div><b>Email</b><i>a@x</i></div><div><b>Teléfono</b><i>Sin teléfono</i></div></section>`,
+		`<section><div><b>Email</b><i>b@x</i></div><div><b>Teléfono</b><i>555</i></div></section>`,
+	} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("page:\n%s\nwant:\n%s", b, want)
+		}
+	}
+}
+
 // TestGonextClientActions compiles an app whose client component imports
 // server actions, a function and a const that a function made: the browser
 // gets stubs that call the server, and none of the actions' code.
