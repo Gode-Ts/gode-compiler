@@ -448,7 +448,7 @@ func (c *Checker) useSymbol(id *syntax.Ident, sym *Symbol) {
 }
 
 func (c *Checker) want(e syntax.Expr, got, want *Type) {
-	if !Assignable(got, want) {
+	if !Assignable(got, want) && !(got.Kind != KNullable && AdaptsTo(got, NonNull(want))) {
 		c.errorf(e.ExprPos(), "GODE_TYPE_002", "expected %s, got %s", want, got)
 	}
 }

@@ -1,0 +1,7 @@
+upserted {"rideId":"r1","eventType":"conductor_asignado","payloadJson":"{\"rideId\":\"r1\"}"}
+upserted {"rideId":"r1","eventType":"conductor_asignado","payloadJson":"{\"rideId\":\"r1\"}"}
+upserted {"rideId":"r2","eventType":"viaje_iniciado","payloadJson":"{\"rideId\":\"r2\"}"}
+2
+logging r9 no attempts {}
+upserted {"rideId":"r9","eventType":"x","payloadJson":"{\"rideId\":\"r9\"}"}
+42 fixed [{"id":"a","score":0},{"id":"b","score":10}]

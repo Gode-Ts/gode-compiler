@@ -264,6 +264,19 @@ Generated Go keeps TypeScript semantics where the languages differ:
   as RowStore`, as a DI container gives it). Its methods may throw, as a
   repository over a database does: a service holding the interface as its
   port catches what they throw.
+- An instance of a class also passes, by its shape, as an object type of
+  the program that no class names in `implements`: a port of methods
+  (`{ now(): Promise<number> }` of a class whose `now()` returns a number)
+  or of properties holding them (`OutboxTransactionClient`, `{
+  rideNotificationOutbox: { upsert(args: {...}): Promise<unknown> } }`, of
+  a Prisma transaction client). Go makes the port's value of the instance:
+  each method is called with the port's arguments read as the method's
+  (an object of other properties, one that leaves out optional ones, a
+  `Record` of none for an object of optional ones) and gives its result
+  read as the port's, each property is the instance's, made the port's in
+  turn, and an override in a class under it is the one called. What it
+  reads are copies, of the properties the types name: an object the method
+  returns with more properties than the port's type has them left out.
 - `f?.(x)` and `obj.onDone?.(x)` call a function that may be undefined,
   giving `undefined` when it is; `console.log` writes a function kept in
   a property as `[Function: name]`.

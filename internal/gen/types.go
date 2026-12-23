@@ -274,6 +274,11 @@ func (g *gen) convert(expr string, from, to *check.Type) string {
 		et := g.goType(to.Elem)
 		return fmt.Sprintf("func(v %s) %s {\nreturn godeRecordFrom([]string{%s}, []%s{%s})\n}(%s)", g.goType(from), g.goType(to), strings.Join(keys, ", "), et, strings.Join(vals, ", "), expr)
 	}
+	if t := check.NonNull(to); from.Kind != check.KNullable && check.AdaptsTo(from, t) {
+		// A class's instance as a port no class implements: its value of
+		// the instance's methods and properties.
+		return g.adaptClass(from, t) + "(" + expr + ")"
+	}
 	if !check.Identical(from, to) && (check.DataCovariant(from, to) || g.narrow && check.DataNarrows(from, to)) && !(from.Kind == check.KStruct && to.Kind == check.KRecord) {
 		// Result<{ open: number }> as Result<JsonObject>: a copy, each
 		// property read as the other's.
