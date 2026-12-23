@@ -3,6 +3,7 @@ declare module "shimprobe" {
   export function params(query: string): string
   export function edit(input: string): string
   export function run(): string[]
+  export function styles(): string[]
   export function steps(n: number): Promise<string>
   export function timers(): Promise<string>
 }

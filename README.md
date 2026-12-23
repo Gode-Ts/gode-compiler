@@ -2743,7 +2743,10 @@ runs them, in order of their time, until its promise settles, without
 waiting (bcryptjs's `hash` and `compare` work in steps of `setTimeout`).
 It has `URL` and `URLSearchParams` (parsed by Go's `net/url`, as the WHATWG
 URL standard writes them) and `Intl` for `en` and `es`: `NumberFormat`,
-`DateTimeFormat` (the time zones of the system's tzdata), `PluralRules`,
+`DateTimeFormat` (the time zones of the system's tzdata; `dateStyle` and
+`timeStyle` with the patterns, month names and 12- or 24-hour clock of
+the locale's region, as `es-UY` writes `23/12/26, 2:31 p. m.`, so a page
+rendered on the server hydrates in the browser), `PluralRules`,
 `Collator` and `ListFormat`; not `Intl.Locale`. Packages are bundled from their browser builds when
 they have one, and the runtime provides `crypto.getRandomValues` and
 `crypto.randomUUID` (from Go's crypto/rand).

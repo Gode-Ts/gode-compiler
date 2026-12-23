@@ -1,4 +1,4 @@
-import { describe, edit, params, run, steps, timers } from "shimprobe"
+import { describe, edit, params, run, steps, styles, timers } from "shimprobe"
 
 export async function main(): Promise<void> {
   console.log(describe("http://localhost:3000/api/auth"))
@@ -9,6 +9,9 @@ export async function main(): Promise<void> {
   console.log(params("?a=1&b=two%20words&a=3"))
   console.log(edit("http://localhost:3000"))
   for (const line of run()) {
+    console.log(line)
+  }
+  for (const line of styles()) {
     console.log(line)
   }
   console.log(await steps(5))

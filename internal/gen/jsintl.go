@@ -50,6 +50,84 @@ const godeJSIntlShim = ` + "`" + `(function () {
     es: ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"],
   };
   function two(n) { return n < 10 ? "0" + n : String(n); }
+  var ES_ABBR = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"];
+  var EN_ABBR = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  // region gives the patterns of CLDR's styles and the periods for a
+  // locale's region, as Node's ICU has them.
+  function region(locale) {
+    var parts = String(locale).split(/[-_]/), l = parts[0].toLowerCase(), r = (parts[1] || "").toUpperCase();
+    if (l === "es") {
+      var R = { l: "es", dayFirst: true, h12: true, hh: false, period: ["a. m.", "p. m."], abbr: ES_ABBR, months: MONTHS.es,
+        short: "d/M/yy", medium: "d MMM y", long: "d 'de' MMMM 'de' y", full: "EEEE, d 'de' MMMM 'de' y",
+        at: "{1} 'a las' {0}", fullAt: "{1}, {0}", dm: "d MMM" };
+      switch (r) {
+        case "": case "ES": R.h12 = false; break;
+        case "AR": break;
+        case "UY": case "PE":
+          R.abbr = ES_ABBR.map(function (m) { return (m === "sept" ? "set" : m) + "."; });
+          R.months = MONTHS.es.map(function (m) { return m === "septiembre" ? "setiembre" : m; });
+          if (r === "PE") R.short = "d/MM/yy";
+          break;
+        case "CO": R.short = "d/MM/yy"; R.medium = "d/MM/y"; R.dm = "d 'de' MMM"; break;
+        case "CL": R.short = "dd-MM-yy"; R.medium = "dd-MM-y"; break;
+        case "MX": R.period = ["a.m.", "p.m."]; R.short = "dd/MM/yy"; R.abbr = ES_ABBR.map(function (m) { return m === "sept" ? "sep" : m; }); break;
+        case "US": R.period = ["a.m.", "p.m."]; R.short = "d/M/y"; break;
+        default: R.period = ["a.m.", "p.m."];
+      }
+      return R;
+    }
+    var E = { l: "en", dayFirst: false, h12: true, hh: false, period: ["AM", "PM"], abbr: EN_ABBR, months: MONTHS.en,
+      short: "M/d/yy", medium: "MMM d, y", long: "MMMM d, y", full: "EEEE, MMMM d, y",
+      at: "{1} 'at' {0}", fullAt: "{1} 'at' {0}", dm: "MMM d" };
+    if (l === "en" && r && r !== "US") {
+      E.dayFirst = true; E.h12 = false; E.hh = true; E.abbr = EN_ABBR.map(function (m) { return m === "Sep" ? "Sept" : m; });
+      E.short = "dd/MM/y"; E.medium = "d MMM y"; E.long = "d MMMM y"; E.full = "EEEE, d MMMM y"; E.dm = "d MMM";
+    }
+    return E;
+  }
+  // hour12 is whether o, of a locale of region R, takes a 12-hour clock.
+  function hour12(o, R) {
+    if (o.hour12 !== undefined) return !!o.hour12;
+    if (o.hourCycle) return o.hourCycle === "h12" || o.hourCycle === "h11";
+    return R.h12;
+  }
+  // patternParts writes the fields f by a CLDR pattern, as formatToParts.
+  function patternParts(pat, f, R, h12, parts) {
+    var re = /'([^']*)'|EEEE|MMMM|MMM|MM|M|dd|d|yy|y|HH|H|h|mm|ss|a|[^'EMdyHhmsa]+/g, m;
+    while ((m = re.exec(pat))) {
+      var t = m[0];
+      if (m[1] !== undefined) { parts.push({ type: "literal", value: m[1] }); continue; }
+      switch (t) {
+        case "EEEE": parts.push({ type: "weekday", value: DAYS[R.l][f.w] }); break;
+        case "MMMM": parts.push({ type: "month", value: R.months[f.m] }); break;
+        case "MMM": parts.push({ type: "month", value: R.abbr[f.m] }); break;
+        case "MM": parts.push({ type: "month", value: two(f.m + 1) }); break;
+        case "M": parts.push({ type: "month", value: String(f.m + 1) }); break;
+        case "dd": parts.push({ type: "day", value: two(f.d) }); break;
+        case "d": parts.push({ type: "day", value: String(f.d) }); break;
+        case "yy": parts.push({ type: "year", value: two(f.y % 100) }); break;
+        case "y": parts.push({ type: "year", value: String(f.y) }); break;
+        case "HH": parts.push({ type: "hour", value: two(f.h) }); break;
+        case "H": parts.push({ type: "hour", value: String(f.h) }); break;
+        case "h": parts.push({ type: "hour", value: String(f.h % 12 || 12) }); break;
+        case "mm": parts.push({ type: "minute", value: two(f.mi) }); break;
+        case "ss": parts.push({ type: "second", value: two(f.s) }); break;
+        case "a": parts.push({ type: "dayPeriod", value: R.period[f.h < 12 ? 0 : 1] }); break;
+        default: parts.push({ type: "literal", value: t });
+      }
+    }
+    return parts;
+  }
+  // styleParts writes the fields f by dateStyle and timeStyle.
+  function styleParts(f, o, R) {
+    var h12 = hour12(o, R), time = "", date = o.dateStyle ? R[o.dateStyle] || R.medium : "";
+    if (o.timeStyle) {
+      time = (h12 ? "h" : R.hh ? "HH" : "H") + ":mm" + (o.timeStyle === "short" ? "" : ":ss") + (h12 ? " a" : "");
+    }
+    var pat = !time ? date : !date ? time
+      : (o.dateStyle === "long" ? R.at : o.dateStyle === "full" ? R.fullAt : "{1}, {0}").replace("{1}", date).replace("{0}", time);
+    return patternParts(pat, f, R, h12, []);
+  }
 
   function NumberFormat(locales, options) {
     if (!(this instanceof NumberFormat)) return new NumberFormat(locales, options);
@@ -97,7 +175,7 @@ const godeJSIntlShim = ` + "`" + `(function () {
   DateTimeFormat.prototype.resolvedOptions = function () {
     var o = this._o;
     return { locale: this._locale, calendar: "gregory", numberingSystem: "latn", timeZone: this._zone,
-      hourCycle: o.hourCycle || (o.hour12 === false ? "h23" : lang(this._locale) === "es" ? "h23" : "h12"),
+      hourCycle: o.hourCycle || (hour12(o, region(this._locale)) ? "h12" : "h23"),
       hour12: o.hour12, year: o.year, month: o.month, day: o.day, weekday: o.weekday, hour: o.hour, minute: o.minute, second: o.second };
   };
   DateTimeFormat.prototype._fields = function (d) {
@@ -106,13 +184,18 @@ const godeJSIntlShim = ` + "`" + `(function () {
     return { y: t.getUTCFullYear(), m: t.getUTCMonth(), d: t.getUTCDate(), w: t.getUTCDay(), h: t.getUTCHours(), mi: t.getUTCMinutes(), s: t.getUTCSeconds() };
   };
   DateTimeFormat.prototype.formatToParts = function (date) {
-    var f = this._fields(date), o = this._o, l = lang(this._locale) === "es" ? "es" : "en", parts = [];
+    var f = this._fields(date), o = this._o, R = region(this._locale), l = R.l, parts = [];
+    if (o.dateStyle || o.timeStyle) return styleParts(f, o, R);
     var anyDate = o.year || o.month || o.day || o.weekday, anyTime = o.hour || o.minute || o.second;
-    if (!anyDate && !anyTime && !o.dateStyle && !o.timeStyle) o = { year: "numeric", month: "numeric", day: "numeric" };
-    if (o.dateStyle) o = { year: "numeric", month: o.dateStyle === "short" ? "numeric" : "long", day: "numeric", weekday: o.dateStyle === "full" ? "long" : undefined };
+    if (!anyDate && !anyTime) o = { year: "numeric", month: "numeric", day: "numeric", hour12: o.hour12, hourCycle: o.hourCycle };
+    if (o.month === "short" && o.day && !o.year && !o.weekday) {
+      patternParts(R.dm, f, R, false, parts);
+      if (!anyTime) return parts;
+      o = { hour: o.hour, minute: o.minute, second: o.second, hour12: o.hour12, hourCycle: o.hourCycle };
+    }
     function lit(v) { parts.push({ type: "literal", value: v }); }
     if (o.weekday) { parts.push({ type: "weekday", value: o.weekday === "long" ? DAYS[l][f.w] : DAYS[l][f.w].slice(0, 3) }); lit(", "); }
-    var mName = o.month === "long" ? MONTHS[l][f.m] : o.month === "short" ? MONTHS[l][f.m].slice(0, 3) : null;
+    var mName = o.month === "long" ? R.months[f.m] : o.month === "short" ? R.abbr[f.m] : null;
     var day = o.day === "2-digit" ? two(f.d) : String(f.d), mon = o.month === "2-digit" ? two(f.m + 1) : String(f.m + 1);
     if (mName) {
       if (l === "es") {
@@ -123,17 +206,17 @@ const godeJSIntlShim = ` + "`" + `(function () {
       }
       else { parts.push({ type: "month", value: mName }); if (o.day) { lit(" "); parts.push({ type: "day", value: day }); } if (o.year) { lit(o.day ? ", " : " "); parts.push({ type: "year", value: String(f.y) }); } }
     } else if (o.month || o.day || o.year) {
-      var seq = l === "es" ? [["day", day, o.day], ["month", mon, o.month], ["year", String(f.y), o.year]] : [["month", mon, o.month], ["day", day, o.day], ["year", String(f.y), o.year]];
+      var seq = R.dayFirst ? [["day", day, o.day], ["month", mon, o.month], ["year", String(f.y), o.year]] : [["month", mon, o.month], ["day", day, o.day], ["year", String(f.y), o.year]];
       var first = true;
       seq.forEach(function (p) { if (!p[2]) return; if (!first) lit("/"); parts.push({ type: p[0], value: p[1] }); first = false; });
     }
-    if (o.hour || o.minute || o.timeStyle) {
+    if (o.hour || o.minute) {
       if (parts.length) lit(l === "es" ? ", " : ", ");
-      var h12 = o.hour12 !== undefined ? o.hour12 : l === "en", h = h12 ? (f.h % 12 || 12) : f.h;
+      var h12 = hour12(o, R), h = h12 ? (f.h % 12 || 12) : f.h;
       parts.push({ type: "hour", value: h12 && o.hour !== "2-digit" ? String(h) : two(h) });
       lit(":"); parts.push({ type: "minute", value: two(f.mi) });
-      if (o.second || o.timeStyle === "medium") { lit(":"); parts.push({ type: "second", value: two(f.s) }); }
-      if (h12) { lit(" "); parts.push({ type: "dayPeriod", value: f.h < 12 ? "AM" : "PM" }); }
+      if (o.second) { lit(":"); parts.push({ type: "second", value: two(f.s) }); }
+      if (h12) { lit(" "); parts.push({ type: "dayPeriod", value: R.period[f.h < 12 ? 0 : 1] }); }
     }
     return parts;
   };
