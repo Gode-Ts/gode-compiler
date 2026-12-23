@@ -1344,18 +1344,27 @@ func (c *converter) objectType(n *tree_sitter.Node) *TypeExpr {
 			return t
 		}
 	}
+	openIndex := false
 	if len(members) > 1 && !c.decl {
 		// { name: string; [key: string]: string | number }: each property
 		// is one of the index's, as TypeScript requires, so the object is
-		// a Record of them.
+		// a Record of them. Of an index of unknowns, { [key: string]:
+		// unknown; audience: Audience }, the properties keep their types:
+		// the object of them.
 		for _, m := range members {
 			if m.Kind() != "index_signature" || hasMappedClause(m) {
 				continue
 			}
-			if key := m.ChildByFieldName("index_type"); key != nil && c.text(key) == "string" {
-				members = []*tree_sitter.Node{m}
+			key := m.ChildByFieldName("index_type")
+			if key == nil || c.text(key) != "string" {
+				continue
+			}
+			if value := m.ChildByFieldName("type"); value != nil && strings.TrimSpace(strings.TrimPrefix(c.text(value), ":")) == "unknown" {
+				openIndex = true
 				break
 			}
+			members = []*tree_sitter.Node{m}
+			break
 		}
 	}
 	if len(members) == 1 && members[0].Kind() == "index_signature" {
@@ -1376,6 +1385,9 @@ func (c *converter) objectType(n *tree_sitter.Node) *TypeExpr {
 	}
 	t := &TypeExpr{Pos: c.pos(n), Kind: TypeObject}
 	for _, member := range namedChildren(n) {
+		if openIndex && member.Kind() == "index_signature" {
+			continue
+		}
 		if c.decl {
 			// In declaration files a member gode cannot read is left out
 			// rather than failing the whole type.

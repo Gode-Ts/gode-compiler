@@ -711,7 +711,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
 - An object type of properties and an index signature,
   `{ name: string; [key: string]: string | number }`, is a
   `Record<string, string | number>`, as each property is one of the
-  index's; a template literal type, `` `${N}.list` ``, is a `string`.
+  index's; of an index of `unknown` (`{ [key: string]: unknown; audience:
+  Audience }`), it is the object of its properties, which keep their
+  types, and other keys are not read; a template literal type, `` `${N}.list` ``, is a `string`.
 - An instantiation expression, `rows.map(toStored<TSnapshot>)`, is the
   instance of a generic function of those type arguments, as a value. A
   static method's `this` parameter, `static create<C extends typeof
@@ -948,7 +950,8 @@ first: the function gets what it resolves to.
   Conf`, which decodes a `Conf`), drops `null` from a `T | null`, and
   reads an `unknown` as `T` (the value itself when it is one, else its
   JSON decoded as `T`; a function type, as `deps[0] as () => string`, the
-  function itself, or `undefined` when it is not one). A `string` read as
+  function itself, or `undefined` when it is not one; `null`, as a generic
+  `T` bound to it reads). A `string` read as
   a union of string literals (`raw as Status`, `statuses.includes(raw as
   Status)`) is the string. `as const` and `satisfies T` check and keep the
   value's type, except that an array literal of elements of different

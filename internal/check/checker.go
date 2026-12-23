@@ -602,7 +602,8 @@ func JSONReadable(t *Type) bool { return jsonReadable(t, map[*Struct]bool{}) }
 
 func jsonReadable(t *Type, seen map[*Struct]bool) bool {
 	switch t.Kind {
-	case KNumber, KString, KBool, KUnknown, KDate:
+	case KNumber, KString, KBool, KUnknown, KDate, KNull:
+		// null too, as a generic TResult bound to it reads.
 		return true
 	case KArray, KRecord, KNullable:
 		return jsonReadable(t.Elem, seen)
