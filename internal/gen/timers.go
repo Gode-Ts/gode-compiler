@@ -1,7 +1,7 @@
 package gen
 
 func init() {
-	helperDefs["godeTimers"] = helperDef{deps: []string{"godeMu"}, imports: []string{"context", "fmt", "math", "os", "sync", "time"}, code: `
+	helperDefs["godeTimers"] = helperDef{deps: []string{"godeMu", "godeHeld"}, imports: []string{"context", "fmt", "math", "os", "sync", "time"}, code: `
 // godeTimers are the program's setTimeout and setInterval timers. Each
 // calls its function on its own goroutine, holding the module lock, as
 // JavaScript runs a timer's callback by itself; godeTimersWait waits for
@@ -96,6 +96,55 @@ func godeClearTimer(id *float64) {
 	delete(godeTimers.on, *id)
 	tm.t.Stop()
 	godeTimers.wg.Done()
+}
+
+// godeDetach starts f, an async function called and not awaited (void
+// f()), as JavaScript does: at once, holding the lock of the code that
+// calls it until it first waits or returns; then that code goes on, and f
+// on its own, taking the lock again as an awaiting function does. Code
+// that holds no lock of its own lets f take it. What f rejects with ends
+// the program, as Node's unhandled rejection.
+func godeDetach(ctx context.Context, f func(context.Context) error) {
+	ctx = context.WithoutCancel(ctx)
+	godeTimers.wg.Add(1)
+	uncaught := func(err error) {
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Uncaught", err)
+			os.Exit(1)
+		}
+	}
+	// A read lock is not lent: f may write module state.
+	parent := godeHeldOf(ctx)
+	held := false
+	if parent != nil {
+		parent.mu.Lock()
+		held = parent.locked && !parent.done && parent.write
+		parent.mu.Unlock()
+	}
+	if !held {
+		go func() {
+			defer godeTimers.wg.Done()
+			c, done := godeTake(ctx, true)
+			err := f(c)
+			done()
+			uncaught(err)
+		}()
+		return
+	}
+	back := make(chan struct{})
+	h := &godeHeld{write: true, locked: true, active: 1, handoff: back}
+	go func() {
+		defer godeTimers.wg.Done()
+		err := f(context.WithValue(ctx, godeHeldKey{}, h))
+		h.mu.Lock()
+		if h.locked {
+			h.release()
+		}
+		h.done = true
+		h.mu.Unlock()
+		uncaught(err)
+	}()
+	<-back
 }
 
 func godeTimersWait() {

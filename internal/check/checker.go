@@ -3032,6 +3032,18 @@ func (c *Checker) stmt(s syntax.Stmt) {
 		if as, ok := s.X.(*syntax.AssertExpr); ok && as.Op == "as" && as.Type != nil && as.Type.Kind == syntax.TypeName && as.Type.Name == "void" {
 			// void f(): f, for what it does; its promise, if it gives
 			// one, dropped.
+			if call, ok := as.X.(*syntax.CallExpr); ok && c.asyncCallee(call) && !c.maybeSyncCallee(call) {
+				// void emit() of an async emit starts it, as JavaScript
+				// does: it runs until it first waits, and the code after
+				// goes on while it does.
+				pos := call.Pos
+				arrow := &syntax.ArrowFunc{Pos: pos, Async: true, Body: &syntax.Block{Pos: pos, Stmts: []syntax.Stmt{
+					&syntax.ExprStmt{Pos: pos, X: &syntax.AwaitExpr{Pos: pos, X: call}},
+				}}}
+				s.X = &syntax.CallExpr{Pos: pos, Fn: &syntax.Ident{Pos: pos, Name: DetachFunc}, Args: []syntax.Expr{arrow}}
+				c.expr(s.X, nil)
+				break
+			}
 			if call, ok := as.X.(*syntax.CallExpr); ok {
 				c.promiseOK[call] = true
 			}

@@ -401,6 +401,8 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 			return g.convert(g.expr(e.Args[i]), g.typeOf(e.Args[i]), check.TimerType(name).Func.Params[i])
 		})
 		switch name {
+		case check.DetachFunc:
+			return fmt.Sprintf("godeDetach(%s, %s)", g.ctx(), g.expr(e.Args[0]))
 		case "setTimeout", "setInterval":
 			ms := "nil"
 			if len(args) > 1 {

@@ -43,6 +43,19 @@ var nextIntrinsics = map[string]struct {
 	"__gonextQueryAll":    {[]*Type{String, String}, ArrayOf(String)},
 	"__gonextQueryKeys":   {[]*Type{String}, ArrayOf(String)},
 	"__gonextCtxHandle":   {nil, Number},
+	// Bytes, held as a Go string holds them: their length, a part, made
+	// of numbers, and read as UTF-8 (the text, and of stream the bytes of
+	// a character they end inside of).
+	"__gonextByteLen":    {[]*Type{String}, Number},
+	"__gonextByteSlice":  {[]*Type{String, Number, Number}, String},
+	"__gonextBytesOf":    {[]*Type{ArrayOf(Number)}, String},
+	"__gonextUTF8Decode": {[]*Type{String, Bool}, ArrayOf(String)},
+	// A response of chunks: its status and headers sent, then each chunk
+	// as it comes, until its end; cancel is called if the client goes
+	// away first.
+	"__gonextStream":      {[]*Type{Number, Number, ArrayOf(String), {Kind: KFunc, Func: &Func{Result: Void}}}, Void},
+	"__gonextStreamWrite": {[]*Type{Number, String}, Void},
+	"__gonextStreamEnd":   {[]*Type{Number}, Void},
 	// fetch's request, sent as the function waits without its lock:
 	// status, status text, body and the headers, name and value.
 	"__gonextFetch": {[]*Type{String, String, ArrayOf(String), NullableOf(String), Number}, ArrayOf(String)},

@@ -77,6 +77,9 @@ type godeHeld struct {
 	locked bool
 	done   bool
 	active int
+	// handoff is closed when a function godeDetach started first waits
+	// or returns: the lock it borrowed goes back to its caller, held.
+	handoff chan struct{}
 }
 
 type godeHeldKey struct{}
@@ -109,6 +112,18 @@ func godeFree(ctx context.Context) context.Context {
 	return context.WithValue(ctx, godeHeldKey{}, (*godeHeld)(nil))
 }
 
+// release lets go of the lock: back to the caller of a function
+// godeDetach started, or unlocked.
+func (h *godeHeld) release() {
+	if h.handoff != nil {
+		close(h.handoff)
+		h.handoff = nil
+		h.locked = false
+		return
+	}
+	h.unlock()
+}
+
 func (h *godeHeld) unlock() {
 	if h.write {
 		godeMu.Unlock()
@@ -133,7 +148,7 @@ func godeWait(ctx context.Context) {
 	if !h.done {
 		h.active--
 		if h.active == 0 && h.locked {
-			h.unlock()
+			h.release()
 		}
 	}
 	h.mu.Unlock()

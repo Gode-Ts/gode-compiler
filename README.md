@@ -475,7 +475,14 @@ Generated Go keeps TypeScript semantics where the languages differ:
   instances work in `for...of`, spreads, `Array.from` and `yield*`.
   `static { ... }` blocks run once the module's variables are set;
   `void 0` is `undefined`, and `void f()` runs `f` for what it does,
-  its promise, if it gives one, not awaited; `import("./types").T` is
+  its promise, if it gives one, not awaited: an async `f` runs until it
+  first waits and the code after goes on while it does, as JavaScript
+  runs it (`setInterval(() => void emit(), ms)`), and what it rejects with
+  ends the program, as Node's unhandled rejection. The code of an async
+  function lends it its lock, so `f` starts at once; synchronous code
+  cannot, and `f` starts once that code returns. A function that may
+  return at once or a promise (`start(controller): void | Promise<void>`)
+  runs whole; `import("./types").T` is
   `T`; `for...of` over a string walks its code points.
 - A folder's tests are not compiled with the program, as Next.js leaves
   them out of a build: `*.test.ts(x)`, `*.spec.ts(x)`, `*.e2e.ts`,
@@ -1482,9 +1489,10 @@ as a script that starts the server under tsx.
   `next/navigation.js` and the other `.js` names are the same modules.
 - The Web API is not only for apps: a program, or a package it imports,
   that uses `Response`, `Request`, `Headers`, `URL`, `URLSearchParams`,
-  `FormData`, `Blob`, `File`, `AbortController`, `AbortSignal` or
-  `DOMException` gets the same classes, as Go of the program (no
-  gonext). It
+  `FormData`, `Blob`, `File`, `AbortController`, `AbortSignal`,
+  `DOMException`, `TextEncoder`, `TextDecoder`, `Uint8Array`,
+  `ReadableStream` or `TransformStream` gets the same classes, as Go of
+  the program (no gonext). It
   makes and reads responses (`new Response(JSON.stringify(e), { status:
   404, headers })`, `Response.json`, `Response.redirect`,
   `await response.text()`), requests and URLs; a program that declares or
@@ -1498,7 +1506,27 @@ as a script that starts the server under tsx.
   no event. `new DOMException(message, name)` is an `Error` of that name.
   `new Request(request, { signal })` copies a request, init's over it;
   `request.signal` is the one its init gives. The signal of a request
-  gonext serves never aborts yet: the client going away does not reach it.
+  gonext serves never aborts yet: the client going away does not reach it;
+  it cancels the response's stream instead (below).
+- Bytes and streams: `new TextEncoder().encode(text)` is a `Uint8Array` of
+  its UTF-8, `new TextDecoder().decode(bytes, { stream: true })` reads it
+  back (invalid bytes as U+FFFD, a character cut at the end kept for the
+  next call); a `Uint8Array` (`new Uint8Array([104, 105])`, or of a
+  length) has `length`, `byteLength`, `subarray` and `slice`, but no
+  indexing yet. `new ReadableStream<Uint8Array>({ async start(controller)
+  { ... }, cancel() { ... } })` is chunks its source enqueues
+  (`controller.enqueue`, `close`, `error`); `stream.pipeThrough(new
+  TransformStream({ start, transform(chunk, controller), flush }))` gives
+  what the transformer makes of them, synchronous functions in gode, and
+  `stream.cancel(reason)` calls the source's `cancel`, also of the stream
+  piped in. `new Response(stream, init)` has it as its body: `await
+  response.text()` waits for its end, and a route handler's is sent by
+  gonext as its chunks come, server-sent events among them, and canceled
+  when the client goes away. `response.body` is a `ReadableStream` (or
+  `null`), one of text giving it whole: `new Response(upstream.body)` has
+  its text. A chunk is handed on as it is enqueued, not on a later turn
+  as Node does, and there is no backpressure; `getReader()` and
+  `pipeTo` are not supported yet.
 - Server actions: the async functions a `"use server"` file exports, or
   whose body starts with `"use server"`, and the consts it exports, as a
   function makes them (`export const createUser =

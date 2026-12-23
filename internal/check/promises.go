@@ -253,6 +253,36 @@ func (c *Checker) asyncCallee(e *syntax.CallExpr) bool {
 	return sym != nil && sym.Kind == SymFunc && sym.Func != nil && sym.Func.Type.Async
 }
 
+// maybeSyncCallee reports whether e calls a function that returns at once
+// or a promise, void | Promise<void> (an object's start(controller)): a
+// call void drops runs at once, as of a function that returns at once.
+func (c *Checker) maybeSyncCallee(e *syntax.CallExpr) bool {
+	var t *Type
+	switch fn := e.Fn.(type) {
+	case *syntax.MemberExpr:
+		x := c.pathType(fn.X)
+		if x == nil {
+			return false
+		}
+		x = NonNull(x)
+		if ci := ClassOf(x); ci != nil {
+			if fi := ci.Method(fn.Name); fi != nil {
+				return fi.Type.MaybeSync
+			}
+		}
+		if x.Kind == KStruct {
+			if f := fieldNamed(x.Struct, fn.Name); f != nil {
+				t = f.Type
+			}
+		}
+	case *syntax.Ident:
+		if sym := c.scope.lookup(fn.Name); sym != nil {
+			t = sym.Type
+		}
+	}
+	return t != nil && NonNull(t).Kind == KFunc && NonNull(t).Func.MaybeSync
+}
+
 // awaitPromiseArgs reads, in an async function, a call of an async
 // function passed where a parameter declared Promise<T> is expected
 // (renderPage(loadContext(input), render)) as awaited where it is made:

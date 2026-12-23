@@ -908,3 +908,66 @@ func TestGonextContext(t *testing.T) {
 		}
 	}
 }
+
+// TestGonextEventStream: a route handler's new Response(stream) of a
+// ReadableStream piped through a TransformStream is sent as its chunks
+// come, server-sent events each on its own; the stream's cancel runs once
+// the client goes away.
+func TestGonextEventStream(t *testing.T) {
+	result := compiler.CompileDir("testdata/gonext-stream/src", config.Default().WithPackage("main").WithFramework("gonext"))
+	if result.Diagnostics.HasErrors() {
+		t.Fatalf("diagnostics:\n%s", result.Diagnostics.String())
+	}
+	root, _ := filepath.Abs("testdata/gonext-stream")
+	bundle, err := npm.Bundle(result.NPMModules, root, gen.NPMGlobal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := serveGonext(t, result, map[string][]byte{gen.NPMBundle: bundle}, t.TempDir())
+	start := time.Now()
+	resp, err := http.Get(base + "/eventos")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "text/event-stream; charset=utf-8" {
+		t.Errorf("content type %q", ct)
+	}
+	var got strings.Builder
+	var at []time.Duration
+	buf := make([]byte, 1<<12)
+	for strings.Count(got.String(), "\n\n") < 3 {
+		n, err := resp.Body.Read(buf)
+		if n > 0 {
+			got.Write(buf[:n])
+			at = append(at, time.Since(start))
+		}
+		if err != nil {
+			t.Fatalf("stream ended: %v, after:\n%s", err, got.String())
+		}
+	}
+	resp.Body.Close()
+	want := "id: 1\nevent: tick\ndata: {\"tick\":1}\n\nid: 2\nevent: tick\ndata: {\"tick\":2}\n\nid: 3\nevent: tick\ndata: {\"tick\":3}\n\n"
+	if got.String() != want {
+		t.Errorf("events:\n%q\nwant:\n%q", got.String(), want)
+	}
+	if len(at) < 3 || at[0] > 200*time.Millisecond || at[len(at)-1]-at[0] < 60*time.Millisecond {
+		t.Errorf("not streamed as they came: chunks at %v", at)
+	}
+	// The client went away: the stream's cancel ran, clearing its interval.
+	var state string
+	for i := 0; i < 50; i++ {
+		r, err := http.Get(base + "/estado")
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(r.Body)
+		r.Body.Close()
+		if state = string(b); state == `{"cancelled":1}` {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if state != `{"cancelled":1}` {
+		t.Errorf("cancel did not run: %s", state)
+	}
+}

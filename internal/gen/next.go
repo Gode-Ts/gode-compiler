@@ -22,10 +22,24 @@ func (g *gen) nextCall(e *syntax.CallExpr, name string) string {
 		call := fmt.Sprintf("godeFetch(%s, %s)", g.fn.ctx, strings.Join(args, ", "))
 		return g.checkErr(call, &check.Func{Result: check.ArrayOf(check.String), Throws: true})
 	}
+	if bytesIntrinsics[name] {
+		// Bytes, in an app as in any program.
+		g.helper("godeBytes")
+		args := g.seq(len(e.Args), func(i int) string { return g.expr(e.Args[i]) })
+		return "godeBytes" + strings.TrimPrefix(name, "__gonext") + "(" + strings.Join(args, ", ") + ")"
+	}
 	if g.localWeb {
 		return g.localWebCall(e, name)
 	}
 	g.use(GonextPkg)
+	if name == "__gonextStream" {
+		// The cancel of a stream runs once the route has returned, when the
+		// client goes away: holding the lock, as a timer's callback does.
+		g.helper("godeMu")
+		args := g.seq(len(e.Args), func(i int) string { return g.expr(e.Args[i]) })
+		cancel := fmt.Sprintf("func() {\ngodeMu.Lock()\ndefer godeMu.Unlock()\n(%s)()\n}", args[3])
+		return fmt.Sprintf("gonext.Stream(%s, %s, %s, %s)", args[0], args[1], args[2], cancel)
+	}
 	if name == "__gonextSuspense" {
 		if arrow, ok := e.Args[2].(*syntax.ArrowFunc); ok {
 			g.capturesCtx[arrow] = true
@@ -212,7 +226,8 @@ func (g *gen) localWebCall(e *syntax.CallExpr, name string) string {
 	case "__gonextURL":
 		name = "__gonextURLPart"
 	case "__gonextReq", "__gonextHeader", "__gonextHeaderNames", "__gonextForm", "__gonextFormAll", "__gonextFormKeys", "__gonextFormOrder", "__gonextFormFiles",
-		"__gonextCookie", "__gonextCookieNames", "__gonextSetCookie", "__gonextSend", "__gonextQueryGet", "__gonextQueryAll", "__gonextQueryKeys":
+		"__gonextCookie", "__gonextCookieNames", "__gonextSetCookie", "__gonextSend", "__gonextQueryGet", "__gonextQueryAll", "__gonextQueryKeys",
+		"__gonextStream", "__gonextStreamWrite", "__gonextStreamEnd":
 	default:
 		panic("gen: " + name + " outside a Next.js app")
 	}
@@ -220,7 +235,109 @@ func (g *gen) localWebCall(e *syntax.CallExpr, name string) string {
 	return "godeWeb" + strings.TrimPrefix(name, "__gonext") + "(" + strings.Join(args, ", ") + ")"
 }
 
+// bytesIntrinsics are the Web API's functions of bytes, which need no
+// request.
+var bytesIntrinsics = map[string]bool{"__gonextByteLen": true, "__gonextByteSlice": true, "__gonextBytesOf": true, "__gonextUTF8Decode": true}
+
 func init() {
+	helperDefs["godeBytes"] = helperDef{imports: []string{"math", "strings", "unicode/utf8"}, code: `
+// The bytes of a Uint8Array, held as a Go string holds them.
+func godeBytesByteLen(b string) float64 { return float64(len(b)) }
+
+// godeBytesByteSlice is subarray(start, end): from the end where negative,
+// within the bytes.
+func godeBytesByteSlice(b string, start, end float64) string {
+	n := float64(len(b))
+	at := func(i float64) int {
+		if math.IsNaN(i) {
+			return 0
+		}
+		i = math.Trunc(i)
+		if i < 0 {
+			i = math.Max(n+i, 0)
+		}
+		return int(math.Min(i, n))
+	}
+	s, e := at(start), at(end)
+	if e < s {
+		return ""
+	}
+	return b[s:e]
+}
+
+// godeBytesBytesOf is the bytes of numbers, each as a Uint8Array keeps it:
+// modulo 256.
+func godeBytesBytesOf(xs []float64) string {
+	out := make([]byte, len(xs))
+	for i, x := range xs {
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			continue
+		}
+		out[i] = byte(int64(math.Trunc(x)) & 0xff)
+	}
+	return string(out)
+}
+
+// godeBytesUTF8Decode reads b as UTF-8, invalid bytes as U+FFFD; of
+// stream, the bytes of a character b ends inside of are left, second.
+func godeBytesUTF8Decode(b string, stream bool) []string {
+	rest := ""
+	if stream {
+		// A character cut at the end: its first bytes, kept.
+		for i := len(b) - 1; i >= 0 && i >= len(b)-3; i-- {
+			if !utf8.RuneStart(b[i]) {
+				continue
+			}
+			if !utf8.FullRuneInString(b[i:]) {
+				rest, b = b[i:], b[:i]
+			}
+			break
+		}
+	}
+	if utf8.ValidString(b) {
+		return []string{b, rest}
+	}
+	var out strings.Builder
+	for i := 0; i < len(b); {
+		r, n := utf8.DecodeRuneInString(b[i:])
+		if r != utf8.RuneError || n > 1 {
+			out.WriteString(b[i : i+n])
+			i += n
+			continue
+		}
+		// One U+FFFD for the bytes of a character that start well and
+		// stop short, as the Encoding Standard reads them; one for a
+		// byte that starts none.
+		c, need := b[i], 0
+		lo, hi := byte(0x80), byte(0xbf)
+		switch {
+		case c >= 0xc2 && c <= 0xdf:
+			need = 1
+		case c >= 0xe0 && c <= 0xef:
+			need = 2
+			if c == 0xe0 {
+				lo = 0xa0
+			} else if c == 0xed {
+				hi = 0x9f
+			}
+		case c >= 0xf0 && c <= 0xf4:
+			need = 3
+			if c == 0xf0 {
+				lo = 0x90
+			} else if c == 0xf4 {
+				hi = 0x8f
+			}
+		}
+		j := i + 1
+		for k := 0; k < need && j < len(b) && b[j] >= lo && b[j] <= hi; k++ {
+			lo, hi = 0x80, 0xbf
+			j++
+		}
+		out.WriteRune(utf8.RuneError)
+		i = j
+	}
+	return []string{out.String(), rest}
+}`}
 	helperDefs["godeWeb"] = helperDef{imports: []string{"net/url", "strings"}, code: `
 // The Web API's runtime in a program that is not a Next.js app: it
 // serves no request, so a request's handle reads nothing; URLs and query
@@ -236,6 +353,9 @@ func godeWebFormFiles(h float64, name string) []string     { return nil }
 func godeWebCookie(h float64, name string) *string         { return nil }
 func godeWebCookieNames(h float64) []string                { return nil }
 func godeWebSend(h, status float64, headers []string, body string) {}
+func godeWebStream(h, status float64, headers []string, cancel func()) {}
+func godeWebStreamWrite(h float64, chunk string)                    {}
+func godeWebStreamEnd(h float64)                                     {}
 func godeWebSetCookie(h float64, name, value string, maxAge float64, path string, httpOnly, secure bool, sameSite string) {
 }
 

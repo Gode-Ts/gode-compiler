@@ -5,7 +5,11 @@ import "github.com/Gode-Ts/gode-compiler/internal/syntax"
 // timerFuncs are JavaScript's timers: setTimeout and setInterval call a
 // function later, on its own, holding the lock module state needs, and
 // give an id clearTimeout and clearInterval cancel it by.
-var timerFuncs = []string{"setTimeout", "setInterval", "clearTimeout", "clearInterval"}
+var timerFuncs = []string{"setTimeout", "setInterval", "clearTimeout", "clearInterval", DetachFunc}
+
+// DetachFunc is what void f() of an async f is written as: it starts f
+// and goes on once f first waits, as a timer's callback, f runs on its own.
+const DetachFunc = "__godeDetach"
 
 // IsTimerFunc reports whether name is one of timerFuncs.
 func IsTimerFunc(name string) bool {
@@ -21,6 +25,9 @@ func IsTimerFunc(name string) bool {
 // ReturnType is the id, a number.
 func TimerType(name string) *Type {
 	switch name {
+	case DetachFunc:
+		cb := &Type{Kind: KFunc, Func: &Func{Async: true, Result: Void}}
+		return &Type{Kind: KFunc, Func: &Func{Params: []*Type{cb}, Names: []string{"callback"}, Result: Void}}
 	case "setTimeout", "setInterval":
 		cb := &Type{Kind: KFunc, Func: &Func{Result: Void}}
 		return &Type{Kind: KFunc, Func: &Func{Params: []*Type{cb, UndefOf(Number)}, Names: []string{"callback", "ms"}, Result: Number}}
@@ -30,7 +37,7 @@ func TimerType(name string) *Type {
 
 func (c *Checker) timerCall(e *syntax.CallExpr, name string) *Type {
 	ft := TimerType(name).Func
-	if len(e.Args) > len(ft.Params) || name[:3] == "set" && len(e.Args) == 0 {
+	if len(e.Args) > len(ft.Params) || name[:3] != "cle" && len(e.Args) == 0 {
 		c.errorf(e.Pos, "GODE_SUBSET_001", "%s takes a function and the milliseconds; arguments for the function are not supported", name)
 		c.args(e.Args)
 		return ft.Result

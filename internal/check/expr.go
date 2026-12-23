@@ -2347,6 +2347,12 @@ func (c *Checker) inlineArrow(e *syntax.ArrowFunc, expected *Type) *Type {
 }
 
 func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type {
+	if as, ok := e.Expr.(*syntax.AssertExpr); ok && as.Op == "as" && as.Type != nil && as.Type.Kind == syntax.TypeName && as.Type.Name == "void" {
+		// () => void emit(): the statement void emit(), which starts an
+		// async emit without waiting for it.
+		e.Body = &syntax.Block{Pos: as.Pos, Stmts: []syntax.Stmt{&syntax.ExprStmt{Pos: as.Pos, X: as}}}
+		e.Expr = nil
+	}
 	if len(e.TypeParams) > 0 {
 		// run<T>(...) { ... } of an object literal: one function, its type
 		// parameters unknown, as the generic method it implements is.

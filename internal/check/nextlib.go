@@ -196,6 +196,353 @@ export class AbortController {
   }
 }
 
+// ---- bytes and streams ----
+
+// Uint8Array is bytes, which gode holds as a Go string holds them: made of
+// numbers, by TextEncoder, or read from a stream. Its length, subarray and
+// slice are supported; indexing is not yet.
+export class Uint8Array {
+  gonextData: string
+
+  constructor(input?: number | number[]) {
+    if (typeof input === "number") {
+      this.gonextData = __gonextBytesOf(new Array<number>(input).fill(0))
+    } else {
+      this.gonextData = __gonextBytesOf(input ?? [])
+    }
+  }
+
+  static gonextOf(bytes: string): Uint8Array {
+    const u = new Uint8Array()
+    u.gonextData = bytes
+    return u
+  }
+
+  get length(): number {
+    return __gonextByteLen(this.gonextData)
+  }
+
+  get byteLength(): number {
+    return __gonextByteLen(this.gonextData)
+  }
+
+  subarray(start?: number, end?: number): Uint8Array {
+    return Uint8Array.gonextOf(__gonextByteSlice(this.gonextData, start ?? 0, end ?? this.length))
+  }
+
+  slice(start?: number, end?: number): Uint8Array {
+    return this.subarray(start, end)
+  }
+}
+
+// TextEncoder writes text as UTF-8.
+export class TextEncoder {
+  readonly encoding: string
+
+  constructor() {
+    this.encoding = "utf-8"
+  }
+
+  encode(input?: string): Uint8Array {
+    return Uint8Array.gonextOf(input ?? "")
+  }
+}
+
+// TextDecoder reads UTF-8, invalid bytes as U+FFFD; decode(bytes, {
+// stream: true }) keeps a character the bytes end inside of for the next.
+export class TextDecoder {
+  readonly encoding: string
+  private pending: string
+  private started: boolean
+
+  constructor(label?: string) {
+    const name = (label ?? "utf-8").toLowerCase()
+    if (name !== "utf-8" && name !== "utf8" && name !== "unicode-1-1-utf-8") {
+      throw new RangeError("The \"" + (label ?? "") + "\" encoding is not supported")
+    }
+    this.encoding = "utf-8"
+    this.pending = ""
+    this.started = false
+  }
+
+  decode(input?: Uint8Array, options?: { stream?: boolean }): string {
+    const stream = options?.stream ?? false
+    const out = __gonextUTF8Decode(this.pending + (input?.gonextData ?? ""), stream)
+    this.pending = out[1]
+    let text = out[0]
+    if (!this.started && text.startsWith("\uFEFF")) {
+      text = text.slice(1)
+    }
+    this.started = stream && (this.started || text !== "" || out[0] !== "")
+    return text
+  }
+}
+
+// UnderlyingDefaultSource is what new ReadableStream(source) reads from:
+// start, called as it is made, enqueues chunks; cancel is called when the
+// one reading it gives up (a client that goes away).
+export interface UnderlyingDefaultSource<T> {
+  start?(controller: ReadableStreamDefaultController<T>): void | Promise<void>
+  cancel?(reason?: unknown): void | Promise<void>
+}
+
+export type UnderlyingSource<T> = UnderlyingDefaultSource<T>
+
+// ReadableStreamDefaultController enqueues a stream's chunks and ends it.
+export class ReadableStreamDefaultController<T> {
+  private pushFn: (chunk: T) => void
+  private closeFn: () => void
+  private failFn: (reason: unknown) => void
+
+  constructor(push: (chunk: T) => void, close: () => void, fail: (reason: unknown) => void) {
+    this.pushFn = push
+    this.closeFn = close
+    this.failFn = fail
+  }
+
+  enqueue(chunk: T): void {
+    this.pushFn(chunk)
+  }
+
+  close(): void {
+    this.closeFn()
+  }
+
+  error(reason?: unknown): void {
+    this.failFn(reason)
+  }
+}
+
+// ReadableStream is chunks that come as its source enqueues them: piped
+// through a TransformStream, or the body of a Response, which gonext sends
+// as they come. Its source's start runs once the code that made it lets
+// go (it returns or awaits).
+export class ReadableStream<T> {
+  locked: boolean
+  // The text of a body new Response(text) has, which a Response made of
+  // it takes whole.
+  gonextText: string | null
+  private queue: T[]
+  private state: string
+  private failure: unknown
+  private sink: ((chunk: T) => void) | null
+  private ended: ((failure: unknown, failed: boolean) => void) | null
+  private source: UnderlyingDefaultSource<T> | null
+  private upstream: (() => void) | null
+
+  constructor(source?: UnderlyingDefaultSource<T>) {
+    this.locked = false
+    this.gonextText = null
+    this.queue = []
+    this.state = "readable"
+    this.failure = undefined
+    this.sink = null
+    this.ended = null
+    this.source = source ?? null
+    this.upstream = null
+    const controller = new ReadableStreamDefaultController<T>(
+      (chunk) => this.gonextPush(chunk),
+      () => this.gonextClose(),
+      (reason) => this.gonextFail(reason),
+    )
+    if (source !== undefined && source.start !== undefined) {
+      void source.start(controller)
+    }
+  }
+
+  gonextPush(chunk: T): void {
+    if (this.state !== "readable") {
+      throw new TypeError("Invalid state: Controller is already closed")
+    }
+    const sink = this.sink
+    if (sink !== null) {
+      sink(chunk)
+      return
+    }
+    this.queue.push(chunk)
+  }
+
+  gonextClose(): void {
+    if (this.state !== "readable") {
+      throw new TypeError("Invalid state: Controller is already closed")
+    }
+    this.state = "closed"
+    const ended = this.ended
+    if (ended !== null) {
+      ended(undefined, false)
+    }
+  }
+
+  gonextFail(reason: unknown): void {
+    if (this.state !== "readable") {
+      return
+    }
+    this.state = "errored"
+    this.failure = reason
+    this.queue = []
+    const ended = this.ended
+    if (ended !== null) {
+      ended(reason, true)
+    }
+  }
+
+  // gonextPipe locks the stream to sink, which gets the chunks queued and
+  // those enqueued after, and ended, which is told how it ends.
+  gonextPipe(sink: (chunk: T) => void, ended: (failure: unknown, failed: boolean) => void): void {
+    if (this.locked) {
+      throw new TypeError("ReadableStream is locked")
+    }
+    this.locked = true
+    const queued = this.queue
+    this.queue = []
+    for (const chunk of queued) {
+      sink(chunk)
+    }
+    this.sink = sink
+    this.ended = ended
+    if (this.state === "closed") {
+      ended(undefined, false)
+    } else if (this.state === "errored") {
+      ended(this.failure, true)
+    }
+  }
+
+  // gonextFinish closes the stream if nothing ended it yet.
+  gonextFinish(): void {
+    if (this.state === "readable") {
+      this.gonextClose()
+    }
+  }
+
+  gonextUpstream(cancel: () => void): void {
+    this.upstream = cancel
+  }
+
+  // gonextCancelUpstream gives up the stream this one is piped from.
+  gonextCancelUpstream(): void {
+    const upstream = this.upstream
+    this.upstream = null
+    if (upstream !== null) {
+      upstream()
+    }
+  }
+
+  // gonextCancel gives the stream up: its source's cancel is called, and
+  // the stream it is piped from, if any, is given up too.
+  gonextCancel(reason: unknown): void {
+    if (this.state !== "readable") {
+      return
+    }
+    this.state = "closed"
+    this.queue = []
+    this.sink = null
+    this.ended = null
+    const source = this.source
+    if (source !== null && source.cancel !== undefined) {
+      void source.cancel(reason)
+    }
+    this.gonextCancelUpstream()
+  }
+
+  async cancel(reason?: unknown): Promise<void> {
+    this.gonextCancel(reason)
+  }
+
+  pipeThrough<U>(transform: TransformStream<T, U>): ReadableStream<U> {
+    transform.gonextFrom(this)
+    return transform.readable
+  }
+}
+
+// Transformer is what new TransformStream(transformer) does to each chunk:
+// start, called as it is made, transform of each chunk and flush once they
+// end, which enqueue what the stream gives. They are synchronous in gode.
+export interface Transformer<I, O> {
+  start?(controller: TransformStreamDefaultController<O>): void
+  transform?(chunk: I, controller: TransformStreamDefaultController<O>): void
+  flush?(controller: TransformStreamDefaultController<O>): void
+}
+
+// TransformStreamDefaultController enqueues what a TransformStream gives.
+export class TransformStreamDefaultController<O> {
+  private out: ReadableStream<O>
+
+  constructor(out: ReadableStream<O>) {
+    this.out = out
+  }
+
+  enqueue(chunk: O): void {
+    this.out.gonextPush(chunk)
+  }
+
+  // error ends the stream with reason, and gives up the one piped in.
+  error(reason?: unknown): void {
+    this.out.gonextFail(reason)
+    this.out.gonextCancelUpstream()
+  }
+
+  terminate(): void {
+    this.out.gonextFinish()
+    this.out.gonextCancelUpstream()
+  }
+}
+
+// TransformStream gives, as its readable, what its transformer makes of
+// the chunks of the stream piped through it.
+export class TransformStream<I, O> {
+  readonly readable: ReadableStream<O>
+  private transformer: Transformer<I, O> | null
+  private controller: TransformStreamDefaultController<O>
+
+  constructor(transformer?: Transformer<I, O>) {
+    this.readable = new ReadableStream<O>()
+    this.transformer = transformer ?? null
+    this.controller = new TransformStreamDefaultController<O>(this.readable)
+    if (transformer !== undefined && transformer.start !== undefined) {
+      transformer.start(this.controller)
+    }
+  }
+
+  gonextFrom(source: ReadableStream<I>): void {
+    const out = this.readable
+    const controller = this.controller
+    const transformer = this.transformer
+    out.gonextUpstream(() => source.gonextCancel(undefined))
+    source.gonextPipe(
+      (chunk) => {
+        try {
+          if (transformer !== null && transformer.transform !== undefined) {
+            transformer.transform(chunk, controller)
+          } else {
+            controller.enqueue(chunk as unknown as O)
+          }
+        } catch (error) {
+          out.gonextFail(error)
+          out.gonextCancelUpstream()
+        }
+      },
+      (failure, failed) => {
+        if (failed) {
+          out.gonextFail(failure)
+          return
+        }
+        try {
+          if (transformer !== null && transformer.flush !== undefined) {
+            transformer.flush(controller)
+          }
+          out.gonextFinish()
+        } catch (error) {
+          out.gonextFail(error)
+        }
+      },
+    )
+  }
+}
+
+function gonextSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
 // fetch sends a request with Go's net/http: what it rejects with is a
 // TypeError, "fetch failed", or a TimeoutError of its signal's timeout.
 export async function fetch(input: string | URL, init?: RequestInit): Promise<Response> {
@@ -875,15 +1222,28 @@ export class Response {
   headers: Headers
   private bodyText: string
   private bodyNull: boolean
+  // stream is a body of chunks, which gonext sends as they come; or the
+  // body read as one, its text gonextText.
+  private stream: ReadableStream<Uint8Array> | null
 
-  constructor(body?: string | null, init?: ResponseInit) {
-    this.bodyText = body ?? ""
+  constructor(body?: string | ReadableStream<Uint8Array> | null, init?: ResponseInit) {
+    this.bodyText = ""
     this.bodyNull = body === undefined || body === null
+    this.stream = null
+    if (typeof body === "string") {
+      this.bodyText = body
+    } else if (body !== undefined && body !== null) {
+      if (body.gonextText !== null) {
+        // new Response(upstream.body): the text it read.
+        this.bodyText = body.gonextText
+      } else {
+        this.stream = body
+      }
+    }
     this.status = init?.status ?? 200
     this.statusText = init?.statusText ?? ""
     this.headers = new Headers(init?.headers)
-    const given = body ?? null
-    if (given !== null && !this.headers.has("content-type")) {
+    if (typeof body === "string" && !this.headers.has("content-type")) {
       this.headers.set("content-type", "text/plain;charset=UTF-8")
     }
   }
@@ -893,17 +1253,55 @@ export class Response {
   }
 
   async text(): Promise<string> {
-    return this.bodyText
+    const stream = this.stream
+    if (stream === null || stream.gonextText !== null) {
+      return this.bodyText
+    }
+    // The chunks until the stream ends, waited for.
+    this.stream = null
+    let bytes = ""
+    let done = false
+    let failure: unknown = undefined
+    let failed = false
+    stream.gonextPipe(
+      (chunk) => {
+        bytes += chunk.gonextData
+      },
+      (reason, errored) => {
+        done = true
+        failure = reason
+        failed = errored
+      },
+    )
+    while (!done) {
+      await gonextSleep(1)
+    }
+    if (failed) {
+      throw failure instanceof Error ? failure : new TypeError(String(failure))
+    }
+    return __gonextUTF8Decode(bytes, false)[0]
   }
 
   async json<T>(): Promise<T> {
-    return JSON.parse(this.bodyText) as T
+    return JSON.parse(await this.text()) as T
   }
 
-  // body is the response's body, read whole, which new Response(body,
-  // init) passes on; null of one made with none.
-  get body(): string | null {
-    return this.bodyNull ? null : this.bodyText
+  // body is the response's body, a stream; null of one made with none.
+  // One made of text gives it whole, which new Response(body, init)
+  // passes on.
+  get body(): ReadableStream<Uint8Array> | null {
+    if (this.stream !== null) {
+      return this.stream
+    }
+    if (this.bodyNull) {
+      return null
+    }
+    const s = new ReadableStream<Uint8Array>()
+    s.gonextText = this.bodyText
+    s.gonextPush(Uint8Array.gonextOf(this.bodyText))
+    s.gonextClose()
+    this.stream = s
+    return s
   }
 
   clone(): Response {
@@ -923,12 +1321,23 @@ export class Response {
   }
 
   gonextSend(handle: number): void {
-    __gonextSend(handle, this.status, this.headers.gonextFlat(), this.bodyText)
+    const stream = this.stream
+    if (stream === null || stream.gonextText !== null) {
+      __gonextSend(handle, this.status, this.headers.gonextFlat(), this.bodyText)
+      return
+    }
+    // The chunks, sent as they come; the stream is given up if the client
+    // goes away first.
+    __gonextStream(handle, this.status, this.headers.gonextFlat(), () => stream.gonextCancel(undefined))
+    stream.gonextPipe(
+      (chunk) => __gonextStreamWrite(handle, chunk.gonextData),
+      (reason, errored) => __gonextStreamEnd(handle),
+    )
   }
 }
 
 export class NextResponse extends Response {
-  constructor(body?: string | null, init?: ResponseInit) {
+  constructor(body?: string | ReadableStream<Uint8Array> | null, init?: ResponseInit) {
     super(body, init)
   }
 
