@@ -324,7 +324,13 @@ func allOptional(st *Struct) bool {
 // an entry of a Record of elem.
 func recordFields(elem *Type, st *Struct) bool {
 	for _, f := range st.Fields {
-		if !Assignable(elem, NonNull(f.Type)) {
+		ft := NonNull(f.Type)
+		if elem.Kind == KString && ft.Kind == KString {
+			// keys as { readonly [K in keyof T]: K }: a string read as
+			// one of the literals, as TypeScript lets it be asserted.
+			continue
+		}
+		if !Assignable(elem, ft) {
 			return false
 		}
 	}

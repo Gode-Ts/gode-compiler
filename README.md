@@ -669,6 +669,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
   callbacks resolve to; the arrows await the async calls they return. A
   callback that returns `null` in some branches and one type `T` in the
   others returns `T | null`.
+- `Object.entries(events) as Array<[string, EntryDef]>`, of entries of
+  more properties: each tuple copied as the other, its object of the
+  type's properties.
 - A type parameter that only `null` tells, as `T` of `logged<T>(run: () =>
   ResultAsync<T, E>)` given a `ResultAsync<null, E>` (in a class whose
   `TResult` is `null`), is `null`.
@@ -2547,11 +2550,14 @@ and names among them), trailing optional parameters of unsupported types are
 left out, a rest parameter takes up to four arguments, and in parameters a
 union keeps the members of its first kind (`options?: Options | string`
 takes `Options`), and a function beside them. `Exclude`/`Extract` over literal unions, `X[keyof X]`,
-`X["k"]`, interfaces that extend others, intersections (`A & B`),
+`X["k"]`, interfaces that extend others, intersections (`A & B`; of
+function types, overloads as `((key: K) => T[K]) & ((key: string) => T |
+undefined)`, the last one that is not generic, which every call fits),
 `Omit`/`Pick`/`Partial`/`Required`, mapped types (`{ [K in keyof X]?: ... }`, also
 the program's own, as `{ readonly [K in keyof TKeys]: TKeys[K]["key"] }` of
 a generic function's argument, an object type of its keys; a `Record<string,
-string>` filled by key passes `as` one),
+string>` filled by key passes `as` one, also of literal keys, `{ readonly
+[K in keyof T]: K }`),
 `Parameters<F>`/`ReturnType<F>`, tuples as rest parameters and generic types
 instantiated with their defaults are expanded. Tuples are kept as results,
 parameters and elements (lodash's `partition` returns `[T[], T[]]`,

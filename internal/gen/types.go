@@ -489,6 +489,13 @@ func (g *gen) dataCopy(from, to *check.Type) string {
 		g.line("out := make(%s, len(v))", g.goType(to))
 		g.line("for i, e := range v {\nout[i] = %s\n}", g.convert("e", from.Elem, to.Elem))
 		g.line("return out")
+	case from.Kind == check.KTuple:
+		g.line("if v == nil {\nreturn nil\n}")
+		elems := make([]string, len(from.Members))
+		for i, m := range from.Members {
+			elems[i] = g.convert(fmt.Sprintf("v.V%d", i), m, to.Members[i])
+		}
+		g.line("return %s", g.tupleLit(elems, to))
 	case from.Kind == check.KRecord:
 		g.helper("godeRecord")
 		g.line("if v == nil {\nreturn nil\n}")

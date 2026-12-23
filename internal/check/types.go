@@ -873,6 +873,18 @@ func dataCovariant(src, dst *Type, depth int, narrow bool) bool {
 		return elem(src.Elem, dst.Elem)
 	case src.Kind == KRecord && dst.Kind == KRecord:
 		return elem(src.Elem, dst.Elem)
+	case src.Kind == KTuple && dst.Kind == KTuple:
+		// [string, Definition] read as [string, EntryDef]: each element
+		// as the other's.
+		if len(src.Members) != len(dst.Members) {
+			return false
+		}
+		for i, m := range src.Members {
+			if !elem(m, dst.Members[i]) {
+				return false
+			}
+		}
+		return true
 	case src.Kind == KStruct && dst.Kind == KRecord:
 		return RecordFields(src.Struct, dst.Elem)
 	case IsObjectUnion(src) && IsObjectUnion(dst):

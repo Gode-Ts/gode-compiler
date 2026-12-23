@@ -1743,6 +1743,9 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 		if t, ok := c.ctorIntersection(te); ok {
 			return t
 		}
+		if t := c.overloadIntersection(te); t != nil {
+			return t
+		}
 		// A & { extra: T }: one object type with the properties of
 		// each, the later declaring one again.
 		var fields []*Field
@@ -6098,4 +6101,24 @@ func (c *Checker) ctorParameters(te *syntax.TypeExpr) *Type {
 		return TupleOf(params...)
 	}
 	return nil
+}
+
+// overloadIntersection is the type of an intersection of function types,
+// overloads written as ((key: K) => T[K]) & ((key: string) => T |
+// undefined): its last signature that is not generic, the one every call
+// fits, which Go calls. nil of other intersections.
+func (c *Checker) overloadIntersection(te *syntax.TypeExpr) *Type {
+	var last *syntax.TypeExpr
+	for _, m := range te.Members {
+		if m.Kind != syntax.TypeFunc {
+			return nil
+		}
+		if len(m.TypeParams) == 0 {
+			last = m
+		}
+	}
+	if last == nil {
+		return nil
+	}
+	return c.resolveType(last)
 }
