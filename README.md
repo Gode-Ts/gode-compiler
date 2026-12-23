@@ -78,7 +78,8 @@ Generated Go keeps TypeScript semantics where the languages differ:
   `1 + m.get(k)! * 2` (tree-sitter's grammar reads them as `(1 - d)!...`;
   the parser puts the `!` back on its operand).
 - `x?.y` tested as a condition narrows `x`, and `x.y`: after `if
-  (!cfg?.port) return`, `cfg.port` is a number. `m.groups` of a match
+  (!cfg?.port) return`, `cfg.port` is a number; `tracking?.ride.shareToken
+  ? tracking.ride.shareToken : null` reads `tracking` there too. `m.groups` of a match
   narrows as a property does (`if (!m || !m.groups) continue`).
   `x?.kind === event.type`, of a value that is never undefined, narrows
   `x` where it holds. So does a call: `phone?.trim() ? phone.trim() :
@@ -738,7 +739,10 @@ Generated Go keeps TypeScript semantics where the languages differ:
   and an object literal is the Record. `new Headers(request.headers)`,
   `new Response(body, { headers: upstream.headers })` and
   `headers: HeadersInit = {}` read so. A copy keeps each `Set-Cookie`
-  apart, as `headers.getSetCookie()` gives them.
+  apart, as `headers.getSetCookie()` gives them. `headers.entries()` and
+  `values()` are arrays, by name, each once with its values joined (each
+  `Set-Cookie` apart), and `Object.fromEntries(headers)`, as of any class
+  with an `entries()`, reads them.
 - A union of a primitive and a class, as `string | File` or
   `number | Money`: `x instanceof File` tells them apart (the other branch
   reads the rest, also when the union holds a base class of the one

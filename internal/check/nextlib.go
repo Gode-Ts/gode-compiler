@@ -658,6 +658,35 @@ export class Headers {
     return this.list.map((kv) => kv[0])
   }
 
+  // entries are the headers as the Web API iterates them: by name, in
+  // order, each once with its values joined, each Set-Cookie apart.
+  // Object.fromEntries(headers) reads them.
+  entries(): [string, string][] {
+    const names: string[] = []
+    for (const k of this.keys()) {
+      const n = k.toLowerCase()
+      if (!names.includes(n)) {
+        names.push(n)
+      }
+    }
+    names.sort()
+    const out: [string, string][] = []
+    for (const n of names) {
+      if (n === "set-cookie") {
+        for (const v of this.getSetCookie()) {
+          out.push([n, v])
+        }
+        continue
+      }
+      out.push([n, this.get(n) ?? ""])
+    }
+    return out
+  }
+
+  values(): string[] {
+    return this.entries().map((kv) => kv[1])
+  }
+
   gonextFlat(): string[] {
     const out: string[] = []
     for (const kv of this.list) {

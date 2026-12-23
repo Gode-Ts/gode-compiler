@@ -3891,8 +3891,9 @@ func (c *Checker) narrowing(cond syntax.Expr, want bool) []*Symbol {
 			// if (r.issues): r is the member that has issues.
 			return syms
 		}
-		if want && e.Optional {
-			// x?.y holds: x is there, and so is x.y.
+		if want && (e.Optional || inChain(e.X)) {
+			// x?.y holds: x is there, and so is x.y; x?.y.z holds: so do
+			// x?.y and x.y.z.
 			syms := c.narrowing(e.X, true)
 			if key, t := chainKey(e.X), c.Info.Types[e]; key != "" && t != nil && t.Kind == KNullable {
 				path := key + "." + e.Name
@@ -4720,16 +4721,22 @@ func PathKey(e syntax.Expr) string {
 	return ""
 }
 
-// chainKey is PathKey of an optional chain that holds, a?.b?.c: once it
-// is there, so is each part, read as a.b.c.
+// chainKey is PathKey of an optional chain that holds, a?.b?.c or
+// a?.b.c: once it is there, so is each part, read as a.b.c.
 func chainKey(e syntax.Expr) string {
-	if m, ok := e.(*syntax.MemberExpr); ok && m.Optional {
+	if m, ok := e.(*syntax.MemberExpr); ok && (m.Optional || inChain(m.X)) {
 		if k := chainKey(m.X); k != "" {
 			return k + "." + m.Name
 		}
 		return ""
 	}
 	return PathKey(e)
+}
+
+// inChain reports a member read of an optional chain: a?.b, or a?.b.c.
+func inChain(e syntax.Expr) bool {
+	m, ok := e.(*syntax.MemberExpr)
+	return ok && (m.Optional || inChain(m.X))
 }
 
 // narrowPath narrows a.b, a property, as narrowIdent narrows a name:

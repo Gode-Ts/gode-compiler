@@ -773,6 +773,14 @@ func (c *Checker) namespaceCall(e *syntax.CallExpr, ns, method string) *Type {
 			return Invalid
 		}
 		t := c.expr(e.Args[0], ArrayOf(pairHint))
+		if ci := ClassOf(t); ci != nil && t.Kind != KMap {
+			if fi := ci.Method("entries"); fi != nil && len(fi.Type.Params) == 0 && !fi.Type.Async {
+				// Object.fromEntries(headers), of a class that iterates its
+				// entries: those entries() gives.
+				e.Args[0] = &syntax.CallExpr{Pos: e.Args[0].ExprPos(), Fn: &syntax.MemberExpr{Pos: e.Args[0].ExprPos(), X: e.Args[0], Name: "entries"}}
+				t = c.expr(e.Args[0], nil)
+			}
+		}
 		var key, val *Type
 		switch {
 		case t.Kind == KMap:

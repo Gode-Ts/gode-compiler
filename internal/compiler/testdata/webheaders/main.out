@@ -1,0 +1,3 @@
+{"content-type":"text/plain","set-cookie":"b=2","x-trace":"a, b"}
+[["content-type","text/plain"],["set-cookie","a=1"],["set-cookie","b=2"],["x-trace","a, b"]] ["text/plain","a=1","b=2","a, b"]
+{"access-control-allow-origin":"*","vary":"Origin"}

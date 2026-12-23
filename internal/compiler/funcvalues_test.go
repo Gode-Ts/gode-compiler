@@ -54,8 +54,10 @@ func TestWebAPIOutsideGonext(t *testing.T) {
 		t.Skip("builds a Go program")
 	}
 	// webfiles: Blob, File and FormData's values of either; webstrings:
-	// string | File and objects with a toString() written in strings.
-	for _, dir := range []string{"webapi", "webfiles", "webstrings", "webtypeof", "webabort", "webempty"} {
+	// string | File and objects with a toString() written in strings;
+	// webstreams: TextEncoder, TextDecoder and streams; webheaders:
+	// Object.fromEntries(headers).
+	for _, dir := range []string{"webapi", "webfiles", "webstrings", "webtypeof", "webabort", "webempty", "webstreams", "webheaders"} {
 		t.Run(dir, func(t *testing.T) {
 			src, err := os.ReadFile(filepath.Join("testdata", dir, "main.ts"))
 			if err != nil {
