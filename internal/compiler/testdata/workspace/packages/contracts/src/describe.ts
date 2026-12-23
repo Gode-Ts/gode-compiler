@@ -6,4 +6,11 @@ function describeItem(item: Item): string {
 
 const version = "1"
 
+// A class whose static method another package types with typeof.
+export class Registry {
+  static format(id: string): string {
+    return "item/" + id
+  }
+}
+
 export { describeItem as describe, version }

@@ -1,7 +1,7 @@
 // A program of a pnpm workspace: its packages compiled with it.
 import { createItem, complete, label, slugProblem, strictSlug, toWire } from "@demo/domain"
 import type { Item } from "@demo/domain"
-import { describe, version } from "@demo/contracts"
+import { describe, version, Registry } from "@demo/contracts"
 import type { Item as WireItem } from "@demo/contracts"
 import errorCode, { notFound } from "@demo/contracts/errors"
 import { failure, success, toProductId } from "@ext/core"
@@ -14,6 +14,16 @@ function show(id: ProductId): string {
 function created(id: ProductId, tags: string[]) {
   const r = success({ id: id, tags: tags, count: tags.length })
   return r.ok ? r.data.id + " " + r.data.count : "?"
+}
+
+// typeof of a static method of a class of another package.
+interface Formats {
+  readonly format?: typeof Registry.format
+}
+
+function formatted(f: Formats, id: string): string {
+  const format = f.format ?? Registry.format
+  return format(id)
 }
 
 function titles(items: Item[]): string[] {
@@ -35,6 +45,7 @@ export function main(): void {
   const raw: JsonValue = JSON.parse("{\"n\": [1, \"dos\", null]}")
   console.log(JSON.stringify(raw))
   console.log(slugProblem("¿?"), strictSlug("Hola Mundo"))
+  console.log(formatted({}, "7"), formatted({ format: (id) => "#" + id }, "8"))
   try {
     strictSlug("!!!")
   } catch (e) {

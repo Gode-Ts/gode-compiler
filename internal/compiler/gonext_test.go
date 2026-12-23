@@ -460,6 +460,27 @@ func TestGonextClientActions(t *testing.T) {
 	if resp.StatusCode != 200 || !strings.Contains(string(b), `{"n":7,"by":"c18"}`) {
 		t.Errorf("bumpConst: %d %s", resp.StatusCode, b)
 	}
+	call := func(action, form string) (int, http.Header, string) {
+		req, _ := http.NewRequest("POST", base+"/_gonext/action/"+action, strings.NewReader(form))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("X-Gonext-Action", "1")
+		resp, err := (&http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		return resp.StatusCode, resp.Header, string(b)
+	}
+	if code, _, body := call("listEntries", "a=1&b=2&a=3"); code != 200 || !strings.Contains(body, `"a=1&b=2&a=3"`) {
+		t.Errorf("formData.entries(): %d %s", code, body)
+	}
+	if code, _, body := call("guarded", "go=0"); code != 200 || !strings.Contains(body, `"caught boom"`) {
+		t.Errorf("unstable_rethrow of another error: %d %s", code, body)
+	}
+	if code, hdr, body := call("guarded", "go=1"); code != 303 || hdr.Get("Location") != "/done" || strings.Contains(body, "caught") {
+		t.Errorf("unstable_rethrow of redirect(): %d %v %s", code, hdr, body)
+	}
 }
 
 // TestGonextClient compiles an app with client components ("use client"),

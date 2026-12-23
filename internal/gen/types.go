@@ -449,6 +449,19 @@ func (g *gen) dataCopy(from, to *check.Type) string {
 	g.out = &body
 	g.line("func %s(v %s) %s {", name, g.goType(from), g.goType(to))
 	switch {
+	case from.Kind == check.KFunc:
+		// A function whose result is copied as the other's.
+		tf := check.NonNull(to).Func
+		g.line("if v == nil {\nreturn nil\n}")
+		params := make([]string, len(tf.Params))
+		args := make([]string, len(tf.Params))
+		for i, p := range tf.Params {
+			args[i] = fmt.Sprintf("p%d", i)
+			params[i] = args[i] + " " + g.goType(p)
+		}
+		g.line("return func(%s) %s {", strings.Join(params, ", "), g.goType(tf.Result))
+		g.line("return %s", g.convert("v("+strings.Join(args, ", ")+")", from.Func.Result, tf.Result))
+		g.line("}")
 	case from.Kind == check.KNullable:
 		if !from.Elem.IsReference() {
 			g.line("if v == nil {\nreturn nil\n}")

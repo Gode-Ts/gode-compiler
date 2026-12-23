@@ -3615,7 +3615,14 @@ func (c *Checker) returnStmt(s *syntax.ReturnStmt) {
 		}
 		return
 	}
+	mark := len(c.diags)
 	got := c.expr(s.Value, fn.result)
+	if fn.async && IsResultAsync(got) && IsResultLike(fn.result) && !IsResultAsync(fn.result) && len(c.diags) == mark {
+		// return run(...) of a ResultAsync, in an async function of a
+		// Result: what it resolves to, as JavaScript awaits a thenable.
+		s.Value = &syntax.AwaitExpr{Pos: s.Value.ExprPos(), X: s.Value}
+		got = c.expr(s.Value, fn.result)
+	}
 	c.assign(s.Value.ExprPos(), got, fn.result)
 }
 

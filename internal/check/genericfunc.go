@@ -85,6 +85,9 @@ func sameRepr(a, b *Type) bool {
 		return a.Undef == b.Undef && sameRepr(a.Elem, b.Elem)
 	case KMap:
 		return sameRepr(a.Key, b.Key) && sameRepr(a.Elem, b.Elem)
+	case KCtor:
+		// A class, whatever its instances: Go's *godeCtor.
+		return true
 	case KStruct:
 		if a.Struct == b.Struct {
 			return true

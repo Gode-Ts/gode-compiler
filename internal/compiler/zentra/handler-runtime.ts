@@ -16,6 +16,7 @@ import { randomUUID } from "node:crypto"
 import { Getenv } from "go:os"
 import { ZentraHandlerMetadataError, ZentraHandlerNotFoundError } from "./errors"
 import type { AuditedMetadata, AuditFieldSelection } from "./interfaces"
+import type { ZentraProviderClass } from "./types"
 import { defaultLogger, zentraAuditedMetadataKey, zentraCommandHandlerMetadataKey, zentraQueryHandlerMetadataKey } from "./metadata-keys"
 import type { AuditContext, AuditEventEntry, AuditEventPublisher, RunZentraHandlerOptions } from "./runtime-types"
 
@@ -31,7 +32,9 @@ export class ZentraHandlerRuntime {
     return ZentraHandlerRuntime.instance.getMetadata(target)
   }
 
-  static run<TResult>(target: ZentraGodeClass, input: unknown, options: RunZentraHandlerOptions = {}): ResultAsync<TResult, Error> {
+  // run takes any class, typed as Zentra's own handler classes are: it
+  // reads the metadata the decorators recorded on it.
+  static run<TResult>(target: ZentraProviderClass, input: unknown, options: RunZentraHandlerOptions = {}): ResultAsync<TResult, Error> {
     return ZentraHandlerRuntime.instance.run<TResult>(target, input, options)
   }
 
@@ -39,7 +42,8 @@ export class ZentraHandlerRuntime {
     return target[zentraCommandHandlerMetadataKey] ?? target[zentraQueryHandlerMetadataKey]
   }
 
-  run<TResult>(target: ZentraGodeClass, input: unknown, options: RunZentraHandlerOptions = {}): ResultAsync<TResult, Error> {
+  run<TResult>(handlerClass: ZentraProviderClass, input: unknown, options: RunZentraHandlerOptions = {}): ResultAsync<TResult, Error> {
+    const target: ZentraGodeClass = handlerClass
     const metadata = this.getMetadata(target)
     if (!metadata) {
       return errAsync(new ZentraHandlerMetadataError(target.name))

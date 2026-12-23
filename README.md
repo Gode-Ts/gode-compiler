@@ -119,7 +119,12 @@ Generated Go keeps TypeScript semantics where the languages differ:
   `readonly` (an interface's methods are), or are never set by the
   program (`enabled(row)` of a `Settings` where a `Pick<Settings,
   "cashEnabled" | "qrEnabled">` is read): it is copied as the narrower
-  type, which keeps only its own. `x as T` reads such an object as `T`
+  type, which keeps only its own. So is a function's result: a `(ctx:
+  Ctx) => { actorUserId: string; tenantId: string }` may be passed where
+  a `(ctx: Ctx) => AuditContext | null` is read, a synchronous function
+  of the same parameters whose result Go copies as the narrower type
+  (one that is async or throws, or takes a rest parameter, is an error).
+  `x as T` reads such an object as `T`
   whatever its properties are (`rows as RideRow[]` of a query's rows,
   `row as PendingRow` of an interface that extends another): a copy of
   `T`'s properties, at every depth, so `JSON.stringify` and `Object.keys`
@@ -678,7 +683,11 @@ Generated Go keeps TypeScript semantics where the languages differ:
   values. Such a const of literals is there for a schema or a function
   read before the module's other variables (`z.infer<typeof schema>`,
   `ReturnType<typeof f>`), and `z.literal(TOKEN_TYPE)` reads the literal
-  of `const TOKEN_TYPE = "mobile" as const`. A type of `typeof` a const
+  of `const TOKEN_TYPE = "mobile" as const`. `typeof Registry.format` is
+  the declared type of a class's static method (or of a static field
+  with a type annotation; one without is an error), of the program or
+  of another package, and the method may be used as a value of it
+  (`options.format ?? Registry.format`). A type of `typeof` a const
   its value types (`const originalPost = auth.handlers.POST; type R =
   Parameters<typeof originalPost>[0]`) is read once the const is: when a
   function or variable first reads the type, its file's variables up to
@@ -795,7 +804,11 @@ Generated Go keeps TypeScript semantics where the languages differ:
   of the arrows it is given, or takes it as written (`uow.run<string>(...)`);
   an object literal implements it with a generic method (`run<T>(input) {
   ... }`), checked once with `T` unknown. Elsewhere, as `get<T>(key):
-  T`, the method is an error.
+  T`, the method is an error. A property of a generic function type
+  (`exec: <T>(fn: (ctx: Ctx) => Promise<T>) => Promise<T>`) is called as
+  a generic function is, with `T` inferred from each call, and a generic
+  alias of a function, an object or an intersection type
+  (`ContextResolver<TCtx>`) infers its arguments from what is passed.
 - `typeof o.v === "number"` narrows a property or a Record key of a union
   of primitives, and its negation narrows to the one other member, until
   the path is assigned. `typeof` of a value that may be missing is
@@ -1310,7 +1323,9 @@ object type that declares the property, or the others), and an optional
 property of such a union takes `options?.inject` (the union or
 `undefined`); `Array.isArray` of one tells its arrays. An async function
 may return a `ResultAsync` where its other returns give a `Result`
-(`return err(e)` and `return okAsync(v)`): it is awaited.
+(`return err(e)` and `return okAsync(v)`): it is awaited, as is a
+`ResultAsync` returned by an async function declared to return a
+`Promise<Result<T, E>>` (`return repo.find(id).map(toView)`).
 `"execute" in value` of an `unknown` makes `value.execute` an `unknown`:
 an object's property, its method bound to it, a class's static method,
 a Record's entry, or `undefined`. `Reflect.apply(fn, undefined, [a, b])`
@@ -1391,7 +1406,9 @@ as a script that starts the server under tsx.
   `Blob` or `File` sent with its type), `text()`, `formData()` (of a
   multipart form too: `form.get("photo")` is a `File`, with its `name`,
   `size`, `type` and `text()`, which `instanceof File` tells from a
-  field's string; a `FormDataEntryValue` is `string | File`),
+  field's string; a `FormDataEntryValue` is `string | File`;
+  `entries()` and `values()` list the fields in the order the form sent
+  them),
   `headers.get()`, `nextUrl.searchParams`,
   `cookies`. The methods may be consts too: `export const GET = async
   (request: Request) => ...`, an auth library's handlers, `export const
@@ -1427,7 +1444,9 @@ as a script that starts the server under tsx.
   form to the action, which gets its `FormData`;
   `action={remove.bind(null, id)}` binds arguments, sent as JSON. After the
   action the browser goes back to the page, or where it `redirect()`s.
-- `next/navigation`'s `notFound()`, `redirect()`, `permanentRedirect()`;
+- `next/navigation`'s `notFound()`, `redirect()`, `permanentRedirect()`,
+  `unstable_rethrow(e)` (in a `catch`, it throws again what `redirect()`
+  or `notFound()` threw, and leaves the other errors caught);
   `next/headers`'s `cookies()` (get, set, delete) and `headers()`;
   `next/cache`'s `revalidatePath` and `revalidateTag` (every request
   renders anew); `next/link`'s `Link` (an `<a>`, which the client script

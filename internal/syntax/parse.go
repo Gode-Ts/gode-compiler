@@ -1292,7 +1292,9 @@ func (c *converter) typeExpr(n *tree_sitter.Node) *TypeExpr {
 	case "function_type":
 		t := &TypeExpr{Pos: pos, Kind: TypeFunc, Params: c.params(n.ChildByFieldName("parameters"))}
 		t.Result = c.typeExpr(n.ChildByFieldName("return_type"))
-		if tp := n.ChildByFieldName("type_parameters"); tp != nil && c.decl {
+		if tp := n.ChildByFieldName("type_parameters"); tp != nil {
+			// <T>(work: () => ResultAsync<T, E>) => ResultAsync<T, E>, as
+			// a method signature's.
 			t.TypeParams = c.typeParams(tp)
 		}
 		return t

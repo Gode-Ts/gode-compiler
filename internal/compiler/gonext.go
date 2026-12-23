@@ -825,8 +825,12 @@ func renameWith(f *syntax.File, names map[string]string) {
 			case *syntax.Ident:
 				re(&n.Name)
 			case *syntax.TypeExpr:
-				if n.Kind == syntax.TypeName || n.Kind == syntax.TypeQuery {
+				switch n.Kind {
+				case syntax.TypeName:
 					re(&n.Name)
+				case syntax.TypeQuery:
+					// typeof Class.member: Class is the name.
+					reHead(&n.Name)
 				}
 			case *syntax.Field:
 				if n.Computed {

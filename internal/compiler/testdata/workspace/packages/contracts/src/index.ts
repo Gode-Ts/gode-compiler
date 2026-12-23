@@ -1,2 +1,2 @@
 export * from "./item.ts"
-export { describe, version } from "./describe.ts"
+export { describe, version, Registry } from "./describe.ts"

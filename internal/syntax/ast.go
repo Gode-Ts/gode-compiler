@@ -219,8 +219,7 @@ type TypeExpr struct {
 	Members []*TypeExpr // TypeUnion
 	Params  []*Param    // TypeFunc
 	Result  *TypeExpr   // TypeFunc
-	// TypeParams of a generic function type, read only in declaration
-	// files.
+	// TypeParams of a generic function type, <T>(x: T) => R.
 	TypeParams []*TypeParam
 	// TypeVar marks a TypeName that refers to a type parameter of the
 	// function it is in, set by the declaration reader.

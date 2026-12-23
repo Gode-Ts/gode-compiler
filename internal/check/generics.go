@@ -673,13 +673,20 @@ func (c *Checker) inferGeneric(pos syntax.Pos, te *syntax.TypeExpr, t *Type, bin
 		c.infer(pos, &syntax.TypeExpr{Pos: te.Pos, Kind: syntax.TypeUnion, Members: c.unionCandidates(&syntax.TypeExpr{Kind: syntax.TypeUnion, Members: []*syntax.TypeExpr{te}}, 0)}, t, bind, vars)
 		return
 	}
-	if t.Kind != KStruct || nt.decl.Handle || decl == nil || decl.Kind != syntax.TypeObject || c.inferDepth > 8 {
+	// An alias of an object type, of a function type (ContextResolver<TCtx>
+	// of (formData) => Promise<Ctx<TCtx>>) or of an intersection: as the
+	// type it stands for.
+	expands := decl != nil && (decl.Kind == syntax.TypeObject && t.Kind == KStruct || decl.Kind == syntax.TypeFunc && t.Kind == KFunc || decl.Kind == syntax.TypeIntersection && t.Kind == KStruct)
+	if !expands || nt.decl.Handle || c.inferDepth > 8 {
 		return
 	}
 	sub := map[string]*syntax.TypeExpr{}
 	for i, tp := range nt.decl.TypeParams {
-		if i < len(te.Args) {
+		switch {
+		case i < len(te.Args):
 			sub[tp.Name] = te.Args[i]
+		case tp.Default != nil:
+			sub[tp.Name] = tp.Default
 		}
 	}
 	c.inferDepth++

@@ -1228,6 +1228,13 @@ func zodContains(keys []string, k string) bool {
 // variable whose type is not known yet, as a schema read by a type
 // declared before it, is typed then.
 func (c *Checker) typeQuery(te *syntax.TypeExpr) *Type {
+	if parts := strings.Split(te.Name, "."); len(parts) == 2 && len(te.Args) == 0 && c.classes[parts[0]] != nil && c.classes[parts[0]].Decl != nil {
+		// typeof ZentraGcpPubSub.publishJsonMessage: the type of the
+		// class's static member, as declared.
+		if t := c.staticMemberType(te, c.classes[parts[0]].Decl, parts[1]); t != nil {
+			return t
+		}
+	}
 	if strings.Contains(te.Name, ".") {
 		c.errorf(te.Pos, "GODE_TYPE_001", "typeof is supported of a variable, not of %s", te.Name)
 		return Invalid
@@ -1652,4 +1659,26 @@ func ZodLiteral(e syntax.Expr) string {
 		return strconv.FormatBool(a.Value)
 	}
 	return "nil"
+}
+
+// staticMemberType is the declared type of the static member name of the
+// class cd, as typeof Class.member reads it: a method's signature, or a
+// field's annotation; nil if it has none.
+func (c *Checker) staticMemberType(te *syntax.TypeExpr, cd *syntax.ClassDecl, name string) *Type {
+	for _, m := range cd.Methods {
+		if !m.Static || m.Name != name || m.Kind != "method" || len(m.TypeParams) > 0 {
+			continue
+		}
+		if m.Result == nil {
+			c.errorf(te.Pos, "GODE_TYPE_001", "typeof %s needs the method's return type annotation", te.Name)
+			return Invalid
+		}
+		return c.resolveType(&syntax.TypeExpr{Pos: te.Pos, Kind: syntax.TypeFunc, Params: m.Params, Result: m.Result})
+	}
+	for _, f := range cd.Fields {
+		if f.Static && f.Name == name && f.Type != nil {
+			return c.resolveType(f.Type)
+		}
+	}
+	return nil
 }

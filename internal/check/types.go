@@ -825,6 +825,23 @@ func dataCovariant(src, dst *Type, depth int, narrow bool) bool {
 			s.Kind == KStruct && d.Kind == KRecord && RecordFields(s.Struct, d.Elem)
 	}
 	switch {
+	case src.Kind == KFunc && (dst.Kind == KFunc || dst.Kind == KNullable && dst.Elem.Kind == KFunc):
+		// (ctx) => ({ actorUserId, source }) as (ctx) => AuditContext: a
+		// function of the same parameters whose result Go copies as the
+		// other's.
+		s, d := src.Func, NonNull(dst).Func
+		if len(s.Params) != len(d.Params) || s.Rest || d.Rest || s.Async || d.Async || s.Throws || d.Throws || s.NPMCallback || d.NPMCallback || s.Generic != nil || d.Generic != nil {
+			return false
+		}
+		for i := range s.Params {
+			if !Identical(s.Params[i], d.Params[i]) {
+				return false
+			}
+		}
+		if s.Result == nil || d.Result == nil || s.Result.Kind == KVoid || d.Result.Kind == KVoid || Identical(s.Result, d.Result) {
+			return false
+		}
+		return dataCovariant(s.Result, d.Result, depth+1, narrow) || d.Result.Kind == KNullable && (Identical(s.Result, d.Result.Elem) || dataCovariant(s.Result, d.Result.Elem, depth+1, narrow))
 	case src.Kind == KNullable && dst.Kind == KNullable:
 		return elem(src.Elem, dst.Elem)
 	case src.Kind == KArray && dst.Kind == KArray:

@@ -19,7 +19,7 @@ const NextFile = "gode_next.tsx"
 var nextExports = map[string]map[string]bool{
 	"next":            {"Metadata": true, "NextPage": true, "TemplateString": true, "Icons": true},
 	"next/server":     {"NextRequest": true, "NextResponse": true},
-	"next/navigation": {"notFound": true, "redirect": true, "permanentRedirect": true},
+	"next/navigation": {"notFound": true, "redirect": true, "permanentRedirect": true, "unstable_rethrow": true},
 	"next/headers":    {"cookies": true, "headers": true},
 	"next/cache":      {"revalidatePath": true, "revalidateTag": true},
 	"next/link":       {},
@@ -594,12 +594,12 @@ function gonextUTF8Length(s: string): number {
 export class FormData {
   private handle: number
   private names: string[]
-  private values: FormDataEntryValue[]
+  private entryValues: FormDataEntryValue[]
 
   constructor() {
     this.handle = -1
     this.names = []
-    this.values = []
+    this.entryValues = []
   }
 
   static gonextOf(handle: number): FormData {
@@ -621,7 +621,7 @@ export class FormData {
       return null
     }
     const i = this.names.indexOf(name)
-    return i >= 0 ? this.values[i] : null
+    return i >= 0 ? this.entryValues[i] : null
   }
 
   getAll(name: string): FormDataEntryValue[] {
@@ -638,7 +638,7 @@ export class FormData {
     }
     for (let i = 0; i < this.names.length; i++) {
       if (this.names[i] === name) {
-        out.push(this.values[i])
+        out.push(this.entryValues[i])
       }
     }
     return out
@@ -655,6 +655,33 @@ export class FormData {
     return this.names.slice()
   }
 
+  // entries are the form's [name, value] pairs, each name's values in
+  // order.
+  entries(): [string, FormDataEntryValue][] {
+    const out: [string, FormDataEntryValue][] = []
+    if (this.handle >= 0) {
+      // In the order the body gives them: each name's next value.
+      const taken: Record<string, number> = {}
+      for (const name of __gonextFormOrder(this.handle)) {
+        const i = taken[name] ?? 0
+        const all = this.getAll(name)
+        if (i < all.length) {
+          out.push([name, all[i]])
+        }
+        taken[name] = i + 1
+      }
+      return out
+    }
+    for (let i = 0; i < this.names.length; i++) {
+      out.push([this.names[i], this.entryValues[i]])
+    }
+    return out
+  }
+
+  values(): FormDataEntryValue[] {
+    return this.entries().map(([, v]) => v)
+  }
+
   // set puts value where the first of name's values is, and drops the
   // others; with none, it appends it.
   set(name: string, value: string | Blob, filename?: string): void {
@@ -665,7 +692,7 @@ export class FormData {
     for (let i = 0; i < this.names.length; i++) {
       if (this.names[i] !== name) {
         names.push(this.names[i])
-        values.push(this.values[i])
+        values.push(this.entryValues[i])
       } else if (!done) {
         names.push(name)
         values.push(entry)
@@ -677,12 +704,12 @@ export class FormData {
       values.push(entry)
     }
     this.names = names
-    this.values = values
+    this.entryValues = values
   }
 
   append(name: string, value: string | Blob, filename?: string): void {
     this.names.push(name)
-    this.values.push(FormData.gonextEntry(value, filename))
+    this.entryValues.push(FormData.gonextEntry(value, filename))
   }
 
   // gonextEntry is the value a form holds: a string, or a File (of a
@@ -966,6 +993,14 @@ export function redirect(url: string, type?: string): never {
 
 export function permanentRedirect(url: string, type?: string): never {
   throw new Error("NEXT_REDIRECT;" + (type ?? "replace") + ";" + url + ";308")
+}
+
+// unstable_rethrow throws again what redirect() and notFound() threw, which
+// a catch around them must let through to Next.js; other errors it leaves.
+export function unstable_rethrow(error: unknown): void {
+  if (error instanceof Error && (error.message.startsWith("NEXT_REDIRECT;") || error.message.startsWith("NEXT_HTTP_ERROR_FALLBACK;"))) {
+    throw error
+  }
 }
 
 // next/cache: every request renders anew, so there is nothing to

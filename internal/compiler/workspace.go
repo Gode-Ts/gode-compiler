@@ -426,8 +426,13 @@ func namesUsed(n any) map[string]bool {
 			case *syntax.Ident:
 				out[x.Name] = true
 			case *syntax.TypeExpr:
-				if x.Kind == syntax.TypeName || x.Kind == syntax.TypeQuery {
+				switch x.Kind {
+				case syntax.TypeName:
 					out[x.Name] = true
+				case syntax.TypeQuery:
+					// typeof Class.member uses Class.
+					head, _, _ := strings.Cut(x.Name, ".")
+					out[head] = true
 				}
 			case *syntax.Field:
 				if x.Computed {
