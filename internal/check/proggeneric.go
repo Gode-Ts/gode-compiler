@@ -285,6 +285,11 @@ func (c *Checker) progGenericCall(e *syntax.CallExpr, tmpl *FuncInfo, awaited bo
 		if bind[tp.Name] != nil {
 			continue
 		}
+		if bind[nullCandidate+tp.Name] != nil {
+			// Of null alone: null.
+			bind[tp.Name] = Null
+			continue
+		}
 		switch {
 		case tp.Default != nil:
 			bind[tp.Name] = c.resolveType(tp.Default)

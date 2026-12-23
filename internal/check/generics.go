@@ -428,7 +428,16 @@ func mentionsVar(t *syntax.TypeExpr, vars map[string]bool) bool {
 
 // infer binds the type parameters in te, the declared type of a
 // parameter, from t, the type of its argument.
+// nullCandidate prefixes, in the bindings of an inference, the type
+// parameters only null was seen for.
+const nullCandidate = "\x00null:"
+
 func (c *Checker) infer(pos syntax.Pos, te *syntax.TypeExpr, t *Type, bind map[string]*Type, vars map[string]bool) {
+	if t != nil && t.Kind == KNull && te != nil && te.Kind == syntax.TypeName && vars[te.Name] && len(te.Args) == 0 && bind[te.Name] == nil {
+		// T against null: T is null only if nothing else tells it, as
+		// ResultAsync<null, E> of a handler of no result.
+		bind[nullCandidate+te.Name] = Null
+	}
 	if te == nil || t == nil || t.Kind == KInvalid || t.Kind == KNull || t == emptyElem || !mentionsVar(te, vars) {
 		return
 	}

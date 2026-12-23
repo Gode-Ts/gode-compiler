@@ -669,6 +669,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
   callbacks resolve to; the arrows await the async calls they return. A
   callback that returns `null` in some branches and one type `T` in the
   others returns `T | null`.
+- A type parameter that only `null` tells, as `T` of `logged<T>(run: () =>
+  ResultAsync<T, E>)` given a `ResultAsync<null, E>` (in a class whose
+  `TResult` is `null`), is `null`.
 - An arrow may take fewer parameters than the function type expected of
   it (`(req) => ...` for `(req: Request, params: P) => Response`); so may
   a named function or a function value, and one returning a value where
@@ -713,7 +716,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
   `Record<string, string | number>`, as each property is one of the
   index's; of an index of `unknown` (`{ [key: string]: unknown; audience:
   Audience }`), it is the object of its properties, which keep their
-  types, and other keys are not read; a template literal type, `` `${N}.list` ``, is a `string`.
+  types, and other keys are not read (where a `Record<string, unknown>`
+  or one `| null` is read, it is the `Record` of its properties); a
+  template literal type, `` `${N}.list` ``, is a `string`.
 - An instantiation expression, `rows.map(toStored<TSnapshot>)`, is the
   instance of a generic function of those type arguments, as a value. A
   static method's `this` parameter, `static create<C extends typeof

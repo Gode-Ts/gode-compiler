@@ -837,6 +837,10 @@ func dataCovariant(src, dst *Type, depth int, narrow bool) bool {
 			// { publishedAt: Date | null, name: string | null }.
 			return true
 		}
+		if d.Kind == KNullable && s.Kind == KStruct && NonNull(d.Elem).Kind == KRecord && RecordFields(s.Struct, d.Elem.Elem) {
+			// data: EventData read as a Record<string, unknown> | null.
+			return true
+		}
 		if IsMixedUnion(d) && slices.ContainsFunc(d.Members, func(m *Type) bool { return Identical(s, m) }) {
 			// weight: ["400"] read as a string | string[]: that member.
 			return true

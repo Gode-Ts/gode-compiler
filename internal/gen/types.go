@@ -318,6 +318,10 @@ func (g *gen) convert(expr string, from, to *check.Type) string {
 	if f, t := check.NonNull(from), check.NonNull(to); f.Kind == check.KFunc && t.Kind == check.KFunc && check.AsyncWidens(f.Func, t.Func) {
 		return g.asyncWiden(expr, f.Func, t)
 	}
+	if from.Kind == check.KStruct && to.Kind == check.KNullable && to.Elem.Kind == check.KRecord && check.RecordFields(from.Struct, to.Elem.Elem) && g.goType(to) == g.goType(to.Elem) {
+		// An object read as a Record | null: the Record of it.
+		return g.convert(expr, from, to.Elem)
+	}
 	if from.Kind == check.KStruct && to.Kind == check.KRecord && check.RecordFields(from.Struct, to.Elem) {
 		// A plain object read as a Record: a copy of its properties.
 		keys := make([]string, len(from.Struct.Fields))
