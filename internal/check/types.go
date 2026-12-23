@@ -611,6 +611,9 @@ func Assignable(src, dst *Type) bool {
 	if src.Kind == KInvalid || dst.Kind == KInvalid || isNeverT(src) {
 		return true
 	}
+	if EmptyArray(src) && NonNull(dst).Kind == KArray {
+		return true
+	}
 	if IsResultLike(src) && IsResultLike(dst) {
 		// A Result does not pass as a ResultAsync, nor one as the other,
 		// but either passes as Result | ResultAsync.

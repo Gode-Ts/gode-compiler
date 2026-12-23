@@ -1136,16 +1136,12 @@ func (c *Checker) checkImplements() {
 				switch {
 				case m.Method != nil:
 					got := &Type{Kind: KFunc, Func: m.Method.Type}
-					bad := m.Method.Type.Throws || m.Method.Type.Async
-					if m.Method.Type.Async && NonNull(want).Kind == KFunc && NonNull(want).Func.Async {
-						// An async method, of a method returning a promise:
-						// Go's, of a context, its result and an error, both.
-						fn := *m.Method.Type
-						fn.Throws = NonNull(want).Func.Throws
-						got = &Type{Kind: KFunc, Func: &fn}
-						bad = false
+					if NonNull(want).Kind == KFunc && !MethodImplements(m.Method.Type, NonNull(want).Func) && MethodAdapts(m.Method.Type, NonNull(want).Func) && (!m.Method.Type.Throws || NonNull(want).Func.Async) {
+						// Of parameters of the same properties as the
+						// interface's: Go reads them as the method's.
+						break
 					}
-					if bad || NonNull(want).Kind != KFunc || !Identical(got, NonNull(want)) {
+					if NonNull(want).Kind != KFunc || !MethodImplements(m.Method.Type, NonNull(want).Func) {
 						c.errorf(pos, "GODE_SUBSET_001", "%s.%s cannot be %s's %s: it is %s, not %s; a method there must have the same type and not throw", ci.Name, f.Name, t, f.Name, got, want)
 					}
 				case m.Field != nil:
@@ -1540,4 +1536,29 @@ func implementedView(t *Type) bool {
 func instanceOfOperand(t *Type) bool {
 	t = NonNull(t)
 	return t.Kind == KUnknown || t.Kind == KInvalid || t.Kind == KError || classOf(t) != nil || implementedView(t)
+}
+
+// MethodImplements reports whether a method of type m is, as Go holds
+// it, the function f of an interface: the same type, an async method of
+// a method returning a promise included, and not throwing.
+func MethodImplements(m, f *Func) bool {
+	got := &Type{Kind: KFunc, Func: m}
+	bad := m.Throws || m.Async
+	if m.Async && f.Async {
+		// An async method, of a method returning a promise: Go's, of a
+		// context, its result and an error, both.
+		fn := *m
+		fn.Throws = f.Throws
+		got = &Type{Kind: KFunc, Func: &fn}
+		bad = false
+	}
+	return !bad && Identical(got, &Type{Kind: KFunc, Func: f})
+}
+
+// MethodAdapts reports whether a method of type m stands for the function
+// f of an interface through a function Go makes of it: one whose
+// parameters or result are of other types of the same properties
+// (methodAdapts), or, async or not, of the same.
+func MethodAdapts(m, f *Func) bool {
+	return methodAdapts(m, f)
 }

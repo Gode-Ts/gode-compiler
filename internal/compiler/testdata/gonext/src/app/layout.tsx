@@ -2,9 +2,17 @@ import type { Metadata } from "next"
 import Link from "next/link"
 import "./globals.css"
 
-export const metadata: Metadata = {
+const appMetadata: Metadata = {
   title: "Tareas",
   description: "Gestor de tareas en gonext",
+}
+
+export const metadata: Metadata = {
+  ...appMetadata,
+  icons: {
+    icon: "/favicon.ico",
+    shortcut: "/favicon.ico",
+  },
 }
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

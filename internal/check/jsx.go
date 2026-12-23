@@ -1,6 +1,7 @@
 package check
 
 import (
+	"github.com/Gode-Ts/gode-compiler/internal/names"
 	"strings"
 
 	"github.com/Gode-Ts/gode-compiler/internal/syntax"
@@ -20,7 +21,7 @@ func IsHTML(t *Type) bool { return t != nil && t.Kind == KString && t.HTML }
 // reactExports are what the program may import of react and
 // react-dom/server.
 var reactExports = map[string]map[string]bool{
-	"react":            {"ReactNode": true, "ReactElement": true, "JSX": true, "Suspense": true, "CSSProperties": true},
+	"react":            {"ReactNode": true, "ReactElement": true, "JSX": true, "Suspense": true, "CSSProperties": true, "HTMLAttributes": true},
 	"react-dom/server": {"renderToStaticMarkup": true},
 }
 
@@ -47,8 +48,21 @@ func (c *Checker) jsxElement(e *syntax.JSXElement) *Type {
 // jsxAttr checks an attribute of an HTML element.
 func (c *Checker) jsxAttr(e *syntax.JSXElement, a *syntax.JSXAttr) {
 	if a.Spread {
-		c.expr(a.Value, nil)
-		c.errorf(a.Pos, "GODE_SUBSET_001", "spreading attributes on <%s> is not supported; write them out", e.Tag)
+		t := c.expr(a.Value, nil)
+		if t.Kind == KInvalid {
+			return
+		}
+		if !SpreadAttrs(t) {
+			c.errorf(a.Pos, "GODE_SUBSET_001", "spreading attributes on <%s> takes an object type of attributes, strings, numbers, booleans and a style, as React's HTMLAttributes, got %s; write them out", e.Tag, t)
+			return
+		}
+		for _, f := range t.Struct.Fields {
+			for _, o := range e.Attrs {
+				if !o.Spread && o.Name == f.Name {
+					c.errorf(a.Pos, "GODE_SUBSET_001", "%s is both written on <%s> and in the attributes spread on it; leave it out of one", f.Name, e.Tag)
+				}
+			}
+		}
 		return
 	}
 	if a.Value == nil {
@@ -409,4 +423,43 @@ func StyleObject(t *Type) bool {
 		}
 	}
 	return true
+}
+
+// SpreadAttrs reports an object type whose properties <div {...props}>
+// writes as attributes: strings, numbers, booleans, and a style.
+func SpreadAttrs(t *Type) bool {
+	if t.Kind != KStruct || t.Struct.Class != nil || t.Struct.External {
+		return false
+	}
+	for _, f := range t.Struct.Fields {
+		ft := NonNull(f.Type)
+		switch {
+		case f.Name == "style" && (ft == CSSProperties || StyleObject(ft) || StyleRecord(ft) || ft.Kind == KString):
+		case ft.Kind == KString, ft.Kind == KNumber, ft.Kind == KBool:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// htmlAttributesType is React's HTMLAttributes<T>: the attributes any
+// element takes, of the ones gode writes.
+func (c *Checker) htmlAttributesType() *Type {
+	if c.htmlAttributes == nil {
+		str := func(name string) *Field {
+			return &Field{Name: name, GoName: names.Exported(name), Type: String, Optional: true}
+		}
+		fields := []*Field{
+			str("id"), str("className"), str("title"), str("role"), str("lang"), str("dir"),
+			{Name: "hidden", GoName: "Hidden", Type: Bool, Optional: true},
+			{Name: "tabIndex", GoName: "TabIndex", Type: Number, Optional: true},
+			{Name: "style", GoName: "Style", Type: CSSProperties, Optional: true},
+			str("aria-label"), str("aria-labelledby"), str("aria-describedby"), str("aria-hidden"),
+		}
+		st := &Struct{Name: "HTMLAttributes", GoName: "GodeHTMLAttributes", Fields: fields}
+		c.htmlAttributes = &Type{Kind: KStruct, Struct: st}
+		c.Info.Structs = append(c.Info.Structs, st)
+	}
+	return c.htmlAttributes
 }

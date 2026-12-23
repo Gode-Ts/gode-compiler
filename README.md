@@ -193,7 +193,11 @@ Generated Go keeps TypeScript semantics where the languages differ:
   `session.user.id` not null, each part of the chain read as there.
 - `[]` as a property of an object literal of no type (`Response.json({
   ok: true, suggestions: [] })`) is an empty array of unknowns, which
-  infers no type parameter, as TypeScript's `never[]`.
+  infers no type parameter, as TypeScript's `never[]`. `[] as const`
+  (`export const redirects = [] as const`, TypeScript's `readonly []`) is
+  such an array too, which passes as an array of any type.
+- `a || b` of two values that may be null, in a condition (`if (q.from ||
+  q.to)`, `q.from || q.to ? ... : ...`), tests whether either is there.
 - `<`, `<=`, `>` and `>=` on unions of primitives (`number | string`)
   compare as JavaScript does: two strings by their characters, anything
   else as numbers (`Number(s)`), false with NaN.
@@ -263,7 +267,11 @@ Generated Go keeps TypeScript semantics where the languages differ:
   for `save(r): Promise<Row>`), also when it is read from `unknown` (`dep
   as RowStore`, as a DI container gives it). Its methods may throw, as a
   repository over a database does: a service holding the interface as its
-  port catches what they throw.
+  port catches what they throw. A method may take parameters, or give a
+  result, of other types of the same properties as the interface's
+  (`purge(input: { tenantId: string })` for `purge(input:
+  PurgeTenantDataInput)`): Go reads them as the method's, as of the
+  structural ports below.
 - An instance of a class also passes, by its shape, as an object type of
   the program that no class names in `implements`: a port of methods
   (`{ now(): Promise<number> }` of a class whose `now()` returns a number)
@@ -705,7 +713,14 @@ Generated Go keeps TypeScript semantics where the languages differ:
   or a React `CSSProperties`, held as an ordered record, as a function
   `toneStyle(status): CSSProperties` returns it),
   `dangerouslySetInnerHTML`, `<select value>`, `<textarea value>` and void
-  elements follow React. A component is a function of its props, called
+  elements follow React. `<div {...props}>` writes the properties of an
+  object type of attributes (strings, numbers, booleans and a style), as
+  the rest of props of React's `HTMLAttributes<HTMLDivElement>` that a
+  component extends (`id`, `className`, `title`, `role`, `lang`, `dir`,
+  `hidden`, `tabIndex`, `style` and the `aria-label`, `aria-labelledby`,
+  `aria-describedby` and `aria-hidden` of it), those that are there, in
+  the order the type declares them (React's is the order they were
+  passed in); an attribute is either written or spread, not both. A component is a function of its props, called
   where its element is (awaited when async); `c ? a : b`, `a && b`,
   `a || b`, `a ?? b` and arrays are children. Event handlers (`onClick`)
   run in the browser: in a gonext app they go in client components (see
@@ -1272,8 +1287,10 @@ as a script that starts the server under tsx.
   (`params: Promise<{ id: string }>`, which `await` reads), and a
   layout's `children`.
 - `export const metadata: Metadata = { title, description, keywords,
-  robots }` or `export async function generateMetadata(props)`; a page's
-  values override its layouts'. A layout's `title: { template: "%s ·
+  robots, icons }` or `export async function generateMetadata(props)`; a
+  page's values override its layouts'. `icons` is a URL or `{ icon,
+  shortcut, apple }`, written as Next.js does: the shortcut icons, the
+  icons, the apple touch icons, then its `<meta name="«nxt-icon»"/>`. A layout's `title: { template: "%s ·
   Tareas", default: "Tareas" }` applies to the titles below it;
   `{ absolute }` skips the templates.
 - `middleware.ts` (or `proxy.ts`, as Next.js 16 names it) next to `app/`
@@ -1713,7 +1730,12 @@ give a `ResultAsync`, and their callback may return a `Result` or a
 `ResultAsync` (`return errAsync(e)` beside `return r.map(...)`: the two
 join). A `map` callback that returns only `undefined` gives a Result of
 nothing, and one that returns an object literal where the function
-returns `ResultAsync<Summary, E>` returns a `Summary`. `match((user) =>
+returns `ResultAsync<Summary, E>` returns a `Summary`; an `andThen`
+callback there returns a `Result` or `ResultAsync` of a `Summary`, so
+`okAsync({ sent: true as const, token: null })` in one branch and
+`.map(...)` of a string token in another are both of it. A
+`Result<null, E>` (`ResultAsync.fromPromise(Promise.resolve(null), f)`)
+passes as a `Result<T | null, E>`. `match((user) =>
 user, () => null)` gives `User | null` (`undefined`: `User | undefined`).
 `result.asyncAndThen(f)` chains a `Result` into one:
 
@@ -1866,7 +1888,9 @@ const rows = await prisma.$queryRaw<Row[]>`SELECT ... WHERE "tenantId" = ${tenan
 ```
 
 Each call's result has the type Prisma gives it, from its `select`,
-`include`, `omit` and `_count` (a model's row, `| null` of `findFirst`
+`include`, `omit` and `_count` (a model's row, the model's own type,
+`AuditEvent`, of a query of no `select`, `omit` or `include`, so a
+`toRecord(event: AuditEvent)` maps what `findMany()` gives, `| null` of `findFirst`
 and `findUnique`, an array of `findMany`, `{ count }` of the `*Many`
 writes, the keys asked of `aggregate`, `groupBy` and `count`), and
 `Prisma.<Model>GetPayload<{ include: ... }>` names the same type. The

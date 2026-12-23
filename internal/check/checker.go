@@ -751,7 +751,8 @@ type Checker struct {
 	// unionAlias is the named union type being resolved.
 	unionAlias *namedType
 	// errorOptions is ErrorOptions, made when first used.
-	errorOptions *Type
+	errorOptions   *Type
+	htmlAttributes *Type
 	// npmBound are the npm exports bound as module names, by name: module
 	// and export.
 	npmBound map[string]string
@@ -1961,6 +1962,10 @@ func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 		return DateTimeFormatPartTypes
 	case "React.ReactNode", "ReactNode", "JSX.Element", "React.JSX.Element", "React.ReactElement", "ReactElement":
 		return HTML
+	case "React.HTMLAttributes", "HTMLAttributes":
+		// The attributes of any HTML element, its type argument the
+		// element's; <div {...props}> writes them.
+		return c.htmlAttributesType()
 	case "React.CSSProperties", "CSSProperties":
 		// A style: its properties, strings and numbers, in their order.
 		return CSSProperties

@@ -17,7 +17,7 @@ const NextFile = "gode_next.tsx"
 // nextExports lists what each module gives; nextDefaults names a
 // module's default export.
 var nextExports = map[string]map[string]bool{
-	"next":            {"Metadata": true, "NextPage": true, "TemplateString": true},
+	"next":            {"Metadata": true, "NextPage": true, "TemplateString": true, "Icons": true},
 	"next/server":     {"NextRequest": true, "NextResponse": true},
 	"next/navigation": {"notFound": true, "redirect": true, "permanentRedirect": true},
 	"next/headers":    {"cookies": true, "headers": true},
@@ -50,6 +50,15 @@ export type Metadata = {
   description?: string
   keywords?: string[]
   robots?: string
+  icons?: string | Icons
+}
+
+// Icons is metadata.icons of each kind: the head's <link rel="icon">,
+// <link rel="shortcut icon"> and <link rel="apple-touch-icon">.
+export type Icons = {
+  icon?: string
+  shortcut?: string
+  apple?: string
 }
 
 // HeadersInit is what headers are made from: other headers, or an object

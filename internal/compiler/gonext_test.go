@@ -160,7 +160,7 @@ func TestGonextServes(t *testing.T) {
 
 	code, _, home := do("GET", "/", "")
 	expect("home", code == 200 && strings.HasPrefix(home, `<!DOCTYPE html><html lang="es"><head><meta charSet="utf-8"/>`) &&
-		strings.Contains(home, `<title>Tareas</title><meta name="description" content="Gestor de tareas en gonext"/>`) &&
+		strings.Contains(home, `<title>Tareas</title><meta name="description" content="Gestor de tareas en gonext"/><link rel="shortcut icon" href="/favicon.ico"/><link rel="icon" href="/favicon.ico"/><meta name="«nxt-icon»"/>`) &&
 		strings.Contains(home, `<body><nav><a href="/" data-gode-link="">Inicio</a></nav><main><div><h1>Tareas (2)</h1>`) &&
 		strings.Contains(home, `<form action="/_gonext/action/toggle?args=%5B%221%22%5D" method="post">`) &&
 		strings.Contains(home, `<form action="/_gonext/action/createTask" method="post">`), code, home)

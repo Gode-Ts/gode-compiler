@@ -690,6 +690,11 @@ func (s *Schema) payloadOf(m *Model, args *Node, suffix string) string {
 		return "{ " + strings.Join(parts, "; ") + " }"
 	}
 	omit := args.Get("omit")
+	if whole(m, omit, args.Get("include")) {
+		// Of no select, omit or include: the model's own type, which the
+		// program names (a Prisma AuditEvent) to read what it gives.
+		return Prefix + m.Name + suffix
+	}
 	for _, f := range m.Scalars() {
 		if omit.Get(f.Name).on() {
 			continue
@@ -712,4 +717,22 @@ func (s *Schema) payloadOf(m *Model, args *Node, suffix string) string {
 		}
 	}
 	return "{ " + strings.Join(parts, "; ") + " }"
+}
+
+// whole reports a query that gives each scalar of m and no relation: of
+// no omit and no include of m.
+func whole(m *Model, omit, include *Node) bool {
+	for _, f := range m.Scalars() {
+		if omit.Get(f.Name).on() {
+			return false
+		}
+	}
+	if include != nil {
+		for _, k := range include.Keys {
+			if include.Get(k).on() {
+				return false
+			}
+		}
+	}
+	return true
 }

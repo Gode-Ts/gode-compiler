@@ -1,0 +1,4 @@
+anon {}
+named {"occurredAt":{"gte":"2026-01-02T03:04:05.000Z"}}
+named {"occurredAt":{"lte":"2026-01-02T03:04:05.000Z"}}
+anon {"occurredAt":{"gte":"2026-01-02T03:04:05.000Z","lte":"2026-01-02T03:04:05.000Z"}}

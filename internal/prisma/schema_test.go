@@ -109,7 +109,15 @@ func TestClientWrites(t *testing.T) {
 	}
 	inc := &Node{Keys: []string{"include"}, Vals: map[string]*Node{"include": {Keys: []string{"orders"}, Vals: map[string]*Node{"orders": {True: true}}}}}
 	got := s.Payload("Customer", "findFirst", inc, "")
-	if !strings.Contains(got, "orders: ({ id: string; tenantId: string; number: number;") || !strings.HasSuffix(got, " | null") {
+	if !strings.Contains(got, "{ id: string; tenantId: string; email: string;") || !strings.Contains(got, "orders: (Prisma__Order)[]") || !strings.HasSuffix(got, " | null") {
 		t.Errorf("payload: %s", got)
+	}
+	// Of no select, omit or include: the model's own type.
+	if got := s.Payload("Customer", "findMany", nil, ""); got != "(Prisma__Customer)[]" {
+		t.Errorf("whole payload: %s", got)
+	}
+	omit := &Node{Keys: []string{"omit"}, Vals: map[string]*Node{"omit": {Keys: []string{"email"}, Vals: map[string]*Node{"email": {True: true}}}}}
+	if got := s.Payload("Customer", "findMany", omit, ""); strings.Contains(got, "Prisma__Customer") || strings.Contains(got, "email") {
+		t.Errorf("omit payload: %s", got)
 	}
 }

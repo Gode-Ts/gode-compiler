@@ -1,0 +1,6 @@
+<div class="flex  md"><span>Zentra</span></div>
+<div class="flex big md" id="logo" title="The logo" role="img" tabindex="0" aria-label="Zentra"><span>Zentra</span></div>
+<div class="flex  sm" hidden="" style="color:red;padding:4px"><span>X</span></div>
+<section data-x="1">p</section>
+<section data-x="1" id="p" tabindex="-1" aria-label="panel">p</section>
+<section data-x="1" hidden="" aria-label="x &amp; y">p</section>

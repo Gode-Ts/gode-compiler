@@ -198,6 +198,10 @@ func (g *gen) jsxElement(w *jsxWriter, e *syntax.JSXElement) {
 	var last []*syntax.JSXAttr
 	selectValue := ""
 	for _, a := range e.Attrs {
+		if a.Spread {
+			g.jsxSpread(w, a.Value)
+			continue
+		}
 		switch a.Name {
 		case "key", "ref", "suppressHydrationWarning", "suppressContentEditableWarning", "children":
 			if a.Value != nil {
@@ -317,6 +321,58 @@ func (g *gen) jsxAttr(w *jsxWriter, tag string, a *syntax.JSXAttr) {
 		return
 	}
 	g.jsxAttrValue(w, name, a.Name, x, t, booleanish)
+}
+
+// jsxSpread writes the attributes of <div {...props}>: each property
+// that is there, as the attribute of its name.
+func (g *gen) jsxSpread(w *jsxWriter, v syntax.Expr) {
+	t := g.typeOf(v)
+	obj := g.temp()
+	g.line("%s := %s", obj, g.expr(v))
+	w.flush()
+	g.line("if %s != nil {", obj)
+	for _, f := range t.Struct.Fields {
+		ft := f.Type
+		if f.Optional {
+			ft = check.NullableOf(ft)
+		}
+		name := f.Name
+		if n, ok := attrNames[name]; ok {
+			name = n
+		}
+		x := obj + "." + f.GoName
+		booleanish := booleanishAttrs[f.Name] || strings.HasPrefix(f.Name, "aria-") || strings.HasPrefix(f.Name, "data-")
+		if ft.Kind == check.KNullable {
+			w.flush()
+			g.line("if %s != nil {", x)
+			g.jsxSpreadValue(w, name, f.Name, g.narrowTo(x, ft, ft.Elem), ft.Elem, booleanish)
+			w.flush()
+			g.line("}")
+			continue
+		}
+		g.jsxSpreadValue(w, name, f.Name, x, ft, booleanish)
+	}
+	w.flush()
+	g.line("}")
+}
+
+func (g *gen) jsxSpreadValue(w *jsxWriter, name, prop, x string, t *check.Type, booleanish bool) {
+	switch {
+	case prop == "style" && check.StyleObject(t):
+		g.jsxStyleObject(w, x, t)
+		return
+	case prop == "style" && check.StyleRecord(t):
+		g.helper("godeStyleRecord")
+		w.flush()
+		g.line("if css := godeStyleRecord(%s); css != \"\" {", x)
+		w.lit(` style="`)
+		w.code("godeEscHTML(css)")
+		w.lit(`"`)
+		w.flush()
+		g.line("}")
+		return
+	}
+	g.jsxAttrValue(w, name, prop, x, t, booleanish)
 }
 
 func (g *gen) jsxAttrValue(w *jsxWriter, name, prop, x string, t *check.Type, booleanish bool) {

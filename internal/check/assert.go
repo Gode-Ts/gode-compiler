@@ -20,6 +20,11 @@ func (c *Checker) assertExpr(e *syntax.AssertExpr, expected *Type) *Type {
 	}
 	switch e.Op {
 	case "const":
+		if lit, ok := e.X.(*syntax.ArrayLit); ok && expected == nil && len(lit.Elems) == 0 {
+			// [] as const, TypeScript's readonly []: an array of nothing,
+			// which passes as an array of any type.
+			return c.expr(e.X, emptyElem)
+		}
 		if lit, ok := e.X.(*syntax.ArrayLit); ok && expected == nil && len(lit.Elems) >= 2 && (!slices.ContainsFunc(lit.Elems, isDataObject) || c.classList(lit.Elems)) {
 			// A catalog, [{ id: "a", ids: [] }, { id: "b", ids: ["a"] }] as
 			// const, or a list of classes, [AcceptApi, RejectApi] as const:

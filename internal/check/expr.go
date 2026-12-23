@@ -589,7 +589,7 @@ func (c *Checker) binary(e *syntax.BinaryExpr, expected *Type) *Type {
 		if x.Kind == KBool && y.Kind == KBool {
 			return Bool
 		}
-		if c.condCtx[e] && (!Identical(NonNull(x), NonNull(y)) || e.Op == "&&") && x.Kind != KInvalid && y.Kind != KInvalid {
+		if c.condCtx[e] && (!Identical(NonNull(x), NonNull(y)) || e.Op == "&&" || x.Kind == KNullable && y.Kind == KNullable) && x.Kind != KInvalid && y.Kind != KInvalid {
 			// if (cur && cur.length > 2), row.bucket && row.key ? ... :
 			// tested, not kept.
 			c.Info.CondLogic[e] = true
@@ -3281,3 +3281,9 @@ func errorBuiltin(name string) bool {
 // emptyElem is the element type of [] as a property of an object of no
 // type, TypeScript's never[]: an unknown that infers nothing.
 var emptyElem = &Type{Kind: KUnknown}
+
+// EmptyArray reports the type of [] of nothing (emptyElem's), which
+// passes as an array of any type.
+func EmptyArray(t *Type) bool {
+	return t.Kind == KArray && t.Elem == emptyElem
+}

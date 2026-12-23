@@ -272,6 +272,16 @@ func (c *Checker) resultMethod(e *syntax.CallExpr, recv *Type, method string) *T
 				want.Func.Result = v
 			}
 		}
+		if exp := c.resultExpected[e]; method == "andThen" && async && exp != nil && IsResultLike(exp) {
+			// return r.andThen((user) => user ? okAsync({ ... }) : ...) of a
+			// function returning a ResultAsync<Record, E>: the callback
+			// returns a Result or a ResultAsync of a Record.
+			if v, x := ResultValue(exp), ResultError(exp); v != nil && v.Kind != KInvalid && v.Kind != KUnknown && !isNeverT(v) && v.Kind != KVoid && x != nil && x.Kind != KInvalid {
+				r := ResultAsyncOf(v, x)
+				r.Either = true
+				want.Func.Result = r
+			}
+		}
 		ft := c.expr(arg, want)
 		if ft.Kind == KFunc && ft.Func.Result != nil && ft.Func.Result.Kind == KNull && ft.Func.Result.Undef && !ft.Func.Result.Null && method == "map" {
 			// map(() => { push(v); return undefined }): a Result of
@@ -502,7 +512,8 @@ func resultAssignable(src, dst *Type) bool {
 		if sc, dc := classOf(s), classOf(d); sc != nil && dc != nil && s.Kind == KStruct && d.Kind == KStruct && sc.IsA(dc) && dc.Hierarchy() {
 			continue
 		}
-		if d.Kind == KNullable && Identical(s, d.Elem) {
+		if d.Kind == KNullable && (Identical(s, d.Elem) || s.Kind == KNull) {
+			// Result<null> as Result<T | null>: the value, which is none.
 			continue
 		}
 		return false

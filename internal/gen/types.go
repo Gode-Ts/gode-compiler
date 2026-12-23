@@ -274,6 +274,10 @@ func (g *gen) convert(expr string, from, to *check.Type) string {
 		et := g.goType(to.Elem)
 		return fmt.Sprintf("func(v %s) %s {\nreturn godeRecordFrom([]string{%s}, []%s{%s})\n}(%s)", g.goType(from), g.goType(to), strings.Join(keys, ", "), et, strings.Join(vals, ", "), expr)
 	}
+	if check.EmptyArray(from) && check.NonNull(to).Kind == check.KArray && !check.EmptyArray(check.NonNull(to)) {
+		// [] as const as an array of a type: its elements, of none.
+		return g.asFromUnknown("any("+expr+")", to)
+	}
 	if t := check.NonNull(to); from.Kind != check.KNullable && check.AdaptsTo(from, t) {
 		// A class's instance as a port no class implements: its value of
 		// the instance's methods and properties.
@@ -625,6 +629,13 @@ func (g *gen) adapter(ci *check.ClassInfo, st *check.Struct) string {
 					set[f.GoName] = fn
 					continue
 				}
+			}
+			if want := check.NonNull(f.Type); want.Kind == check.KFunc && !check.MethodImplements(m.Method.Type, want.Func) && check.MethodAdapts(m.Method.Type, want.Func) && (!m.Method.Type.Throws || want.Func.Async) {
+				// save(input: { id: string }) for save(input: SaveInput): the
+				// arguments read as the method's, its result as the
+				// interface's.
+				set[f.GoName] = g.adaptMethod(recv, m.Method, want)
+				continue
 			}
 			set[f.GoName] = recv + "." + m.Method.GoName
 			if ft := m.Method.Type; ft.Throws && !ft.Async {

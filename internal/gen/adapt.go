@@ -28,7 +28,11 @@ func (g *gen) adaptClass(from, to *check.Type) string {
 	var fields []string
 	for _, f := range to.Struct.Fields {
 		if m := ci.Method(f.Name); m != nil {
-			fields = append(fields, f.GoName+": "+g.adaptMethod(ci, m, check.NonNull(f.Type)))
+			recv := "v"
+			if ci.Dispatches(m.MemberKey()) {
+				recv = "v.godeSelf.(" + virtName(m) + ")"
+			}
+			fields = append(fields, f.GoName+": "+g.adaptMethod(recv, m, check.NonNull(f.Type)))
 			continue
 		}
 		sf := check.ClassField(ci, f.Name)
@@ -50,7 +54,7 @@ func (g *gen) adaptClass(from, to *check.Type) string {
 
 // adaptMethod is a function of the port's type ft that calls the method m
 // of the instance v.
-func (g *gen) adaptMethod(ci *check.ClassInfo, m *check.FuncInfo, ft *check.Type) string {
+func (g *gen) adaptMethod(recv string, m *check.FuncInfo, ft *check.Type) string {
 	var b strings.Builder
 	var params, args []string
 	if ft.Func.Async {
@@ -65,10 +69,6 @@ func (g *gen) adaptMethod(ci *check.ClassInfo, m *check.FuncInfo, ft *check.Type
 		if i < len(m.Type.Params) {
 			args = append(args, g.shapeConvert(fmt.Sprintf("p%d", i), p, m.Type.Params[i]))
 		}
-	}
-	recv := "v"
-	if ci.Dispatches(m.MemberKey()) {
-		recv = "v.godeSelf.(" + virtName(m) + ")"
 	}
 	call := recv + "." + m.GoName + "(" + strings.Join(args, ", ") + ")"
 	hasErr := m.Type.Async || m.Type.Throws

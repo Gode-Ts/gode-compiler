@@ -1,0 +1,3 @@
+audit {"items":["a","b"],"total":3} purged
+audit {"items":[],"total":0} no tenant t1
+audit {"items":["x"],"total":1} purged
