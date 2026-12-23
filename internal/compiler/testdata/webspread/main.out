@@ -1,0 +1,2 @@
+{"ok":true,"settings":{"methods":["qr"],"alias":"taxi.pago","qrImage":{"bucket":"b","objectKey":"k/qr.png","url":"https://x.test/qr?v=8"}}}
+{"ok":true,"settings":{"methods":[],"alias":"sin.qr","qrImage":null}}

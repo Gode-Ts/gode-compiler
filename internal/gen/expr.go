@@ -189,6 +189,30 @@ func (g *gen) expr(e syntax.Expr) string {
 			g.narrow = true
 			defer func() { g.narrow = saved }()
 			return g.convert(x, g.typeOf(e.X), t)
+		case "complete":
+			// value as Payload, of a Partial<Payload>: each property, a
+			// missing one's zero value.
+			src := g.typeOf(e.X)
+			v := g.temp()
+			g.line("%s := %s", v, g.expr(e.X))
+			set := map[string]string{}
+			for _, f := range t.Struct.Fields {
+				var sf *check.Field
+				for _, h := range src.Struct.Fields {
+					if h.Name == f.Name {
+						sf = h
+					}
+				}
+				x := v + "." + sf.GoName
+				if g.fieldType(src.Struct, sf) != g.fieldType(t.Struct, f) {
+					// An optional property Go holds as a pointer: its
+					// value, as the code checked it is there.
+					g.helper("godeDerefAny")
+					x = "godeDerefAny(" + x + ")"
+				}
+				set[f.GoName] = x
+			}
+			return "&" + strings.TrimPrefix(g.goType(t), "*") + "{" + keyedFields(t.Struct, set) + "}"
 		case "dynamic":
 			return g.asFromUnknown(g.expr(e.X), t)
 		case "adapt":

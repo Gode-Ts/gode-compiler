@@ -282,6 +282,10 @@ func (c *Checker) assertExpr(e *syntax.AssertExpr, expected *Type) *Type {
 			c.errorf(e.Pos, "GODE_SUBSET_001", "an unknown value can be read as %s only when JSON can hold it", t)
 		}
 		c.Info.Asserts[e] = "dynamic"
+	case completes(x, t):
+		// value as Payload, of a Partial<Payload> whose properties the
+		// code checked: the object of each, a missing one's zero value.
+		c.Info.Asserts[e] = "complete"
 	default:
 		c.errorf(e.Pos, "GODE_TYPE_002", "cannot assert %s as %s", x, t)
 		c.Info.Asserts[e] = "same"
@@ -429,4 +433,32 @@ func widenStruct(a, b *Struct) {
 			a.Fields = append(a.Fields, &f)
 		}
 	}
+}
+
+// completes reports whether x as t reads an object of data whose
+// properties are t's, some optional where t's are required, as a
+// Partial<T> as T.
+func completes(x, t *Type) bool {
+	if x.Kind != KStruct || t.Kind != KStruct || !plainData(x.Struct) || !copyable(t.Struct) {
+		return false
+	}
+	some := false
+	for _, g := range x.Struct.Fields {
+		if fieldOf(t.Struct, g.Name) == nil {
+			return false
+		}
+	}
+	for _, f := range t.Struct.Fields {
+		g := fieldOf(x.Struct, f.Name)
+		switch {
+		case g == nil:
+			return false
+		case Identical(g.Type, f.Type) && g.Optional == f.Optional:
+		case g.Optional && !f.Optional && Identical(optionalCore(g.Type), f.Type):
+			some = true
+		default:
+			return false
+		}
+	}
+	return some
 }

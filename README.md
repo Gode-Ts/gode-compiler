@@ -88,7 +88,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
 - `K extends keyof T` and `T[K]` in the program's generic functions and
   methods: a call with a property's name, `prop(s, "size")` or
   `emit("saved", payload)`, makes an instance with `K` that name, where
-  `obj[key]` reads that property and `Events[K]` is its type.
+  `obj[key]` reads that property and `Events[K]` is its type. `T["status"]`
+  of an optional property is its type or `undefined`, and a property
+  `status?: T["status"]` is optional of its type.
 - `x[k](args)` of a class's instance, with `k` a string
   (`logger[level](msg)`): gode holds a union of string literals as a
   string, so the call is of whichever method of the class, or of those it
@@ -176,6 +178,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
 - `user as AppUser` of an object type (`User`, of optional properties)
   that `AppUser` is assignable to reads its properties as `AppUser`'s, as
   TypeScript lets a downcast: a copy, as `JSON.parse(text) as T` gives.
+- `value as Payload` of a `Partial<Payload>` (also of an interface that
+  extends another), after the code checked each property: a copy of
+  the properties, a missing one's zero value.
 - `PropertyKey` is `string | number` (gode has no symbols), also in
   unions with object types; `NonNullable<T>` is `T` without `null` and
   `undefined`.
@@ -650,7 +655,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
   `this.read((db) => db.user.findMany())` of `read<T>(work: (db: Db) =>
   Promise<T>)`, or an object of such callbacks, as `paginate({ count: () =>
   ..., findMany: ({ skip, take }) => ... })`, infers `T` from what the
-  callbacks resolve to; the arrows await the async calls they return.
+  callbacks resolve to; the arrows await the async calls they return. A
+  callback that returns `null` in some branches and one type `T` in the
+  others returns `T | null`.
 - An arrow may take fewer parameters than the function type expected of
   it (`(req) => ...` for `(req: Request, params: P) => Response`); so may
   a named function or a function value, and one returning a value where
@@ -906,7 +913,8 @@ first: the function gets what it resolves to.
 - `{ ...task, status }` written without a type keeps `task`'s type when
   it has every key; a key whose value is an object of other properties
   than that property's (`{ ...settings, qrImage: { ...settings.qrImage,
-  url } }`) makes a new type, the property of the value's.
+  url } }`) makes a new type, the property of the value's; the spread's
+  property a later key replaces need not fit it.
 - An object written without a type may spread a choice of two object
   literals (`{ id, ...(meta.source ? { source: meta.source } : {}) }`):
   the properties of a branch are optional, and set only when it is

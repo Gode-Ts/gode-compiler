@@ -1188,6 +1188,16 @@ func godeBoolNum(b bool) float64 {
 	return 0
 }`},
 
+	"godeDerefAny": {code: `
+// godeDerefAny is *p, or the zero value of a missing one.
+func godeDerefAny[T any](p *T) T {
+	if p == nil {
+		var z T
+		return z
+	}
+	return *p
+}`},
+
 	"godeAnyNum": {deps: []string{"godeNull", "godeToNumber"}, imports: []string{"math", "time"}, code: `
 // godeAnyNum is Number(v) of an unknown: NaN of undefined and of objects,
 // 0 of null and "", a string's number, a date's milliseconds, an array

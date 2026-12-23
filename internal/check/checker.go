@@ -1493,6 +1493,10 @@ func (c *Checker) fields(te *syntax.TypeExpr) []*Field {
 		} else {
 			typ = c.resolveType(f.Type)
 		}
+		if f.Optional && typ.Kind == KNullable && typ.Undef {
+			// status?: T | undefined, as status?: T.
+			typ = typ.Elem
+		}
 		// A property the program never sets is as readonly: an object
 		// with more may be passed as a copy, which need share no writes.
 		unset := c.setFields != nil && c.typeModule == "" && !c.setFields["*"] && !c.setFields[f.Name]
@@ -4977,7 +4981,8 @@ func (c *Checker) indexType(te *syntax.TypeExpr) *Type {
 				if f.Name == key {
 					ft = f.Type
 					if f.Optional {
-						ft = NullableOf(ft)
+						// T | undefined, as TypeScript reads it.
+						ft = UndefOf(ft)
 					}
 				}
 			}
@@ -5003,7 +5008,7 @@ func (c *Checker) indexType(te *syntax.TypeExpr) *Type {
 								ft = c.literalType(f.Value)
 							}
 							if ft != nil && f.Optional {
-								ft = NullableOf(ft)
+								ft = UndefOf(ft)
 							}
 							break
 						}

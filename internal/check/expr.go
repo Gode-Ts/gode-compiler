@@ -2107,13 +2107,21 @@ func (c *Checker) structLiteral(e *syntax.ObjectLit, target *Type) *Type {
 	}
 	set := map[string]bool{}
 	spread := false
-	for _, p := range e.Props {
+	for i, p := range e.Props {
 		if p.Spread && c.litSpread(p.Value, target) {
 			spread = true
 			continue
 		}
 		if p.Spread {
-			if t := c.expr(p.Value, target); !Assignable(t, target) && !spreadFits(t, target) {
+			// The keys written after it replace its: { ...settings,
+			// qrImage: { ...qrImage, url } } takes settings' qrImage not.
+			later := map[string]bool{}
+			for _, q := range e.Props[i+1:] {
+				if !q.Spread && q.KeyExpr == nil {
+					later[q.Key] = true
+				}
+			}
+			if t := c.expr(p.Value, target); !Assignable(t, target) && !spreadFitsBut(t, target, later) {
 				c.want(p.Value, t, target)
 			}
 			spread = true
@@ -2679,6 +2687,14 @@ func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type
 				// return errAsync(e) beside return r.map(...): the
 				// Result of both, as neverthrow's types join them.
 				result = joined
+			} else if orNull := nullOrOne(c.fn.inferred); orNull != nil {
+				// return null beside return record: record | null.
+				result = orNull
+				for i, r := range c.fn.inferred {
+					if r.Kind == KNull || Identical(r, NonNull(orNull)) {
+						c.fn.inferred[i] = orNull
+					}
+				}
 			}
 			for _, r := range c.fn.inferred {
 				if !Identical(r, result) && r.Kind != KInvalid && !isNeverT(r) && !(IsResultLike(r) && IsResultLike(result)) {
@@ -2915,6 +2931,30 @@ func (c *Checker) spreadObject(e *syntax.ObjectLit) (*Type, bool) {
 		set(litField(p.Key, t))
 	}
 	return &Type{Kind: KStruct, Struct: st}, true
+}
+
+// nullOrOne is T | null of returns of null and of one type T besides,
+// nil when they are not.
+func nullOrOne(returns []*Type) *Type {
+	var one *Type
+	null := false
+	for _, r := range returns {
+		switch {
+		case r.Kind == KNull:
+			null = true
+		case r.Kind == KInvalid || isNeverT(r):
+		case r.Kind == KVoid || r.Kind == KNullable:
+			return nil
+		case one == nil:
+			one = r
+		case !Identical(r, one):
+			return nil
+		}
+	}
+	if !null || one == nil {
+		return nil
+	}
+	return NullableOf(one)
 }
 
 // condSpreadType is the object type of a literal of properties and
@@ -3242,11 +3282,20 @@ var NativeErrors = map[string]bool{
 // dst: an object whose properties dst has, of their types, as a
 // Partial<T> of it.
 func spreadFits(src, dst *Type) bool {
+	return spreadFitsBut(src, dst, nil)
+}
+
+// spreadFitsBut is spreadFits of the properties of src other than those
+// of later, which the literal writes after the spread.
+func spreadFitsBut(src, dst *Type, later map[string]bool) bool {
 	src = NonNull(src)
 	if src.Kind != KStruct || dst.Kind != KStruct {
 		return false
 	}
 	for _, f := range src.Struct.Fields {
+		if later[f.Name] {
+			continue
+		}
 		var to *Field
 		for _, g := range dst.Struct.Fields {
 			if g.Name == f.Name {
