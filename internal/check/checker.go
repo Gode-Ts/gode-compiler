@@ -1628,6 +1628,15 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 			}
 			return TupleOf(fn.Func.Params...)
 		}
+		if te.Name == "ConstructorParameters" && len(te.Args) == 1 && c.named[te.Name] == nil {
+			// ConstructorParameters<typeof C>: of a class of the program,
+			// its constructor's, or those of the class it extends.
+			if t := c.ctorParameters(te); t != nil {
+				return t
+			}
+			c.errorf(te.Pos, "GODE_TYPE_001", "ConstructorParameters needs a class of the program with a constructor of 1 to %d parameters, as ConstructorParameters<typeof C>", MaxTuple)
+			return Invalid
+		}
 		if (te.Name == "Pick" || te.Name == "Omit") && len(te.Args) == 2 && c.named[te.Name] == nil {
 			// Pick<User, "id" | "name">: the object type with those
 			// properties, or without them.
@@ -6034,4 +6043,50 @@ func isZodLazy(e syntax.Expr) bool {
 	}
 	m, ok := call.Fn.(*syntax.MemberExpr)
 	return ok && m.Name == "lazy"
+}
+
+// ctorParameters is ConstructorParameters<typeof C> of a class C of the
+// program, its members declared or not yet: the tuple of its
+// constructor's parameters, or nil.
+func (c *Checker) ctorParameters(te *syntax.TypeExpr) *Type {
+	q := te.Args[0]
+	var ci *ClassInfo
+	if q.Kind == syntax.TypeQuery && len(q.Args) == 0 {
+		ci = c.classes[q.Name]
+	}
+	if ci == nil {
+		mark := len(c.diags)
+		x := NonNull(c.resolveType(q))
+		c.diags = c.diags[:mark]
+		if x.Kind != KClassRef || x.Ref == nil {
+			return nil
+		}
+		ci = x.Ref.Class
+		if ci == nil {
+			ci = c.classes[x.Ref.Name]
+		}
+	}
+	for k := ci; k != nil; {
+		var params []*Type
+		switch {
+		case k.Ctor != nil && k.Ctor.Type != nil:
+			params = k.Ctor.Type.Params
+		case k.Decl != nil && k.Decl.Ctor != nil:
+			m := k.Decl.Ctor
+			params = c.signature(m.Pos, m.Name, m.Params, nil, false, false).Params
+		default:
+			// The class it extends, linked or not yet.
+			next := k.Parent
+			if next == nil && k.Decl != nil && k.Decl.Extends != "" {
+				next = c.classes[k.Decl.Extends]
+			}
+			k = next
+			continue
+		}
+		if len(params) == 0 || len(params) > MaxTuple {
+			return nil
+		}
+		return TupleOf(params...)
+	}
+	return nil
 }

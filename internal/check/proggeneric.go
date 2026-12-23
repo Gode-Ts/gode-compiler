@@ -609,9 +609,15 @@ func (c *Checker) hintFromResult(e *syntax.CallExpr, fd *syntax.FuncDecl, bind m
 
 // contextual reports a type an arrow's results need from their context
 // to be typed as it: a union of object types, or one with null, which a
-// literal or null alone does not make.
+// literal or null alone does not make, or an interface of data, or an
+// array of them, which a literal makes only of its own type
+// (rows.map((row) => ({ ... })) where EarningView[] is returned).
 func contextual(t *Type) bool {
-	return IsObjectUnion(t) || IsMixedUnion(t) || t.Kind == KNullable
+	if t.Kind == KArray {
+		t = t.Elem
+	}
+	return IsObjectUnion(t) || IsMixedUnion(t) || t.Kind == KNullable ||
+		t.Kind == KStruct && t.Struct.Name != "" && plainData(t.Struct)
 }
 
 // paramsName reports whether a parameter type of fd names the type

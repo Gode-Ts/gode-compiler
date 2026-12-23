@@ -230,7 +230,7 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 			return c.unify(e.Pos, branch(e.Then, true), otherwise, expected)
 		}
 		if expected == nil {
-			if m := c.mergedDataObjects([]syntax.Expr{e.Then, e.Else}); m != nil {
+			if m := c.mergedDataObjects(condLeaves(e, nil)); m != nil {
 				// cond ? { at: null } : { at: "2026-01-01", by }: objects
 				// of data of different properties, one type of both.
 				expected = m
@@ -3483,6 +3483,19 @@ func (c *Checker) mergedDataObjects(elems []syntax.Expr) *Type {
 		return nil
 	}
 	return settleShape(merged)
+}
+
+// condLeaves adds to out the branches of a ? x : b ? y : z, those of the
+// conditions a branch is, in order.
+func condLeaves(e *syntax.CondExpr, out []syntax.Expr) []syntax.Expr {
+	for _, x := range []syntax.Expr{e.Then, e.Else} {
+		if inner, ok := x.(*syntax.CondExpr); ok {
+			out = condLeaves(inner, out)
+		} else {
+			out = append(out, x)
+		}
+	}
+	return out
 }
 
 // isDataExpr reports whether e is data: a literal, a name, a property of

@@ -149,7 +149,10 @@ Generated Go keeps TypeScript semantics where the languages differ:
   arrow's results tell takes it from the type the call is expected to
   give when that is a union or may be null: `return this.run(() => { ...
   return { status: "updated" } })` where a `Mutation` union is returned,
-  or `... return null` where a `Row | null` is.
+  or `... return null` where a `Row | null` is; so it does when that is an
+  interface of data or an array of them (`return this.withClient(async
+  (c) => rows.map((row) => ({ ... })))` where a `ResultAsync<readonly
+  EarningView[], Error>` is returned).
 - A getter in an object literal, `return { get isRunning() { return
   running }, start() { ... } }` of an interface with `readonly isRunning:
   boolean`: reading the property calls the getter each time, as in
@@ -865,6 +868,10 @@ Generated Go keeps TypeScript semantics where the languages differ:
   of primitives, and its negation narrows to the one other member, until
   the path is assigned. `typeof` of a value that may be missing is
   `"undefined"` then (`"object"` for `null`).
+- `ConstructorParameters<typeof C>` of a class of the program is the tuple
+  of its constructor's parameters, or of the class it extends, as
+  `reason: ConstructorParameters<typeof ContractError>[0]`; as a rest
+  parameter it is not supported.
 - `Parameters<typeof f>` and `ReturnType<typeof f>` of a function of the
   program (not an async one), also of one declared further on or in
   another file whose result is inferred from its body (which may call
@@ -962,7 +969,8 @@ first: the function gets what it resolves to.
   and another a `T`, and `[]` of the other arrays' type. A property `null`
   in one and left out in another is not supported: gode holds one missing
   value of a property. The branches of `cond ? { at: null } : { at: "x" }` are
-  of one such type too.
+  of one such type too, and so are those of a chain, as `a ? {} : b ? {
+  driverId } : { passengerId }`, whose properties are optional.
 - A property `null` of an object literal without a type, `const where = {
   tenantId, publishedAt: null }`, is of the type `null`, as TypeScript
   reads it: the object passes where a `{ publishedAt?: Date | null }` is
