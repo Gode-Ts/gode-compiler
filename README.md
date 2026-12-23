@@ -1492,7 +1492,9 @@ may return a `ResultAsync` where its other returns give a `Result`
 an object's property, its method bound to it, a class's static method,
 a Record's entry, or `undefined`. `Reflect.apply(fn, undefined, [a, b])`
 calls a function held as `unknown` with arguments read as its
-parameters' types (one that does not fit is read through JSON), what it
+parameters' types (an object for an object type sets its properties,
+functions and class instances as they are, as `{ ...context, zentra }`
+to an API handler; one that does not fit is read through JSON), what it
 gives an `unknown`; `await` of a call that gives an `unknown` is what it
 gives. `x instanceof C` also takes a value of an interface a class
 implements (the instance it was made of) and a generic class
@@ -2919,7 +2921,10 @@ without I/O. npm code has the timers (`setTimeout`, `setInterval`,
 runs them, in order of their time, until its promise settles, without
 waiting (bcryptjs's `hash` and `compare` work in steps of `setTimeout`).
 It has `URL` and `URLSearchParams` (parsed by Go's `net/url`, as the WHATWG
-URL standard writes them) and `Intl` for `en` and `es`: `NumberFormat`,
+URL standard writes them) and `Intl`: `NumberFormat` and
+`toLocaleString` as the program's own write numbers, of the locales of
+Node's ICU (`es-UY`'s `$ 1.235` and `46%`, so a client component rendered
+on the server shows what the browser renders); for `en` and `es`,
 `DateTimeFormat` (the time zones of the system's tzdata; `dateStyle` and
 `timeStyle` with the patterns, month names and 12- or 24-hour clock of
 the locale's region, as `es-UY` writes `23/12/26, 2:31 p. m.`, so a page

@@ -1021,3 +1021,30 @@ func TestGonextEventStream(t *testing.T) {
 		t.Errorf("cancel did not run: %s", state)
 	}
 }
+
+// A client component renders on the server with numbers as Node's ICU
+// writes them in its locale, as the browser then does: else React finds
+// other text where it hydrates.
+func TestGonextIntlIsland(t *testing.T) {
+	result := compiler.CompileDir("testdata/gonext-intl-island/src", config.Default().WithPackage("main").WithFramework("gonext"))
+	if result.Diagnostics.HasErrors() {
+		t.Fatalf("diagnostics:\n%s", result.Diagnostics.String())
+	}
+	root, _ := filepath.Abs("testdata/gonext-intl-island")
+	ssr, browser, err := npm.ClientBundles(result.Client, result.ClientActions, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := serveGonext(t, result, map[string][]byte{gen.ClientSSR: ssr, gen.ClientJS: browser}, t.TempDir())
+	resp, err := http.Get(base + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	// As Node: ["$ 1.235","46%","-1.234,50 €","1,234,567.891","98.765,4","$ 0"].
+	want := "$\u00a01.235 | 46% | -1.234,50\u00a0€ | 1,234,567.891 | 98.765,4 | $\u00a00"
+	if !strings.Contains(string(b), want) {
+		t.Errorf("page:\n%s\nwant %q", b, want)
+	}
+}

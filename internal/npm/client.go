@@ -306,7 +306,7 @@ function props(json, slots) {
       continue;
     }
     const v = p[name];
-    if (typeof v === "string") p[name] = v.indexOf("<") < 0 ? unescapeHTML(v) : createElement("gode-slot", { style: { display: "contents" }, dangerouslySetInnerHTML: { __html: v } });
+    if (typeof v === "string") p[name] = v.indexOf("<") < 0 ? unescapeHTML(v) : createElement("gode-slot", { style: { display: "contents" }, dangerouslySetInnerHTML: { __html: v }, suppressHydrationWarning: true });
     else if (v !== null && typeof v === "object" && Array.isArray(v.$t)) p[name] = v.$t.length === 1 ? toReact(v.$t[0], undefined) : v.$t.map(toReact);
   }
   return p;
@@ -323,7 +323,11 @@ function toReact(n, key) {
   }
   const p = htmlProps(n.t, n.a);
   p.key = key;
-  if (n.h) p.dangerouslySetInnerHTML = { __html: n.h };
+  if (n.h) {
+    // The server's HTML stays as it is: React is not to warn of it.
+    p.dangerouslySetInnerHTML = { __html: n.h };
+    p.suppressHydrationWarning = true;
+  }
   return createElement(n.t, p, ...(n.c ? n.c.map(toReact) : []));
 }
 const htmlNames = { class: "className", for: "htmlFor", tabindex: "tabIndex", readonly: "readOnly", maxlength: "maxLength",

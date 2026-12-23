@@ -7,7 +7,7 @@ package gen
 // cases they cover, the time zone Go's. Intl.Locale is left out, as code
 // tests for it.
 func init() {
-	helperDefs["godeJSIntl"] = helperDef{imports: []string{"os", "time", "github.com/dop251/goja"}, code: `
+	helperDefs["godeJSIntl"] = helperDef{imports: []string{"os", "time", "github.com/dop251/goja"}, deps: []string{"godeNumFormat"}, code: `
 // godeJSIntlInstall sets Intl on vm.
 func godeJSIntlInstall(vm *goja.Runtime) error {
 	zone := os.Getenv("TZ")
@@ -26,14 +26,20 @@ func godeJSIntlInstall(vm *goja.Runtime) error {
 		_, off := time.UnixMilli(int64(ms)).In(loc).Zone()
 		return float64(off) / 60
 	})
+	// Numbers as the program's own toLocaleString writes them, of the
+	// locales of Node's ICU.
+	vm.Set("__godeNumFormat", func(x float64, locales []string, style, currency string, minFD, maxFD, minInt, minSig, maxSig, grouping int) string {
+		return godeNumFormat(x, locales, godeNumOpts{Style: style, Currency: currency, MinFD: minFD, MaxFD: maxFD, MinInt: minInt, MinSig: minSig, MaxSig: maxSig, Grouping: grouping})
+	})
 	_, err := vm.RunScript("gode_intl.js", godeJSIntlShim)
 	return err
 }
 
 const godeJSIntlShim = ` + "`" + `(function () {
-  var g = globalThis, defaultZone = g.__godeTimeZone, zoneOffset = g.__godeZoneOffset;
+  var g = globalThis, defaultZone = g.__godeTimeZone, zoneOffset = g.__godeZoneOffset, numFormat = g.__godeNumFormat;
   delete g.__godeTimeZone;
   delete g.__godeZoneOffset;
+  delete g.__godeNumFormat;
   if (typeof g.Intl === "object") return;
   function pick(locales) {
     var l = Array.isArray(locales) ? locales[0] : locales;
@@ -132,6 +138,7 @@ const godeJSIntlShim = ` + "`" + `(function () {
   function NumberFormat(locales, options) {
     if (!(this instanceof NumberFormat)) return new NumberFormat(locales, options);
     this._locale = pick(locales);
+    this._locales = locales;
     this._o = options || {};
   }
   NumberFormat.prototype.resolvedOptions = function () {
@@ -140,8 +147,16 @@ const godeJSIntlShim = ` + "`" + `(function () {
       minimumIntegerDigits: 1, minimumFractionDigits: o.minimumFractionDigits === undefined ? 0 : o.minimumFractionDigits,
       maximumFractionDigits: o.maximumFractionDigits === undefined ? 3 : o.maximumFractionDigits, useGrouping: o.useGrouping !== false };
   };
+  function unset(v) { return v === undefined ? -1 : Number(v); }
   NumberFormat.prototype.format = function (n) {
     n = Number(n);
+    var o = this._o;
+    if (numFormat && (o.style === undefined || o.style === "decimal" || o.style === "percent" || o.style === "currency")) {
+      return numFormat(n, supported(this._locales), o.style || "decimal", o.currency ? String(o.currency) : "",
+        unset(o.minimumFractionDigits), unset(o.maximumFractionDigits), unset(o.minimumIntegerDigits),
+        unset(o.minimumSignificantDigits), unset(o.maximumSignificantDigits),
+        o.useGrouping === undefined ? 0 : o.useGrouping === false ? 2 : 1);
+    }
     if (!isFinite(n)) return isNaN(n) ? "NaN" : (n < 0 ? "-∞" : "∞");
     var o = this._o, es = lang(this._locale) === "es";
     var pct = o.style === "percent";
@@ -164,6 +179,10 @@ const godeJSIntlShim = ` + "`" + `(function () {
     return (neg ? "-" : "") + out;
   };
   NumberFormat.prototype.formatToParts = function (n) { return [{ type: "integer", value: this.format(n) }]; };
+  if (numFormat) {
+    // goja's own ignores the locale.
+    Number.prototype.toLocaleString = function (locales, options) { return new NumberFormat(locales, options).format(Number(this)); };
+  }
   NumberFormat.supportedLocalesOf = supported;
 
   function DateTimeFormat(locales, options) {

@@ -264,7 +264,14 @@ func (g *gen) resultObject(expr string, from, to *check.Type) string {
 			if f.Name == "error" {
 				field = "r.e"
 			}
-			fmt.Fprintf(&b, "if %s {\no.%s = %s\n}\n", cond, f.GoName, g.convert(g.fromAny(field, t), t, slot))
+			value := g.fromAny(field, t)
+			if t.Kind == check.KNull {
+				// A Result<null>: its value is null, nothing to read (a
+				// statement convert writes would land outside this
+				// function).
+				value = "nil"
+			}
+			fmt.Fprintf(&b, "if %s {\no.%s = %s\n}\n", cond, f.GoName, g.convert(value, t, slot))
 		case "isOk":
 			fmt.Fprintf(&b, "o.%s = func() bool { return r.ok }\n", f.GoName)
 		case "isErr":

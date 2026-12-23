@@ -59,7 +59,7 @@ func godeGetProp(v any, key string) any {
 	return nil
 }`}
 
-	helperDefs["godeDynCall"] = helperDef{imports: []string{"context", "encoding/json", "reflect"}, deps: []string{"godeNamedError"}, code: `
+	helperDefs["godeDynCall"] = helperDef{imports: []string{"context", "encoding/json", "reflect", "strings"}, deps: []string{"godeNamedError", "godeNull"}, code: `
 var (
 	godeCtxType = reflect.TypeOf((*context.Context)(nil)).Elem()
 	godeErrType = reflect.TypeOf((*error)(nil)).Elem()
@@ -114,7 +114,8 @@ func godeDynCall(ctx context.Context, fn any, args []any) (any, error) {
 
 // godeValueAs is a, an argument of any type, as a value of t: itself when
 // it is one, a number or string converted, a function called through
-// godeDynCall, else what JSON makes of it; t's zero value for undefined.
+// godeDynCall, an object's struct of its keys each as its field's type,
+// else what JSON makes of it; t's zero value for undefined.
 func godeValueAs(a any, t reflect.Type) reflect.Value {
 	if a == nil {
 		return reflect.Zero(t)
@@ -134,11 +135,69 @@ func godeValueAs(a any, t reflect.Type) reflect.Value {
 		p.Elem().Set(av)
 		return p
 	}
+	if r, ok := a.(interface {
+		GetAny(string) any
+		HasAny(string) bool
+	}); ok {
+		// An object for a struct: its keys, functions and class instances
+		// as they are, which JSON would lose ({ ...context, zentra }).
+		st := t
+		if st.Kind() == reflect.Pointer {
+			st = st.Elem()
+		}
+		if st.Kind() == reflect.Struct {
+			p := reflect.New(st)
+			godeFillStruct(p.Elem(), r)
+			if t.Kind() == reflect.Pointer {
+				return p
+			}
+			return p.Elem()
+		}
+	}
 	v := reflect.New(t)
 	if data, err := json.Marshal(a); err == nil {
 		_ = json.Unmarshal(data, v.Interface())
 	}
 	return v.Elem()
+}
+
+// godeFillStruct sets the fields of the struct v that the object r has a
+// key of, each to its value as the field's type; those of an embedded
+// struct too.
+func godeFillStruct(v reflect.Value, r interface {
+	GetAny(string) any
+	HasAny(string) bool
+}) {
+	st := v.Type()
+	for i := 0; i < st.NumField(); i++ {
+		f, fv := st.Field(i), v.Field(i)
+		if !fv.CanSet() {
+			continue
+		}
+		if f.Anonymous {
+			switch {
+			case f.Type.Kind() == reflect.Struct:
+				godeFillStruct(fv, r)
+			case f.Type.Kind() == reflect.Pointer && f.Type.Elem().Kind() == reflect.Struct:
+				p := reflect.New(f.Type.Elem())
+				godeFillStruct(p.Elem(), r)
+				fv.Set(p)
+			}
+			continue
+		}
+		key, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if k := f.Tag.Get("godekey"); k != "" {
+			key = k
+		}
+		if key == "" || key == "-" || !r.HasAny(key) {
+			continue
+		}
+		x := r.GetAny(key)
+		if x == nil || x == godeNull {
+			continue
+		}
+		fv.Set(godeValueAs(x, f.Type))
+	}
 }
 
 // godeFuncValue is the function src as a function of type ft: a call of
