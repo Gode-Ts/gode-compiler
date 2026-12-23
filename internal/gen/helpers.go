@@ -1855,10 +1855,42 @@ func godeHasProp(v any, key string) bool {
 		return true
 	}
 	// A method of the instance, as "execute" in handler.
-	return key != "" && rv.MethodByName(strings.ToUpper(key[:1])+key[1:]).IsValid()
+	return godeMethodByKey(rv, key).IsValid()
 }`},
 
 	"godeObjectAs": {imports: []string{"reflect", "strings"}, code: `
+// godeMethodByKey is the method of rv a property key names: key with its
+// first letter up, or, as gode names $disconnect and getId, the method
+// whose name is key's letters and digits, case aside.
+func godeMethodByKey(rv reflect.Value, key string) reflect.Value {
+	if key == "" {
+		return reflect.Value{}
+	}
+	if m := rv.MethodByName(strings.ToUpper(key[:1]) + key[1:]); m.IsValid() {
+		return m
+	}
+	// A class names $disconnect Sdisconnect.
+	strip := func(dollar rune) string {
+		return strings.Map(func(r rune) rune {
+			switch r {
+			case '$':
+				return dollar
+			case '_', '-':
+				return -1
+			}
+			return r
+		}, key)
+	}
+	plain, dollar := strip(-1), strip('s')
+	t := rv.Type()
+	for i := 0; i < t.NumMethod(); i++ {
+		if n := t.Method(i).Name; strings.EqualFold(n, plain) || strings.EqualFold(n, dollar) {
+			return rv.Method(i)
+		}
+	}
+	return reflect.Value{}
+}
+
 // godeObjectAs is v, an object of another type, as a *T of the
 // properties T names that v has, of their types; nil if v is not an
 // object.
@@ -1893,7 +1925,7 @@ func godeObjectAs[T any](v any) *T {
 			// A method of the instance, as toPrimitives of a class:
 			// called with what the field's function takes, its results
 			// read as the field's.
-			if m := rv.MethodByName(strings.ToUpper(key[:1]) + key[1:]); m.IsValid() && godeFuncFits(m.Type(), f.Type) {
+			if m := godeMethodByKey(rv, key); m.IsValid() && godeFuncFits(m.Type(), f.Type) {
 				ft := f.Type
 				dst.Field(i).Set(reflect.MakeFunc(ft, func(args []reflect.Value) []reflect.Value {
 					res := m.Call(args)
@@ -1982,6 +2014,17 @@ func godeIndexRef[T any](xs []T, i float64) T {
 	return zero
 }`},
 
+	"godeAggregateError": {code: `
+// godeAggregateError is an AggregateError: a message, and the errors it
+// gathers.
+type godeAggregateError struct {
+	errs any
+	msg  string
+}
+
+func (e *godeAggregateError) Error() string       { return e.msg }
+func (e *godeAggregateError) GodeErrName() string { return "AggregateError" }
+`},
 	"godeGlobalOf": {imports: []string{"reflect", "sync"}, code: `
 // godeGlobals are the objects globalThis as T gives: one of each type
 // for the process, which keeps what the program sets on it.

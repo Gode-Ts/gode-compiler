@@ -1158,6 +1158,12 @@ func (g *gen) arrayMethod(e *syntax.CallExpr, recvType *check.Type, method strin
 		// A guard narrows the elements: unknown ones to a primitive,
 		// nullable ones to their type.
 		switch to := g.typeOf(e).Elem; {
+		case elem.Kind == check.KUnknown && to.Kind != check.KUnknown && check.AsFromUnknown(to):
+			// Each read as the guard's object type; the same object
+			// twice, as the same one, as a Set of them tells.
+			g.use("reflect")
+			gt := g.goType(to)
+			return fmt.Sprintf("func(xs []any) []%s {\nout := make([]%s, len(xs))\nsame := map[any]%s{}\nfor i, v := range xs {\nkeyed := reflect.ValueOf(v).Kind() == reflect.Pointer\nif keyed {\nif o, ok := same[v]; ok {\nout[i] = o\ncontinue\n}\n}\nout[i] = %s\nif keyed {\nsame[v] = out[i]\n}\n}\nreturn out\n}(%s)", gt, gt, gt, g.asFromUnknown("v", to), out)
 		case elem.Kind == check.KUnknown && to.Kind != check.KUnknown:
 			g.helper("godeAssertAll")
 			return fmt.Sprintf("godeAssertAll[%s](%s)", g.goType(to), out)

@@ -46,7 +46,7 @@ func godeGetProp(v any, key string) any {
 		}
 		return fv.Interface()
 	}
-	if m := rv.MethodByName(strings.ToUpper(key[:1]) + key[1:]); m.IsValid() {
+	if m := godeMethodByKey(rv, key); m.IsValid() {
 		return m.Interface()
 	}
 	return nil

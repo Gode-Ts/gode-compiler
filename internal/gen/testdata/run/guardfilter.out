@@ -1,0 +1,5 @@
+n1,n2
+disconnected shared
+disconnected audit
+2
+AggregateError: Failed to disconnect 1 registered database client(s)

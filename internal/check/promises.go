@@ -24,6 +24,54 @@ type PromiseAllInfo struct {
 	// different types: a tuple of them, each call's result its own.
 	Tuple  *Type
 	Shared bool
+	// Settled is Promise.allSettled's: each a PromiseSettledResult of its
+	// call, of the union Settled names, run one after another.
+	Settled *Type
+}
+
+// promiseAllSettled is await Promise.allSettled(...) of [f(), g()] or
+// xs.map(...): an array of PromiseSettledResult<T>, { status:
+// "fulfilled", value } or { status: "rejected", reason }, of each.
+func (c *Checker) promiseAllSettled(call *syntax.CallExpr) *Type {
+	t := c.promiseAllAs(call, false)
+	info := c.Info.PromiseAll[call]
+	if t.Kind == KInvalid || info == nil {
+		return Invalid
+	}
+	if info.Tuple != nil {
+		c.errorf(call.Pos, "GODE_SUBSET_001", "Promise.allSettled of results of different types is not supported")
+		return Invalid
+	}
+	info.Shared = true
+	info.Settled = c.settledType(info.Result)
+	out := ArrayOf(info.Settled)
+	c.Info.Types[call] = out
+	return out
+}
+
+// settledType is PromiseSettledResult<T>: one union for each T.
+func (c *Checker) settledType(t *Type) *Type {
+	key := t.String()
+	if c.settledTypes == nil {
+		c.settledTypes = map[string]*Type{}
+	}
+	if u := c.settledTypes[key]; u != nil {
+		return u
+	}
+	status := func(lit string) *Field {
+		return &Field{Name: "status", GoName: "Status", Type: String, Literal: lit}
+	}
+	ful := &Struct{Fields: []*Field{status("fulfilled")}}
+	if t.Kind != KVoid {
+		ful.Fields = append(ful.Fields, &Field{Name: "value", GoName: "Value", Type: t})
+	}
+	rej := &Struct{Fields: []*Field{status("rejected"), {Name: "reason", GoName: "Reason", Type: ErrorT}}}
+	saved := c.unionName
+	c.unionName = "PromiseSettled"
+	u := c.newUnion(syntax.Pos{}, []*Type{{Kind: KStruct, Struct: ful}, {Kind: KStruct, Struct: rej}})
+	c.unionName = saved
+	c.settledTypes[key] = u
+	return u
 }
 
 func (c *Checker) promiseAll(call *syntax.CallExpr) *Type {

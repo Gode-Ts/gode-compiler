@@ -343,6 +343,20 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 			return c.dateFormatType()
 		}
 
+		if e.Name == "AggregateError" && c.scope.lookup("AggregateError") == nil {
+			// new AggregateError(errors, message): an Error of the name,
+			// holding the errors.
+			if len(e.Args) != 2 {
+				c.errorf(e.Pos, "GODE_TYPE_002", "new AggregateError takes the errors and a message")
+				c.args(e.Args)
+				return ErrorT
+			}
+			if t := c.expr(e.Args[0], nil); t.Kind != KArray && t.Kind != KInvalid {
+				c.errorf(e.Args[0].ExprPos(), "GODE_TYPE_002", "new AggregateError takes an array of the errors, got %s", t)
+			}
+			c.want(e.Args[1], c.expr(e.Args[1], String), String)
+			return ErrorT
+		}
 		if e.Name != "Error" && !NativeErrors[e.Name] {
 			c.errorf(e.Pos, "GODE_SUBSET_001", "new %s is not supported; only new Error(message) and new Date(...)", e.Name)
 			return Invalid
@@ -369,6 +383,12 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 				c.errorf(e.Pos, "GODE_SUBSET_001", "await is only valid inside async functions")
 			}
 			return c.promiseAll(call)
+		}
+		if ok && isPromiseAllSettled(call.Fn) {
+			if c.fn == nil || !c.fn.async {
+				c.errorf(e.Pos, "GODE_SUBSET_001", "await is only valid inside async functions")
+			}
+			return c.promiseAllSettled(call)
 		}
 		if ok {
 			if m, isMember := call.Fn.(*syntax.MemberExpr); isMember && m.Name == "resolve" {

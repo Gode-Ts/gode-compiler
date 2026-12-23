@@ -196,6 +196,12 @@ Generated Go keeps TypeScript semantics where the languages differ:
   infers no type parameter, as TypeScript's `never[]`. `[] as const`
   (`export const redirects = [] as const`, TypeScript's `readonly []`) is
   such an array too, which passes as an array of any type.
+- `xs.filter(isClient)` of an `unknown[]`, `isClient` a guard to an object
+  type, a Record or an array, reads each element kept as that type; an
+  object of methods, as `{ $disconnect(): Promise<void> }`, of an instance
+  of a class that has them, the same instance giving the same object.
+  `"$disconnect" in value` and `value.$disconnect` of an `unknown` find
+  such methods too.
 - `v === "low"` of an `unknown`, a variable or a property
   (`candidate.runtimeMode === "local" || candidate.runtimeMode ===
   "remote"`), makes it that string where it holds, and `||` of such
@@ -863,6 +869,12 @@ first: the function gets what it resolves to.
   A call that gives a `ResultAsync`, as `bus.execute<T>(...)`, is one of
   them too, read as `await` reads it, as its `Result`; such calls run one
   after another, as they hold their `Result` already.
+  `await Promise.allSettled(xs.map(...))` and of `[f(a), f(b)]` of one
+  type run the calls one after another, each giving its
+  `{ status: "fulfilled", value }` or `{ status: "rejected", reason }`,
+  `reason` an `Error`, narrowed by `status`. `new AggregateError(errors,
+  message)` is an `Error` named `AggregateError`; its `errors` cannot be
+  read back yet.
   A callback that changes what it does not declare (assigns it, pushes to
   it, calls a method or a function value) runs on one element after
   another instead, in order, where Node interleaves them at each await.

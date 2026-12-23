@@ -757,6 +757,7 @@ type Checker struct {
 	errorOptions   *Type
 	htmlAttributes *Type
 	globalShapes   map[*Struct]*Type
+	settledTypes   map[string]*Type
 	// npmBound are the npm exports bound as module names, by name: module
 	// and export.
 	npmBound map[string]string
@@ -3361,6 +3362,16 @@ func (c *Checker) parallelVar(v *syntax.VarStmt) {
 	}
 	c.Info.Defs[v] = syms
 	c.Info.Parallel[v] = true
+}
+
+// isPromiseAllSettled reports Promise.allSettled.
+func isPromiseAllSettled(fn syntax.Expr) bool {
+	m, ok := fn.(*syntax.MemberExpr)
+	if !ok || m.Name != "allSettled" {
+		return false
+	}
+	id, ok := m.X.(*syntax.Ident)
+	return ok && id.Name == "Promise"
 }
 
 func isPromiseAll(fn syntax.Expr) bool {

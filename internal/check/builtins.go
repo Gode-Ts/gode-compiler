@@ -958,6 +958,10 @@ func (c *Checker) guardedElem(e *syntax.CallExpr, elem *Type) *Type {
 	switch {
 	case elem.Kind == KUnknown && (gt.Kind == KString || gt.Kind == KNumber || gt.Kind == KBool):
 		return gt
+	case elem.Kind == KUnknown && len(elem.Members) == 0 && AsFromUnknown(gt) && gt.Kind != KCtor:
+		// xs.filter(isDisconnectable), of unknown[]: each read as the
+		// guard's type, a Record, an array or an object type.
+		return gt
 	case elem.Kind == KNullable && gt.Kind != KNull && gt.Kind != KNullable && Assignable(gt, elem.Elem):
 		return elem.Elem
 	}

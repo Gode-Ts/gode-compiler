@@ -1336,6 +1336,11 @@ func (g *gen) errorValue(e syntax.Expr) string {
 		// throw new HttpError(...)
 		return g.convert(g.expr(e), g.typeOf(e), check.ErrorT)
 	}
+	if ne, ok := e.(*syntax.NewExpr); ok && ne.Name == "AggregateError" && g.info.News[ne] == nil && len(ne.Args) == 2 {
+		// new AggregateError(errors, message).
+		g.helper("godeAggregateError")
+		return fmt.Sprintf("&godeAggregateError{errs: %s, msg: %s}", g.expr(ne.Args[0]), g.expr(ne.Args[1]))
+	}
 	if ne, ok := e.(*syntax.NewExpr); ok && len(ne.Args) == 2 {
 		// new Error(message, { cause }): an error with its cause.
 		g.helper("godeCausedError")

@@ -11,6 +11,9 @@ import (
 // after another when they share state. It returns the array of results,
 // or "" when they are void.
 func (g *gen) promiseAll(pa *check.PromiseAllInfo) string {
+	if pa.Settled != nil {
+		return g.promiseAllSettled(pa)
+	}
 	void := pa.Result.Kind == check.KVoid
 	res := ""
 	if !void {
@@ -203,5 +206,71 @@ func (g *gen) promiseAllTuple(pa *check.PromiseAllInfo, shared bool, group, gctx
 	}
 	res := g.temp()
 	g.line("%s := %s", res, g.tupleLit(vals, pa.Tuple))
+	return res
+}
+
+// promiseAllSettled writes await Promise.allSettled(...): the calls, or
+// the callback on each element, one after another, each giving its
+// { status: "fulfilled", value } or { status: "rejected", reason }.
+func (g *gen) promiseAllSettled(pa *check.PromiseAllInfo) string {
+	void := pa.Result.Kind == check.KVoid
+	ful, rej := pa.Settled.Members[0], pa.Settled.Members[1]
+	res := g.temp()
+	settle := func(v string) {
+		// v is the call's value, "" when it gives none.
+		g.line("if err != nil {")
+		g.line("%s = append(%s, &%s{Status: \"rejected\", Reason: err})", res, res, rej.Struct.GoName)
+		g.line("} else {")
+		if v == "" {
+			g.line("%s = append(%s, &%s{Status: \"fulfilled\"})", res, res, ful.Struct.GoName)
+		} else {
+			g.line("%s = append(%s, &%s{Status: \"fulfilled\", Value: %s})", res, res, ful.Struct.GoName, v)
+		}
+		g.line("}")
+	}
+	g.line("%s := %s{}", res, g.goType(check.ArrayOf(pa.Settled)))
+	if pa.Arrow == nil {
+		for _, ec := range pa.Calls {
+			call, args := g.callParts(ec)
+			g.line("{")
+			if void {
+				g.line("err := %s(%s)", call, args)
+				settle("")
+			} else {
+				g.line("v, err := %s(%s)", call, args)
+				settle("v")
+			}
+			g.line("}")
+		}
+		return res
+	}
+	xs := g.temp()
+	g.line("%s := %s", xs, g.expr(pa.Array))
+	ft := g.info.Arrows[pa.Arrow].Type
+	fv := g.temp()
+	g.line("%s := %s", fv, g.arrow(pa.Arrow, &check.Func{Params: []*check.Type{pa.Elem, check.Number}, Result: pa.Result, Async: ft.Async, Throws: ft.Throws}))
+	i, x := g.temp(), g.temp()
+	call := fmt.Sprintf("%s(%s, float64(%s))", fv, x, i)
+	if ft.Async {
+		call = fmt.Sprintf("%s(%s, %s, float64(%s))", fv, g.fn.ctx, x, i)
+	}
+	g.line("for %s, %s := range %s {", i, x, xs)
+	switch {
+	case !ft.Async && !ft.Throws && void:
+		g.line("%s", call)
+		g.line("var err error")
+		settle("")
+	case !ft.Async && !ft.Throws:
+		g.line("v := %s", call)
+		g.line("var err error")
+		settle("v")
+	case void:
+		g.line("err := %s", call)
+		settle("")
+	default:
+		g.line("v, err := %s", call)
+		settle("v")
+	}
+	g.line("}")
 	return res
 }
