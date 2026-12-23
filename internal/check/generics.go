@@ -429,7 +429,7 @@ func mentionsVar(t *syntax.TypeExpr, vars map[string]bool) bool {
 // infer binds the type parameters in te, the declared type of a
 // parameter, from t, the type of its argument.
 func (c *Checker) infer(pos syntax.Pos, te *syntax.TypeExpr, t *Type, bind map[string]*Type, vars map[string]bool) {
-	if te == nil || t == nil || t.Kind == KInvalid || t.Kind == KNull || !mentionsVar(te, vars) {
+	if te == nil || t == nil || t.Kind == KInvalid || t.Kind == KNull || t == emptyElem || !mentionsVar(te, vars) {
 		return
 	}
 	switch te.Kind {

@@ -1919,6 +1919,17 @@ func (g *gen) inOp(e *syntax.BinaryExpr) string {
 		return fmt.Sprintf("godeRecordHas(%s, %s)", v[1], g.strOf(v[0], g.typeOf(e.X)))
 	}
 	name := e.X.(*syntax.StringLit).Value
+	if ot.Kind == check.KError {
+		switch name {
+		case "message", "name", "stack":
+			return "(" + v[1] + " != nil)"
+		case "cause":
+			g.helper("godeErrCause")
+			return "(godeErrCause(" + v[1] + ") != nil)"
+		}
+		g.helper("godeHasProp")
+		return fmt.Sprintf("godeHasProp(%s, %q)", v[1], name)
+	}
 	if ot.Kind == check.KUnknown {
 		g.helper("godeHasProp")
 		return fmt.Sprintf("godeHasProp(%s, %q)", v[1], name)

@@ -3726,7 +3726,7 @@ func (c *Checker) narrowing(cond syntax.Expr, want bool) []*Symbol {
 		if want && e.Optional {
 			// x?.y holds: x is there, and so is x.y.
 			syms := c.narrowing(e.X, true)
-			if key, t := PathKey(e.X), c.Info.Types[e]; key != "" && t != nil && t.Kind == KNullable {
+			if key, t := chainKey(e.X), c.Info.Types[e]; key != "" && t != nil && t.Kind == KNullable {
 				path := key + "." + e.Name
 				syms = append(syms, &Symbol{Name: path, Kind: SymLocal, Type: t.Elem, NarrowedFrom: &Symbol{Name: path, Kind: SymLocal, Type: t}})
 			}
@@ -3812,7 +3812,9 @@ func (c *Checker) narrowing(cond syntax.Expr, want bool) []*Symbol {
 			}
 			// "execute" in value, of an unknown value: value.execute is
 			// there, an unknown, as TypeScript reads it.
-			if key, t := PathKey(e.Y), c.Info.Types[e.Y]; key != "" && t != nil && t.Kind == KUnknown {
+			if key, t := PathKey(e.Y), c.Info.Types[e.Y]; key != "" && t != nil && (t.Kind == KUnknown || t.Kind == KError && !errorBuiltin(lit.Value)) {
+				// "status" in error, of an Error: error.status is there,
+				// an unknown, read off the error's class.
 				return []*Symbol{{Name: key + "." + lit.Value, Kind: SymLocal, Type: Unknown, InKey: true}}
 			}
 		}
@@ -4515,6 +4517,18 @@ func PathKey(e syntax.Expr) string {
 		}
 	}
 	return ""
+}
+
+// chainKey is PathKey of an optional chain that holds, a?.b?.c: once it
+// is there, so is each part, read as a.b.c.
+func chainKey(e syntax.Expr) string {
+	if m, ok := e.(*syntax.MemberExpr); ok && m.Optional {
+		if k := chainKey(m.X); k != "" {
+			return k + "." + m.Name
+		}
+		return ""
+	}
+	return PathKey(e)
 }
 
 // narrowPath narrows a.b, a property, as narrowIdent narrows a name:

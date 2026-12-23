@@ -189,6 +189,11 @@ Generated Go keeps TypeScript semantics where the languages differ:
 - `const f = rec[k]` or `xs[i]` of objects or functions, tested as `if
   (!f)`, may be undefined, as for comparisons with `undefined`.
 - `ok ? n : "none"`, of two primitive types, is a union of them.
+- `if (!session?.user?.id) return` leaves `session`, `session.user` and
+  `session.user.id` not null, each part of the chain read as there.
+- `[]` as a property of an object literal of no type (`Response.json({
+  ok: true, suggestions: [] })`) is an empty array of unknowns, which
+  infers no type parameter, as TypeScript's `never[]`.
 - `<`, `<=`, `>` and `>=` on unions of primitives (`number | string`)
   compare as JavaScript does: two strings by their characters, anything
   else as numbers (`Number(s)`), false with NaN.
@@ -457,7 +462,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
   of optional properties, as the properties of the instance it names, and
   an error's `message`, `name` and `cause`. Where `"summary" in error`
   holds, `error.summary` is the property of the subclasses that have it,
-  an `unknown`.
+  an `unknown`; so of an `Error` (`"status" in result.error &&
+  result.error.status === 404`), whose class tells at run time whether it
+  has the property.
 - Arrows and named functions kept as values (in variables, properties
   as `{ parse }`, Maps, parameters) may throw, directly or through what they call: the error leaves them as a
   Go panic, and each call of a function value recovers it as an error

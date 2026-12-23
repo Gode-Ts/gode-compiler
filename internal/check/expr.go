@@ -785,7 +785,7 @@ func (c *Checker) member(e *syntax.MemberExpr) *Type {
 }
 
 func (c *Checker) memberOf(e *syntax.MemberExpr, x *Type) *Type {
-	if x.Kind == KUnknown {
+	if x.Kind == KUnknown || x.Kind == KError && !errorBuiltin(e.Name) {
 		if key := PathKey(e); key != "" {
 			if sym := c.scope.lookup(key); sym != nil && sym.InKey {
 				// value.execute where "execute" in value held.
@@ -1818,7 +1818,14 @@ func (c *Checker) object(e *syntax.ObjectLit, expected *Type) *Type {
 			c.expr(p.Value, nil)
 			continue
 		}
-		t := c.expr(p.Value, nil)
+		var want *Type
+		if v, ok := p.Value.(*syntax.ArrayLit); ok && len(v.Elems) == 0 && (expected == nil || expected.Kind == KUnknown && len(expected.Members) == 0 && !expected.JSONArg) {
+			// Response.json({ ok: true, suggestions: [] }): an empty
+			// array of unknowns, as TypeScript reads it as never[], to
+			// which nothing can be added.
+			want = emptyElem
+		}
+		t := c.expr(p.Value, want)
 		switch t.Kind {
 		case KNull:
 			// { publishedAt: null }: a property of null, as TypeScript
@@ -1966,6 +1973,15 @@ func (c *Checker) array(e *syntax.ArrayLit, expected *Type) *Type {
 			c.want(x, c.expr(x, target.Elem), target.Elem)
 		}
 		return target
+	}
+	if len(e.Elems) == 0 && expected == emptyElem {
+		// [] of a property of an object of no type: of nothing, which
+		// infers no type parameter.
+		return ArrayOf(emptyElem)
+	}
+	if len(e.Elems) == 0 && expected != nil && expected.Kind == KUnknown && len(expected.Members) == 0 && !expected.JSONArg {
+		// [] where any value is: an empty array of unknowns.
+		return ArrayOf(Unknown)
 	}
 	if len(e.Elems) == 0 {
 		c.errorf(e.Pos, "GODE_TYPE_001", "cannot infer the element type of []; annotate it, as in const xs: string[] = []")
@@ -2727,6 +2743,11 @@ func (c *Checker) inOp(e *syntax.BinaryExpr) {
 	switch o.Kind {
 	case KRecord, KInvalid:
 		return
+	case KError:
+		if _, ok := e.X.(*syntax.StringLit); ok {
+			// "status" in error: whether the error's class has it.
+			return
+		}
 	case KStruct:
 		if _, ok := e.X.(*syntax.StringLit); ok && !o.Struct.External {
 			return
@@ -3247,3 +3268,16 @@ func litField(key string, t *Type) *Field {
 	}
 	return &Field{Name: key, GoName: exportedField(key), Type: NonNull(t), Optional: t.Kind == KNullable}
 }
+
+// errorBuiltin reports whether name is a property every error has.
+func errorBuiltin(name string) bool {
+	switch name {
+	case "message", "name", "cause", "stack":
+		return true
+	}
+	return false
+}
+
+// emptyElem is the element type of [] as a property of an object of no
+// type, TypeScript's never[]: an unknown that infers nothing.
+var emptyElem = &Type{Kind: KUnknown}
