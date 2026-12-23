@@ -96,7 +96,6 @@ func TestCheckReportsErrorsWithPositions(t *testing.T) {
 		"missing property":                {"type U = { a: string, b: number }\nfunction f(): U {\n  return { a: \"x\" }\n}", `property "b" is missing in U`},
 		"npm import":                      {"import { v4 } from \"uuid\"", `cannot import "uuid": declare the package's types`},
 		"push to param":                   {"function f(xs: string[]): number {\n  return xs.push(\"a\")\n}", `cannot push to or pop from parameter "xs"`},
-		"union without discriminant":      {"type A = { name: string } | { name: number }\nconst a: A = { name: 1 }", "need a property with a different string literal type in each"},
 		"module let not narrowed":         {"type B = { kind: \"x\"; v: number } | { kind: \"y\"; w: string }\nlet b: B = { kind: \"x\", v: 1 }\nfunction f(): number {\n  if (b.kind === \"x\") return b.v\n  return 0\n}", "property \"v\" is not on every member of"},
 		"union member property":           {"type B = { kind: \"x\"; v: number } | { kind: \"y\"; w: string }\nfunction f(b: B): number {\n  return b.v\n}", "property \"v\" is not on every member of"},
 		"union property set":              {"type B = { kind: \"x\"; v: number } | { kind: \"y\"; w: string }\nfunction f(b: B): void {\n  b.kind = \"y\"\n}", "cannot be set on a union"},

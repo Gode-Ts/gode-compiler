@@ -854,6 +854,12 @@ func (c *Checker) memberOf(e *syntax.MemberExpr, x *Type) *Type {
 				c.Info.Members[e] = &MemberInfo{Field: f, Union: x}
 				return t
 			}
+			if f, t := primField(x, e.Name); f != nil {
+				// a.name, a string in one member and a number in another:
+				// string | number.
+				c.Info.Members[e] = &MemberInfo{Field: f, Union: x}
+				return t
+			}
 			if has, _ := presenceOf(x, e.Name); has != nil {
 				// r.issues, there on one member: undefined on the other.
 				f := fieldOf(has.Struct, e.Name)
@@ -1723,15 +1729,59 @@ func oneOfExpected(e syntax.Expr, t *Type) *Type {
 			}
 		}
 		// Of several object types, the one with the literal's
-		// properties, all it requires among them.
+		// properties, all it requires among them, and whose types take
+		// the literals it is written with ({ name: 1 } of { name: string
+		// } | { name: number }); else the first with the properties.
+		var first *Type
 		for _, m := range NonNull(t).Members {
 			if m.Kind == KStruct && literalFits(e, m.Struct) {
-				return m
+				if literalKindsFit(e, m.Struct) {
+					return m
+				}
+				if first == nil {
+					first = m
+				}
 			}
+		}
+		if first != nil {
+			return first
 		}
 		return want(KStruct)
 	}
 	return t
+}
+
+// literalKindsFit reports whether each property of e written as a literal
+// (a string, number, boolean or null) is of a type the property of st
+// takes, of the literal type it has if one.
+func literalKindsFit(e *syntax.ObjectLit, st *Struct) bool {
+	for _, p := range e.Props {
+		f := fieldOf(st, p.Key)
+		if f == nil {
+			continue
+		}
+		ft := f.Type
+		switch v := p.Value.(type) {
+		case *syntax.StringLit:
+			n := NonNull(ft)
+			if n.Kind != KString && n.Kind != KUnknown || fieldLit(f) != "" && fieldLit(f) != v.Value {
+				return false
+			}
+		case *syntax.NumberLit:
+			if k := NonNull(ft).Kind; k != KNumber && k != KUnknown {
+				return false
+			}
+		case *syntax.BoolLit:
+			if k := NonNull(ft).Kind; k != KBool && k != KUnknown || fieldLit(f) != "" && fieldLit(f) != strconv.FormatBool(v.Value) {
+				return false
+			}
+		case *syntax.NullLit:
+			if ft.Kind != KNullable && ft.Kind != KNull && ft.Kind != KUnknown && !f.Optional {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func literalFits(e *syntax.ObjectLit, st *Struct) bool {

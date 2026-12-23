@@ -482,8 +482,8 @@ func (g *gen) asFromUnknown(x string, t *check.Type) string {
 	if u := check.NonNull(t); check.HasMethods(u) || u.Kind == check.KStruct && u.Struct.Class == nil && !u.Struct.External && !check.JSONReadable(u) {
 		return g.interfaceFromAny(u.Struct) + "(" + x + ")"
 	}
-	if u := check.NonNull(t); check.IsObjectUnion(u) && check.Discriminant(u) != "" {
-		// The member its tag property names.
+	if u := check.NonNull(t); check.IsObjectUnion(u) {
+		// The member its tag property names, or that fits it.
 		return g.unionDecoder(u) + "(" + x + ")"
 	}
 	g.helper("godeAs")

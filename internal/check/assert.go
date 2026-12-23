@@ -252,7 +252,7 @@ func (c *Checker) assertExpr(e *syntax.AssertExpr, expected *Type) *Type {
 		// value as ZentraPageClass, a class type of properties: the
 		// class, as a type guard reads it.
 		c.Info.Asserts[e] = "dynamic"
-	case x.Kind == KUnknown && IsObjectUnion(NonNull(t)) && Discriminant(NonNull(t)) != "" && !slices.ContainsFunc(NonNull(t).Members, func(m *Type) bool { return !jsonReadable(m, map[*Struct]bool{}) }):
+	case x.Kind == KUnknown && IsObjectUnion(NonNull(t)) && !slices.ContainsFunc(NonNull(t).Members, func(m *Type) bool { return !jsonReadable(m, map[*Struct]bool{}) }):
 		// JSON.parse(text) as Shape, of object types a property tells
 		// apart: the one it names.
 		c.Info.Asserts[e] = "dynamic"

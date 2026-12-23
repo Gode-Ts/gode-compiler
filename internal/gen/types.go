@@ -1036,7 +1036,7 @@ func unionIn(t *check.Type) *check.Type {
 	for t != nil && (t.Kind == check.KNullable || t.Kind == check.KArray) {
 		t = t.Elem
 	}
-	if t != nil && check.IsObjectUnion(t) && check.Discriminant(t) != "" {
+	if t != nil && check.IsObjectUnion(t) {
 		return t
 	}
 	return nil
@@ -1072,6 +1072,10 @@ func (g *gen) unionDecoder(u *check.Type) string {
 	g.helper("godeAs")
 	g.helper("godeGetProp")
 	disc := check.Discriminant(u)
+	if disc == "" {
+		g.encoderSrc.WriteString(g.unionFitDecoder(u, fn, names, key))
+		return fn
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "\n// %s reads v as one of %s, by its %s.\nfunc %s(v any) any {\nswitch v.(type) {\ncase %s:\nreturn v\n}\nswitch d := godeGetProp(v, %q); d {\n", fn, strings.Join(names, ", "), disc, fn, "*"+strings.Join(names, ", *"), disc)
 	for _, m := range u.Members {
@@ -1087,4 +1091,54 @@ func (g *gen) unionDecoder(u *check.Type) string {
 	fmt.Fprintf(&b, "}\nreturn nil\n}\n\nfunc init() {\ngodeUnionDecoders[%q] = %s\n}\n", key, fn)
 	g.encoderSrc.WriteString(b.String())
 	return fn
+}
+
+// unionFitDecoder writes fn, which reads an unknown value as the union u
+// of object types no property tells apart, as
+// { mode: "exact"; url } | { mode: "exact"; url; tenantId }: the member
+// that fits it, trying those of more required properties first, as the
+// most specific, each fitting when the value has its required
+// properties, of its literals, and first none other than its own (as a
+// strict zod object's output, or the object it was written as), then
+// also more.
+func (g *gen) unionFitDecoder(u *check.Type, fn string, names []string, key string) string {
+	g.helper("godeUnionFits")
+	members := slices.Clone(u.Members)
+	required := func(m *check.Type) int {
+		n := 0
+		for _, f := range m.Struct.Fields {
+			if !f.Optional && f.Type.Kind != check.KNullable {
+				n++
+			}
+		}
+		return n
+	}
+	slices.SortStableFunc(members, func(a, b *check.Type) int { return required(b) - required(a) })
+	var b strings.Builder
+	fmt.Fprintf(&b, "\n// %s reads v as the one of %s that fits it.\nfunc %s(v any) any {\nswitch v.(type) {\ncase %s:\nreturn v\n}\nkeys := godeUnionKeys(v)\nfor _, exact := range []bool{true, false} {\n", fn, strings.Join(names, ", "), fn, "*"+strings.Join(names, ", *"))
+	for _, m := range members {
+		var fields, req, lits []string
+		for _, f := range m.Struct.Fields {
+			if f.Private {
+				continue
+			}
+			fields = append(fields, strconv.Quote(f.Name))
+			if !f.Optional {
+				req = append(req, strconv.Quote(f.Name))
+			}
+			if lit := check.FieldLiteral(m.Struct, f.Name); lit != "" && !f.Optional {
+				val := strconv.Quote(lit)
+				switch check.NonNull(f.Type).Kind {
+				case check.KBool:
+					val = lit
+				case check.KNumber:
+					val = "float64(" + lit + ")"
+				}
+				lits = append(lits, strconv.Quote(f.Name), val)
+			}
+		}
+		fmt.Fprintf(&b, "if godeUnionFits(v, keys, exact, []string{%s}, []string{%s}, []any{%s}) {\nreturn godeAs[*%s](v)\n}\n", strings.Join(fields, ", "), strings.Join(req, ", "), strings.Join(lits, ", "), m.Struct.GoName)
+	}
+	fmt.Fprintf(&b, "}\nreturn nil\n}\n\nfunc init() {\ngodeUnionDecoders[%q] = %s\n}\n", key, fn)
+	return b.String()
 }

@@ -1896,6 +1896,43 @@ func (r *godeResult) GodeProp(key string) (any, bool) {
 	return nil, false
 }`},
 
+	"godeUnionFits": {imports: []string{"slices"}, deps: []string{"godeGetProp", "godeEntriesOf"}, code: `
+// godeUnionKeys are the properties v has, of values that are there.
+func godeUnionKeys(v any) []string {
+	var keys []string
+	godeEntriesOf(v, func(k string, x any) {
+		if x != nil {
+			keys = append(keys, k)
+		}
+	})
+	return keys
+}
+
+// godeUnionFits reports whether v, of the properties keys, fits a member
+// of a union of the properties fields: it has the required ones, the
+// literals' (lits, key and value in turn) of their values, and, exact,
+// none other.
+func godeUnionFits(v any, keys []string, exact bool, fields, required []string, lits []any) bool {
+	for _, r := range required {
+		if !slices.Contains(keys, r) {
+			return false
+		}
+	}
+	for i := 0; i+1 < len(lits); i += 2 {
+		if godeGetProp(v, lits[i].(string)) != lits[i+1] {
+			return false
+		}
+	}
+	if exact {
+		for _, k := range keys {
+			if !slices.Contains(fields, k) {
+				return false
+			}
+		}
+	}
+	return true
+}`},
+
 	"godeHasProp": {imports: []string{"reflect", "strings"}, deps: []string{"godeObjectAs"}, code: `
 // godeHasProp is key in v of an unknown v: an object with the property,
 // there when it may be missing.

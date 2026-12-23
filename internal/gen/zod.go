@@ -211,7 +211,7 @@ func (g *gen) zodKeys(e *syntax.CallExpr) string {
 
 // zodAs converts a value the runtime gives to the type t.
 func (g *gen) zodAs(v string, t *check.Type) string {
-	if u := check.NonNull(t); check.IsObjectUnion(u) && check.Discriminant(u) != "" {
+	if u := check.NonNull(t); check.IsObjectUnion(u) {
 		return g.unionDecoder(u) + "(" + v + ")"
 	}
 	if u := check.NonNull(t); check.IsMixedUnion(u) {

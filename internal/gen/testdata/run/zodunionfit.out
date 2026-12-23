@@ -1,0 +1,10 @@
+true
+k http://127.0.0.1
+exact https://a 
+local http://127.0.0.1 
+blocked - no
+true
+exact t9 - {"mode":"exact","url":"https://x","tenantId":"t9"}
+exact - - {"mode":"exact","url":"https://y"}
+local - backend-derived {"mode":"local","tenantBinding":"backend-derived","url":"http://d"}
+blocked - - {"mode":"blocked","blocker":"b"}

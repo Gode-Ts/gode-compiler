@@ -1283,12 +1283,31 @@ counts as returning. Locals, parameters and consts are narrowed, the
 module's own and those it imports, a package's included (`if
 (emptyResult.ok)`); a `let` of the module is not, as another function may
 set it in between. Properties every member has can be
-read without narrowing. Go holds the union as an `any` with a pointer to
-the member's struct (anonymous members are named after the union, as
-`ShapeCircle`), so values keep reference semantics; unions may be
-recursive, and console.log and JSON show them as Node does. Not supported:
-narrowing a property path (`a.shape.kind`; copy it to a local first),
-setting a property on the un-narrowed union, and `JSON.parse` into one.
+read without narrowing, and one of different primitive types in them
+(`name: string` and `name: number`) as their union. Go holds the union as
+an `any` with a pointer to the member's struct (anonymous members are
+named after the union, as `ShapeCircle`), so values keep reference
+semantics; unions may be recursive, and console.log and JSON show them as
+Node does.
+
+A union need not have such a property, as TypeScript's need not: a
+literal property may be the same in several members (`mode: "exact"` of
+`{ mode: "exact"; url } | { mode: "exact"; url; tenantId } | { mode:
+"local"; tenantKey; url }`), and comparing it narrows to all of those;
+`"tenantId" in api` then narrows by the property, as of any union. A
+property path is narrowed too (`profile.api.mode === "exact" &&
+"tenantId" in profile.api && profile.api.tenantId`, in an arrow given to
+`some` or `find` as well), also through an optional chain where it holds
+(`if (local?.api.mode !== "local") return` leaves `local` there and
+`local.api` the local members), until the path is assigned. An object
+literal is of the first member that has its properties and whose types
+take the literals it is written with (`{ name: 1 }` of `{ name: string }
+| { name: number }`). A value read from `unknown` (`JSON.parse(text) as
+Api`, a zod schema's output) is the member its discriminant names, or else
+the first that fits it, trying those of more required properties first: of
+its required properties, with their literals, and none other first. A
+`z.union` of object schemas and of unions of them is one union of their
+members. Not supported: setting a property on the un-narrowed union.
 
 A string compared with a literal is that literal where it holds, and not
 `null`: `if (tab === "viajes" || tab === "valoraciones") return tab`, of

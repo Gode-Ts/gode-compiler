@@ -814,7 +814,6 @@ type Checker struct {
 	// its anonymous members; unions are the unions of object types of
 	// the program, checked once all types are known.
 	unionName string
-	unions    []unionDecl
 	// awaitsBody makes the next arrow checked await the async call its
 	// body is, as the callback of Promise.all(xs.map(f)).
 	awaitsBody bool
@@ -1059,7 +1058,6 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 	}
 	c.checkImplements()
 	c.markErased()
-	c.checkUnions()
 	c.propagate()
 	for _, fi := range c.Info.Funcs {
 		if fi.Decl != nil && fi.Decl.Generator && fi.Type.Throws && !fi.Type.Async {
@@ -3876,31 +3874,21 @@ func (c *Checker) narrowing(cond syntax.Expr, want bool) []*Symbol {
 						return []*Symbol{&view}
 					}
 				}
-				if sym := c.scope.lookup(id.Name); sym != nil && narrowable(sym) && IsObjectUnion(sym.Type) {
-					if has, lacks := presenceSplit(sym.Type, lit.Value); has != nil && (len(has) > 1 || len(lacks) > 1) {
-						view := *sym
-						view.Type = unionOf(lacks)
-						if want {
-							view.Type = unionOf(has)
-						}
-						view.NarrowedFrom = sym
-						if sym.NarrowedFrom != nil {
-							view.NarrowedFrom = sym.NarrowedFrom
-						}
-						return []*Symbol{&view}
+			}
+			// "tenantId" in profile.api, of a union of object types, a
+			// name's or a property's: the members with it, or not.
+			if sym, root := c.unionSubject(e.Y); sym != nil && IsObjectUnion(sym.Type) {
+				if has, lacks := presenceSplit(sym.Type, lit.Value); has != nil && (len(has) > 1 || len(lacks) > 1) {
+					if want {
+						return unionView(sym, root, unionOf(has))
 					}
-					if has, lacks := presenceOf(sym.Type, lit.Value); has != nil {
-						view := *sym
-						view.Type = lacks
-						if want {
-							view.Type = has
-						}
-						view.NarrowedFrom = sym
-						if sym.NarrowedFrom != nil {
-							view.NarrowedFrom = sym.NarrowedFrom
-						}
-						return []*Symbol{&view}
+					return unionView(sym, root, unionOf(lacks))
+				}
+				if has, lacks := presenceOf(sym.Type, lit.Value); has != nil {
+					if want {
+						return unionView(sym, root, has)
 					}
+					return unionView(sym, root, lacks)
 				}
 			}
 		}
@@ -4006,11 +3994,14 @@ func (c *Checker) narrowing(cond syntax.Expr, want bool) []*Symbol {
 			notEqual := e.Op == "!==" || e.Op == "!="
 			// x.kind === "circle": x is a circle where it holds, and one of
 			// the others where it does not.
-			if syms := c.narrowDisc(e.X, e.Y, notEqual != want); syms != nil {
-				return syms
-			}
-			if syms := c.narrowDisc(e.Y, e.X, notEqual != want); syms != nil {
-				return syms
+			for _, side := range [][2]syntax.Expr{{e.X, e.Y}, {e.Y, e.X}} {
+				if syms := c.narrowDisc(side[0], side[1], notEqual != want); syms != nil {
+					if root := chainRoot(side[0]); notEqual != want && root != nil && optionalLink(side[0]) {
+						// p?.api.mode === "local" holds: p is there.
+						syms = append(syms, c.narrowIdent(root)...)
+					}
+					return syms
+				}
 			}
 			// r.issues !== undefined: r is the member that has issues.
 			if m, ok := e.X.(*syntax.MemberExpr); ok && isNullLit(e.Y) {
@@ -4685,6 +4676,21 @@ func (c *Checker) narrowedMember(e *syntax.MemberExpr, t *Type) *Type {
 			if sym := c.scope.lookup(key); sym != nil && sym.NarrowedFrom != nil && (isPrimitive(sym.Type) || len(t.Members) == 0 && AsFromUnknown(sym.Type)) && Identical(sym.NarrowedFrom.Type, t) {
 				if info := c.Info.Members[e]; info != nil {
 					info.NarrowedTo = sym.Type
+					return sym.Type
+				}
+			}
+		}
+		return t
+	}
+	if IsObjectUnion(t) {
+		// profile.api, of a union a test narrowed (unionSubject): the
+		// member, which Go asserts the any as, or the members.
+		if key := PathKey(e); key != "" {
+			if sym := c.scope.lookup(key); sym != nil && sym.NarrowedFrom != nil && Identical(sym.NarrowedFrom.Type, t) && sym.Type != t {
+				if info := c.Info.Members[e]; info != nil && info.Field != nil {
+					if sym.Type.Kind == KStruct {
+						info.NarrowedTo = sym.Type
+					}
 					return sym.Type
 				}
 			}

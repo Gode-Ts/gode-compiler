@@ -10,16 +10,12 @@ import (
 
 // A union of object types of the program, { kind: "circle"; r: number }
 // | { kind: "square"; side: number }, is a KOneOf of structs: Go holds
-// it as an any, a pointer to the struct of the member it is. One
-// property, the discriminant, has a different string literal type in
-// each member: comparing it narrows the union to members, as TypeScript
-// does, and Go asserts the member's type.
-
-type unionDecl struct {
-	t    *Type
-	pos  syntax.Pos
-	path string
-}
+// it as an any, a pointer to the struct of the member it is. Comparing a
+// literal property (the discriminant, of a different literal in each, or
+// a tag, of one in several) narrows the union to members, as TypeScript
+// does, and so does "k" in x; Go asserts the member's type. A value read
+// from unknown (JSON, a zod schema's output) is the member its
+// discriminant names, or else the first that fits it (unionDecoder).
 
 // extractMembers is Extract<from, pattern> (keep) or Exclude (not keep) of
 // a union of objects by a pattern of literal properties, as
@@ -84,7 +80,6 @@ func (c *Checker) objectUnion(members []*Type) bool {
 // members apart by their types.
 func (c *Checker) newUnion(pos syntax.Pos, members []*Type) *Type {
 	t := &Type{Kind: KOneOf, Members: members}
-	c.unions = append(c.unions, unionDecl{t: t, pos: pos, path: c.path})
 	base := c.unionName
 	if base == "" {
 		base = "Union"
@@ -131,19 +126,6 @@ func itoa(i int) string {
 		return string(rune('0' + i))
 	}
 	return itoa(i/10) + string(rune('0'+i%10))
-}
-
-// checkUnions reports the unions of object types without a property
-// that tells their members apart.
-func (c *Checker) checkUnions() {
-	saved := c.path
-	defer func() { c.path = saved }()
-	for _, u := range c.unions {
-		if Discriminant(u.t) == "" && PresenceProp(u.t) == "" && !presenceTold(u.t) {
-			c.path = u.path
-			c.errorf(u.pos, "GODE_TYPE_001", "the members of %s need a property with a different string literal type in each, as kind: \"a\", or, of two, one that only one has, to tell them apart", u.t)
-		}
-	}
 }
 
 // discriminatedStructs reports whether members are object types (not
@@ -461,7 +443,12 @@ func (c *Checker) narrowPresence(m *syntax.MemberExpr, want, exact bool) []*Symb
 // one of lits (or, with not, none of them): a struct for one member, a
 // union for several, nil for none.
 func unionMembers(t *Type, lits []string, not bool) *Type {
-	disc := Discriminant(t)
+	return unionMembersBy(t, Discriminant(t), lits, not)
+}
+
+// unionMembersBy is unionMembers by the literal property name, which
+// may have one literal in several members (tagProp).
+func unionMembersBy(t *Type, disc string, lits []string, not bool) *Type {
 	var out []*Type
 	for _, m := range t.Members {
 		if slices.Contains(lits, fieldLit(fieldOf(m.Struct, disc))) != not {
@@ -477,6 +464,29 @@ func unionMembers(t *Type, lits []string, not bool) *Type {
 		return t
 	}
 	return &Type{Kind: KOneOf, Members: out}
+}
+
+// primField is the property name of every member of the union t,
+// required, of primitive types that differ, read as the union of them
+// (string | number), which Go holds as an any.
+func primField(t *Type, name string) (*Field, *Type) {
+	var types []*Type
+	var first *Field
+	for _, m := range t.Members {
+		f := fieldOf(m.Struct, name)
+		if f == nil || f.Optional || !isPrimitive(f.Type) {
+			return nil, nil
+		}
+		if first == nil {
+			first = f
+		}
+		types = append(types, f.Type)
+	}
+	u := primUnion(types, false)
+	if u == nil {
+		return nil, nil
+	}
+	return &Field{Name: first.Name, GoName: first.GoName, Type: u}, u
 }
 
 // commonField is the property name of every member of the union t,
@@ -503,6 +513,119 @@ func commonField(t *Type, name string) (*Field, *Type) {
 	return first, typ
 }
 
+// tagProp reports whether each member of the union t has the property
+// name, required, of a literal type, as a discriminant does, but which
+// may be the same in several: mode, of { mode: "exact"; url } | { mode:
+// "exact"; url; tenantId } | { mode: "local"; ... }. Comparing it
+// narrows t to the members of the literals compared.
+func tagProp(t *Type, name string) bool {
+	if !IsObjectUnion(t) {
+		return false
+	}
+	for _, m := range t.Members {
+		f := fieldOf(m.Struct, name)
+		if f == nil || f.Optional || fieldLit(f) == "" {
+			return false
+		}
+	}
+	return true
+}
+
+// unionSubject is what a test of x narrows: the name x, or the path a.b,
+// a property, which a view named by the path narrows as narrowPath does
+// (profile.api.mode === "exact" narrows profile.api). cur has the type x
+// has now, and root the declared one, which a view narrows from.
+func (c *Checker) unionSubject(x syntax.Expr) (cur, root *Symbol) {
+	return c.unionSubjectAt(x, false)
+}
+
+// unionSubjectAt is unionSubject, through the optional links of a chain
+// (p?.api of p?.api.mode === "local", which holds only where p is there)
+// when through is set.
+func (c *Checker) unionSubjectAt(x syntax.Expr, through bool) (cur, root *Symbol) {
+	switch x := x.(type) {
+	case *syntax.Ident:
+		sym := c.scope.lookup(x.Name)
+		if sym == nil || !narrowable(sym) {
+			return nil, nil
+		}
+		if sym.NarrowedFrom != nil {
+			return sym, sym.NarrowedFrom
+		}
+		return sym, sym
+	case *syntax.MemberExpr:
+		key, t := PathKey(x), c.Info.Types[x]
+		if through {
+			key = linkKey(x)
+			if t != nil && t.Kind == KNullable && optionalLink(x) {
+				t = NonNull(t)
+			}
+		}
+		if key == "" || t == nil || x.Optional && !through {
+			return nil, nil
+		}
+		if info := c.Info.Members[x]; info == nil || info.Field == nil {
+			return nil, nil
+		}
+		if sym := c.scope.lookup(key); sym != nil && sym.NarrowedFrom != nil {
+			return sym, sym.NarrowedFrom
+		}
+		s := &Symbol{Name: key, Kind: SymLocal, Type: t}
+		return s, s
+	}
+	return nil, nil
+}
+
+// linkKey is PathKey of a chain with optional links, p?.api.mode read as
+// p.api.mode, where it holds.
+func linkKey(e syntax.Expr) string {
+	switch e := e.(type) {
+	case *syntax.Ident:
+		return e.Name
+	case *syntax.MemberExpr:
+		if k := linkKey(e.X); k != "" {
+			return k + "." + e.Name
+		}
+	}
+	return ""
+}
+
+// optionalLink reports whether the chain e has an optional link, and
+// chainRoot is the name it starts at.
+func optionalLink(e syntax.Expr) bool {
+	for {
+		m, ok := e.(*syntax.MemberExpr)
+		if !ok {
+			return false
+		}
+		if m.Optional {
+			return true
+		}
+		e = m.X
+	}
+}
+
+func chainRoot(e syntax.Expr) *syntax.Ident {
+	for {
+		switch x := e.(type) {
+		case *syntax.Ident:
+			return x
+		case *syntax.MemberExpr:
+			e = x.X
+		default:
+			return nil
+		}
+	}
+}
+
+// unionView is the view of cur, narrowed from root, as t.
+func unionView(cur, root *Symbol, t *Type) []*Symbol {
+	view := *cur
+	view.Type = t
+	view.NarrowedFrom = root
+	return []*Symbol{&view}
+}
+
 // narrowDisc reads x.kind === "circle" for a name x of a union of object
 // types: where it holds (eq), x is the member with that kind, and where
 // it does not, the others.
@@ -524,28 +647,18 @@ func (c *Checker) narrowDisc(left, right syntax.Expr, eq bool) []*Symbol {
 // narrowUnion narrows the name x of x.kind to the members whose kind is
 // one of lits, or with not none of them.
 func (c *Checker) narrowUnion(m *syntax.MemberExpr, lits []string, not bool) []*Symbol {
-	id, ok := m.X.(*syntax.Ident)
-	if !ok {
+	if m.Optional {
 		return nil
 	}
-	sym := c.scope.lookup(id.Name)
-	if sym == nil || sym.Type.Kind != KOneOf || Discriminant(sym.Type) != m.Name {
+	sym, root := c.unionSubjectAt(m.X, !not)
+	if sym == nil || sym.Type.Kind != KOneOf || Discriminant(sym.Type) != m.Name && !tagProp(sym.Type, m.Name) {
 		return nil
 	}
-	if !narrowable(sym) {
-		return nil
-	}
-	t := unionMembers(sym.Type, lits, not)
+	t := unionMembersBy(sym.Type, m.Name, lits, not)
 	if t == nil || t == sym.Type {
 		return nil
 	}
-	view := *sym
-	view.Type = t
-	view.NarrowedFrom = sym
-	if sym.NarrowedFrom != nil {
-		view.NarrowedFrom = sym.NarrowedFrom
-	}
-	return []*Symbol{&view}
+	return unionView(sym, root, t)
 }
 
 // narrowable reports whether a test of sym narrows it where the test holds:
@@ -570,7 +683,7 @@ func (c *Checker) switchUnion(s *syntax.SwitchStmt) [][]*Symbol {
 		return nil
 	}
 	sym := c.scope.lookup(id.Name)
-	if sym == nil || sym.Type.Kind != KOneOf || Discriminant(sym.Type) != m.Name {
+	if sym == nil || sym.Type.Kind != KOneOf || Discriminant(sym.Type) != m.Name && !tagProp(sym.Type, m.Name) {
 		return nil
 	}
 	out := make([][]*Symbol, len(s.Cases))
@@ -613,7 +726,7 @@ func (c *Checker) switchUnion(s *syntax.SwitchStmt) [][]*Symbol {
 		// default: the members no case names.
 		out[def] = c.narrowUnion(m, all, true)
 	}
-	if !hasDefault && unionMembers(sym.Type, all, true) == nil {
+	if !hasDefault && unionMembersBy(sym.Type, m.Name, all, true) == nil {
 		s.Exhaustive = true
 	}
 	return out

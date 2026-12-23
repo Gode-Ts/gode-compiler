@@ -852,7 +852,7 @@ func (c *Checker) zodUnion(pos syntax.Pos, opts []*Type) *Type {
 	}
 	out := c.zodUnionType(pos, outs)
 	if out == nil {
-		c.errorf(pos, "GODE_TYPE_001", "gode supports a zod union of strings, of primitives or of objects that a property tells apart, not of %s", outs)
+		c.errorf(pos, "GODE_TYPE_001", "gode supports a zod union of strings, of primitives or of objects (and unions of them), not of %s", outs)
 		return Invalid
 	}
 	return zodSchema(&ZodInfo{Kind: "union", Out: out, OptIn: optin, OptOut: optout})
@@ -896,6 +896,14 @@ func (c *Checker) zodUnionType(pos syntax.Pos, ts []*Type) *Type {
 		defer func() { c.unionName = saved }()
 		return c.newUnion(pos, ts)
 	}
+	if flat := flatObjects(ts); flat != nil {
+		// z.union([fixedApi, driverApi, localApi]) of object schemas and
+		// unions of them: one union of their members, in order.
+		saved := c.unionName
+		c.unionName = "ZodUnion"
+		defer func() { c.unionName = saved }()
+		return c.newUnion(pos, flat)
+	}
 	if slices.ContainsFunc(ts, func(t *Type) bool { return t.Kind == KDate || t.Kind == KArray }) {
 		// z.union([z.string(), z.date()]): string | Date;
 		// z.union([z.literal("*"), z.array(z.string())]): string |
@@ -905,6 +913,33 @@ func (c *Checker) zodUnionType(pos syntax.Pos, ts []*Type) *Type {
 		}
 	}
 	return primUnion(ts, false)
+}
+
+// flatObjects is the members of ts, object types and unions of them, in
+// order and each once; nil when one is another type.
+func flatObjects(ts []*Type) []*Type {
+	var out []*Type
+	add := func(m *Type) {
+		if !slices.ContainsFunc(out, func(o *Type) bool { return o == m || o.Kind == KStruct && m.Kind == KStruct && o.Struct == m.Struct }) {
+			out = append(out, m)
+		}
+	}
+	for _, t := range ts {
+		switch {
+		case t.Kind == KStruct && t.Struct.Class == nil:
+			add(t)
+		case IsObjectUnion(t):
+			for _, m := range t.Members {
+				add(m)
+			}
+		default:
+			return nil
+		}
+	}
+	if len(out) < 2 {
+		return nil
+	}
+	return out
 }
 
 // zodResult is the type safeParse gives: { success: true, data } or
