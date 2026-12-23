@@ -119,7 +119,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
   `readonly` (an interface's methods are), or are never set by the
   program (`enabled(row)` of a `Settings` where a `Pick<Settings,
   "cashEnabled" | "qrEnabled">` is read; `Object.assign(x, { a })` sets
-  `a`, one of a source that is not an object literal any property): it is copied as the narrower
+  `a`, one of a source that is not an object literal any property, and a
+  constructor's `this.origin = ...` sets a new object's, which is no
+  write a copy misses), optional nested objects too: it is copied as the narrower
   type, which keeps only its own. So is a function's result: a `(ctx:
   Ctx) => { actorUserId: string; tenantId: string }` may be passed where
   a `(ctx: Ctx) => AuditContext | null` is read, a synchronous function
@@ -569,7 +571,11 @@ Generated Go keeps TypeScript semantics where the languages differ:
   with them, so a constraint such as `T extends { id: string }` lets the
   body read `x.id`; a property the constraint has optional and the type
   argument has not (`claims.iat` of `T extends { exp: number; iat?:
-  number }`, called with claims of no `iat`) is `undefined` there. A type parameter that a parameter names but the
+  number }`, called with claims of no `iat`) is `undefined` there. A type
+  parameter given a value and `null` (`orFallback(save(id), null)` of
+  `(promise: Promise<T>, fallback: T)`) is of both, `Rec | null`, as
+  TypeScript joins them, and the `Promise<Rec>` passes as a `Promise<Rec
+  | null>`. A type parameter that a parameter names but the
   arguments tell nothing of (`metaOf(target)` of a class type without
   its metadata) is its constraint, or `unknown`, as TypeScript infers;
   one only the result names must be written. A generic function taken as a value (`{ getMeta,

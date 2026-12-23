@@ -1203,6 +1203,30 @@ func (c *Checker) findWrites(files []*syntax.File) {
 			safe[id] = true
 		}
 	}
+	// this.origin = ... of a constructor sets the property of an object
+	// nothing else holds yet: not a write a copy would miss. One of a
+	// function in it may run later, and is.
+	initial := map[*syntax.AssignStmt]bool{}
+	for _, f := range files {
+		for _, cd := range f.Classes {
+			if cd.Ctor == nil || cd.Ctor.Body == nil {
+				continue
+			}
+			syntax.Walk(cd.Ctor.Body, func(n any) bool {
+				switch n := n.(type) {
+				case *syntax.ArrowFunc, *syntax.FuncDecl:
+					return false
+				case *syntax.AssignStmt:
+					if m, ok := n.Target.(*syntax.MemberExpr); ok && n.Op == "=" {
+						if id, ok := m.X.(*syntax.Ident); ok && id.Name == "this" {
+							initial[n] = true
+						}
+					}
+				}
+				return true
+			})
+		}
+	}
 	for _, f := range files {
 		syntax.Walk(f, func(n any) bool {
 			switch n := n.(type) {
@@ -1213,7 +1237,9 @@ func (c *Checker) findWrites(files []*syntax.File) {
 				// The fields the program writes, of any object.
 				switch t := n.Target.(type) {
 				case *syntax.MemberExpr:
-					c.writtenFields[t.Name] = true
+					if !initial[n] {
+						c.writtenFields[t.Name] = true
+					}
 				case *syntax.IndexExpr:
 					if k, ok := t.Index.(*syntax.StringLit); ok {
 						c.writtenFields[k.Value] = true

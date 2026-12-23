@@ -775,6 +775,9 @@ func Assignable(src, dst *Type) bool {
 	if src.Kind == KFunc && dst.Kind == KFunc && SyncAsAsync(src.Func, dst.Func) {
 		return true
 	}
+	if src.Kind == KFunc && dst.Kind == KFunc && AsyncWidens(src.Func, dst.Func) {
+		return true
+	}
 	if src.Kind == KFunc && dst.Kind == KFunc && resultFuncFits(src.Func, dst.Func) {
 		// () => okAsync(1) as () => ResultAsync<number, Error>: Go holds
 		// every Result alike, so the function is the same.
@@ -909,6 +912,10 @@ func dataCovariant(src, dst *Type, depth int, narrow bool) bool {
 
 // optionalCore is the type of an optional property: payload?: T |
 // undefined is payload?: T.
+// OptionalCore is the type of an optional property, t without its
+// "| undefined", which Go holds as the same pointer.
+func OptionalCore(t *Type) *Type { return optionalCore(t) }
+
 func optionalCore(t *Type) *Type {
 	if t.Kind == KNullable && t.Undef {
 		return t.Elem
@@ -971,6 +978,25 @@ func SyncAsAsync(src, dst *Func) bool {
 	}
 	for i, p := range src.Params {
 		if !Identical(p, dst.Params[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// AsyncWidens reports an async function whose Promise<T> passes as one
+// of Promise<T | null> (or T | undefined), of the same parameters: a
+// Promise<Rec> where a Promise<Rec | null> is read.
+func AsyncWidens(src, dst *Func) bool {
+	if !src.Async || !dst.Async || src.Rest || dst.Rest || src.NPMCallback || dst.NPMCallback || src.Generic != nil || dst.Generic != nil || len(src.Params) != len(dst.Params) {
+		return false
+	}
+	r, d := src.Result, dst.Result
+	if r == nil || d == nil || r.Kind == KVoid || r.Kind == KNullable || r.Kind == KNull || d.Kind != KNullable || !Identical(r, d.Elem) {
+		return false
+	}
+	for i := range src.Params {
+		if !Identical(src.Params[i], dst.Params[i]) {
 			return false
 		}
 	}

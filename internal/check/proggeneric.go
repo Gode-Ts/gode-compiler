@@ -223,6 +223,21 @@ func (c *Checker) progGenericCall(e *syntax.CallExpr, tmpl *FuncInfo, awaited bo
 			}
 		}
 	}
+	for i := range e.Args {
+		// orFallback(save(id), null) of (p: Promise<T>, fallback: T): T is
+		// Rec | null, as TypeScript joins the candidates.
+		p, _ := paramOf(i)
+		if p.Type == nil || p.Type.Kind != syntax.TypeName || !vars[p.Type.Name] || len(p.Type.Args) > 0 || types[i] == nil || types[i].Kind != KNull {
+			continue
+		}
+		if prev := bind[p.Type.Name]; prev != nil && prev.Kind != KNullable && prev.Kind != KNull && prev.Kind != KUnknown && prev.Kind != KVoid {
+			if types[i].Undef {
+				bind[p.Type.Name] = UndefOf(prev)
+			} else {
+				bind[p.Type.Name] = NullableOf(prev)
+			}
+		}
+	}
 	exp := c.resultExpected[e]
 	if awaited && c.awaitExpected[e] != nil {
 		exp = c.awaitExpected[e]

@@ -315,6 +315,9 @@ func (g *gen) convert(expr string, from, to *check.Type) string {
 	if f, t := check.NonNull(from), check.NonNull(to); f.Kind == check.KFunc && t.Kind == check.KFunc && check.SyncAsAsync(f.Func, t.Func) {
 		return g.syncAsAsync(expr, f.Func, t)
 	}
+	if f, t := check.NonNull(from), check.NonNull(to); f.Kind == check.KFunc && t.Kind == check.KFunc && check.AsyncWidens(f.Func, t.Func) {
+		return g.asyncWiden(expr, f.Func, t)
+	}
 	if from.Kind == check.KStruct && to.Kind == check.KRecord && check.RecordFields(from.Struct, to.Elem) {
 		// A plain object read as a Record: a copy of its properties.
 		keys := make([]string, len(from.Struct.Fields))
@@ -509,11 +512,16 @@ func (g *gen) dataCopy(from, to *check.Type) string {
 			if src == nil {
 				continue // an optional property it has not: undefined
 			}
-			to := f.Type
+			to, from := f.Type, src.Type
 			if f.Optional && !src.Optional && !f.Type.IsReference() {
 				to = check.NullableOf(f.Type) // a property that is there
 			}
-			set[f.GoName] = g.convert("v."+src.GoName, src.Type, to)
+			if f.Optional && src.Optional && check.OptionalCore(from).Kind == check.KStruct && check.OptionalCore(to).Kind == check.KStruct {
+				// requestContext?: { ... } | undefined copied as one of
+				// fewer properties: the pointer, or nil, is the object's.
+				from, to = check.OptionalCore(from), check.OptionalCore(to)
+			}
+			set[f.GoName] = g.convert("v."+src.GoName, from, to)
 		}
 		g.line("return &%s{%s}", strings.TrimPrefix(g.goType(to), "*"), keyedFields(st, set))
 	}
@@ -854,6 +862,24 @@ func (g *gen) syncAsAsync(expr string, from *check.Func, to *check.Type) string 
 		}
 	}
 	return fmt.Sprintf("func(f %s) %s {\nif f == nil {\nreturn nil\n}\nreturn func(%s) %s {\n%s\n}\n}(%s)", g.goType(&check.Type{Kind: check.KFunc, Func: from}), g.goType(to), strings.Join(params, ", "), result, body, expr)
+}
+
+// asyncWiden writes an async function of Promise<T> as one of type to,
+// of Promise<T | null>: what it resolves to, as the nullable type.
+func (g *gen) asyncWiden(expr string, from *check.Func, to *check.Type) string {
+	ft := g.goType(&check.Type{Kind: check.KFunc, Func: from})
+	if ft == g.goType(to) {
+		return expr // a pointer either way
+	}
+	params := []string{"ctx context.Context"}
+	args := []string{"ctx"}
+	for i, p := range to.Func.Params {
+		params = append(params, fmt.Sprintf("p%d %s", i, g.goType(p)))
+		args = append(args, fmt.Sprintf("p%d", i))
+	}
+	r := to.Func.Result
+	body := fmt.Sprintf("v, err := f(%s)\nif err != nil {\nvar zero %s\nreturn zero, err\n}\nreturn %s, nil", strings.Join(args, ", "), g.goType(r), g.convert("v", from.Result, r))
+	return fmt.Sprintf("func(f %s) %s {\nif f == nil {\nreturn nil\n}\nreturn func(%s) (%s, error) {\n%s\n}\n}(%s)", ft, g.goType(to), strings.Join(params, ", "), g.goType(r), body, expr)
 }
 
 // fewerParams writes a function taking fewer parameters as one of type
