@@ -26,6 +26,10 @@ func adaptsTo(src, dst *Type, depth int) bool {
 	for _, f := range dst.Struct.Fields {
 		ft := NonNull(f.Type)
 		if m := AdaptedMethod(ci, f.Name); m != nil {
+			if m.progGeneric != nil && m.progGeneric.outer == nil {
+				// A generic method not erased (eraseMethods): none to call.
+				return false
+			}
 			if m.Type == nil || ft.Kind != KFunc || !methodAdaptsAt(m.Type, ft.Func, depth) {
 				return false
 			}
@@ -132,10 +136,17 @@ func methodAdapts(m, f *Func) bool {
 }
 
 func methodAdaptsAt(m, f *Func, depth int) bool {
-	if m.Rest || f.Rest || len(m.Params) > len(f.Params) || m.Async && !f.Async {
+	if m.Rest || f.Rest || m.Async && !f.Async {
 		return false
 	}
-	for i, mp := range m.Params {
+	for _, extra := range m.Params[min(len(f.Params), len(m.Params)):] {
+		// $transaction(fn, options?) as a port's $transaction(work): the
+		// options the port does not pass, undefined.
+		if extra.Kind != KNullable {
+			return false
+		}
+	}
+	for i, mp := range m.Params[:min(len(f.Params), len(m.Params))] {
 		if !Assignable(f.Params[i], mp) && !ShapeConverts(f.Params[i], mp) && !callbackAdapts(f.Params[i], mp, depth) {
 			return false
 		}

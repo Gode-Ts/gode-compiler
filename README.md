@@ -881,7 +881,11 @@ Generated Go keeps TypeScript semantics where the languages differ:
   once with `T` unknown, and so does a class passed by its shape (below),
   its generic methods (`$transaction<R>`, and those of the classes of its
   properties, a client's delegates) called with their type parameters
-  unknown. A property of a generic function type
+  unknown, also when it is returned as the port, or inside a `Result`
+  (`Result<PrismaClient>` as `Result<TransactionRunner<Tx>>`), and of
+  optional parameters the port does not pass (`options?`, undefined); so
+  does a class that `implements` the interface with a generic method of
+  its own. A property of a generic function type
   (`exec: <T>(fn: (ctx: Ctx) => Promise<T>) => Promise<T>`) is called as
   a generic function is, with `T` inferred from each call, and a generic
   alias of a function, an object or an intersection type

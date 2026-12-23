@@ -705,6 +705,11 @@ func (g *gen) adapter(ci *check.ClassInfo, st *check.Struct) string {
 		if f.Optional {
 			slot = check.NullableOf(f.Type)
 		}
+		if m.Method != nil && m.Method.Erased != nil {
+			// A generic method, run<T>, of a port's generic function:
+			// its instance of unknown types, one for every T.
+			m.Method = m.Method.Erased
+		}
 		switch {
 		case m.Method != nil:
 			recv := "c"

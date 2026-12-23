@@ -1144,9 +1144,19 @@ func (c *Checker) checkImplements() {
 		for k, st := range ci.Interfaces {
 			pos := ci.implPos[k]
 			t := &Type{Kind: KStruct, Struct: st}
+			if ci.Struct != nil && slices.ContainsFunc(st.Fields, func(f *Field) bool {
+				return NonNull(f.Type).Kind == KFunc && NonNull(f.Type).Func.Generic != nil
+			}) {
+				// A port's generic function, $transaction<T>: the class's
+				// generic method, of its instance of unknown types.
+				c.eraseMethods(pos, &Type{Kind: KStruct, Struct: ci.Struct})
+			}
 			for i, m := range ci.ImplMembers(st) {
 				f := st.Fields[i]
 				want := f.Type
+				if m.Method != nil && m.Method.Erased != nil {
+					m.Method = m.Method.Erased
+				}
 				switch {
 				case m.Method != nil:
 					got := &Type{Kind: KFunc, Func: m.Method.Type}

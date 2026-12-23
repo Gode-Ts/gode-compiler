@@ -72,6 +72,10 @@ func (g *gen) adaptMethod(recv string, m *check.FuncInfo, ft *check.Type) string
 			args = append(args, g.shapeConvert(fmt.Sprintf("p%d", i), p, m.Type.Params[i]))
 		}
 	}
+	for _, extra := range m.Type.Params[min(len(ft.Func.Params), len(m.Type.Params)):] {
+		// An optional parameter the port does not pass: undefined.
+		args = append(args, g.zero(extra))
+	}
 	call := recv + "." + m.GoName + "(" + strings.Join(args, ", ") + ")"
 	hasErr := m.Type.Async || m.Type.Throws
 	portErr := ft.Func.Async

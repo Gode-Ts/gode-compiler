@@ -2861,8 +2861,27 @@ func (c *Checker) varType(v *syntax.VarStmt) *Type {
 }
 
 func (c *Checker) assign(pos syntax.Pos, src, dst *Type) {
-	if !Assignable(src, dst) {
+	if !Identical(src, dst) {
+		c.erasePorted(pos, src, dst)
+	}
+	if !Assignable(src, dst) && !(src.Kind != KNullable && AdaptsTo(src, NonNull(dst))) {
 		c.errorf(pos, "GODE_TYPE_002", "type %s is not assignable to %s", src, dst)
+	}
+}
+
+// erasePorted makes the erased instances of the generic methods of an
+// instance of a class, or of the one a Result holds, that a port's value
+// of it calls (eraseMethods).
+func (c *Checker) erasePorted(pos syntax.Pos, t, dst *Type) {
+	port := func(d *Type) bool {
+		d = NonNull(d)
+		return d.Kind == KStruct && d.Struct.Class == nil && !d.Struct.External
+	}
+	switch {
+	case classOf(t) != nil && port(dst):
+		c.eraseMethods(pos, t)
+	case IsResultLike(t) && IsResultLike(dst) && len(t.Members) > 0 && len(dst.Members) > 0 && classOf(t.Members[0]) != nil && port(dst.Members[0]):
+		c.eraseMethods(pos, t.Members[0])
 	}
 }
 

@@ -569,6 +569,11 @@ func ResultValueAs(s, d *Type, async bool) (*Type, bool) {
 	if d.Kind == KStruct && dataCovariant(s, d, 0, false) {
 		return d, true
 	}
+	if d.Kind == KStruct && classOf(s) != nil && AdaptsTo(s, d) {
+		// Result<PrismaClient> as Result<TransactionRunner>: the port's
+		// value of the instance.
+		return d, true
+	}
 	return nil, false
 }
 
