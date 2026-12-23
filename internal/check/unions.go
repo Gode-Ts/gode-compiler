@@ -503,12 +503,21 @@ func commonField(t *Type, name string) (*Field, *Type) {
 			first, typ = f, f.Type
 			continue
 		}
+		if f.Optional != first.Optional && Identical(optionalCore(f.Type), optionalCore(first.Type)) {
+			// version, optional in one member and required in another:
+			// undefined where it is not there.
+			if !first.Optional {
+				first = &Field{Name: first.Name, GoName: first.GoName, Type: first.Type, Optional: true, Readonly: first.Readonly}
+			}
+			typ = first.Type
+			continue
+		}
 		if f.Optional != first.Optional || !Identical(f.Type, first.Type) {
 			return nil, nil
 		}
 	}
 	if first.Optional {
-		typ = UndefOf(typ)
+		typ = UndefOf(optionalCore(typ))
 	}
 	return first, typ
 }

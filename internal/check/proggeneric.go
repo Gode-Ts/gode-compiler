@@ -389,7 +389,7 @@ func (c *Checker) progInstance(pos syntax.Pos, tmpl *FuncInfo, bind map[string]*
 	if tmpl.Recv != nil {
 		goName = fmt.Sprintf("%s_%d", tmpl.GoName, c.methodInstID(tmpl, k))
 	}
-	fi := &FuncInfo{Decl: decl, Name: tmpl.Name, GoName: goName, path: tmpl.path, TypeArgs: bind,
+	fi := &FuncInfo{Decl: decl, Name: tmpl.Name, GoName: goName, path: tmpl.path, TypeArgs: bind, typeParams: g.decl.TypeParams,
 		Recv: tmpl.Recv, This: tmpl.This, Super: tmpl.Super, Owner: tmpl.Owner, Abstract: tmpl.Abstract, checked: tmpl.Abstract}
 	saved := c.path
 	c.path = tmpl.path
@@ -726,4 +726,38 @@ func (c *Checker) genericParameters(te *syntax.TypeExpr) *Type {
 		}
 	})
 	return TupleOf(params...)
+}
+
+// constraintOptional is, in an instance of a generic function, the
+// optional property name of the constraint of a type parameter whose type
+// argument is x, a plain object that has it not: TypeScript reads it as
+// undefined.
+func (c *Checker) constraintOptional(x *Type, name string) *Field {
+	fn := c.fn
+	for fn != nil && fn.info == nil {
+		fn = fn.outer
+	}
+	if fn == nil || fn.info.TypeArgs == nil || x.Kind != KStruct || fieldOf(x.Struct, name) != nil {
+		return nil
+	}
+	fi := fn.info
+	for _, tp := range fi.typeParams {
+		if tp.Constraint == nil || !Identical(fi.TypeArgs[tp.Name], x) {
+			continue
+		}
+		var ct *Type
+		mark := len(c.diags)
+		c.withTypeArgs(fi.TypeArgs, func() { ct = c.resolveType(tp.Constraint) })
+		if len(c.diags) > mark {
+			c.diags = c.diags[:mark]
+			continue
+		}
+		if ct == nil || ct.Kind != KStruct {
+			continue
+		}
+		if f := fieldOf(ct.Struct, name); f != nil && f.Optional {
+			return f
+		}
+	}
+	return nil
 }

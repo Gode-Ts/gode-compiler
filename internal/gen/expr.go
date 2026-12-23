@@ -1467,6 +1467,11 @@ func (g *gen) memberOn(x string, e *syntax.MemberExpr) string {
 	if info.Getter != nil {
 		return g.checkErr(g.npmName(info.Getter)+"("+x+")", info.Getter.Type)
 	}
+	if info.Absent {
+		// A property the constraint of a type parameter has optional and
+		// its type argument has not: undefined.
+		return fmt.Sprintf("func(_ %s) %s {\nreturn %s\n}(%s)", g.goType(g.typeOf(e.X)), g.goType(g.typeOf(e)), g.zero(g.typeOf(e)), x)
+	}
 	if info.Union != nil {
 		return g.unionGetter(info.Union, info.Field) + "(" + x + ")"
 	}

@@ -288,6 +288,13 @@ func (g *gen) convert(expr string, from, to *check.Type) string {
 		}
 		return g.toCtor(expr, f, t)
 	}
+	if t, ok := check.ResultValueCopy(from, to); ok {
+		// Result<ClaimsV1> as Result<ClaimsV2 | (ClaimsV1 & { v?: 1 })>:
+		// the value copied as the member it is.
+		g.helper("godeResult")
+		s := from.Members[0]
+		return fmt.Sprintf("func(r *godeResult) *godeResult {\nif r == nil || !r.ok {\nreturn r\n}\nv, _ := r.v.(%s)\nreturn &godeResult{ok: true, v: %s}\n}(%s)", g.goType(s), g.toAny(g.convert("v", s, t), t), expr)
+	}
 	if check.ResultAsObject(check.NonNull(from), check.NonNull(to)) && (from.Kind != check.KNullable || to.Kind == check.KNullable) {
 		// A Result, or none (nil, as Go holds a Result | undefined).
 		return g.resultObject(expr, check.NonNull(from), check.NonNull(to))

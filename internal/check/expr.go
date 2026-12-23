@@ -904,6 +904,12 @@ func (c *Checker) memberOf(e *syntax.MemberExpr, x *Type) *Type {
 				}
 			}
 		}
+		if f := c.constraintOptional(x, e.Name); f != nil {
+			// claims.iat, of a claims: T extends { iat?: number } whose T
+			// has no iat: undefined.
+			c.Info.Members[e] = &MemberInfo{Absent: true}
+			return UndefOf(optionalCore(f.Type))
+		}
 		c.errorf(e.Pos, "GODE_TYPE_002", "property %q does not exist on %s", e.Name, x)
 	case KString:
 		if e.Name == "length" {

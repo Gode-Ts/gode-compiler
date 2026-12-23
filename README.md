@@ -561,7 +561,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
   the inference) or takes them as written, `f<number>(...)`, and calls the
   instance for those types: a copy of the function checked and written
   with them, so a constraint such as `T extends { id: string }` lets the
-  body read `x.id`. A type parameter that a parameter names but the
+  body read `x.id`; a property the constraint has optional and the type
+  argument has not (`claims.iat` of `T extends { exp: number; iat?:
+  number }`, called with claims of no `iat`) is `undefined` there. A type parameter that a parameter names but the
   arguments tell nothing of (`metaOf(target)` of a class type without
   its metadata) is its constraint, or `unknown`, as TypeScript infers;
   one only the result names must be written. A generic function taken as a value (`{ getMeta,
@@ -1283,7 +1285,8 @@ counts as returning. Locals, parameters and consts are narrowed, the
 module's own and those it imports, a package's included (`if
 (emptyResult.ok)`); a `let` of the module is not, as another function may
 set it in between. Properties every member has can be
-read without narrowing, and one of different primitive types in them
+read without narrowing (one optional in some members, `undefined` where
+it is missing), and one of different primitive types in them
 (`name: string` and `name: number`) as their union. Go holds the union as
 an `any` with a pointer to the member's struct (anonymous members are
 named after the union, as `ShapeCircle`), so values keep reference
@@ -1322,7 +1325,10 @@ c.toFixed(2) : c.toUpperCase()`). Without narrowing they print in
 templates, `+` with a string and `String(c)` as JavaScript writes them,
 compare with `===` to literals, and log and serialize as Node does. A
 value is assignable to the union when its type is a member, or a union
-of members.
+of members. `typeof` narrows a primitive that may be missing too: `typeof
+v === "number"` of a `number | undefined`, and `typeof c.iat ===
+"number"` of an `iat?: number` or a `number | null` property, are the
+number where they hold.
 
 Primitives and object types mix, as `type Tree = number | string |
 Leaf | Pair`, `string | { formula: string } | null` (several object
@@ -1943,7 +1949,12 @@ callback there returns a `Result` or `ResultAsync` of a `Summary`, so
 `okAsync({ sent: true as const, token: null })` in one branch and
 `.map(...)` of a string token in another are both of it. A
 `Result<null, E>` (`ResultAsync.fromPromise(Promise.resolve(null), f)`)
-passes as a `Result<T | null, E>`. `match((user) =>
+passes as a `Result<T | null, E>`, a `Result` of a member of a union of
+objects as one of the union (`Result<ClaimsV2, E>` as `Result<ClaimsV2 |
+ClaimsV1, E>`), and a `Result` of a plain object as one of the object, or
+the member, it is read as (`Result<{ sub; exp }, E>` as `Result<ClaimsV2
+| ({ sub; exp } & { contractVersion?: 1 }), E>`, its value copied; not a
+`ResultAsync`). `match((user) =>
 user, () => null)` gives `User | null` (`undefined`: `User | undefined`).
 `result.asyncAndThen(f)` chains a `Result` into one:
 

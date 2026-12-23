@@ -1,0 +1,6 @@
+ok u1 v1 {"sub":"u1","passengerId":"p1","exp":200}
+err Invalid claims.
+ok u2 v2 {"contractVersion":2,"sub":"u2","passengerId":"p2","iat":90,"exp":300}
+err Invalid claims.
+err Invalid claims.
+err Invalid claims.

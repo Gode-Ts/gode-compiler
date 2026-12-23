@@ -90,6 +90,9 @@ type FuncInfo struct {
 	// function of the program.
 	TypeArgs    map[string]*Type
 	progGeneric *progGeneric
+	// typeParams are, of an instance, its generic function's, with
+	// their constraints.
+	typeParams []*syntax.TypeParam
 	// Erased is, of a generic method of a class, its instance with each
 	// type parameter unknown, as TypeScript erases them: what a port's
 	// generic function, one for every type, calls (AdaptsTo).
@@ -221,6 +224,10 @@ type MemberInfo struct {
 	// primitives to, read with a type assertion.
 	NarrowedTo *Type
 	Field      *Field // struct field
+	// Absent marks a property an instance of a generic function reads of
+	// a value of a type parameter whose constraint has it optional, and
+	// whose type argument has it not: undefined.
+	Absent bool
 	// Union is set when Field is read on a value of a union of object
 	// types, which has it on every member.
 	Union   *Type
@@ -4207,6 +4214,11 @@ func (c *Checker) narrowTypeof(op, name syntax.Expr) *Symbol {
 				orig := &Symbol{Name: key, Kind: SymLocal, Type: t}
 				return &Symbol{Name: key, Kind: SymLocal, Type: to, NarrowedFrom: orig}
 			}
+			if t.Kind == KNullable && isPrimitive(t.Elem) && typeofName(t.Elem) == lit.Value {
+				// typeof claims.iat === "number", of an iat?: number: there.
+				orig := &Symbol{Name: key, Kind: SymLocal, Type: t}
+				return &Symbol{Name: key, Kind: SymLocal, Type: t.Elem, NarrowedFrom: orig}
+			}
 		}
 		if key == "" || t == nil || t.Kind != KUnknown {
 			return nil
@@ -4242,6 +4254,12 @@ func (c *Checker) narrowTypeof(op, name syntax.Expr) *Symbol {
 	sym := c.scope.lookup(id.Name)
 	if sym != nil && IsMixedUnion(NonNull(sym.Type)) && narrowable(sym) {
 		return typeofView(sym, lit.Value, true)
+	}
+	if sym != nil && sym.Type.Kind == KNullable && isPrimitive(sym.Type.Elem) && typeofName(sym.Type.Elem) == lit.Value && narrowable(sym) {
+		// typeof v === "number", of a number | undefined: there.
+		if views := c.narrowIdent(id); len(views) == 1 {
+			return views[0]
+		}
 	}
 	if sym == nil || sym.Type.Kind != KUnknown || !narrowable(sym) {
 		return nil
@@ -4708,6 +4726,11 @@ func (c *Checker) narrowedMember(e *syntax.MemberExpr, t *Type) *Type {
 	info := c.Info.Members[e]
 	if sym == nil || sym.NarrowedFrom == nil {
 		return t
+	}
+	if info != nil && info.Absent {
+		// claims.iat, a property it has not, where a typeof says it is
+		// there: code that does not run.
+		return sym.Type
 	}
 	if info == nil || info.Field == nil {
 		if sym.Type.IsReference() && Identical(sym.Type, t.Elem) {

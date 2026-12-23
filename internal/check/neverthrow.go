@@ -516,9 +516,65 @@ func resultAssignable(src, dst *Type) bool {
 			// Result<null> as Result<T | null>: the value, which is none.
 			continue
 		}
+		if i == 0 {
+			if _, ok := ResultValueAs(s, d, IsResultAsync(src) || IsResultAsync(dst) || src.Lib != dst.Lib); ok {
+				continue
+			}
+		}
 		return false
 	}
 	return true
+}
+
+// ResultValueAs is the type the value of a Result of s is read as where
+// one of d is wanted, as TypeScript allows: the member of the union of
+// objects d that s is, which Go's Result holds as it is, or, of a plain
+// object s (and not identical only when copy is allowed, of a Result, not
+// a ResultAsync), d or the member of d that it is copied as:
+// Result<ClaimsV1> as Result<ClaimsV2 | (ClaimsV1 & { version?: 1 })>.
+func ResultValueAs(s, d *Type, async bool) (*Type, bool) {
+	if Identical(s, d) {
+		return d, true
+	}
+	if IsObjectUnion(d) {
+		for _, m := range d.Members {
+			if Identical(s, m) {
+				return m, true
+			}
+		}
+	}
+	if async || s.Kind != KStruct {
+		return nil, false
+	}
+	if IsObjectUnion(d) {
+		for _, m := range d.Members {
+			if dataCovariant(s, m, 0, false) {
+				return m, true
+			}
+		}
+		return nil, false
+	}
+	if d.Kind == KStruct && dataCovariant(s, d, 0, false) {
+		return d, true
+	}
+	return nil, false
+}
+
+// ResultValueCopy reports a Result of value s read as one of value d whose
+// value Go copies: the type it is copied as.
+func ResultValueCopy(src, dst *Type) (*Type, bool) {
+	if !IsResultLike(src) || !IsResultLike(dst) || IsResultAsync(src) || IsResultAsync(dst) || len(src.Members) < 1 || len(dst.Members) < 1 {
+		return nil, false
+	}
+	s, d := src.Members[0], dst.Members[0]
+	if Identical(s, d) || s.Kind != KStruct {
+		return nil, false
+	}
+	t, ok := ResultValueAs(s, d, false)
+	if !ok || Identical(s, t) {
+		return nil, false
+	}
+	return t, true
 }
 
 // resultAsyncStatic checks ResultAsync.fromPromise(p, f), a ResultAsync of
