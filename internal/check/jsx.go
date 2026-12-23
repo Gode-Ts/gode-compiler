@@ -21,7 +21,7 @@ func IsHTML(t *Type) bool { return t != nil && t.Kind == KString && t.HTML }
 // reactExports are what the program may import of react and
 // react-dom/server.
 var reactExports = map[string]map[string]bool{
-	"react":            {"ReactNode": true, "ReactElement": true, "JSX": true, "Suspense": true, "CSSProperties": true, "HTMLAttributes": true},
+	"react":            {"ReactNode": true, "ReactElement": true, "JSX": true, "Suspense": true, "CSSProperties": true, "HTMLAttributes": true, "ComponentType": true, "ElementType": true},
 	"react-dom/server": {"renderToStaticMarkup": true},
 }
 
@@ -30,6 +30,11 @@ type JSXInfo struct {
 	// Call is the call of a component's element: Card({...props}), in an
 	// await when Card is async.
 	Call syntax.Expr
+	// Ref is, of <Icon className="size-4" /> of an Icon holding a
+	// component given as a value, Icon, and Props the object of its
+	// props.
+	Ref   syntax.Expr
+	Props *syntax.ObjectLit
 }
 
 func (c *Checker) jsxElement(e *syntax.JSXElement) *Type {
@@ -218,6 +223,9 @@ func (c *Checker) jsxComponent(e *syntax.JSXElement) *Type {
 	ft := c.expr(fn, nil)
 	c.jsxTag = false
 	c.diags = c.diags[:mark]
+	if ft.Kind == KUnknown && len(ft.Members) == 0 {
+		return c.jsxComponentValue(e, fn)
+	}
 	if ft.Kind != KFunc {
 		if ft.Kind != KInvalid {
 			c.errorf(e.TagPos, "GODE_TYPE_002", "<%s> needs a component: a function of its props returning JSX, got %s", e.Tag, ft)
@@ -311,6 +319,43 @@ func (c *Checker) jsxComponent(e *syntax.JSXElement) *Type {
 	if !IsHTML(NonNull(t)) && t.Kind != KInvalid && t.Kind != KNull {
 		c.errorf(e.TagPos, "GODE_TYPE_002", "<%s> needs a component returning JSX (React.ReactNode), got %s", e.Tag, t)
 	}
+	return HTML
+}
+
+// jsxComponentValue checks <Icon className="size-4" /> of an Icon holding
+// a component given as a value (icon={Star}, a ComponentType<P>): the
+// client component it is, rendered with the props written, which are
+// data.
+func (c *Checker) jsxComponentValue(e *syntax.JSXElement, fn syntax.Expr) *Type {
+	obj := &syntax.ObjectLit{Pos: e.Pos}
+	for _, a := range e.Attrs {
+		if a.Spread || a.Name == "key" {
+			if a.Spread {
+				c.errorf(a.Pos, "GODE_SUBSET_001", "<%s> is a component given as a value: write its props, not a spread", e.Tag)
+			}
+			if a.Value != nil {
+				c.expr(a.Value, nil)
+			}
+			continue
+		}
+		v := a.Value
+		if v == nil {
+			v = &syntax.BoolLit{Pos: a.Pos, Value: true}
+		}
+		if _, isEl := v.(*syntax.JSXElement); isEl {
+			c.errorf(a.Pos, "GODE_SUBSET_001", "<%s> is a component given as a value: its props are data, not JSX", e.Tag)
+			continue
+		}
+		obj.Props = append(obj.Props, &syntax.Prop{Pos: a.Pos, Key: a.Name, Value: v})
+	}
+	if len(e.Children) > 0 {
+		c.errorf(e.Pos, "GODE_SUBSET_001", "<%s> is a component given as a value: it takes props, not children", e.Tag)
+	}
+	t := c.expr(obj, nil)
+	if t.Kind == KFunc || IsHTML(t) {
+		c.errorf(e.Pos, "GODE_SUBSET_001", "<%s> is a component given as a value: its props are data", e.Tag)
+	}
+	c.Info.JSX[e] = &JSXInfo{Ref: fn, Props: obj}
 	return HTML
 }
 

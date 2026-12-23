@@ -1060,6 +1060,14 @@ func (g *gen) narrowTo(x string, from, to *check.Type) string {
 
 func (g *gen) coalesce(e *syntax.BinaryExpr, t *check.Type) string {
 	tmp := g.temp()
+	if _, ok := g.info.Coalesced[e]; ok {
+		// passenger ?? driver, of two object types: the union's any of
+		// either pointer, nil when both are (not a nil pointer in it).
+		x := g.expr(e.X)
+		g.line("var %s %s", tmp, g.goType(t))
+		g.line("if x := %s; x != nil {\n%s = x\n} else if y := %s; y != nil {\n%s = y\n}", x, tmp, g.expr(e.Y), tmp)
+		return tmp
+	}
 	if check.IsRecordLookup(g.info, e.X) {
 		var m, key string
 		switch x := e.X.(type) {
@@ -1497,7 +1505,34 @@ func (g *gen) memberOn(x string, e *syntax.MemberExpr) string {
 
 // ---- object literals and arrows ----
 
+// computedObject builds { tab, [pageParam]: page } of an object type: the
+// object of its other properties, then the property its key names.
+func (g *gen) computedObject(co *check.ComputedObject) string {
+	tmp := g.temp()
+	g.line("%s := %s", tmp, g.object(co.Base))
+	for _, p := range co.Props {
+		key := g.temp()
+		g.line("%s := %s", key, g.expr(p.Key))
+		ft := check.NonNull(p.Fields[0].Type)
+		v := g.temp()
+		g.line("%s := %s", v, g.valueAs(p.Value, ft))
+		g.line("switch %s {", key)
+		for _, f := range p.Fields {
+			to := ft
+			if !ft.IsReference() {
+				to = check.NullableOf(ft) // an optional property: a pointer
+			}
+			g.line("case %s:\n%s.%s = %s", strconv.Quote(f.Name), tmp, f.GoName, g.convert(v, ft, to))
+		}
+		g.line("}")
+	}
+	return tmp
+}
+
 func (g *gen) object(e *syntax.ObjectLit) string {
+	if co := g.info.Computed[e]; co != nil {
+		return g.computedObject(co)
+	}
 	t := g.typeOf(e)
 	spread := false
 	for _, p := range e.Props {

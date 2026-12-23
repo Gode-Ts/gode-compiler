@@ -146,7 +146,7 @@ func (w *jsxWriter) value() string {
 }
 
 func (g *gen) jsx(e *syntax.JSXElement) string {
-	if info := g.info.JSX[e]; info != nil {
+	if info := g.info.JSX[e]; info != nil && info.Ref == nil {
 		return g.htmlOf(g.expr(info.Call), g.typeOf(info.Call))
 	}
 	w := &jsxWriter{g: g}
@@ -184,6 +184,14 @@ func (g *gen) jsxElement(w *jsxWriter, e *syntax.JSXElement) {
 		return
 	}
 	if info := g.info.JSX[e]; info != nil {
+		if info.Ref != nil {
+			// <Icon className="size-4" />, of a component given as a
+			// value: the client component's, rendered.
+			g.helper("godeIslandRef")
+			ref := g.expr(info.Ref)
+			w.code(fmt.Sprintf("godeIslandRef(%s, %s)", ref, g.jsonString(g.expr(info.Props), g.typeOf(info.Props))))
+			return
+		}
 		w.code(g.htmlOf(g.expr(info.Call), g.typeOf(info.Call)))
 		return
 	}
@@ -636,7 +644,7 @@ func (g *gen) jsxChild(w *jsxWriter, e syntax.Expr) {
 	case *syntax.NullLit, *syntax.BoolLit:
 		return
 	case *syntax.JSXElement:
-		if g.info.JSX[e] == nil {
+		if info := g.info.JSX[e]; info == nil || info.Ref != nil {
 			g.jsxElement(w, e)
 			return
 		}

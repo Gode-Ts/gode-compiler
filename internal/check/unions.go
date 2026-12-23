@@ -78,6 +78,31 @@ func (c *Checker) objectUnion(members []*Type) bool {
 // newUnion makes the union of members, naming its anonymous members
 // after the union and their discriminant, as ShapeCircle: Go tells the
 // members apart by their types.
+// objectsUnion is the union of the object types a and b, named ones or
+// unions of them, as a ?? b of the two is: nil for other types.
+func (c *Checker) objectsUnion(pos syntax.Pos, a, b *Type) *Type {
+	var members []*Type
+	add := func(t *Type) bool {
+		ts := []*Type{t}
+		if IsObjectUnion(t) {
+			ts = t.Members
+		}
+		for _, m := range ts {
+			if m.Kind != KStruct || m.Struct.Name == "" || !plainData(m.Struct) && !copyable(m.Struct) {
+				return false
+			}
+			if !slices.ContainsFunc(members, func(x *Type) bool { return Identical(x, m) }) {
+				members = append(members, m)
+			}
+		}
+		return true
+	}
+	if !add(a) || !add(b) || len(members) < 2 {
+		return nil
+	}
+	return c.newUnion(pos, members)
+}
+
 func (c *Checker) newUnion(pos syntax.Pos, members []*Type) *Type {
 	t := &Type{Kind: KOneOf, Members: members}
 	base := c.unionName
@@ -639,6 +664,12 @@ func unionView(cur, root *Symbol, t *Type) []*Symbol {
 // types: where it holds (eq), x is the member with that kind, and where
 // it does not, the others.
 func (c *Checker) narrowDisc(left, right syntax.Expr, eq bool) []*Symbol {
+	if id, isIdent := left.(*syntax.Ident); isIdent {
+		// kind of const { kind } = props: as props.kind.
+		if sym := c.scope.lookup(id.Name); sym != nil && sym.Of != nil && sym.Const {
+			left = sym.Of
+		}
+	}
 	m, ok := left.(*syntax.MemberExpr)
 	if !ok || m.Optional {
 		return nil

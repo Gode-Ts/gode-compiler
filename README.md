@@ -483,6 +483,11 @@ Generated Go keeps TypeScript semantics where the languages differ:
   variable or property makes it longer, as in JavaScript (the elements
   between are zero values, not holes); `(groups[k] ??= []).push(x)` as a
   statement.
+- `{ tab, [pageParam]: page }` where an object type is expected whose
+  optional properties of the value's type the key may name, as
+  `pageParam: "tripsPage" | "ratingsPage"` of `{ tab; tripsPage?:
+  number; ratingsPage?: number }`: the property the key names at run
+  time is set.
 - Functions compare by identity: `f === g`, and `indexOf`/`includes` on
   arrays of functions, as for removing a listener.
 - `xs.flat()` (or `flat(n)`, also of an array of tuples whose elements
@@ -1302,7 +1307,11 @@ property path is narrowed too (`profile.api.mode === "exact" &&
 "tenantId" in profile.api && profile.api.tenantId`, in an arrow given to
 `some` or `find` as well), also through an optional chain where it holds
 (`if (local?.api.mode !== "local") return` leaves `local` there and
-`local.api` the local members), until the path is assigned. An object
+`local.api` the local members), until the path is assigned; a const
+destructured from it narrows it too, as TypeScript's do (`const { kind }
+= props; kind === "passenger" ? props.profile : null`). `a ?? b` of two
+object types, or unions of them, is either (`passengerProfile ??
+driverProfile`, a `Passenger | Driver | null`). An object
 literal is of the first member that has its properties and whose types
 take the literals it is written with (`{ name: 1 }` of `{ name: string }
 | { name: number }`). A value read from `unknown` (`JSON.parse(text) as
@@ -1604,7 +1613,10 @@ the browser's bundle has the file, its imports found from the package.
   have.
 - A client component can be given to another as a value, as
   `icon={Star}` or `items={[{ label, icon: Home }]}`: the browser, and
-  the server's render, get the component.
+  the server's render, get the component. A server component given one,
+  as an `icon: ComponentType<{ className?: string }>` (or `ElementType`),
+  renders it with `<Icon className="size-4" />`: the client component it
+  is, with those props, which are data (not JSX, children or a spread).
 - Client components inside others (a server page writing
   `<Table><Table.Row><Table.Cell>` of client components) are one tree,
   which React renders and the browser hydrates at once, as in Next.js: the

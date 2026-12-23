@@ -77,6 +77,9 @@ type Symbol struct {
 	InKey bool
 	// GoObj is what a SymGo names in its Go package.
 	GoObj types.Object
+	// Of is the property a const was read from, props.kind of const
+	// { kind } = props: comparing it narrows props as the property would.
+	Of *syntax.MemberExpr
 }
 
 // FuncInfo describes a top-level function.
@@ -214,6 +217,20 @@ type CallInfo struct {
 }
 
 // MemberInfo is the resolution of a member access that is not a call.
+// ComputedObject is { tab, [pageParam]: page } of an object type: Base, the
+// object of its other properties, and the properties its keys name.
+type ComputedObject struct {
+	Base  *syntax.ObjectLit
+	Props []*ComputedProp
+}
+
+// ComputedProp is [key]: value of a ComputedObject: the optional
+// properties key may name.
+type ComputedProp struct {
+	Key, Value syntax.Expr
+	Fields     []*Field
+}
+
 type MemberInfo struct {
 	// ClassGetter reads a getter of a class; ClassSetter, set when the
 	// member is assigned, writes its setter.
@@ -262,7 +279,12 @@ type Info struct {
 	Defs      map[syntax.Stmt][]*Symbol // VarStmt, ForOfStmt and TryStmt (catch name)
 	Calls     map[*syntax.CallExpr]*CallInfo
 	Members   map[*syntax.MemberExpr]*MemberInfo
-	Arrows    map[*syntax.ArrowFunc]*ArrowInfo
+	// Coalesced are the a ?? b of two object types: the union of them,
+	// which the result is.
+	Coalesced map[*syntax.BinaryExpr]*Type
+	// Computed are the objects of computed keys of an object type.
+	Computed map[*syntax.ObjectLit]*ComputedObject
+	Arrows   map[*syntax.ArrowFunc]*ArrowInfo
 	// Asserts says how each x as T converts x: "same" (x is a T),
 	// "nonnull" (x! or x as T, with x a T | null), "dynamic" (an
 	// unknown read as T), or "adapt" (y as unknown as T, of y an
@@ -887,6 +909,8 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 			Defs:              map[syntax.Stmt][]*Symbol{},
 			Calls:             map[*syntax.CallExpr]*CallInfo{},
 			Members:           map[*syntax.MemberExpr]*MemberInfo{},
+			Computed:          map[*syntax.ObjectLit]*ComputedObject{},
+			Coalesced:         map[*syntax.BinaryExpr]*Type{},
 			Asserts:           map[*syntax.AssertExpr]string{},
 			TypeofFuncs:       map[*syntax.UnaryExpr]bool{},
 			LitSpreads:        map[syntax.Expr]bool{},
@@ -2012,6 +2036,10 @@ func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 		// The attributes of any HTML element, its type argument the
 		// element's; <div {...props}> writes them.
 		return c.htmlAttributesType()
+	case "React.ComponentType", "ComponentType", "React.ElementType", "ElementType":
+		// A component given as a value (icon={Star}): the browser's, of
+		// no type gode reads; <Icon /> of one renders it.
+		return Unknown
 	case "React.CSSProperties", "CSSProperties":
 		// A style: its properties, strings and numbers, in their order.
 		return CSSProperties
@@ -3273,6 +3301,10 @@ func (c *Checker) localVar(v *syntax.VarStmt) {
 	sym := &Symbol{Name: v.Name, GoName: goLocal(v.Name), Kind: SymLocal, Type: typ, Const: v.Const}
 	if lit, ok := v.Value.(*syntax.StringLit); ok && v.Const && v.Type == nil {
 		sym.Key = lit.Value
+	}
+	if m, ok := v.Value.(*syntax.MemberExpr); ok && v.Const && !m.Optional && PathKey(m) != "" {
+		// const { kind } = props: kind === "passenger" narrows props.
+		sym.Of = m
 	}
 	c.define(v.Pos, sym)
 	c.Info.Defs[v] = []*Symbol{sym}

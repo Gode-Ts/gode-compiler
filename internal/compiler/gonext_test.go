@@ -370,7 +370,8 @@ func TestGonextWorkspaceClient(t *testing.T) {
 // TestGonextTable: a package's "use client" file that exports its
 // components in a list, as an object of components (TableCard.Root) and as
 // members set on a component (Table.Row = TableRow), as UI libraries do,
-// and an npm package's component (an icon), rendered and given as a value:
+// and an npm package's component (an icon), rendered, given as a value and
+// rendered by a server component given it (<Icon />):
 // each is a client component, by the name JSX gives it. Client components
 // inside others are one tree, which React renders and the browser hydrates
 // at once: given by their props, not the HTML they were rendered to.
@@ -403,6 +404,8 @@ func TestGonextTable(t *testing.T) {
 	page := string(b)
 	want := `<body><main>` +
 		`<gode-island data-k="p:/" data-c="6" data-p="{&#34;className&#34;:&#34;s&#34;}"><svg data-icon="star" class="s"></svg></gode-island>` +
+		// <Icon className="t" />, of the Star a server component is given.
+		`<p><gode-island data-k="p:/" data-c="6" data-p="{&#34;className&#34;:&#34;t&#34;}"><svg data-icon="star" class="t"></svg></gode-island>stat</p>` +
 		`<gode-island data-k="p:/" data-c="1" data-p="{&#34;children&#34;:{&#34;$t&#34;:[` +
 		`{&#34;i&#34;:2,&#34;p&#34;:{&#34;title&#34;:&#34;Ventas &amp; más&#34;,&#34;icon&#34;:{&#34;__godeC&#34;:6}},&#34;s&#34;:&#34;&#34;},` +
 		`{&#34;i&#34;:3,&#34;p&#34;:{&#34;children&#34;:{&#34;$t&#34;:[{&#34;i&#34;:4,&#34;p&#34;:{&#34;children&#34;:{&#34;$t&#34;:[` +

@@ -679,6 +679,14 @@ func (c *Checker) binary(e *syntax.BinaryExpr, expected *Type) *Type {
 				// made the port's value.
 				return x.Elem
 			}
+			if u := c.objectsUnion(e.Pos, x.Elem, NonNull(y)); u != nil {
+				// passenger ?? driver, of two object types: either.
+				c.Info.Coalesced[e] = u
+				if y.Kind == KNullable || y.Kind == KNull {
+					return NullableOf(u)
+				}
+				return u
+			}
 			c.errorf(e.Y.ExprPos(), "GODE_TYPE_002", "expected %s, got %s", x.Elem, y)
 			return Invalid
 		}
@@ -1921,6 +1929,11 @@ func (c *Checker) object(e *syntax.ObjectLit, expected *Type) *Type {
 	for _, p := range e.Props {
 		computed = computed || p.KeyExpr != nil
 	}
+	if computed && target != nil && target.Kind == KStruct {
+		if t, ok := c.computedStruct(e, target); ok {
+			return t
+		}
+	}
 	if computed && (target == nil || target.Kind != KRecord) {
 		c.errorf(e.Pos, "GODE_SUBSET_001", "an object with computed property names, { [k]: v }, needs a Record<string, T> type; annotate it")
 		for _, p := range e.Props {
@@ -2010,6 +2023,64 @@ func (c *Checker) object(e *syntax.ObjectLit, expected *Type) *Type {
 		st.Fields = append(st.Fields, litField(p.Key, t))
 	}
 	return &Type{Kind: KStruct, Struct: st}
+}
+
+// computedStruct checks { tab, [pageParam]: page } where an object type is
+// expected whose optional properties of one type the key, of a union of
+// string literals ("tripsPage" | "ratingsPage"), names (of a string, those
+// of the value's type): the object of the other properties, and the
+// property the key names set where it runs.
+func (c *Checker) computedStruct(e *syntax.ObjectLit, target *Type) (*Type, bool) {
+	base := &syntax.ObjectLit{Pos: e.Pos}
+	var keys []*ComputedProp
+	for _, p := range e.Props {
+		if p.KeyExpr == nil {
+			base.Props = append(base.Props, p)
+			continue
+		}
+		mark := len(c.diags)
+		kt := c.expr(p.KeyExpr, nil)
+		if kt.Kind != KString || len(c.diags) > mark {
+			c.diags = c.diags[:mark]
+			return nil, false
+		}
+		var fields []*Field
+		for _, k := range kt.Keys {
+			f := fieldOf(target.Struct, k)
+			if f == nil || !f.Optional || len(fields) > 0 && !Identical(optionalCore(f.Type), optionalCore(fields[0].Type)) {
+				return nil, false
+			}
+			fields = append(fields, f)
+		}
+		if len(kt.Keys) == 0 {
+			// A key of a union of literals the program declares, which
+			// gode reads as a string: the optional properties of the
+			// value's type it may name.
+			mark := len(c.diags)
+			vt := c.expr(p.Value, nil)
+			if len(c.diags) > mark {
+				c.diags = c.diags[:mark]
+				return nil, false
+			}
+			for _, f := range target.Struct.Fields {
+				if f.Optional && Identical(optionalCore(f.Type), NonNull(vt)) {
+					fields = append(fields, f)
+				}
+			}
+		}
+		if len(fields) == 0 {
+			return nil, false
+		}
+		keys = append(keys, &ComputedProp{Key: p.KeyExpr, Value: p.Value, Fields: fields})
+	}
+	for _, k := range keys {
+		ft := optionalCore(k.Fields[0].Type)
+		c.want(k.Value, c.expr(k.Value, ft), ft)
+	}
+	t := c.structLiteral(base, target)
+	c.Info.Types[base] = t
+	c.Info.Computed[e] = &ComputedObject{Base: base, Props: keys}
+	return t, true
 }
 
 func (c *Checker) structLiteral(e *syntax.ObjectLit, target *Type) *Type {

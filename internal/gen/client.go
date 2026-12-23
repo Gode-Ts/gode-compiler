@@ -85,6 +85,21 @@ type godeClientRef struct {
 	C int ` + "`json:\"__godeC\"`" + `
 }
 `}
+	helperDefs["godeIslandRef"] = helperDef{deps: []string{"godeIsland", "godeClientRef"}, imports: []string{"errors"}, code: `// godeIslandRef renders c, a component given as a value (a godeClientRef,
+// as icon={Star} gives), with props, as JSON. A render that fails, or a
+// value that is not a client component, panics, as React throws.
+func godeIslandRef(c any, props string) string {
+	r, ok := c.(godeClientRef)
+	if !ok {
+		panic(errors.New("gode: <Component /> of a value renders a client component, given as icon={Star}"))
+	}
+	out, err := godeIsland(r.C, props, "", "", "")
+	if err != nil {
+		panic(err)
+	}
+	return out
+}
+`}
 	helperDefs["godeIsland"] = helperDef{deps: []string{"godeJSURL"}, imports: []string{"context", "embed", "errors", "fmt", "html", "os", "runtime", "strconv", "sync", "sync/atomic", "github.com/dop251/goja", GonextPkg}, code: godeIslandSrc}
 }
 
