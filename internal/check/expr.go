@@ -2841,7 +2841,11 @@ func (c *Checker) spreadObject(e *syntax.ObjectLit) (*Type, bool) {
 		case KStruct:
 			all := true
 			for _, p := range e.Props {
-				if !p.Spread && fieldNamed(base.Struct, p.Key) == nil {
+				if p.Spread {
+					continue
+				}
+				f := fieldNamed(base.Struct, p.Key)
+				if f == nil || c.overrides(p.Value, f.Type) {
 					all = false
 				}
 			}
@@ -3021,6 +3025,47 @@ func (c *Checker) condSpreadType(e *syntax.ObjectLit) *Type {
 		}
 	}
 	return &Type{Kind: KStruct, Struct: st}
+}
+
+// overrides reports whether x, a property's value in { ...base, key: x },
+// is an object of another type than base's property, as { ...qrImage,
+// url } of a qrImage with no url: the literal is of a new type then.
+func (c *Checker) overrides(x syntax.Expr, field *Type) bool {
+	if !hasObjectLit(x) {
+		return false
+	}
+	mark := len(c.diags)
+	defer func() { c.diags = c.diags[:mark] }()
+	t := c.expr(x, nil)
+	if len(c.diags) != mark || t.Kind == KInvalid {
+		return false
+	}
+	if !Assignable(t, field) {
+		return true
+	}
+	// Of more properties than the field's object: kept, not left out.
+	src, dst := NonNull(t), NonNull(field)
+	if src.Kind != KStruct || dst.Kind != KStruct {
+		return false
+	}
+	for _, f := range src.Struct.Fields {
+		if fieldNamed(dst.Struct, f.Name) == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// hasObjectLit reports whether x is an object literal, or a choice of
+// values one of which is.
+func hasObjectLit(x syntax.Expr) bool {
+	switch x := x.(type) {
+	case *syntax.ObjectLit:
+		return true
+	case *syntax.CondExpr:
+		return hasObjectLit(x.Then) || hasObjectLit(x.Else)
+	}
+	return false
 }
 
 // isLiteralChoice reports whether x is c ? { ... } : { ... }, a choice of

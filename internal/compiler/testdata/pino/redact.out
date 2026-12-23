@@ -1,0 +1,3 @@
+{"level":30,"password":"[Redacted]","user":"ana","payload":{"token":"[Redacted]","keep":1},"users":[{"name":"a","email":"[Redacted]"},{"name":"b","email":"[Redacted]"}],"headers":{"x-api-key":"[Redacted]","accept":"json"},"msg":"login"}
+{"level":40,"payload":{"email":"e"},"status":401,"msg":"denied"}
+{"level":50,"surface":"mobile","token":"***","ok":false,"msg":"failed"}

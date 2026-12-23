@@ -1,7 +1,7 @@
 package gen
 
 func init() {
-	helperDefs["godePino"] = helperDef{imports: []string{"bytes", "encoding/json", "os", "reflect", "strconv", "strings", "time"}, deps: []string{"godeJSON", "godeAppendStr", "godeErrName", "godeErrStack", "godeErrCause", "godeNull", "godeRecord"}, code: `
+	helperDefs["godePino"] = helperDef{imports: []string{"bytes", "encoding/json", "os", "reflect", "strconv", "strings", "time"}, deps: []string{"godeJSON", "godeAppendStr", "godeErrName", "godeErrStack", "godeErrCause", "godeNull", "godeRecord", "godePinoRedact"}, code: `
 // godePinoBase is pino's default base: the process's pid and hostname.
 func godePinoBase() *godeRecord[any] {
 	host, _ := os.Hostname()
@@ -190,7 +190,8 @@ func godePinoBindings(bindings, name any) string {
 }
 
 // godePinoWrite writes the line of logger.<level>(obj, msg) to stdout.
-func godePinoWrite(level float64, withTime bool, chindings, messageKey, errorKey string, obj, msg any) {
+func godePinoWrite(level float64, withTime bool, chindings, messageKey, errorKey, redaction string, obj, msg any) {
+	red := godePinoRedactOf(redaction)
 	switch obj.(type) {
 	case nil, string, float64, bool:
 		// logger.info("message"): the message alone.
@@ -225,6 +226,22 @@ func godePinoWrite(level float64, withTime bool, chindings, messageKey, errorKey
 		hasMsg := false
 		var errMsg any
 		godePinoEach(obj, func(k string, v any) {
+			if red != nil {
+				// redact's paths: left out, or the censor.
+				drop, out := red.key(k, v)
+				if drop {
+					return
+				}
+				if out != nil {
+					if k == messageKey {
+						hasMsg = true
+					}
+					b.WriteString(",")
+					b.Write(godeAppendStr(nil, k))
+					b.WriteString(":" + *out)
+					return
+				}
+			}
 			if k == messageKey && v != nil {
 				hasMsg = true
 			}

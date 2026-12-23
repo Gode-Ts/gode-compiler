@@ -44,6 +44,8 @@ export interface GodePinoLoggerOptions {
   enabled?: boolean
   messageKey?: string
   errorKey?: string
+  // redact is paths, or { paths, censor?, remove? }.
+  redact?: unknown
 }
 
 function godePinoValue(level: string): number {
@@ -75,14 +77,16 @@ export class GodePinoLogger {
   private time: boolean
   private messageKey: string
   private errorKey: string
+  private redaction: string
 
-  constructor(chindings: string, parent: GodePinoLogger | null, own: string, time: boolean, messageKey: string, errorKey: string) {
+  constructor(chindings: string, parent: GodePinoLogger | null, own: string, time: boolean, messageKey: string, errorKey: string, redaction: string) {
     this.chindings = chindings
     this.parent = parent
     this.own = own
     this.time = time
     this.messageKey = messageKey
     this.errorKey = errorKey
+    this.redaction = redaction
   }
 
   get level(): string {
@@ -105,7 +109,7 @@ export class GodePinoLogger {
   }
 
   child(bindings: unknown): GodePinoLogger {
-    return new GodePinoLogger(this.chindings + __godePinoBindings(bindings, undefined), this, "", this.time, this.messageKey, this.errorKey)
+    return new GodePinoLogger(this.chindings + __godePinoBindings(bindings, undefined), this, "", this.time, this.messageKey, this.errorKey, this.redaction)
   }
 
   trace(obj?: unknown, msg?: string): void {
@@ -136,7 +140,7 @@ export class GodePinoLogger {
 
   private write(level: number, obj: unknown, msg: string | undefined): void {
     if (level >= godePinoValue(this.level)) {
-      __godePinoWrite(level, this.time, this.chindings, this.messageKey, this.errorKey, obj, msg)
+      __godePinoWrite(level, this.time, this.chindings, this.messageKey, this.errorKey, this.redaction, obj, msg)
     }
   }
 }
@@ -152,7 +156,8 @@ function godePino(options?: GodePinoLoggerOptions): GodePinoLogger {
     const base: unknown = o.base === undefined ? __godePinoBase() : o.base
     chindings = __godePinoBindings(base, o.name)
   }
-  return new GodePinoLogger(chindings, null, level, o.timestamp ?? true, o.messageKey ?? "msg", o.errorKey ?? "err")
+  const redaction = o.redact === undefined ? "" : __godePinoRedaction(o.redact)
+  return new GodePinoLogger(chindings, null, level, o.timestamp ?? true, o.messageKey ?? "msg", o.errorKey ?? "err", redaction)
 }
 `
 
@@ -161,9 +166,10 @@ var PinoCall = &FuncInfo{Name: "pino", GoName: "pino", Type: &Func{Result: Void}
 
 func (c *Checker) pinoCall(e *syntax.CallExpr, name string) *Type {
 	params := map[string][]*Type{
-		"__godePinoBase":     {},
-		"__godePinoBindings": {Unknown, Unknown},
-		"__godePinoWrite":    {Number, Bool, String, String, String, Unknown, Unknown},
+		"__godePinoBase":      {},
+		"__godePinoBindings":  {Unknown, Unknown},
+		"__godePinoWrite":     {Number, Bool, String, String, String, String, Unknown, Unknown},
+		"__godePinoRedaction": {Unknown},
 	}[name]
 	if len(e.Args) != len(params) {
 		c.errorf(e.Pos, "GODE_TYPE_002", "%s takes %d arguments", name, len(params))
@@ -177,7 +183,7 @@ func (c *Checker) pinoCall(e *syntax.CallExpr, name string) *Type {
 	switch name {
 	case "__godePinoBase":
 		return RecordOf(Unknown)
-	case "__godePinoBindings":
+	case "__godePinoBindings", "__godePinoRedaction":
 		return String
 	}
 	return Void

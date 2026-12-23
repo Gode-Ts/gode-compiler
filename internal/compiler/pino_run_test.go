@@ -45,7 +45,7 @@ func TestPinoMatchesNode(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds Go programs")
 	}
-	for _, name := range []string{"logger", "options"} {
+	for _, name := range []string{"logger", "options", "redact"} {
 		t.Run(name, func(t *testing.T) {
 			src, err := os.ReadFile(filepath.Join("testdata", "pino", name+".ts"))
 			if err != nil {

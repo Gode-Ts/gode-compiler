@@ -19,7 +19,7 @@ func universe() *scope {
 	for _, fn := range []string{"String", "Number", "Boolean", "Symbol", "BigInt", "parseInt", "parseFloat", "isNaN", "isFinite",
 		"encodeURIComponent", "encodeURI", "decodeURIComponent", "decodeURI", "structuredClone",
 		"__godeSqliteOpen", "__godeSqliteExec", "__godeSqliteRun", "__godeSqliteRows",
-		"__godePinoBase", "__godePinoBindings", "__godePinoWrite",
+		"__godePinoBase", "__godePinoBindings", "__godePinoWrite", "__godePinoRedaction",
 		"__godePrismaOpen", "__godePrismaQuery", "__godePrismaRaw", "__godePrismaBegin", "__godePrismaEnd", "__godePrismaHook", "__godePrismaAs", "__godePrismaArgs",
 		"__godeProcessEnviron", "__godeProcessArgv", "__godeProcessInfo", "__godeProcessExit", "__godeProcessUptime",
 		"__godeAlsNew", "__godeAlsEnter", "__godeAlsExit", "__godeAlsGet"} {
@@ -545,7 +545,7 @@ func (c *Checker) globalCall(e *syntax.CallExpr, name string) *Type {
 	switch name {
 	case "__godeSqliteOpen", "__godeSqliteExec", "__godeSqliteRun", "__godeSqliteRows":
 		return c.sqliteCall(e, name)
-	case "__godePinoBase", "__godePinoBindings", "__godePinoWrite":
+	case "__godePinoBase", "__godePinoBindings", "__godePinoWrite", "__godePinoRedaction":
 		return c.pinoCall(e, name)
 	case "__godePrismaOpen", "__godePrismaQuery", "__godePrismaRaw", "__godePrismaBegin", "__godePrismaEnd", "__godePrismaHook", "__godePrismaAs", "__godePrismaArgs":
 		return c.prismaCall(e, name)
@@ -692,6 +692,16 @@ func (c *Checker) namespaceCall(e *syntax.CallExpr, ns, method string) *Type {
 	case "Math.atan2":
 		return numbers(2, 2)
 	case "Number.isInteger", "Number.isNaN", "Number.isFinite", "Number.isSafeInteger":
+		if len(e.Args) == 1 {
+			mark := len(c.diags)
+			t := c.expr(e.Args[0], nil)
+			if t.Kind == KUnknown || t.Kind == KNullable && t.Elem.Kind == KNumber {
+				// Number.isFinite(candidate.latitude) of an unknown: false
+				// of what is not a number.
+				return Bool
+			}
+			c.diags = c.diags[:mark]
+		}
 		numbers(1, 1)
 		return Bool
 	case "Number.parseFloat", "Number.parseInt":

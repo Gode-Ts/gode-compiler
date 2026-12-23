@@ -645,14 +645,29 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 		return helperCall("godeHypot")
 	case "Math.atan2":
 		return v8Call("Atan2")
-	case "Number.isInteger", "Number.isSafeInteger":
+	case "Number.isInteger", "Number.isSafeInteger", "Number.isFinite", "Number.isNaN":
+		if at := g.typeOf(e.Args[0]); at.Kind == check.KUnknown || at.Kind == check.KNullable {
+			// Of a value that may be no number: false then.
+			g.helper("godeNumChecks")
+			g.use("math")
+			test := map[string]string{"Number.isInteger": "godeIsInteger(n)", "Number.isSafeInteger": "godeIsSafeInteger(n)", "Number.isFinite": "godeIsFinite(n)", "Number.isNaN": "math.IsNaN(n)"}[name]
+			if at.Kind == check.KNullable {
+				return fmt.Sprintf("func(v *float64) bool { if v == nil { return false }; n := *v; return %s }(%s)", test, arg(0))
+			}
+			return fmt.Sprintf("func(v any) bool { n, ok := v.(float64); return ok && %s }(%s)", test, g.toAny(arg(0), at))
+		}
+		switch name {
+		case "Number.isFinite":
+			g.helper("godeNumChecks")
+			return "godeIsFinite(" + arg(0) + ")"
+		case "Number.isNaN":
+			return mathCall("IsNaN")
+		}
 		g.helper("godeNumChecks")
 		return "godeIs" + strings.TrimPrefix(name, "Number.is") + "(" + arg(0) + ")"
-	case "Number.isFinite", "isFinite":
+	case "isFinite":
 		g.helper("godeNumChecks")
 		return "godeIsFinite(" + arg(0) + ")"
-	case "Number.isNaN":
-		return mathCall("IsNaN")
 	case "Array.isArray":
 		x := arg(0)
 		at := g.typeOf(e.Args[0])
@@ -715,11 +730,14 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 			args = append([]string{ctx}, args...)
 		}
 		return strings.Replace(name, "__godeAls", "godeAls", 1) + "(" + strings.Join(args, ", ") + ")"
-	case "__godePinoBase", "__godePinoBindings", "__godePinoWrite":
+	case "__godePinoBase", "__godePinoBindings", "__godePinoWrite", "__godePinoRedaction":
 		g.helper("godePino")
-		ft := &check.Func{Params: []*check.Type{check.Number, check.Bool, check.String, check.String, check.String, check.Unknown, check.Unknown}}
-		if name == "__godePinoBindings" {
+		ft := &check.Func{Params: []*check.Type{check.Number, check.Bool, check.String, check.String, check.String, check.String, check.Unknown, check.Unknown}}
+		switch name {
+		case "__godePinoBindings":
 			ft.Params = []*check.Type{check.Unknown, check.Unknown}
+		case "__godePinoRedaction":
+			ft.Params = []*check.Type{check.Unknown}
 		}
 		args := g.seq(len(e.Args), func(i int) string {
 			return g.convert(g.expr(e.Args[i]), g.typeOf(e.Args[i]), ft.Params[i])

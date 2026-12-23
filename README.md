@@ -891,7 +891,9 @@ first: the function gets what it resolves to.
   (`Number(body.vehicleYear)` of a JSON body) converts what it holds as
   JavaScript does: a string's number, `0` of `null` and `""`, `1` of
   `true`, an array of one element that element's, `NaN` of `undefined`
-  and of objects.
+  and of objects. `Number.isFinite`, `Number.isInteger`, `Number.isSafeInteger`
+  and `Number.isNaN` of an `unknown`, or of a number that may be
+  missing, are `false` of what is not a number.
 - A static field may read a module constant of a literal value
   (`static readonly message = MESSAGE`).
 - Records spread into an object written without a type make a Record
@@ -901,6 +903,10 @@ first: the function gets what it resolves to.
   Record's entries or an object's (an optional one when it is set), and
   nothing of `undefined` or `null`. The keys written after it are typed,
   the spread ones are `unknown`.
+- `{ ...task, status }` written without a type keeps `task`'s type when
+  it has every key; a key whose value is an object of other properties
+  than that property's (`{ ...settings, qrImage: { ...settings.qrImage,
+  url } }`) makes a new type, the property of the value's.
 - An object written without a type may spread a choice of two object
   literals (`{ id, ...(meta.source ? { source: meta.source } : {}) }`):
   the properties of a branch are optional, and set only when it is
@@ -2160,15 +2166,19 @@ the object or under `err`, is written as pino's serializer writes it
 (`type`, `message` and `stack` with their causes', then its own
 properties), but its stack has no frames, as no `.stack` in gode
 has. The options are `level`, `name`, `base`, `timestamp`
-(`true`/`false`), `enabled`, `messageKey` and `errorKey`; loggers have
+(`true`/`false`), `enabled`, `messageKey`, `errorKey` and `redact`
+(paths, or `{ paths, censor, remove }`: `password`, `payload.token`,
+`users[*].email`, `headers["x-api-key"]`, written as the censor, a string,
+`"[Redacted]"` by default, or left out; a child's bindings are not
+redacted); loggers have
 the six level methods and `silent`, `child(bindings)`, `level` (read and
 set; a child's is its parent's until set) and `isLevelEnabled`. The types
 `Logger`, `LoggerOptions`, `Level`, `LevelWithSilent` and `Bindings` are
 imported by name. Lines are written in order with the program's other
 output, where pino's default stream writes them a moment later. A
 format string with arguments (`info("%s ok", name)`), transports,
-`destination`, serializers, redaction, mixins and custom levels are not
-supported.
+`destination`, serializers, a censor function, mixins and custom levels
+are not supported.
 
 ## Prisma
 
