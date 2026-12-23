@@ -1952,6 +1952,14 @@ func (c *Checker) object(e *syntax.ObjectLit, expected *Type) *Type {
 			return t
 		}
 	}
+	if computed && target == nil {
+		// { active, [field]: version } without a type: a Record of the
+		// values' type, or of unknowns when they differ, as TypeScript's
+		// index signature reads them.
+		if elem := c.computedElem(e); elem != nil {
+			return c.object(e, RecordOf(elem))
+		}
+	}
 	if computed && (target == nil || target.Kind != KRecord) {
 		c.errorf(e.Pos, "GODE_SUBSET_001", "an object with computed property names, { [k]: v }, needs a Record<string, T> type; annotate it")
 		for _, p := range e.Props {
@@ -2259,6 +2267,14 @@ func (c *Checker) array(e *syntax.ArrayLit, expected *Type) *Type {
 	if len(e.Elems) == 0 {
 		c.errorf(e.Pos, "GODE_TYPE_001", "cannot infer the element type of []; annotate it, as in const xs: string[] = []")
 		return Invalid
+	}
+	if expected != nil && expected.Kind == KUnknown && len(expected.Members) == 0 && !expected.JSONArg && c.differentData(e.Elems) {
+		// OR: [{ lockedUntil: null }, { lockedUntil: { lte: now } }] in a
+		// Record<string, unknown>: unknowns, each of its own type.
+		for _, x := range e.Elems {
+			c.want(x, c.expr(x, nil), Unknown)
+		}
+		return ArrayOf(Unknown)
 	}
 	if expected == nil && elemHint == nil && len(e.Elems) > 1 {
 		if m := c.mergedDataObjects(e.Elems); m != nil {
@@ -3487,6 +3503,61 @@ func (c *Checker) mergedDataObjects(elems []syntax.Expr) *Type {
 		return nil
 	}
 	return settleShape(merged)
+}
+
+// computedElem is the element type of a Record an object literal of
+// computed keys without a type is: its values', or unknown when they are
+// not of one type; nil of one with spreads, getters or methods.
+func (c *Checker) computedElem(e *syntax.ObjectLit) *Type {
+	mark := len(c.diags)
+	defer func() { c.diags = c.diags[:mark] }()
+	var elem *Type
+	for _, p := range e.Props {
+		if p.Spread || p.Getter || p.Value == nil || hasFunc(p.Value) {
+			return nil
+		}
+		if p.KeyExpr != nil {
+			if kt := c.expr(p.KeyExpr, nil); kt.Kind != KString && kt.Kind != KNumber {
+				return nil
+			}
+		}
+		t := c.expr(p.Value, nil)
+		switch {
+		case t.Kind == KInvalid:
+			return nil
+		case elem == nil:
+			elem = t
+		case !Identical(elem, t):
+			elem = Unknown
+		}
+	}
+	if elem != nil && (elem.Kind == KNull || elem.Kind == KVoid) {
+		elem = Unknown
+	}
+	return elem
+}
+
+// differentData reports two or more data elements, as isDataExpr, not all
+// of one type.
+func (c *Checker) differentData(elems []syntax.Expr) bool {
+	if len(elems) < 2 {
+		return false
+	}
+	for _, x := range elems {
+		if !isDataExpr(x) {
+			return false
+		}
+	}
+	mark := len(c.diags)
+	defer func() { c.diags = c.diags[:mark] }()
+	first := c.dataShape(elems[0])
+	for _, x := range elems[1:] {
+		s := c.dataShape(x)
+		if first == nil || s == nil || !Identical(first, s) {
+			return true
+		}
+	}
+	return false
 }
 
 // condLeaves adds to out the branches of a ? x : b ? y : z, those of the

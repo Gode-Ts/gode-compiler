@@ -510,7 +510,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
   `__tests__` and `__mocks__` folders, and the test runners' configs
   (`vitest.config.ts`, `jest.config.ts`, `playwright.config.ts`).
 - `{ [key]: value }` in a `Record<string, T>` literal (a number key is
-  written as a string); `xs[i] = v` past the end of an array kept in a
+  written as a string), and without a type (`const data = { active,
+  [field]: version }`), a `Record` of its values' type, or of `unknown`
+  when they differ; `xs[i] = v` past the end of an array kept in a
   variable or property makes it longer, as in JavaScript (the elements
   between are zero values, not holes); `(groups[k] ??= []).push(x)` as a
   statement.
@@ -972,7 +974,9 @@ first: the function gets what it resolves to.
   them, optional where one leaves it out, `T | null` where one is `null`
   and another a `T`, and `[]` of the other arrays' type. A property `null`
   in one and left out in another is not supported: gode holds one missing
-  value of a property. The branches of `cond ? { at: null } : { at: "x" }` are
+  value of a property; where an `unknown` is expected (an array in a
+  `Record<string, unknown>`, as `OR: [{ at: null }, { at: { lte: now } }]`),
+  the array is of unknowns, each of its own type. The branches of `cond ? { at: null } : { at: "x" }` are
   of one such type too, and so are those of a chain, as `a ? {} : b ? {
   driverId } : { passengerId }`, whose properties are optional.
 - A property `null` of an object literal without a type, `const where = {
