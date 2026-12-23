@@ -625,6 +625,9 @@ type Checker struct {
 	// awaitedReturn is set while the T of Awaited<T> resolves, where a
 	// ReturnType of an async function is the type it resolves to.
 	awaitedReturn bool
+	// fromPromiseArgs are the promise method calls ResultAsync.fromPromise
+	// reads (inResultAsyncPromise).
+	fromPromiseArgs map[*syntax.CallExpr]bool
 	// jsxTag is set while a JSX element's tag is read: a component
 	// there is called, not a value.
 	jsxTag bool
@@ -4439,6 +4442,28 @@ func (c *Checker) narrowIsArray(x syntax.Expr) []*Symbol {
 // string or one of strings is that string, and a value that may be null
 // is not.
 func (c *Checker) narrowLiteralEq(x, lit syntax.Expr) []*Symbol {
+	if l, ok := lit.(*syntax.StringLit); ok {
+		// candidate.mode === "local", of an unknown: that string.
+		if m, ok := x.(*syntax.MemberExpr); ok {
+			key, t := PathKey(m), c.Info.Types[m]
+			if key == "" || t == nil || t.Kind != KUnknown || len(t.Members) != 0 {
+				return nil
+			}
+			orig := &Symbol{Name: key, Kind: SymLocal, Type: t}
+			return []*Symbol{{Name: key, Kind: SymLocal, Type: KeysOf(l.Value), NarrowedFrom: orig}}
+		}
+		if id, ok := x.(*syntax.Ident); ok {
+			if sym := c.scope.lookup(id.Name); sym != nil && narrowable(sym) && sym.Type.Kind == KUnknown && len(sym.Type.Members) == 0 {
+				view := *sym
+				view.Type = KeysOf(l.Value)
+				view.NarrowedFrom = sym
+				if sym.NarrowedFrom != nil {
+					view.NarrowedFrom = sym.NarrowedFrom
+				}
+				return []*Symbol{&view}
+			}
+		}
+	}
 	id, ok := x.(*syntax.Ident)
 	if !ok {
 		return nil

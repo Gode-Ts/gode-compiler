@@ -196,6 +196,10 @@ Generated Go keeps TypeScript semantics where the languages differ:
   infers no type parameter, as TypeScript's `never[]`. `[] as const`
   (`export const redirects = [] as const`, TypeScript's `readonly []`) is
   such an array too, which passes as an array of any type.
+- `v === "low"` of an `unknown`, a variable or a property
+  (`candidate.runtimeMode === "local" || candidate.runtimeMode ===
+  "remote"`), makes it that string where it holds, and `||` of such
+  comparisons one of them: `"local" | "remote"`.
 - `a || b` of two values that may be null, in a condition (`if (q.from ||
   q.to)`, `q.from || q.to ? ... : ...`), tests whether either is there.
 - `<`, `<=`, `>` and `>=` on unions of primitives (`number | string`)
@@ -915,7 +919,10 @@ first: the function gets what it resolves to.
   async `f` in an async function or where an async function is expected,
   also when it goes on with `then`, `catch` or `finally`
   (`({ skip, take }) => db.findMany({ skip, take }).then((rows) => ...)`).
-  `then` and `catch` take one function.
+  `then` and `catch` take one function, which may be async in an async
+  function and in the promise `ResultAsync.fromPromise(p, f)` reads of a
+  function returning a `ResultAsync` (`create(...).then(toRecord).catch(
+  async (cause) => { const existing = await findUnique(...); ... })`).
 - Static methods can be generic: `static json<T>(data: T): Response`.
 - Tuples (`[number, number]`, `[string, T][]`, `[string, number?]`, up to 8
   elements) are Go structs with a field per element, written and read as

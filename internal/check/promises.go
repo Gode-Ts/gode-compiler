@@ -524,7 +524,7 @@ func (c *Checker) promiseMethod(e *syntax.CallExpr, m *syntax.MemberExpr, recv *
 		}
 		return Invalid
 	}
-	if ft.Func.Async && (c.fn == nil || !c.fn.async) {
+	if ft.Func.Async && (c.fn == nil || !c.fn.async) && !c.inResultAsyncPromise(e) {
 		c.errorf(e.Args[0].ExprPos(), "GODE_SUBSET_001", "an async callback of %s is supported in async functions", m.Name)
 	}
 	// The promise may have raised its error, and f may raise one.
@@ -707,4 +707,11 @@ func tupleRest(params *[]*syntax.Param, body *syntax.Block, topFuncs map[string]
 	})
 	*params = append(ps[:len(ps)-1:len(ps)-1], fixed...)
 	return true
+}
+
+// inResultAsyncPromise reports a promise method call e that is, or is
+// under, the promise ResultAsync.fromPromise(p, f) reads: p runs as the
+// function that returns the ResultAsync is called, awaited.
+func (c *Checker) inResultAsyncPromise(e *syntax.CallExpr) bool {
+	return c.fromPromiseArgs[e]
 }

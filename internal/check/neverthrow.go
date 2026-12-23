@@ -558,6 +558,24 @@ func (c *Checker) resultAsyncStatic(e *syntax.CallExpr, method string) *Type {
 		if call, ok := e.Args[0].(*syntax.CallExpr); ok {
 			c.promiseOK[call] = true
 		}
+		for x := e.Args[0]; ; {
+			// p.then(f).catch(async (e) => ...): the promise fromPromise
+			// reads, run as the function returning the ResultAsync is
+			// called, which may await in its callbacks.
+			call, ok := x.(*syntax.CallExpr)
+			if !ok {
+				break
+			}
+			m, ok := call.Fn.(*syntax.MemberExpr)
+			if !ok || m.Name != "then" && m.Name != "catch" && m.Name != "finally" {
+				break
+			}
+			if c.fromPromiseArgs == nil {
+				c.fromPromiseArgs = map[*syntax.CallExpr]bool{}
+			}
+			c.fromPromiseArgs[call] = true
+			x = m.X
+		}
 		hint := vt
 		if x := c.resultExpected[e]; hint == nil && x != nil && IsResultLike(x) && len(x.Members) == 2 {
 			// return ResultAsync.fromPromise((async () => { ... })(), f)
