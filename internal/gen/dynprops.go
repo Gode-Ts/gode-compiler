@@ -11,6 +11,13 @@ func init() {
 // object's property or its method bound to it, an entry of a Record;
 // undefined (nil) otherwise.
 func godeGetProp(v any, key string) any {
+	if p, ok := v.(interface{ GodeProp(string) (any, bool) }); ok {
+		// A Result: value or error, isOk, isErr.
+		if x, has := p.GodeProp(key); has {
+			return x
+		}
+		return nil
+	}
 	if s, ok := v.(interface{ GodeStatic(string) (any, bool) }); ok {
 		f, _ := s.GodeStatic(key)
 		return f

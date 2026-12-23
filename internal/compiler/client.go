@@ -87,6 +87,11 @@ func splitClient(files []*syntax.File, srcDir string) ([]*syntax.File, []npm.Com
 					}
 				}
 			}
+			if !imp.TypeOnly && packageMayReadURL(imp.Source) {
+				// A package's components, which gonext does not read: one
+				// may read the URL, as a workspace package's navigation.
+				return true
+			}
 		}
 		for _, t := range imports(f) {
 			if reads(t, seen) {
@@ -139,22 +144,46 @@ func actionFile(f *syntax.File) bool {
 // file f of a workspace package, an import of each "use server" file f
 // imports: the program compiles their actions, which the browser calls.
 func keepActionImports(f, decl *syntax.File) {
-	for _, imp := range f.Imports {
-		if imp.TypeOnly || !relativeSource(imp.Source) {
-			continue
-		}
-		path := sourcePath(filepath.Join(filepath.Dir(f.Path), imp.Source))
-		if path == "" {
-			continue
-		}
-		src, err := os.ReadFile(path)
-		if err != nil {
-			continue
-		}
-		if t, _ := syntax.Parse(path, src); t != nil && actionFile(t) {
-			decl.Imports = append(decl.Imports, &syntax.Import{Pos: imp.Pos, Source: imp.Source})
+	seen := map[string]bool{f.Path: true}
+	var walk func(from string, imports []*syntax.Import)
+	walk = func(from string, imports []*syntax.Import) {
+		for _, imp := range imports {
+			if imp.TypeOnly || !relativeSource(imp.Source) {
+				continue
+			}
+			path := sourcePath(filepath.Join(filepath.Dir(from), imp.Source))
+			if path == "" || seen[path] {
+				continue
+			}
+			seen[path] = true
+			src, err := os.ReadFile(path)
+			if err != nil {
+				continue
+			}
+			t, _ := syntax.Parse(path, src)
+			switch {
+			case t == nil:
+			case actionFile(t):
+				source := imp.Source
+				if from != f.Path {
+					rel, err := filepath.Rel(filepath.Dir(f.Path), path)
+					if err != nil {
+						continue
+					}
+					source = filepath.ToSlash(rel)
+					if !strings.HasPrefix(source, "../") {
+						source = "./" + source
+					}
+				}
+				decl.Imports = append(decl.Imports, &syntax.Import{Pos: imp.Pos, Source: source})
+			case t.Client:
+				// A client component it renders, bundled with it: the
+				// actions that one calls are compiled too.
+				walk(path, t.Imports)
+			}
 		}
 	}
+	walk(f.Path, f.Imports)
 }
 
 // clientDecl is the declaration file standing for the client file f: its
@@ -415,6 +444,20 @@ func looseClientDecl(f *syntax.File, first int, location bool) (*syntax.File, []
 		}
 	}
 	return decl, comps, nil
+}
+
+// packageMayReadURL reports whether a client file's import of source, a
+// package, may bring a component that reads the URL: any package but
+// React's and the next modules that do not.
+func packageMayReadURL(source string) bool {
+	if relativeSource(source) || strings.HasPrefix(source, "@/") {
+		return false
+	}
+	switch source {
+	case "react", "react-dom", "react/jsx-runtime", "next/link", "next/image", "next/navigation", "next/font/google", "next/dynamic", "next/script", "next/head":
+		return false
+	}
+	return true
 }
 
 // locationHooks are the hooks of next/navigation that read the URL.

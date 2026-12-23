@@ -668,6 +668,11 @@ func (c *Checker) binary(e *syntax.BinaryExpr, expected *Type) *Type {
 			if u := primUnion([]*Type{x.Elem, y}, false); u != nil {
 				return u // port ?? "-": a number or a string
 			}
+			if y.Kind != KNullable && AdaptsTo(y, NonNull(x)) {
+				// input.pubsub ?? new PubSub(): an instance of a class,
+				// made the port's value.
+				return x.Elem
+			}
 			c.errorf(e.Y.ExprPos(), "GODE_TYPE_002", "expected %s, got %s", x.Elem, y)
 			return Invalid
 		}
@@ -832,6 +837,12 @@ func (c *Checker) memberOf(e *syntax.MemberExpr, x *Type) *Type {
 	case KGo:
 		return c.goField(e, x)
 	case KOneOf:
+		if f := resultUnionMethod(x, e.Name); f != nil {
+			// value.isErr, of a ResultLike object or a Result: the
+			// method either has.
+			c.Info.Members[e] = &MemberInfo{Field: f, Union: x}
+			return f.Type
+		}
 		if IsObjectUnion(x) {
 			if f, t := commonField(x, e.Name); f != nil {
 				c.Info.Members[e] = &MemberInfo{Field: f, Union: x}
@@ -1236,6 +1247,12 @@ func (c *Checker) indexOf(e *syntax.IndexExpr, x *Type) *Type {
 			c.Info.IndexMembers[e] = m
 			return c.expr(m, nil)
 		}
+		if t, keys := keyedField(x, k); t != nil {
+			// sizes[size] with size "sm" | "md": the property it names,
+			// all of one type.
+			c.Info.IndexKeys[e] = keys
+			return t
+		}
 	case KLib:
 		if ix, ok := c.usedLib.(interface {
 			Index(*Checker, *syntax.IndexExpr, *Type) (*Type, bool)
@@ -1247,6 +1264,36 @@ func (c *Checker) indexOf(e *syntax.IndexExpr, x *Type) *Type {
 	}
 	c.errorf(e.Pos, "GODE_TYPE_002", "cannot index a %s", x)
 	return Invalid
+}
+
+// keyedField is the type of the property of the plain object x that a key
+// of type k names, and the names it may be: the literals of k, or, for a
+// string TypeScript lets index x (a literal union, which gode reads as
+// string), every property. nil unless each is a required field and all
+// are of one type.
+func keyedField(x, k *Type) (*Type, []string) {
+	if k.Kind != KString || len(k.Keys) == 1 || k.HTML || classOf(x) != nil || x.Struct == nil || len(x.Struct.Fields) < 2 {
+		return nil, nil
+	}
+	keys := k.Keys
+	if keys == nil {
+		for _, f := range x.Struct.Fields {
+			keys = append(keys, f.Name)
+		}
+	}
+	var t *Type
+	for _, key := range keys {
+		f := fieldOf(x.Struct, key)
+		if f == nil || f.Optional || f.GoName == "" || f.Private || f.Type.Kind == KFunc {
+			return nil, nil
+		}
+		if t == nil {
+			t = f.Type
+		} else if !Identical(t, f.Type) {
+			return nil, nil
+		}
+	}
+	return t, keys
 }
 
 // inOptChain reports whether x ends a chain with ?. in it, as

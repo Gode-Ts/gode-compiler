@@ -18,6 +18,7 @@ import (
 	"github.com/Gode-Ts/gode-compiler/internal/goimport"
 	"github.com/Gode-Ts/gode-compiler/internal/npm"
 	"github.com/Gode-Ts/gode-compiler/internal/syntax"
+	"github.com/Gode-Ts/gode-compiler/internal/tailwind"
 )
 
 type Result struct {
@@ -227,7 +228,19 @@ func compileOnce(sources []sourceFile, cfg config.Config, srcDir string, npmDirs
 		result.Workspace = append(result.Workspace, f.Path)
 	}
 	if app != "" {
-		kept, synth, routes, original, diags := prepareGonext(files, app)
+		kept, synth, routes, original, diags := prepareGonext(files, app, func(path, css string) (string, error) {
+			if !tailwind.Uses(css) {
+				return css, nil
+			}
+			// A stylesheet of Tailwind CSS v4: compiled as
+			// @tailwindcss/postcss would, for the class names of the
+			// project's files.
+			var roots []string
+			if cfg.NPMRoot != "" {
+				roots = append(roots, cfg.NPMRoot)
+			}
+			return tailwind.Compile(css, cfg.Origin(path), tailwind.Options{SourceDir: cfg.SourceDir, Roots: roots, Base: cfg.Origin(filepath.Dir(app))})
+		})
 		gonextOriginal = original
 		result.Diagnostics = append(result.Diagnostics, diags...)
 		if diags.HasErrors() {
@@ -246,6 +259,27 @@ func compileOnce(sources []sourceFile, cfg config.Config, srcDir string, npmDirs
 		}
 		defer func() { unrename(result.Diagnostics, original) }()
 		files = append(files, bound)
+	}
+	if bound, original, diags := bindNative(files, srcDir, pubsubPackage); bound != nil || len(diags) > 0 {
+		// @google-cloud/pubsub is TypeScript of its own too.
+		result.Diagnostics = append(result.Diagnostics, diags...)
+		if diags.HasErrors() {
+			return result, linked, asked
+		}
+		defer func() { unrename(result.Diagnostics, original) }()
+		files = append(files, bound)
+	}
+	if fonts, ok := nextFontPackage(files); ok {
+		// next/font/google, which Next.js compiles, is TypeScript too.
+		bound, original, diags := bindNative(files, srcDir, fonts)
+		result.Diagnostics = append(result.Diagnostics, diags...)
+		if diags.HasErrors() {
+			return result, linked, asked
+		}
+		if bound != nil {
+			defer func() { unrename(result.Diagnostics, original) }()
+			files = append(files, bound)
+		}
 	}
 	localWeb := app == "" && !usesNext(files) && usesWeb(files)
 	if app != "" || usesNext(files) || localWeb {

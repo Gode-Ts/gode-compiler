@@ -191,6 +191,8 @@ func (g *gen) expr(e syntax.Expr) string {
 			return g.convert(x, g.typeOf(e.X), t)
 		case "dynamic":
 			return g.asFromUnknown(g.expr(e.X), t)
+		case "members":
+			return g.resultUnionAs(g.expr(e.X), g.typeOf(e.X), t)
 		case "globalThis":
 			// The process's one object of the type.
 			g.helper("godeGlobalOf")
@@ -1863,6 +1865,25 @@ func (g *gen) lookup(e *syntax.IndexExpr) string {
 	return tmp
 }
 
+// keyedIndex writes obj[key] with key one of the names of obj's
+// properties: the field the key names.
+func (g *gen) keyedIndex(e *syntax.IndexExpr, keys []string) string {
+	st := check.NonNull(g.typeOf(e.X)).Struct
+	x, k := g.temp(), g.temp()
+	g.line("%s := %s", x, g.expr(e.X))
+	g.line("%s := %s", k, g.expr(e.Index))
+	t := g.typeOf(e)
+	out := g.temp()
+	g.line("var %s %s", out, g.goType(t))
+	g.line("switch %s {", k)
+	for _, key := range keys {
+		g.line("case %s:", strconv.Quote(key))
+		g.line("%s = %s.%s", out, x, check.FieldOf(st, key).GoName)
+	}
+	g.line("}")
+	return out
+}
+
 // index writes x[i], and a?.[i], which is undefined when a is not there.
 func (g *gen) index(e *syntax.IndexExpr) string {
 	if check.NonNull(g.typeOf(e.X)).Kind == check.KCtor {
@@ -1870,6 +1891,9 @@ func (g *gen) index(e *syntax.IndexExpr) string {
 	}
 	if m := g.info.IndexMembers[e]; m != nil {
 		return g.expr(m)
+	}
+	if keys := g.info.IndexKeys[e]; keys != nil {
+		return g.keyedIndex(e, keys)
 	}
 	if g.info.Lookups[e] {
 		return g.lookup(e)
@@ -2000,8 +2024,16 @@ func (g *gen) inOp(e *syntax.BinaryExpr) string {
 		u := g.temp()
 		var b strings.Builder
 		fmt.Fprintf(&b, "func() bool {\nswitch %s := %s.(type) {\n", u, v[1])
-		used := false
+		used, result := false, false
 		for _, m := range ot.Members {
+			if m.Kind == check.KLib && m.Lib == check.LibResult && !result {
+				// A Result of neverthrow: its methods, and value or error
+				// as it is ok or not.
+				g.helper("godeResult")
+				fmt.Fprintf(&b, "case *godeResult:\nreturn %s.GodeHas(%q)\n", u, name)
+				used, result = true, true
+				continue
+			}
 			if m.Kind != check.KStruct {
 				continue
 			}

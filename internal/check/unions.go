@@ -293,6 +293,11 @@ func presenceSplit(t *Type, name string) (has, lacks []*Type) {
 // the rest; nil when none or all do.
 func mixedPresenceSplit(t *Type, name string) (has, lacks []*Type) {
 	for _, m := range t.Members {
+		if m.Kind == KLib && m.Lib == LibResult && resultMethods[name] {
+			// "isErr" in value, of a Result: a method it has.
+			has = append(has, m)
+			continue
+		}
 		if m.Kind == KStruct && classOf(m) == nil && fieldOf(m.Struct, name) != nil {
 			has = append(has, m)
 		} else {
@@ -304,6 +309,69 @@ func mixedPresenceSplit(t *Type, name string) (has, lacks []*Type) {
 	}
 	return has, lacks
 }
+
+// IsResultUnion reports whether the union t is of Results and object
+// types, as what "isErr" in value narrows ResultLike<T> | T to.
+func IsResultUnion(t *Type) bool {
+	if t.Kind != KOneOf || len(t.Members) < 2 {
+		return false
+	}
+	results := 0
+	for _, m := range t.Members {
+		switch {
+		case m.Kind == KLib && m.Lib == LibResult:
+			results++
+		case m.Kind == KStruct && classOf(m) == nil:
+		default:
+			return false
+		}
+	}
+	return results > 0 && results < len(t.Members)
+}
+
+// resultUnionMethod is the field isErr or isOk, () => boolean, of each
+// object type of the Result union t, nil if one lacks it.
+func resultUnionMethod(t *Type, name string) *Field {
+	if (name != "isErr" && name != "isOk") || !IsResultUnion(t) {
+		return nil
+	}
+	var first *Field
+	for _, m := range t.Members {
+		if m.Kind != KStruct {
+			continue
+		}
+		f := fieldOf(m.Struct, name)
+		if f == nil || f.Optional || f.Type.Kind != KFunc || len(f.Type.Func.Params) != 0 || f.Type.Func.Result.Kind != KBool || f.Type.Func.Async || f.Type.Func.Throws {
+			return nil
+		}
+		if first == nil {
+			first = f
+		}
+	}
+	return first
+}
+
+// ResultUnionAs reports whether each member of the Result union x reads
+// as the object type t: a Result as an object of its members, an object
+// as itself or a copy of t's properties.
+func ResultUnionAs(x, t *Type) bool {
+	if !IsResultUnion(x) || t.Kind != KStruct || t.Struct.Class != nil {
+		return false
+	}
+	for _, m := range x.Members {
+		if m.Kind == KLib {
+			if !ResultAsObject(m, t) {
+				return false
+			}
+		} else if !Assignable(m, t) && !DataNarrows(m, t) {
+			return false
+		}
+	}
+	return true
+}
+
+// resultMethods are the methods every Result of neverthrow has.
+var resultMethods = map[string]bool{"isOk": true, "isErr": true, "map": true, "mapErr": true, "andThen": true, "orElse": true, "match": true, "unwrapOr": true, "asyncMap": true, "asyncAndThen": true, "andTee": true, "orTee": true, "andThrough": true, "_unsafeUnwrap": true, "_unsafeUnwrapErr": true}
 
 // UniqueProp is the property only the member m of the union t has, which
 // "useClass" in provider tells it apart by, or "".

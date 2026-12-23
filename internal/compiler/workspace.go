@@ -93,10 +93,10 @@ type workspacePkg struct {
 	// client stands for a "use client" file of the package the
 	// declaration of its components, as the program reads it.
 	client func(f *syntax.File) (*syntax.File, diagnostics.List)
-	// woken are the dormant consts woken in files renamed before, to
-	// rename, with the files they are of.
-	woken     []*syntax.VarStmt
-	wokenFrom map[*syntax.VarStmt]string
+	// woken are the dormant declarations woken in files renamed before,
+	// to rename, with the files they are of.
+	woken     []*dormantDecl
+	wokenFrom map[*dormantDecl]string
 	// clash are the names declared at the top level of more than one of
 	// the package's files, each its own module: each file's has a name of
 	// its own (see nameFor). tags are the files' numbers, and original
@@ -116,20 +116,62 @@ type exportRef struct {
 	file      string
 	npmSource string
 	npmName   string
-	// dormant marks a const of the file that is compiled once used.
+	// dormant marks a declaration of the file that is compiled once used.
 	dormant bool
+}
+
+// dormantDecl is a declaration of a package's file set apart until the
+// program uses it, as a bundler leaves out what is not used: an exported
+// const of names and literals, a function (with its overloads) or a type
+// (with the declarations merged into it), and a const and a type of one
+// name together.
+type dormantDecl struct {
+	name     string
+	v        *syntax.VarStmt
+	funcs    []*syntax.FuncDecl
+	types    []*syntax.TypeDecl
+	exported bool
+}
+
+// node is the declaration as a file of it alone, to read and rename.
+func (d *dormantDecl) node() *syntax.File {
+	f := &syntax.File{Funcs: d.funcs, Types: d.types}
+	if d.v != nil {
+		f.Stmts = []syntax.Stmt{d.v}
+	}
+	return f
+}
+
+// value reports whether the declaration is a value a module's object
+// holds: a const, or a function that is not generic.
+func (d *dormantDecl) value() bool {
+	if d.v != nil {
+		return true
+	}
+	for _, fd := range d.funcs {
+		if fd.Body != nil && !fd.Declare {
+			return len(fd.TypeParams) == 0
+		}
+	}
+	return false
 }
 
 // parsedFile is a file of a package, read.
 type parsedFile struct {
 	f     *syntax.File
 	diags diagnostics.List
-	// dormant are the exported consts of the file the rest of it does
-	// not use, of values made of names and literals, as an index's
-	// export const all = { a, b }: compiled once the program uses one,
-	// with the files of the names it holds, as a bundler leaves out
-	// what is not used. imports are the file's imports as written.
-	dormant map[string]*syntax.VarStmt
+	// dormant are the declarations of the file the rest of it does not
+	// use: its exported consts of values made of names and literals, as
+	// an index's export const all = { a, b }, its functions and its
+	// types. Each is compiled once the program uses it, with the files of
+	// the names it holds, as a bundler leaves out what is not used.
+	// imports are the file's imports as written.
+	dormant map[string]*dormantDecl
+	// funcs and types are the file's functions and types as written, in
+	// their order, which a woken one takes again (a type may refer to one
+	// declared after it).
+	funcs   []*syntax.FuncDecl
+	types   []*syntax.TypeDecl
 	imports []*syntax.Import
 	used    map[string]bool // the names the file's compiled part reads
 }
@@ -210,21 +252,18 @@ func leaveOutUnsupported(pkg *workspacePkg, f *syntax.File, diags diagnostics.Li
 	return kept
 }
 
-// sleep sets apart the file's dormant consts, and the names it imports
-// only for them.
+// sleep sets apart the file's dormant declarations, and the names it
+// imports only for its dormant consts.
 func (pf *parsedFile) sleep() {
 	f := pf.f
 	var kept []syntax.Stmt
-	dormant := map[string]*syntax.VarStmt{}
+	dormant := map[string]*dormantDecl{}
 	for _, s := range f.Stmts {
 		if v, ok := s.(*syntax.VarStmt); ok && v.Exported && v.Const && v.Name != "" && pureValue(v.Value) {
-			dormant[v.Name] = v
+			dormant[v.Name] = &dormantDecl{name: v.Name, v: v, exported: true}
 			continue
 		}
 		kept = append(kept, s)
-	}
-	if len(dormant) == 0 {
-		return
 	}
 	bare := map[string]bool{}
 	for _, imp := range f.Imports {
@@ -238,27 +277,81 @@ func (pf *parsedFile) sleep() {
 			bare[imp.Default], bare[imp.Namespace] = true, true
 		}
 	}
-	for n, v := range dormant {
-		for k := range namesUsed(v) {
+	for n, d := range dormant {
+		for k := range namesUsed(d.v) {
 			if bare[k] {
 				// It holds a name of a package: kept, as the file's
 				// imports of packages are bound with the file.
 				delete(dormant, n)
-				kept = append(kept, v)
+				kept = append(kept, d.v)
 				break
 			}
 		}
 	}
-	// A const the rest of the file reads stays.
-	rest := &syntax.File{Stmts: kept, Funcs: f.Funcs, Classes: f.Classes, Types: f.Types, Enums: f.Enums, ReExports: f.ReExports}
+	funcs, types := f.Funcs, f.Types
+	if declOnly := strings.HasSuffix(f.Path, ".d.ts"); !declOnly && !f.Client && len(f.Modules) == 0 {
+		// The functions and types, by name, that may sleep: not a
+		// default export, nor a name a class, an enum or a statement of
+		// the file declares too.
+		taken := map[string]bool{f.DefaultExport: true}
+		for _, cd := range f.Classes {
+			taken[cd.Name] = true
+		}
+		for _, ed := range f.Enums {
+			taken[ed.Name] = true
+		}
+		for n := range topNames(&syntax.File{Stmts: kept}) {
+			taken[n] = true
+		}
+		group := func(name string, exported bool) *dormantDecl {
+			d := dormant[name]
+			if d == nil {
+				d = &dormantDecl{name: name}
+				dormant[name] = d
+			}
+			d.exported = d.exported || exported
+			return d
+		}
+		funcs, types = nil, nil
+		for _, fd := range f.Funcs {
+			if fd.Name == "" || strings.Contains(fd.Name, ".") || taken[fd.Name] || fd.Declare || fd.ServerAction {
+				// A server action is an entry point: a client component,
+				// bundled apart, may call it.
+				funcs = append(funcs, fd)
+				continue
+			}
+			d := group(fd.Name, fd.Exported)
+			d.funcs = append(d.funcs, fd)
+		}
+		for _, td := range f.Types {
+			if td.Name == "" || taken[td.Name] || td.Declare || td.Class {
+				types = append(types, td)
+				continue
+			}
+			d := group(td.Name, td.Exported)
+			d.types = append(d.types, td)
+		}
+	}
+	if len(dormant) == 0 {
+		return
+	}
+	// A declaration the rest of the file reads stays.
+	rest := &syntax.File{Stmts: kept, Funcs: funcs, Classes: f.Classes, Types: types, Enums: f.Enums, ReExports: f.ReExports}
 	used := namesUsed(rest)
+	if f.DefaultExport != "" {
+		used[f.DefaultExport] = true
+	}
 	for changed := true; changed; {
 		changed = false
-		for n, v := range dormant {
+		for n, d := range dormant {
 			if used[n] {
 				delete(dormant, n)
-				kept = append(kept, v)
-				for k := range namesUsed(v) {
+				if d.v != nil {
+					kept = append(kept, d.v)
+				}
+				funcs = append(funcs, d.funcs...)
+				types = append(types, d.types...)
+				for k := range namesUsed(d.node()) {
 					used[k] = true
 				}
 				changed = true
@@ -268,20 +361,89 @@ func (pf *parsedFile) sleep() {
 	if len(dormant) == 0 {
 		return
 	}
-	if f.DefaultExport != "" {
-		used[f.DefaultExport] = true
+	// A dormant function's or type's imports are bound with the file: it
+	// is compiled as it was written once woken.
+	for _, d := range dormant {
+		if len(d.funcs) > 0 || len(d.types) > 0 {
+			for k := range namesUsed(&syntax.File{Funcs: d.funcs, Types: d.types}) {
+				used[k] = true
+			}
+		}
 	}
-	// Keep the statements in their order.
+	// Keep the declarations in their order.
 	order := kept[:0:0]
 	for _, s := range f.Stmts {
-		if v, ok := s.(*syntax.VarStmt); ok && dormant[v.Name] == v {
+		if v, ok := s.(*syntax.VarStmt); ok && v.Name != "" && dormant[v.Name] != nil && dormant[v.Name].v == v {
 			continue
 		}
 		order = append(order, s)
 	}
+	keepFuncs := f.Funcs[:0:0]
+	for _, fd := range f.Funcs {
+		if d := dormant[fd.Name]; d == nil || !containsFunc(d.funcs, fd) {
+			keepFuncs = append(keepFuncs, fd)
+		}
+	}
+	keepTypes := f.Types[:0:0]
+	for _, td := range f.Types {
+		if d := dormant[td.Name]; d == nil || !containsType(d.types, td) {
+			keepTypes = append(keepTypes, td)
+		}
+	}
 	pf.dormant, pf.imports, pf.used = dormant, f.Imports, used
-	f.Stmts = order
+	pf.funcs, pf.types = f.Funcs, f.Types
+	f.Stmts, f.Funcs, f.Types = order, keepFuncs, keepTypes
 	f.Imports = pf.importsUsed()
+}
+
+// inOrder is the declarations of now and those woken, in the order of
+// written, the file's as it was read: those since added follow.
+func inOrder[T comparable](written, now, woken []T) []T {
+	in := make(map[T]bool, len(now)+len(woken))
+	for _, x := range now {
+		in[x] = true
+	}
+	for _, x := range woken {
+		in[x] = true
+	}
+	out := make([]T, 0, len(in))
+	for _, x := range written {
+		if in[x] {
+			out = append(out, x)
+			delete(in, x)
+		}
+	}
+	for _, x := range now {
+		if in[x] {
+			out = append(out, x)
+			delete(in, x)
+		}
+	}
+	for _, x := range woken {
+		if in[x] {
+			out = append(out, x)
+			delete(in, x)
+		}
+	}
+	return out
+}
+
+func containsFunc(xs []*syntax.FuncDecl, x *syntax.FuncDecl) bool {
+	for _, y := range xs {
+		if y == x {
+			return true
+		}
+	}
+	return false
+}
+
+func containsType(xs []*syntax.TypeDecl, x *syntax.TypeDecl) bool {
+	for _, y := range xs {
+		if y == x {
+			return true
+		}
+	}
+	return false
 }
 
 // importsUsed are the file's imports of the names its compiled part
@@ -313,31 +475,41 @@ func (pf *parsedFile) importsUsed() []*syntax.Import {
 	return imports
 }
 
-// wake compiles the dormant const name of the file path: back among its
-// statements, with its imports. The files that declare what it imports
-// are returned, to load.
+// wake compiles the dormant declaration name of the file path: back
+// among its declarations, with its imports, and the dormant ones of the
+// file it uses. The files that declare what it imports are returned, to
+// load.
 func (pkg *workspacePkg) wake(path, name string) []string {
 	pf := pkg.parse(path)
-	v := pf.dormant[name]
-	if v == nil {
+	d := pf.dormant[name]
+	if d == nil {
 		return nil
 	}
 	delete(pf.dormant, name)
-	pf.f.Stmts = append(pf.f.Stmts, v)
+	if d.v != nil {
+		pf.f.Stmts = append(pf.f.Stmts, d.v)
+	}
+	pf.f.Funcs = inOrder(pf.funcs, pf.f.Funcs, d.funcs)
+	pf.f.Types = inOrder(pf.types, pf.f.Types, d.types)
+	reads := namesUsed(d.node())
 	added := map[string]bool{}
-	for k := range namesUsed(v) {
+	for k := range reads {
 		if !pf.used[k] {
 			pf.used[k] = true
 			added[k] = true
 		}
 	}
-	pf.f.Imports = pf.importsUsed()
+	if len(added) > 0 {
+		// A const's imports, bound now. A function's or a type's were
+		// bound with the file, and may be renamed since.
+		pf.f.Imports = pf.importsUsed()
+	}
 	if pkg.byPath[path] != nil {
-		pkg.woken = append(pkg.woken, v)
+		pkg.woken = append(pkg.woken, d)
 		if pkg.wokenFrom == nil {
-			pkg.wokenFrom = map[*syntax.VarStmt]string{}
+			pkg.wokenFrom = map[*dormantDecl]string{}
 		}
-		pkg.wokenFrom[v] = path
+		pkg.wokenFrom[d] = path
 	}
 	var targets []string
 	for _, imp := range pf.imports {
@@ -360,10 +532,16 @@ func (pkg *workspacePkg) wake(path, name string) []string {
 			targets = append(targets, next)
 			if ref, ok := table[n]; ok && ref.file != "" {
 				if ref.dormant {
-					targets = append(targets, pkg.wake(ref.file, n)...)
+					targets = append(targets, pkg.wake(ref.file, pkg.writtenName(ref.local))...)
 				}
 				targets = append(targets, ref.file)
 			}
+		}
+	}
+	// The file's own dormant declarations it uses wake with it.
+	for k := range reads {
+		if pf.dormant[k] != nil {
+			targets = append(targets, pkg.wake(path, k)...)
 		}
 	}
 	pkg.exports = map[string]map[string]exportRef{}
@@ -664,7 +842,7 @@ func (w *workspace) rewrite(f *syntax.File) []*syntax.File {
 		for _, n := range names {
 			ref, ok := table[n]
 			if ok && ref.dormant {
-				missing = append(missing, pkg.wake(ref.file, n)...)
+				missing = append(missing, pkg.wake(ref.file, pkg.writtenName(ref.local))...)
 			}
 			if ok && ref.file != "" && pkg.byPath[ref.file] == nil {
 				missing = append(missing, ref.file)
@@ -1104,7 +1282,7 @@ func (w *workspace) load(pkg *workspacePkg, entries ...string) diagnostics.List 
 			for _, n := range names {
 				if ref, ok := table[n]; ok && ref.file != "" {
 					if ref.dormant {
-						queue = append(queue, pkg.wake(ref.file, n)...)
+						queue = append(queue, pkg.wake(ref.file, pkg.writtenName(ref.local))...)
 					}
 					queue = append(queue, ref.file)
 				}
@@ -1235,30 +1413,35 @@ func (w *workspace) rename(pkg *workspacePkg, from int) {
 		}
 		f.Imports = append(f.Imports, passedOn...)
 	}
-	for _, v := range pkg.woken {
-		// A const woken in a file renamed before: its name, and the
-		// names it reads.
-		path := pkg.wokenFrom[v]
-		g := pkg.nameFor(path, v.Name)
-		given(v.Name, g)
-		if _, ok := pkg.names[v.Name]; !ok && !pkg.clash[v.Name] {
-			pkg.names[v.Name] = g
-			fresh[v.Name] = g
+	for _, d := range pkg.woken {
+		// A declaration woken in a file renamed before: its name, and
+		// the names it reads.
+		path := pkg.wokenFrom[d]
+		g := pkg.nameFor(path, d.name)
+		given(d.name, g)
+		if _, ok := pkg.names[d.name]; !ok && !pkg.clash[d.name] {
+			pkg.names[d.name] = g
+			fresh[d.name] = g
 		}
 	}
 	woken := pkg.woken
 	pkg.woken = nil
 	defer func() {
-		for _, v := range woken {
-			path := pkg.wokenFrom[v]
+		for _, d := range woken {
+			path := pkg.wokenFrom[d]
 			names := pkg.fileNames(pkg.fileMaps[path])
-			// Its own name, which another file of the package may declare
-			// too: the file's (once: the files renamed above may have
-			// renamed it).
-			if n := pkg.writtenName(v.Name); n == v.Name {
-				names[n] = pkg.nameFor(path, n)
+			// Its own name, and those of the file's others woken with it,
+			// which another file of the package may declare too: the
+			// file's (once: the files renamed above may have renamed it).
+			for _, o := range woken {
+				if pkg.wokenFrom[o] != path {
+					continue
+				}
+				if n := pkg.writtenName(o.name); n == o.name {
+					names[n] = pkg.nameFor(path, n)
+				}
 			}
-			renameWith(&syntax.File{Stmts: []syntax.Stmt{v}}, names)
+			renameWith(d.node(), names)
 		}
 	}()
 	// Files loaded before see the new names too (a subpath's file may
@@ -1443,8 +1626,10 @@ func (pkg *workspacePkg) exportsOf(path string, seen map[string]bool) map[string
 			}
 		}
 	}
-	for n := range pkg.parse(path).dormant {
-		out[n] = exportRef{local: pkg.nameFor(path, n), file: path, dormant: true}
+	for n, d := range pkg.parse(path).dormant {
+		if d.exported {
+			out[n] = exportRef{local: pkg.nameFor(path, n), file: path, dormant: true}
+		}
 	}
 	if f.DefaultExport != "" {
 		out["default"] = exportRef{local: pkg.nameFor(path, pkg.writtenName(f.DefaultExport)), file: path}

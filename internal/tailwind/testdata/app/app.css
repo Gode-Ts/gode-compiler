@@ -1,0 +1,4 @@
+@import "tailwindcss";
+@import "@fx/ui/styles/base.css";
+@source "./extra";
+@source not "./src/skipped";

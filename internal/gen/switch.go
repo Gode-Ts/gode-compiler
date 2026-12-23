@@ -147,6 +147,10 @@ func (g *gen) unionGetter(u *check.Type, f *check.Field) string {
 	var key strings.Builder
 	key.WriteString(f.GoName)
 	for _, m := range u.Members {
+		if m.Kind == check.KLib {
+			key.WriteString(",Result")
+			continue
+		}
 		key.WriteString("," + m.Struct.GoName)
 	}
 	if name, ok := g.unionGetters[key.String()]; ok {
@@ -160,7 +164,21 @@ func (g *gen) unionGetter(u *check.Type, f *check.Field) string {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "\nfunc %s(x any) %s {\n\tswitch x := x.(type) {\n", name, g.goType(t))
+	result := false
 	for _, m := range u.Members {
+		if m.Kind == check.KLib {
+			// A Result: isErr() or isOk() of it.
+			if !result {
+				g.helper("godeResult")
+				ok := "x.ok"
+				if f.Name == "isErr" {
+					ok = "!x.ok"
+				}
+				fmt.Fprintf(&b, "\tcase *godeResult:\n\t\treturn func() bool { return %s }\n", ok)
+				result = true
+			}
+			continue
+		}
 		mf := check.FieldOf(m.Struct, f.Name)
 		switch {
 		case mf == nil || mf.Type.Kind == check.KNull:

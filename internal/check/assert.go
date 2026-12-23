@@ -164,6 +164,26 @@ func (c *Checker) assertExpr(e *syntax.AssertExpr, expected *Type) *Type {
 	switch {
 	case t.Kind == KInvalid || x.Kind == KInvalid:
 		c.Info.Asserts[e] = "same"
+	case ResultUnionAs(x, t):
+		// value as { isErr(): boolean; value?: T }, of a Result or such
+		// an object: each as that object.
+		c.Info.Asserts[e] = "members"
+	case widens(x, t):
+		// session.user as (typeof session.user & { role?: string }): the
+		// object itself, whose type takes the optional properties the
+		// program adds to it, as JavaScript adds them to the object.
+		widenStruct(NonNull(x).Struct, NonNull(t).Struct)
+		c.Info.Asserts[e] = "same"
+		return x
+	case x.Kind == KNullable && t.Kind == KNullable && x.Elem.Kind == KOneOf && t.Elem.Kind != KOneOf && t.Elem.Kind != KUnknown && !IsResultLike(t.Elem):
+		// value as TValue, TValue a Record | null, of value a union of
+		// that, a ResultLike and null, which Go holds as an any: the
+		// value read as one, as without the null.
+		c.Info.Asserts[e] = "dynamic"
+	case x.Kind == KNullable && t.Kind == KNullable && x.Elem.Kind == KStruct && t.Elem.Kind == KStruct && classOf(t.Elem) == nil && !sameRepr(x.Elem, t.Elem) && DataNarrows(x, t):
+		// (await auth()) as AdminActionSession | null, of a session whose
+		// user has more properties: a copy of the type's.
+		c.Info.Asserts[e] = "narrow"
 	case Assignable(x, t):
 		c.Info.Asserts[e] = "same"
 		if x.Kind == KUnknown && t.Kind != KUnknown {
@@ -293,4 +313,43 @@ func downcast(x, t *Type) bool {
 		return t.Kind == KStruct && t.Struct.Class == nil && !t.Struct.External && !HasMethods(t)
 	}
 	return plain(x) && plain(t) && Assignable(t, x) && jsonReadable(t, map[*Struct]bool{}) && jsonReadable(x, map[*Struct]bool{})
+}
+
+// widens reports whether t is x's object type with optional properties
+// more, of data, and x's are the same: x as (typeof x & { role?: string }).
+func widens(x, t *Type) bool {
+	if (x.Kind == KNullable) != (t.Kind == KNullable) {
+		return false
+	}
+	a, b := NonNull(x), NonNull(t)
+	if a.Kind != KStruct || b.Kind != KStruct || a.Struct == b.Struct || a.Struct.Class != nil || a.Struct.External || b.Struct.Class != nil || b.Struct.External {
+		return false
+	}
+	for _, f := range a.Struct.Fields {
+		g := fieldOf(b.Struct, f.Name)
+		if g == nil || g.Optional != f.Optional || !Identical(g.Type, f.Type) {
+			return false
+		}
+	}
+	extra := 0
+	for _, g := range b.Struct.Fields {
+		if fieldOf(a.Struct, g.Name) != nil {
+			continue
+		}
+		if !g.Optional || NonNull(g.Type).Kind == KFunc {
+			return false
+		}
+		extra++
+	}
+	return extra > 0
+}
+
+// widenStruct gives the object type a the optional properties of b it has not.
+func widenStruct(a, b *Struct) {
+	for _, g := range b.Fields {
+		if fieldOf(a, g.Name) == nil {
+			f := *g
+			a.Fields = append(a.Fields, &f)
+		}
+	}
 }

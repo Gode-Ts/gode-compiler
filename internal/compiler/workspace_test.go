@@ -120,7 +120,7 @@ func TestWorkspaceDiagnostics(t *testing.T) {
 	}
 	write("pnpm-workspace.yaml", "packages:\n  - \"apps/*\"\n  - \"packages/*\"\n")
 	write("packages/lib/package.json", `{"name": "@w/lib", "exports": "./src/index.ts"}`)
-	write("packages/lib/src/index.ts", "export type Item = { id: string }\nexport function make(id: number): Item {\n  return { id: String(id) }\n}\nexport function first(xs: Item[]): Item {\n  return xs\n}\n")
+	write("packages/lib/src/index.ts", "export type Item = { id: string }\nexport function make(id: number): Item {\n  return { id: String(id) }\n}\nexport function first(xs: Item[]): Item {\n  return xs\n}\nexport function unused(): number {\n  return \"not a number\"\n}\n")
 	write("packages/off/package.json", `{"name": "@w/off", "exports": "./src/index.ts", "gode": {"native": false}}`)
 	write("packages/off/src/index.ts", "export function off(): number { return 1 }\n")
 	write("apps/app/src/main.ts", "import { make, missing } from \"@w/lib\"\nexport function main(): void { console.log(make(1).id) }\n")
@@ -136,11 +136,16 @@ func TestWorkspaceDiagnostics(t *testing.T) {
 			t.Errorf("want %q in:\n%s", want, got)
 		}
 	}
-	write("apps/app/src/main.ts", "import { make } from \"@w/lib\"\nexport function main(): void { console.log(make(1).id) }\n")
+	write("apps/app/src/main.ts", "import { first, make } from \"@w/lib\"\nexport function main(): void { console.log(make(1).id, first([make(2)]).id) }\n")
 	result = compiler.CompileDir(filepath.Join(ws, "apps/app/src"), cfg)
 	got = result.Diagnostics.String()
 	if !strings.Contains(got, filepath.Join("packages", "lib", "src", "index.ts")+":6") || !strings.Contains(got, "Item") || strings.Contains(got, "_lib") {
 		t.Errorf("want the error in the package's file, with Item as written:\n%s", got)
+	}
+	// What the program does not use is not compiled, as a bundler leaves
+	// it out: unused's error is none.
+	if strings.Contains(got, ":9") || strings.Contains(got, "not a number") {
+		t.Errorf("an unused function of the package was compiled:\n%s", got)
 	}
 	// A package that opts out is an npm package.
 	write("apps/app/src/main.ts", "import { off } from \"@w/off\"\nexport function main(): void { console.log(off()) }\n")

@@ -314,6 +314,9 @@ type Info struct {
 	Labels map[*syntax.LabeledStmt]LabelUse
 	// IndexMembers are obj[key] read as obj.name: key names one property.
 	IndexMembers map[*syntax.IndexExpr]*syntax.MemberExpr
+	// IndexKeys are obj[key] with key one of several property names,
+	// as "sm" | "md" | "lg" of an object with those: the names.
+	IndexKeys map[*syntax.IndexExpr][]string
 	// SelfRefs are the variables holding an arrow that calls itself:
 	// declared before the arrow is set.
 	SelfRefs map[*syntax.VarStmt]bool
@@ -890,6 +893,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 			SelfRefs:          map[*syntax.VarStmt]bool{},
 			EarlyArrows:       map[*syntax.VarStmt]bool{},
 			IndexMembers:      map[*syntax.IndexExpr]*syntax.MemberExpr{},
+			IndexKeys:         map[*syntax.IndexExpr][]string{},
 			News:              map[*syntax.NewExpr]*FuncInfo{},
 			ClientRefs:        map[*syntax.Ident]int{},
 			NeverNull:         map[*syntax.BinaryExpr]bool{},
@@ -1463,6 +1467,7 @@ func (c *Checker) fields(te *syntax.TypeExpr) []*Field {
 		}
 		out = append(out, field)
 	}
+	uniqueGoNames(out)
 	return out
 }
 
@@ -1676,6 +1681,12 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 			t := c.resolveType(m)
 			if t.Kind == KInvalid {
 				return Invalid
+			}
+			if t.Kind == KNullable && t.Elem.Kind == KStruct {
+				// (typeof session.user) & { role?: string }, of a User |
+				// undefined: undefined & an object type is never, so it is
+				// the User's.
+				t = t.Elem
 			}
 			if t.Kind != KStruct || t.Struct.External || t.Struct.Class != nil {
 				c.errorf(m.Pos, "GODE_TYPE_001", "intersections are only supported of object types, not %s", t)
@@ -5545,6 +5556,22 @@ type lateExtend struct {
 
 // mergeFields adds the properties more to base: a property base has
 // takes its place.
+// uniqueGoNames gives each property of an object type a Go name of its
+// own: _count and count, of Prisma's where input of a model with a count,
+// are both Count, so the later is Count_.
+func uniqueGoNames(fields []*Field) {
+	seen := make(map[string]bool, len(fields))
+	for _, f := range fields {
+		if f.GoName == "" {
+			continue
+		}
+		for seen[f.GoName] {
+			f.GoName += "_"
+		}
+		seen[f.GoName] = true
+	}
+}
+
 func mergeFields(base, more []*Field) []*Field {
 	out := slices.Clone(base)
 	for _, f := range more {

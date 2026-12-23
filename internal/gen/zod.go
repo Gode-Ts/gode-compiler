@@ -28,17 +28,22 @@ func init() {
 		}
 		src = src[i+j+1:]
 	}
-	src += `
-func init() {
-	godeZNormalize = func(v any) any {
-		x, err := godeParseAny([]byte(godeJSON(v)))
-		if err != nil {
-			return nil
-		}
-		return x
+	// The program reads a value of its own through its JSON. A variable
+	// initialized so, not in an init function: Go runs those after the
+	// package's variables, whose initializers, as a module's schemas
+	// parsing process.env, may already parse.
+	const identity = "var godeZNormalize = func(v any) any { return v }"
+	if strings.Count(src, identity) != 1 {
+		panic("gen: the zod runtime's godeZNormalize changed")
 	}
-}
-
+	src = strings.Replace(src, identity, `var godeZNormalize = func(v any) any {
+	x, err := godeParseAny([]byte(godeJSON(v)))
+	if err != nil {
+		return nil
+	}
+	return x
+}`, 1)
+	src += `
 func godeZMsg(s string) *string { return &s }
 `
 	helperDefs["godeZod"] = helperDef{imports: imports, deps: []string{"godeJSON", "godeRecord", "godeAs"}, code: src}

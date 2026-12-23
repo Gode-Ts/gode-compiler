@@ -85,7 +85,7 @@ type godeClientRef struct {
 	C int ` + "`json:\"__godeC\"`" + `
 }
 `}
-	helperDefs["godeIsland"] = helperDef{imports: []string{"embed", "errors", "fmt", "html", "os", "runtime", "strconv", "sync", "sync/atomic", "github.com/dop251/goja"}, code: godeIslandSrc}
+	helperDefs["godeIsland"] = helperDef{deps: []string{"godeJSURL"}, imports: []string{"context", "embed", "errors", "fmt", "html", "os", "runtime", "strconv", "sync", "sync/atomic", "github.com/dop251/goja", GonextPkg}, code: godeIslandSrc}
 }
 
 const godeIslandSrc = "//go:embed " + ClientSSR + " " + ClientJS + `
@@ -125,6 +125,14 @@ var godeIslandRuntimes = func() int {
 // url and params, the JSON of the route's dynamic params, are those of the
 // request for a component reading them; else "".
 func godeIsland(i int, props, slots, url, params string) (string, error) {
+	if url == "" {
+		// A component rendered where the request is not at hand, as a
+		// package's page function: the URL of the page or layout this
+		// goroutine renders, for a component it renders reading it.
+		if at, ok := godeIslandAts.Load(godeIslandGoroutine()); ok {
+			url, params = at.(godeIslandAt).url, at.(godeIslandAt).params
+		}
+	}
 	var key string
 	if len(props)+len(url)+len(params) <= godeIslandKeyMax {
 		key = strconv.Itoa(i) + "\x00" + slots + "\x00" + url + "\x00" + params + "\x00" + props
@@ -133,6 +141,21 @@ func godeIsland(i int, props, slots, url, params string) (string, error) {
 		}
 	}
 	out, pure, err := godeIslandRender(i, props, slots, url, params)
+	var threw godeIslandThrew
+	if errors.As(err, &threw) {
+		// It threw rendered alone, as a component reading the context of
+		// a provider around the server HTML it is in: a client component
+		// holding it renders it again, in its tree. The element says the
+		// error, which gonext reports if no component took it.
+		tag := "<gode-island data-c=\"" + strconv.Itoa(i) + "\" data-p=\"" + html.EscapeString(props) + "\""
+		if slots != "" {
+			tag += " data-s=\"" + slots + "\""
+		}
+		if params != "" && params != "{}" {
+			tag += " data-r=\"" + html.EscapeString(params) + "\""
+		}
+		return tag + " data-gode-err=\"" + html.EscapeString(threw.msg) + "\"></gode-island>", nil
+	}
 	if err == nil && pure && key != "" {
 		c := godeIslandCache.Load()
 		if godeIslandCached.Add(1) > godeIslandCacheMax {
@@ -173,7 +196,7 @@ func godeIslandRender(i int, props, slots, url, params string) (string, bool, er
 	if err != nil {
 		var ex *goja.Exception
 		if errors.As(err, &ex) {
-			return "", false, errors.New(ex.Value().String())
+			return "", false, godeIslandThrew{ex.Value().String()}
 		}
 		return "", false, err
 	}
@@ -192,6 +215,81 @@ func godeIslandRender(i int, props, slots, url, params string) (string, bool, er
 		tag += " data-r=\"" + html.EscapeString(params) + "\""
 	}
 	return tag + ">" + out.String() + "</gode-island>", pure, nil
+}
+
+// godeIslandRecompose renders again, in the page gonext composed, the
+// client components of layouts whose children hold client components,
+// with those children: one tree, as a provider of a layout gives its
+// context to the page's components.
+func godeIslandRecompose(body, url, params string) (string, error) {
+	var vm *goja.Runtime
+	select {
+	case vm = <-godeIslands:
+	case godeIslandsMade <- struct{}{}:
+		var err error
+		if vm, err = godeIslandStart(); err != nil {
+			<-godeIslandsMade
+			return "", err
+		}
+	}
+	defer func() { godeIslands <- vm }()
+	recompose, _ := goja.AssertFunction(vm.Get("__godeRecompose"))
+	out, err := recompose(goja.Undefined(), vm.ToValue(body), vm.ToValue(url), vm.ToValue(params))
+	if err != nil {
+		var ex *goja.Exception
+		if errors.As(err, &ex) {
+			return "", errors.New(ex.Value().String())
+		}
+		return "", err
+	}
+	return out.String(), nil
+}
+
+var godeIslandHooked = func() bool {
+	gonext.Recompose = godeIslandRecompose
+	gonext.Enter = func(ctx context.Context) func() { return godeIslandEnter(gonext.URLOf(ctx), gonext.ParamsOf(ctx)) }
+	return true
+}()
+
+// godeIslandThrew is what a component threw as React rendered it.
+type godeIslandThrew struct{ msg string }
+
+func (e godeIslandThrew) Error() string { return e.msg }
+
+// godeIslandAts holds, for each goroutine rendering a page or layout,
+// its URL and params.
+var godeIslandAts sync.Map
+
+type godeIslandAt struct{ url, params string }
+
+// godeIslandEnter keeps url and params as the current goroutine's, for
+// the components it renders, until the returned function is called.
+func godeIslandEnter(url, params string) func() {
+	id := godeIslandGoroutine()
+	prev, had := godeIslandAts.Load(id)
+	godeIslandAts.Store(id, godeIslandAt{url, params})
+	return func() {
+		if had {
+			godeIslandAts.Store(id, prev)
+		} else {
+			godeIslandAts.Delete(id)
+		}
+	}
+}
+
+// godeIslandGoroutine is the current goroutine's id, from its stack
+// header "goroutine 12 [running]:".
+func godeIslandGoroutine() int64 {
+	var buf [32]byte
+	n := runtime.Stack(buf[:], false)
+	var id int64
+	for _, c := range buf[len("goroutine "):n] {
+		if c < '0' || c > '9' {
+			break
+		}
+		id = id*10 + int64(c-'0')
+	}
+	return id
 }
 
 func godeIslandStart() (*goja.Runtime, error) {
@@ -216,6 +314,9 @@ func godeIslandStart() (*goja.Runtime, error) {
 		})
 	}
 	vm.Set("console", console)
+	if err := godeJSURLInstall(vm); err != nil {
+		return nil, err
+	}
 	if _, err := vm.RunScript("` + ClientSSR + `", string(src)); err != nil {
 		return nil, fmt.Errorf("loading the client components: %w", err)
 	}

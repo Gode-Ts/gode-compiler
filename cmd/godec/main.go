@@ -79,6 +79,15 @@ func runCompileLike(args []string, stdout, stderr io.Writer, emit bool) int {
 	if abs, err := filepath.Abs(root); err == nil {
 		cfg.NPMRoot = abs
 	}
+	if *cfgPath != "" && len(positional) > 0 {
+		// A copy of the config's entry (gode builds one): its files'
+		// paths are mapped to the original's where they matter.
+		orig, errO := filepath.Abs(filepath.Join(filepath.Dir(*cfgPath), cfg.Entry))
+		copied, errC := filepath.Abs(positional[0])
+		if errO == nil && errC == nil && orig != copied {
+			cfg.SourceOrigin, cfg.SourceCopy = orig, copied
+		}
+	}
 	result := compiler.CompileDir(entry, cfg)
 	if len(result.Diagnostics) > 0 {
 		if *format == "json" {
@@ -112,7 +121,7 @@ func runCompileLike(args []string, stdout, stderr io.Writer, emit bool) int {
 		}
 	}
 	if len(result.Client) > 0 {
-		ssr, browser, err := npm.ClientBundles(result.Client, result.ClientActions, cfg.NPMRoot)
+		ssr, browser, err := npm.ClientBundlesWith(result.Client, result.ClientActions, cfg.NPMRoot, npm.ClientOptions{SourceDir: cfg.SourceDir})
 		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1

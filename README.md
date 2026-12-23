@@ -1452,8 +1452,13 @@ as a script that starts the server under tsx.
   renders anew); `next/link`'s `Link` (an `<a>`, which the client script
   follows without loading the page, see below) and `next/image`'s
   `Image` (an `<img>` of its `src` as it is, as Next.js writes one
-  `unoptimized`, which it also takes). `import "./globals.css"` links the stylesheet in
-  every page.
+  `unoptimized`, which it also takes; in a client component too).
+  `import "./globals.css"` links the stylesheet in every page; a
+  stylesheet of Tailwind CSS v4 is compiled as the app is built (see
+  Tailwind CSS below). `next/font/google`'s fonts (`Poppins({ weight,
+  subsets, variable })`) are native: `className`, `variable` and
+  `style.fontFamily` as Next.js gives them, but no `@font-face` is
+  written yet, so the page shows the fallback fonts.
 - Each file's own names stay its own: the compiler renames those of the
   convention files apart, as the files of a program share their names
   otherwise, and diagnostics show them as written.
@@ -1500,7 +1505,8 @@ the browser's bundle has the file, its imports found from the package.
   components keep their state and get their new props (gonext renders
   it whole, `X-Gonext-Refresh`). `router.refresh()` does the same.
 - A client component may import server actions from a `"use server"`
-  file, as in Next.js: the browser's bundle gets, for each one the file
+  file, as in Next.js, also through other client components it imports:
+  the browser's bundle gets, for each one the file
   exports, a function that posts to it, and none of the file's code or
   of what it imports; the file stays the server's.
   `<form action={fn}>`, `useTransition` and
@@ -1564,6 +1570,61 @@ the browser's bundle has the file, its imports found from the package.
   table's density), and their props cross once, not inside the HTML of
   each one around them. Text given as `children` is text, with no
   wrapping element; other server HTML is shown in a `<gode-slot>`.
+- The client components of a page are of one tree with those of the
+  layouts around it, as in Next.js: one that reads the context of a
+  layout's provider (Zentra's `useZentraToast` inside the root layout's
+  `ZentraToastProvider`) gets it. A component is rendered alone first; if
+  it throws there, its element is marked, and gonext has the layouts'
+  components rendered again holding the page's (their props carry them),
+  failing the page with the error only if one is still marked.
+- A client component that a function without the request renders (a
+  module package's page function, called from the app's page) reads the
+  URL of the page or layout it is in (`usePathname()`); so does one of an
+  npm package, which gode renders with the request, as it may read it.
+- The browser's bundle, and the server's, take a package the config's
+  `sources` names from those sources, as the program does, rather than
+  from each copy `node_modules` links (pnpm makes one per set of peers):
+  a module the app and its packages share is one, and so is a React
+  context it holds.
+- Client code reads `process.env` as Next.js gives it to the browser:
+  `NODE_ENV`, and each `NEXT_PUBLIC_` variable as the build's environment
+  has it; any other is `undefined`.
+- A page whose middleware gives the request a `Content-Security-Policy`
+  with a nonce (`NextResponse.next({ request: { headers } })`, as Zentra's
+  `createNextContentSecurityPolicyBoundary` does) has the nonce on each of
+  its scripts, as Next.js puts it on its own and React's.
+
+### Tailwind CSS
+
+A stylesheet that imports `tailwindcss` (or uses `@theme`, `@plugin`,
+`@source`, `@utility`, `@custom-variant`, `@apply`) is compiled as
+`@tailwindcss/postcss` compiles it in `next build`, without Node: the
+compiler of the app's `tailwindcss` package (v4, JavaScript with no
+native part) runs in goja as godec builds, and the browser gets its CSS.
+
+- `@import` of `tailwindcss` and of packages' stylesheets (by their
+  package.json's `exports`, the `style` condition and `"./styles/*"`
+  patterns included, and the config's `sources`) and relative ones.
+- `@plugin` (as `@tailwindcss/typography`, `tailwindcss-animate`,
+  `tailwindcss-react-aria-components`) and `@config`: each bundled with
+  esbuild and run in goja with the compiler; of Node's modules they read
+  `util` and `path` (the parts plugins use).
+- The class names are read from the app's directory and the `@source`s,
+  `@source not` and `source(none)` or `source("dir")` on the import, as
+  Tailwind's scanner reads them: runs of the characters class names have,
+  square brackets (`w-[calc(100%-1rem)]`) and v4's parentheses
+  (`bg-(--brand)`) kept whole. Directories named `node_modules`, `.git`,
+  `.next`, `.gode`, `dist` and other build outputs are left out unless a
+  `@source` names one; `.gitignore` is not read.
+- When gode builds a copy of the app (`.gode/work`), the stylesheet and
+  its `@source`s are read from the original directory.
+- The CSS is written by esbuild for the browsers Tailwind v4 supports
+  (Chrome 111, Safari 16.4, Firefox 128), its nesting flattened, and
+  minified, where Tailwind uses Lightning CSS: the rules are the same,
+  some values written otherwise (`.5em` for `0.5em`). Compiled stylesheets
+  are kept for the build, by their inputs and the class names found.
+- Not yet: `url()`s of assets in the CSS are left as written, and
+  Tailwind v3's JavaScript config without `@config`.
 
 ### Streaming
 
@@ -2250,9 +2311,31 @@ with decorators) is compiled with the file that re-exports it, as
 JavaScript runs it then.
 A generic function that is never called
 is never checked, signature included, so a package's unused generic
-helpers do not keep it from compiling. `GODE_LINKED_ERRORS=1`
+helpers do not keep it from compiling. Of a package (of the workspace,
+linked, or from sources), only the declarations the program reaches are
+compiled, as a bundler leaves out the rest: a function nobody calls (a
+Pub/Sub consumer an app does not use) is neither compiled nor checked,
+and its errors are not reported; a file's server actions are kept, as the
+browser calls them. `GODE_LINKED_ERRORS=1`
 shows the errors of linked packages instead. A
-package of the workspace is the program's own: its errors are errors.
+package of the workspace is the program's own: the errors of what the
+program uses are errors.
+
+## Google Cloud Pub/Sub
+
+`@google-cloud/pubsub`'s `PubSub` is compiled natively, without Node or
+goja: `new PubSub({ projectId?, apiEndpoint? })` and
+`pubsub.topic(name).publishMessage({ data?, json?, attributes?,
+orderingKey? })` publish through Pub/Sub's REST API and give the
+message's id. The project is `projectId`, else `PUBSUB_PROJECT_ID`,
+`GCLOUD_PROJECT` or `GOOGLE_CLOUD_PROJECT`, else the credentials', else
+the metadata server's. The credentials are Google's defaults:
+`GOOGLE_APPLICATION_CREDENTIALS` (a service account's key), gcloud's
+application default credentials (a user), or the metadata server on
+Google Cloud; with
+`PUBSUB_EMULATOR_HOST` (or `apiEndpoint`) set, the emulator, with none.
+Errors are the library's: `5 NOT_FOUND: Resource not found
+(resource=...)`. `subscription()` is not supported yet.
 
 ## npm packages
 
@@ -2618,7 +2701,14 @@ those not set. The program can set these properties but not read them back,
 and an optional property holding functions directly in an array or a
 `Record` (`F[]`, `Record<string, F>`) is left out.
 Functions returning `Promise<T>` are awaited; their promise must settle
-without timers or I/O. Packages are bundled from their browser builds when
+without I/O. npm code has the timers (`setTimeout`, `setInterval`,
+`setImmediate` and their `clear` functions) on a clock of its own: a call
+runs them, in order of their time, until its promise settles, without
+waiting (bcryptjs's `hash` and `compare` work in steps of `setTimeout`).
+It has `URL` and `URLSearchParams` (parsed by Go's `net/url`, as the WHATWG
+URL standard writes them) and `Intl` for `en` and `es`: `NumberFormat`,
+`DateTimeFormat` (the time zones of the system's tzdata), `PluralRules`,
+`Collator` and `ListFormat`; not `Intl.Locale`. Packages are bundled from their browser builds when
 they have one, and the runtime provides `crypto.getRandomValues` and
 `crypto.randomUUID` (from Go's crypto/rand).
 

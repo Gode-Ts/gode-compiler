@@ -886,9 +886,10 @@ func dataCovariant(src, dst *Type, depth int, narrow bool) bool {
 			if g == nil || g.Optional && !f.Optional || g.Literal != f.Literal {
 				return false
 			}
-			if g.Optional && f.Optional && !Identical(optionalCore(g.Type), optionalCore(f.Type)) {
+			if g.Optional && f.Optional && !Identical(optionalCore(g.Type), optionalCore(f.Type)) && !(optionalCore(g.Type).Kind == KStruct && optionalCore(f.Type).Kind == KStruct) {
 				// Go holds an optional property as a pointer; only one
-				// of the same type is copied as it is.
+				// of the same type is copied as it is, or an object,
+				// which a pointer holds either way, copied as the other.
 				return false
 			}
 			if g.Optional && f.Optional {

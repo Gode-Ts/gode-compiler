@@ -9,18 +9,45 @@ import (
 	"github.com/Gode-Ts/gode-compiler/internal/syntax"
 )
 
+// nativePackage is an npm package gode compiles from TypeScript of its
+// own: next-auth, @google-cloud/pubsub.
+type nativePackage struct {
+	name   string
+	file   string
+	source string
+	// exports maps each of its modules to its exports and the names
+	// source gives them; augmented, the interfaces of a module a declare
+	// module block may add properties to.
+	exports   map[string]map[string]string
+	augmented map[string]map[string]string
+	// example is an import of its names, as the error of a namespace
+	// import shows.
+	example string
+}
+
+var (
+	authPackage   = nativePackage{name: "next-auth", file: check.AuthFile, source: check.AuthSource, exports: check.AuthExports, augmented: check.AuthAugmented, example: `import NextAuth, { type Session } from "next-auth"`}
+	pubsubPackage = nativePackage{name: "@google-cloud/pubsub", file: check.PubSubFile, source: check.PubSubSource, exports: check.PubSubExports, example: `import { PubSub } from "@google-cloud/pubsub"`}
+)
+
 // bindAuth gives the program gode's next-auth when a file imports one of
 // its modules: the file AuthSource is, with the properties the program's
 // declare module "next-auth" and "next-auth/jwt" blocks add to Session,
 // User and JWT, and each import renamed to what AuthSource declares. It
 // returns nil when no file imports next-auth.
 func bindAuth(files []*syntax.File, srcDir string) (bound *syntax.File, original map[string]string, diags diagnostics.List) {
+	return bindNative(files, srcDir, authPackage)
+}
+
+// bindNative gives the program gode's package pkg when a file imports one
+// of its modules, as bindAuth does next-auth.
+func bindNative(files []*syntax.File, srcDir string, pkg nativePackage) (bound *syntax.File, original map[string]string, diags diagnostics.List) {
 	used := false
 	for _, f := range files {
 		var kept []*syntax.Import
 		names := map[string]string{}
 		for _, imp := range f.Imports {
-			exports, ok := check.AuthExports[imp.Source]
+			exports, ok := pkg.exports[imp.Source]
 			if !ok {
 				kept = append(kept, imp)
 				continue
@@ -28,7 +55,7 @@ func bindAuth(files []*syntax.File, srcDir string) (bound *syntax.File, original
 			used = true
 			pos := diagnostics.Position{Line: imp.Pos.Line, Column: imp.Pos.Col}
 			if imp.Namespace != "" {
-				diags = append(diags, diagnostics.Errorf(f.Path, pos, "GODE_SUBSET_001", "import %s by its names, as import NextAuth, { type Session } from \"next-auth\"", imp.Source))
+				diags = append(diags, diagnostics.Errorf(f.Path, pos, "GODE_SUBSET_001", "import %s by its names, as %s", imp.Source, pkg.example))
 				continue
 			}
 			bind := func(name, as string) {
@@ -65,9 +92,9 @@ func bindAuth(files []*syntax.File, srcDir string) (bound *syntax.File, original
 	if original == nil {
 		original = map[string]string{}
 	}
-	bound, parseDiags := syntax.Parse(filepath.Join(srcDir, check.AuthFile), []byte(check.AuthSource))
+	bound, parseDiags := syntax.Parse(filepath.Join(srcDir, pkg.file), []byte(pkg.source))
 	if parseDiags.HasErrors() {
-		panic(fmt.Sprintf("next-auth does not parse: %v", parseDiags))
+		panic(fmt.Sprintf("%s does not parse: %v", pkg.name, parseDiags))
 	}
 	decls := map[string]*syntax.TypeDecl{}
 	for _, td := range bound.Types {
@@ -78,7 +105,7 @@ func bindAuth(files []*syntax.File, srcDir string) (bound *syntax.File, original
 	for _, f := range files {
 		var kept []*syntax.ModuleDecl
 		for _, md := range f.Modules {
-			augmented, ok := check.AuthAugmented[md.Name]
+			augmented, ok := pkg.augmented[md.Name]
 			if !ok {
 				kept = append(kept, md)
 				continue

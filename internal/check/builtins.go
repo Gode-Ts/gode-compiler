@@ -30,6 +30,9 @@ func universe() *scope {
 	for fn := range authIntrinsics {
 		s.syms[fn] = &Symbol{Name: fn, Kind: SymGlobalFunc, Type: Invalid, Const: true}
 	}
+	for fn := range pubsubIntrinsics {
+		s.syms[fn] = &Symbol{Name: fn, Kind: SymGlobalFunc, Type: Invalid, Const: true}
+	}
 	for _, fn := range timerFuncs {
 		s.syms[fn] = &Symbol{Name: fn, Kind: SymGlobalFunc, Type: TimerType(fn), Const: true}
 	}
@@ -527,6 +530,9 @@ func (c *Checker) globalCall(e *syntax.CallExpr, name string) *Type {
 	}
 	if IsNextIntrinsic(name) {
 		return c.nextCall(e, name)
+	}
+	if IsPubSubIntrinsic(name) {
+		return c.pubsubCall(e, name)
 	}
 	if IsAuthIntrinsic(name) {
 		return c.authCall(e, name)

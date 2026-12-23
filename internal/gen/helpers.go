@@ -281,7 +281,7 @@ func godeBuilderString(b *strings.Builder, hint *atomic.Int64) string {
 	return b.String()
 }`},
 
-	"godeJS": {deps: []string{"godeRecord"}, imports: []string{"context", "crypto/rand", "embed", "encoding/json", "errors", "fmt", "os", "runtime", "strconv", "strings", "sync", "sync/atomic", "github.com/dop251/goja"}, code: `
+	"godeJS": {deps: []string{"godeRecord", "godeJSURL"}, imports: []string{"context", "crypto/rand", "embed", "encoding/json", "errors", "fmt", "os", "runtime", "strconv", "strings", "sync", "sync/atomic", "github.com/dop251/goja"}, code: `
 //go:embed gode_npm_bundle.js
 var godeJSFiles embed.FS
 
@@ -314,6 +314,9 @@ type godeJSRT struct {
 	// ctx is the context of the async call to a package that runs, which
 	// the async callbacks it is given run in.
 	ctx context.Context
+	// timer runs the next of the package's timers, as setTimeout set
+	// them, telling whether there was one.
+	timer goja.Callable
 }
 
 // godeJSWithCtx makes ctx the context of the async callbacks made until
@@ -509,6 +512,7 @@ func godeJSThrow(godeJS *godeJSRT, err error) goja.Value {
 type godeJSFunc struct {
 	this goja.Value
 	fn   goja.Callable
+	rt   *godeJSRT
 }
 
 // godeJSStart loads the bundle. The caller holds godeJS.
@@ -547,10 +551,14 @@ func godeJSStart(godeJS *godeJSRT) error {
 		if _, err := vm.RunScript("gode_npm_shims.js", godeJSShims); err != nil {
 			return err
 		}
+		if err := godeJSURLInstall(vm); err != nil {
+			return err
+		}
 		if _, err := vm.RunScript("gode_npm_bundle.js", string(src)); err != nil {
 			return fmt.Errorf("loading npm packages: %w", err)
 		}
 		godeJS.vm = vm
+		godeJS.timer, _ = goja.AssertFunction(vm.Get("__godeRunTimer"))
 		godeJS.modules = vm.Get("__gode").ToObject(vm)
 		json := vm.Get("JSON").ToObject(vm)
 		godeJS.parse, _ = goja.AssertFunction(json.Get("parse"))
@@ -583,6 +591,33 @@ const godeJSShims = ` + "`" + `(function () {
     b[8] = (b[8] & 0x3f) | 0x80;
     for (var i = 0; i < 16; i++) h.push((b[i] + 0x100).toString(16).slice(1));
     return h.slice(0, 4).join("") + "-" + h.slice(4, 6).join("") + "-" + h.slice(6, 8).join("") + "-" + h.slice(8, 10).join("") + "-" + h.slice(10).join("");
+  };
+  // Timers: a queue, by due time on a clock of its own, which a call
+  // waiting on a promise runs (godeJSCall) without waiting the delay.
+  var timers = [], seq = 0, now = 0;
+  function add(fn, ms, args, repeat) {
+    var id = ++seq, delay = Math.max(0, Number(ms) || 0);
+    timers.push({ id: id, at: now + delay, seq: id, fn: fn, args: args, every: repeat ? Math.max(1, delay) : 0 });
+    return id;
+  }
+  function clear(id) {
+    for (var i = 0; i < timers.length; i++) if (timers[i].id === id) { timers.splice(i, 1); return; }
+  }
+  g.setTimeout = function (fn, ms) { return add(fn, ms, Array.prototype.slice.call(arguments, 2), false); };
+  g.setInterval = function (fn, ms) { return add(fn, ms, Array.prototype.slice.call(arguments, 2), true); };
+  g.setImmediate = function (fn) { return add(fn, 0, Array.prototype.slice.call(arguments, 1), false); };
+  g.clearTimeout = g.clearInterval = g.clearImmediate = function (id) { clear(typeof id === "object" && id ? id.id : id); };
+  g.__godeRunTimer = function () {
+    if (!timers.length) return false;
+    var next = 0;
+    for (var i = 1; i < timers.length; i++) {
+      if (timers[i].at < timers[next].at || timers[i].at === timers[next].at && timers[i].seq < timers[next].seq) next = i;
+    }
+    var t = timers.splice(next, 1)[0];
+    now = t.at;
+    if (t.every) { t.at = now + t.every; t.seq = ++seq; timers.push(t); }
+    if (typeof t.fn === "function") t.fn.apply(undefined, t.args);
+    return true;
   };
   var TA = Object.getPrototypeOf(Uint8Array), from = TA.from;
   Object.defineProperty(TA, "from", { configurable: true, writable: true, value: function (src) {
@@ -618,7 +653,7 @@ func godeJSLookup(godeJS *godeJSRT, what, m string, path ...string) (godeJSFunc,
 	if !ok {
 		return godeJSFunc{}, fmt.Errorf("%s is not a function in the installed npm package", what)
 	}
-	f := godeJSFunc{this: this, fn: fn}
+	f := godeJSFunc{this: this, fn: fn, rt: godeJS}
 	godeJS.funcs[key] = f
 	return f, nil
 }
@@ -694,7 +729,7 @@ func godeJSMethod(godeJS *godeJSRT, this *godeJSObject, name, what string) (gode
 	if !ok {
 		return godeJSFunc{}, fmt.Errorf("TypeError: %s is not a function", what)
 	}
-	return godeJSFunc{this: obj, fn: fn}, nil
+	return godeJSFunc{this: obj, fn: fn, rt: godeJS}, nil
 }
 
 // godeJSGet reads the property name of this, running its getter.
@@ -803,6 +838,21 @@ func godeJSCall(f godeJSFunc, args ...goja.Value) (goja.Value, error) {
 		return nil, err
 	}
 	if p, ok := v.Export().(*goja.Promise); ok {
+		// The timers the package set, as bcryptjs's setImmediate between
+		// rounds: run in order until the promise settles.
+		for n := 0; p.State() == goja.PromiseStatePending && f.rt != nil && f.rt.timer != nil && n < 1_000_000; n++ {
+			more, err := f.rt.timer(goja.Undefined())
+			if err != nil {
+				var ex *goja.Exception
+				if errors.As(err, &ex) {
+					return nil, godeJSThrown(ex.Value())
+				}
+				return nil, err
+			}
+			if !more.ToBoolean() {
+				break
+			}
+		}
 		switch p.State() {
 		case goja.PromiseStateFulfilled:
 			return p.Result(), nil
@@ -1783,6 +1833,16 @@ func (h *godeHash) Digest(encoding string) string {
 	return string(r)
 }`},
 
+	"godeMathRandom": {imports: []string{"crypto/rand", "encoding/binary"}, code: `
+// godeMathRandom is Math.random(): a number in [0, 1) of 53 random bits,
+// read from crypto/rand, which the program's other random values (UUIDs,
+// tokens) share by name.
+func godeMathRandom() float64 {
+	var b [8]byte
+	rand.Read(b[:])
+	return float64(binary.BigEndian.Uint64(b[:])>>11) / (1 << 53)
+}`},
+
 	"godeRandomUUID": {imports: []string{"crypto/rand", "fmt"}, code: `
 // godeRandomUUID is crypto.randomUUID(): a random UUID of version 4.
 func godeRandomUUID() string {
@@ -1818,6 +1878,22 @@ func (r *godeResult) GodeHas(key string) bool {
 		return true
 	}
 	return false
+}
+
+// GodeProp is r.key of a Result read as an unknown: value or error, the
+// one it has, and isOk and isErr; false for what it does not have.
+func (r *godeResult) GodeProp(key string) (any, bool) {
+	switch key {
+	case "value":
+		return r.v, r.ok
+	case "error":
+		return r.e, !r.ok
+	case "isOk":
+		return func() bool { return r.ok }, true
+	case "isErr":
+		return func() bool { return !r.ok }, true
+	}
+	return nil, false
 }`},
 
 	"godeHasProp": {imports: []string{"reflect", "strings"}, deps: []string{"godeObjectAs"}, code: `
@@ -1955,6 +2031,26 @@ func godeMethodByKey(rv reflect.Value, key string) reflect.Value {
 func godeObjectAs[T any](v any) *T {
 	if g, ok := v.(interface{ GodeFresh() }); ok {
 		g.GodeFresh()
+	}
+	if p, ok := v.(interface{ GodeProp(string) (any, bool) }); ok {
+		// A Result: an object of the members it has.
+		out := new(T)
+		dst := reflect.ValueOf(out).Elem()
+		for i := 0; i < dst.NumField(); i++ {
+			f := dst.Type().Field(i)
+			x, has := p.GodeProp(godeFieldKey(f))
+			if !f.IsExported() || !has || x == nil {
+				continue
+			}
+			if xv := reflect.ValueOf(x); xv.Type().AssignableTo(f.Type) {
+				dst.Field(i).Set(xv)
+			} else if f.Type.Kind() == reflect.Pointer && xv.Type().AssignableTo(f.Type.Elem()) {
+				ptr := reflect.New(f.Type.Elem())
+				ptr.Elem().Set(xv)
+				dst.Field(i).Set(ptr)
+			}
+		}
+		return out
 	}
 	rv := reflect.ValueOf(v)
 	if !rv.IsValid() || rv.Kind() != reflect.Pointer || rv.IsNil() || rv.Elem().Kind() != reflect.Struct {

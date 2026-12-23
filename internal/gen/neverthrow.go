@@ -215,6 +215,31 @@ func (g *gen) resultCall(e *syntax.CallExpr, ci *check.CallInfo) string {
 	panic("gen: neverthrow method " + method)
 }
 
+// resultUnionAs is expr, of a union of Results and object types, as the
+// object type to: a Result as an object of its members, an object a copy
+// of to's properties.
+func (g *gen) resultUnionAs(expr string, from, to *check.Type) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "func() %s {\nswitch x := any(%s).(type) {\n", g.goType(to), expr)
+	result := false
+	for _, m := range from.Members {
+		if m.Kind == check.KLib {
+			if !result {
+				g.helper("godeResult")
+				fmt.Fprintf(&b, "case *godeResult:\nreturn %s\n", g.resultObject("x", m, to))
+				result = true
+			}
+			continue
+		}
+		saved := g.narrow
+		g.narrow = true
+		fmt.Fprintf(&b, "case %s:\nreturn %s\n", g.goType(m), g.convert("x", m, to))
+		g.narrow = saved
+	}
+	fmt.Fprintf(&b, "}\nreturn nil\n}()")
+	return b.String()
+}
+
 // resultObject is the Result expr as the object type to, which reads its
 // members: value or error, the one it has, and isOk() and isErr().
 func (g *gen) resultObject(expr string, from, to *check.Type) string {

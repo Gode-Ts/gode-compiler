@@ -741,7 +741,9 @@ func ResultAsObject(src, dst *Type) bool {
 			if !f.Optional && f.Type.Kind != KNullable && f.Type.Kind != KUnknown {
 				return false // undefined on one of the two
 			}
-			if !isNeverT(from) && to.Kind != KUnknown && !Assignable(from, to) {
+			if !isNeverT(from) && to.Kind != KUnknown && !Assignable(from, to) && !Assignable(NonNull(from), to) {
+				// value?: T of a Result<T | null>: the slot, optional,
+				// holds the null as undefined does.
 				return false
 			}
 		case "isOk", "isErr":

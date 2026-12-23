@@ -31,6 +31,29 @@ type Config struct {
 	// rest of the name: {"@zentra-os/*": "../zentra/packages/*"}.
 	// Relative directories are the config's.
 	Sources map[string]string `json:"sources"`
+	// SourceOrigin is the directory the sources compiled were copied
+	// from, "" if they are the config's own: gode builds a copy of the
+	// entry, and a stylesheet's paths (Tailwind's @source "../..") are
+	// of the original. Sources is the directory compiled.
+	SourceOrigin string `json:"-"`
+	SourceCopy   string `json:"-"`
+}
+
+// Origin is path, a file of the sources compiled, as the original's: its
+// path in SourceOrigin when the sources are a copy and it is there.
+func (c Config) Origin(path string) string {
+	if c.SourceOrigin == "" || c.SourceCopy == "" {
+		return path
+	}
+	rel, err := filepath.Rel(c.SourceCopy, path)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return path
+	}
+	orig := filepath.Join(c.SourceOrigin, rel)
+	if _, err := os.Stat(orig); err != nil {
+		return path
+	}
+	return orig
 }
 
 // SourceDir is the directory of the TypeScript sources Sources gives for

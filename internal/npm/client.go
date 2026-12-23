@@ -1,6 +1,7 @@
 package npm
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -182,6 +183,16 @@ export default function Link({ href, children, prefetch, replace, scroll, ...res
 }`,
 	// On the server a component reading the URL renders with the
 	// request's, which __godeRender sets; in the browser it is location's.
+	// next/image: the <img> gonext writes on the server (check's next
+	// library), which the browser hydrates as it is. Next.js's own is
+	// CommonJS, whose default an ES module package imports as the module.
+	"next/image": `import { createElement } from "react";
+export default function Image(props) {
+  const { src, alt, width, height, className, priority, fill, sizes, quality, placeholder, blurDataURL, loader, unoptimized, onLoadingComplete, style, ...rest } = props;
+  const s = typeof src === "object" && src !== null ? src.src : src;
+  return createElement("img", { ...rest, alt, loading: priority === true ? undefined : "lazy", width, height, decoding: "async", "data-nimg": "1", className, style: { color: "transparent", ...style }, src: s });
+}
+`,
 	"next/navigation": `function serverURL(hook) {
   const u = globalThis.__godeURL;
   if (u == null) throw new Error(hook + " is read in a component gonext did not render with the request's URL");
@@ -218,7 +229,7 @@ export function useRouter() {
 var nextPlugin = api.Plugin{
 	Name: "gonext",
 	Setup: func(b api.PluginBuild) {
-		b.OnResolve(api.OnResolveOptions{Filter: `^next/(link|navigation)$`}, func(args api.OnResolveArgs) (api.OnResolveResult, error) {
+		b.OnResolve(api.OnResolveOptions{Filter: `^next/(link|navigation|image)$`}, func(args api.OnResolveArgs) (api.OnResolveResult, error) {
 			return api.OnResolveResult{Path: args.Path, Namespace: "gonext"}, nil
 		})
 		b.OnLoad(api.OnLoadOptions{Filter: `.*`, Namespace: "gonext"}, func(args api.OnLoadArgs) (api.OnLoadResult, error) {
@@ -402,6 +413,31 @@ globalThis.__gonextServerAction = serverAction;
 	return b.String()
 }
 
+// clientDefines are the values client components read of process.env, as
+// Next.js gives them: NODE_ENV, and each NEXT_PUBLIC_ variable the build's
+// environment has, its value then; any other is undefined, process.env
+// an empty object.
+func clientDefines() map[string]string {
+	d := map[string]string{"process.env.NODE_ENV": `"production"`, "process.env": "{}"}
+	for _, kv := range os.Environ() {
+		k, v, _ := strings.Cut(kv, "=")
+		if strings.HasPrefix(k, "NEXT_PUBLIC_") && validIdent(k) {
+			b, _ := json.Marshal(v)
+			d["process.env."+k] = string(b)
+		}
+	}
+	return d
+}
+
+func validIdent(s string) bool {
+	for i, c := range s {
+		if !(c == '_' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || i > 0 && c >= '0' && c <= '9') {
+			return false
+		}
+	}
+	return s != ""
+}
+
 // ClientBundles bundles the client components, with React from
 // node_modules above resolveDir: ssr renders them in the generated Go's
 // JavaScript runtime, as __godeRender(i, propsJSON, slots, url, params); browser
@@ -410,6 +446,12 @@ globalThis.__gonextServerAction = serverAction;
 // actions are the program's server actions: a client component importing
 // a "use server" file calls them on the server.
 func ClientBundles(comps []Component, actions ServerActions, resolveDir string) (ssr, browser []byte, err error) {
+	return ClientBundlesWith(comps, actions, resolveDir, ClientOptions{})
+}
+
+// ClientBundlesWith is ClientBundles, with the packages options gives
+// taken from their sources.
+func ClientBundlesWith(comps []Component, actions ServerActions, resolveDir string, options ClientOptions) (ssr, browser []byte, err error) {
 	ssrEntry := imports(comps) + `import { renderToString } from "react-dom/server.browser";
 const voidTags = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]);
 const rawTags = new Set(["script", "style", "textarea", "title"]);
@@ -431,6 +473,7 @@ function parseHTML(s) {
       const tag = s.slice(lt + 2, gt < 0 ? s.length : gt).trim().toLowerCase();
       for (let k = stack.length - 1; k > 0; k--) {
         if (stack[k].t === tag) {
+          stack[k].end = gt < 0 ? s.length : gt + 1;
           for (let m = k; m < stack.length; m++) if (stack[m].inner === undefined) stack[m].inner = s.slice(stack[m].start, lt);
           stack.length = k;
           break;
@@ -473,9 +516,9 @@ function parseHTML(s) {
       }
       if (name) a[name] = unescapeHTML(value);
     }
-    const node = { t: tag, a, c: [], start: j };
+    const node = { t: tag, a, c: [], start: j, open: lt };
     stack[stack.length - 1].c.push(node);
-    if (voidTags.has(tag) || selfClosing) { node.inner = ""; i = j; continue; }
+    if (voidTags.has(tag) || selfClosing) { node.inner = ""; node.end = j; i = j; continue; }
     if (rawTags.has(tag)) {
       const e = s.toLowerCase().indexOf("</" + tag, j);
       const end = e < 0 ? s.length : e;
@@ -513,6 +556,88 @@ function compact(nodes) {
   }
   return out;
 }
+// recompose renders again, in the page gonext composed (body), the client
+// components of layouts whose children (gonext's marker, in their props)
+// hold client components: with the children, so that the page's
+// components are of one tree with the layouts', reading the context of a
+// provider a layout has, as in Next.js.
+const childrenMarker = "<!--gonext:children-->";
+function layoutIslands(nodes, out) {
+  for (const n of nodes) {
+    if (typeof n === "string") continue;
+    if (n.t === "gode-island") { if ((n.a["data-k"] || "").startsWith("l:")) out.push(n); continue; }
+    layoutIslands(n.c, out);
+  }
+  return out;
+}
+function ownSlots(nodes, out) {
+  for (const n of nodes) {
+    if (typeof n === "string" || n.t === "gode-island") continue;
+    if (n.t === "gode-slot") { out.push(n); continue; }
+    ownSlots(n.c, out);
+  }
+  return out;
+}
+// nested: s is the children of a layout's component being recomposed,
+// which renders the components in it: those of layouts in it get their
+// props, not a render of their own.
+function recomposeIn(s, nested) {
+  let out = "", pos = 0;
+  for (const n of layoutIslands(parseHTML(s), [])) {
+    if (n.end === undefined) continue;
+    out += s.slice(pos, n.open) + recomposeIsland(n, nested);
+    pos = n.end;
+  }
+  return out + s.slice(pos);
+}
+function recomposeIsland(n, nested) {
+  const p = JSON.parse(n.a["data-p"] || "null");
+  const slots = ownSlots(n.c, []);
+  let next = 0, changed = false;
+  // Each marker in the props, in order, is where gonext put the content
+  // of a slot it rendered: that content, its layouts recomposed, as
+  // React elements.
+  function fill(v) {
+    if (typeof v === "string") {
+      const at = v.indexOf(childrenMarker);
+      if (at < 0) return v;
+      const before = v.slice(0, at), after = v.slice(at + childrenMarker.length);
+      while (next < slots.length) {
+        const inner = slots[next++].inner || "";
+        if (inner.startsWith(before) && inner.endsWith(after) && inner.length >= before.length + after.length) {
+          const child = recomposeIn(inner.slice(before.length, inner.length - after.length), true);
+          if (child.indexOf("<gode-island") < 0) return v.slice(0, at) + child + after;
+          changed = true;
+          return { $t: compact(parseHTML(before + child + after)) };
+        }
+      }
+      return v;
+    }
+    if (Array.isArray(v)) return v.map(fill);
+    if (v !== null && typeof v === "object") { const o = {}; for (const k in v) o[k] = fill(v[k]); return o; }
+    return v;
+  }
+  const filled = fill(p);
+  const s = n.a["data-s"] || "";
+  if (!changed) {
+    // Its own HTML, its slots' layouts recomposed.
+    return n.inner === undefined ? "" : "<gode-island" + attrsOf(n.a) + ">" + recomposeIn(n.inner, nested) + "</gode-island>";
+  }
+  const a = Object.assign({}, n.a, { "data-p": JSON.stringify(filled) });
+  if (nested) return "<gode-island" + attrsOf(a) + "></gode-island>";
+  const html = renderToString(createElement(comps[+n.a["data-c"]], props(filled, s)));
+  return "<gode-island" + attrsOf(a) + ">" + html + "</gode-island>";
+}
+function attrsOf(a) {
+  let out = "";
+  for (const k in a) out += " " + k + "=\"" + String(a[k]).replace(/&/g, "&amp;").replace(/"/g, "&#34;").replace(/</g, "&lt;").replace(/>/g, "&gt;") + "\"";
+  return out;
+}
+globalThis.__godeRecompose = function (body, url, params) {
+  globalThis.__godeURL = url || null;
+  globalThis.__godeParams = params ? JSON.parse(params) : null;
+  return recomposeIn(body, false);
+};
 globalThis.__godeRender = function (i, json, slots, url, params) {
   globalThis.__godeURL = url || null;
   globalThis.__godeParams = params ? JSON.parse(params) : null;
@@ -839,10 +964,13 @@ function morphChildren(old, nu) {
 			Format:   api.FormatIIFE,
 			Platform: api.PlatformBrowser,
 			JSX:      api.JSXAutomatic,
-			Define:   map[string]string{"process.env.NODE_ENV": `"production"`},
+			Define:   clientDefines(),
 			LogLevel: api.LogLevelSilent,
 			Write:    false,
 			Plugins:  []api.Plugin{nextPlugin, actionsPlugin(actions)},
+		}
+		if options.SourceDir != nil {
+			opts.Plugins = append(opts.Plugins, sourcesPlugin(options.SourceDir))
 		}
 		if browser {
 			opts.Target = api.ES2020

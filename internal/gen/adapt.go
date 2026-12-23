@@ -73,6 +73,10 @@ func (g *gen) adaptMethod(recv string, m *check.FuncInfo, ft *check.Type) string
 	call := recv + "." + m.GoName + "(" + strings.Join(args, ", ") + ")"
 	hasErr := m.Type.Async || m.Type.Throws
 	portErr := ft.Func.Async
+	if hasErr && !portErr {
+		// A port's function throws as a panic, which its calls recover.
+		g.helper("godeCatch")
+	}
 	fmt.Fprintf(&b, "func(%s)%s {\n", strings.Join(params, ", "), g.funcValueResult(ft.Func))
 	switch {
 	case ft.Func.Result.Kind == check.KVoid:
@@ -81,13 +85,13 @@ func (g *gen) adaptMethod(recv string, m *check.FuncInfo, ft *check.Type) string
 			if portErr {
 				fmt.Fprintf(&b, "return %s\n", call)
 			} else {
-				fmt.Fprintf(&b, "if err := %s; err != nil {\npanic(err)\n}\n", call)
+				fmt.Fprintf(&b, "if err := %s; err != nil {\npanic(godeThrown{err})\n}\n", call)
 			}
 		case hasErr:
 			if portErr {
 				fmt.Fprintf(&b, "_, err := %s\nreturn err\n", call)
 			} else {
-				fmt.Fprintf(&b, "if _, err := %s; err != nil {\npanic(err)\n}\n", call)
+				fmt.Fprintf(&b, "if _, err := %s; err != nil {\npanic(godeThrown{err})\n}\n", call)
 			}
 		case m.Type.Result.Kind == check.KVoid:
 			fmt.Fprintf(&b, "%s\n", call)
@@ -107,7 +111,7 @@ func (g *gen) adaptMethod(recv string, m *check.FuncInfo, ft *check.Type) string
 			if portErr {
 				fmt.Fprintf(&b, "return %s, err\n", g.zero(ft.Func.Result))
 			} else {
-				b.WriteString("panic(err)\n")
+				b.WriteString("panic(godeThrown{err})\n")
 			}
 			b.WriteString("}\n")
 		} else {
@@ -129,6 +133,10 @@ func (g *gen) adaptMethod(recv string, m *check.FuncInfo, ft *check.Type) string
 func (g *gen) shapeConvert(x string, from, to *check.Type) string {
 	if check.Assignable(from, to) {
 		return g.convert(x, from, to)
+	}
+	if t := check.NonNull(to); from.Kind != check.KNullable && check.AdaptsTo(from, t) {
+		// An instance of a class, made the port's value.
+		return g.adaptClass(from, t) + "(" + x + ")"
 	}
 	if to.Kind == check.KNullable && from.Kind != check.KNullable {
 		// A value where one or none is read: the value.

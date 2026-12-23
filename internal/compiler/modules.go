@@ -173,8 +173,8 @@ func (p *workspacePkg) exportsValue(ref exportRef) bool {
 		return false
 	}
 	name := p.writtenName(ref.local)
-	if ref.dormant || pf.dormant[name] != nil {
-		return true
+	if d := pf.dormant[name]; d != nil {
+		return d.value()
 	}
 	for _, fd := range pf.f.Funcs {
 		if p.writtenName(fd.Name) == name {

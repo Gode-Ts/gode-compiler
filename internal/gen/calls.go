@@ -414,6 +414,13 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 		}
 		return "godeClearTimer(" + args[0] + ")"
 	}
+	if check.IsPubSubIntrinsic(name) {
+		// @google-cloud/pubsub's runtime: Pub/Sub's REST API.
+		g.helper("godePubSub")
+		args := g.seq(len(e.Args), func(i int) string { return g.expr(e.Args[i]) })
+		call := fmt.Sprintf("godePubSubPublish(%s, %s)", g.fn.ctx, strings.Join(args, ", "))
+		return g.checkErr(call, &check.Func{Result: check.String, Throws: true})
+	}
 	if check.IsAuthIntrinsic(name) {
 		// next-auth's runtime: Auth.js's session tokens and CSRF hashes.
 		g.helper("godeAuthJS")
@@ -531,8 +538,8 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 	case "Math.max":
 		return helperCall("godeMax")
 	case "Math.random":
-		g.use("math/rand")
-		return "rand.Float64()"
+		g.helper("godeMathRandom")
+		return "godeMathRandom()"
 	case "Date.now":
 		return helperCall("godeNow")
 	case "Date.parse", "Date.UTC":

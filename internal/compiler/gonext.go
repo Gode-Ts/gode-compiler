@@ -132,7 +132,10 @@ func interceptTarget(owner, inner string) (string, bool) {
 // files gonext does not use (error, loading, ... which run in the
 // browser), reads the stylesheets the program imports, and returns the
 // file of wrapper functions and the routes.
-func prepareGonext(files []*syntax.File, app string) ([]*syntax.File, *syntax.File, []gen.GonextRoute, map[string]string, diagnostics.List) {
+//
+// compileCSS is the CSS of a stylesheet as the browser gets it, from its
+// source: Tailwind CSS's compiled.
+func prepareGonext(files []*syntax.File, app string, compileCSS func(path, css string) (string, error)) ([]*syntax.File, *syntax.File, []gen.GonextRoute, map[string]string, diagnostics.List) {
 	var diags diagnostics.List
 	original := map[string]string{} // the renamed names, to the ones written
 	var kept []*syntax.File
@@ -162,8 +165,15 @@ func prepareGonext(files []*syntax.File, app string) ([]*syntax.File, *syntax.Fi
 				diags = append(diags, diagnostics.Errorf(f.Path, diagnostics.Position{Line: imp.Pos.Line, Column: imp.Pos.Col}, "GODE_BIND_003", "reading the stylesheet %s: %v", imp.Source, err))
 				continue
 			}
+			out := string(css)
+			if compileCSS != nil {
+				if out, err = compileCSS(path, out); err != nil {
+					diags = append(diags, diagnostics.Errorf(f.Path, diagnostics.Position{Line: imp.Pos.Line, Column: imp.Pos.Col}, "GODE_BIND_003", "compiling the stylesheet %s: %v", imp.Source, err))
+					continue
+				}
+			}
 			rel, _ := filepath.Rel(filepath.Dir(app), path)
-			routes = append(routes, gen.GonextRoute{Kind: "css", Path: filepath.ToSlash(rel), CSS: string(css)})
+			routes = append(routes, gen.GonextRoute{Kind: "css", Path: filepath.ToSlash(rel), CSS: out})
 		}
 		f.Imports = imports
 

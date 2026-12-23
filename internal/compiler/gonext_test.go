@@ -836,3 +836,72 @@ func TestGonextSlotSegments(t *testing.T) {
 		}
 	}
 }
+
+// TestGonextContext: client components of a page read the context of a
+// client provider in the layout, as in Next.js, where the page's
+// components are of the layout's React tree: one rendered alone throws,
+// and gonext renders the layout's again holding them. A client component
+// a function without the request renders (Panel) reads the URL of the
+// page that renders it. And next/font/google, next/image in a client
+// component, and a client component's import of one that imports server
+// actions.
+func TestGonextContext(t *testing.T) {
+	result := compiler.CompileDir("testdata/gonext-context/src", config.Default().WithPackage("main").WithFramework("gonext"))
+	if result.Diagnostics.HasErrors() {
+		t.Fatalf("diagnostics:\n%s", result.Diagnostics.String())
+	}
+	if !strings.Contains(result.Go, "gonext.Enter = func(ctx context.Context) func() {") {
+		t.Error("the parts of a route do not give their URL to the components they render")
+	}
+	root, _ := filepath.Abs("testdata/gonext-context")
+	ssr, browser, err := npm.ClientBundles(result.Client, result.ClientActions, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A client component importing one that imports a server action:
+	// the browser gets a stub, not the action's code.
+	if js := string(browser); strings.Contains(js, "SERVER-ONLY-NOTE") || !strings.Contains(js, `"saveNote"`) {
+		t.Error("the browser bundle has the action's code, or no stub for it")
+	}
+	for _, m := range result.NPMModules {
+		if strings.HasPrefix(m, "next/font") {
+			t.Errorf("%s runs in goja", m)
+		}
+	}
+	if !strings.Contains(result.Go, "GodeNextFontPoppins(&GodeNextFontOptions{") {
+		t.Error("next/font/google's Poppins is not native")
+	}
+	base := serveGonext(t, result, map[string][]byte{gen.ClientSSR: ssr, gen.ClientJS: browser}, t.TempDir())
+	for path, wants := range map[string][]string{
+		// next/font/google, native: the font's classes; next/image in a
+		// client component, as the server renders it.
+		"/": {`<p class="needs">home: listo</p>`, `<span class="where">/</span>`, `<p class="needs">panel: listo</p>`,
+			`<body class="__variable_`, `<img alt="marca"`, `src="/m.png"`, `<button type="button">Guardar</button>`},
+		"/alone": {`<p class="needs">alone: listo</p>`},
+	} {
+		resp, err := http.Get(base + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		page := string(b)
+		if resp.StatusCode != 200 {
+			t.Errorf("%s: %d %s", path, resp.StatusCode, page)
+			continue
+		}
+		for _, want := range wants {
+			if !strings.Contains(page, want) {
+				t.Errorf("%s: missing %s in\n%s", path, want, page)
+			}
+		}
+		if strings.Contains(page, "data-gode-err") {
+			t.Errorf("%s: an error mark is left:\n%s", path, page)
+		}
+		// One tree: the layout's provider holds the page's components, by
+		// their props.
+		if !strings.Contains(page, `&#34;$t&#34;`) {
+			t.Errorf("%s: the layout's component does not hold the page's:\n%s", path, page)
+		}
+	}
+}

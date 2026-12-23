@@ -691,7 +691,7 @@ func (g *gen) adapter(ci *check.ClassInfo, st *check.Struct) string {
 					continue
 				}
 			}
-			if want := check.NonNull(f.Type); want.Kind == check.KFunc && !check.MethodImplements(m.Method.Type, want.Func) && check.MethodAdapts(m.Method.Type, want.Func) && (!m.Method.Type.Throws || want.Func.Async) {
+			if want := check.NonNull(f.Type); want.Kind == check.KFunc && !check.MethodImplements(m.Method.Type, want.Func) && check.MethodAdapts(m.Method.Type, want.Func) && (!m.Method.Type.Throws || want.Func.Async || !m.Method.Type.Async) {
 				// save(input: { id: string }) for save(input: SaveInput): the
 				// arguments read as the method's, its result as the
 				// interface's.

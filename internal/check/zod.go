@@ -1235,6 +1235,33 @@ func (c *Checker) typeQuery(te *syntax.TypeExpr) *Type {
 			return t
 		}
 	}
+	if parts := strings.Split(te.Name, "."); len(parts) > 1 && len(te.Args) == 0 {
+		// typeof session.user: the type of the property, of the
+		// variable's type, as the program reads it (with undefined, of an
+		// optional one).
+		if sym := c.scope.lookup(parts[0]); sym != nil && sym.Type != nil && (sym.Kind == SymLocal || sym.Kind == SymModuleVar || sym.Kind == SymParam) {
+			t := sym.Type
+			for _, p := range parts[1:] {
+				st := NonNull(t)
+				if st.Kind != KStruct {
+					t = nil
+					break
+				}
+				f := ClassFieldOf(st.Struct, p)
+				if f == nil {
+					t = nil
+					break
+				}
+				t = f.Type
+				if f.Optional {
+					t = NullableOf(t)
+				}
+			}
+			if t != nil {
+				return t
+			}
+		}
+	}
 	if strings.Contains(te.Name, ".") {
 		c.errorf(te.Pos, "GODE_TYPE_001", "typeof is supported of a variable, not of %s", te.Name)
 		return Invalid

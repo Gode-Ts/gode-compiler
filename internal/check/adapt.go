@@ -20,7 +20,7 @@ func adaptsTo(src, dst *Type, depth int) bool {
 	for _, f := range dst.Struct.Fields {
 		ft := NonNull(f.Type)
 		if m := ci.Method(f.Name); m != nil {
-			if ft.Kind != KFunc || !methodAdapts(m.Type, ft.Func) {
+			if ft.Kind != KFunc || !methodAdaptsAt(m.Type, ft.Func, depth) {
 				return false
 			}
 			continue
@@ -57,8 +57,14 @@ func ClassField(ci *ClassInfo, name string) *Field {
 
 // methodAdapts reports whether a method of type m may stand for the
 // function f of a port: it takes no more arguments than f gives, each
-// of f's read as the method's, and gives what f gives.
+// of f's read as the method's, and gives what f gives, or an instance
+// of a class that passes as it (topic(name) of a client, whose topic is
+// a port's in turn).
 func methodAdapts(m, f *Func) bool {
+	return methodAdaptsAt(m, f, 0)
+}
+
+func methodAdaptsAt(m, f *Func, depth int) bool {
 	if m.Rest || f.Rest || len(m.Params) > len(f.Params) || m.Async && !f.Async {
 		return false
 	}
@@ -70,7 +76,7 @@ func methodAdapts(m, f *Func) bool {
 	if f.Result.Kind == KVoid {
 		return true
 	}
-	return Assignable(m.Result, f.Result) || ShapeConverts(m.Result, f.Result)
+	return Assignable(m.Result, f.Result) || ShapeConverts(m.Result, f.Result) || m.Result.Kind != KNullable && adaptsTo(m.Result, NonNull(f.Result), depth+1)
 }
 
 // ShapeConverts reports whether a value of the data type a is read as b
