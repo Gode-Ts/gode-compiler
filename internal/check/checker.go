@@ -1187,6 +1187,9 @@ func (c *Checker) bindImport(imp *syntax.Import) {
 		c.bindNext(imp, exports)
 		return
 	}
+	if c.asyncHooksBind(imp) {
+		return
+	}
 	if imp.Source == "gode:sqlite" {
 		for _, name := range imp.Names {
 			if !sqliteExports[name] {

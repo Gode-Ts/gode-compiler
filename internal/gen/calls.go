@@ -2,6 +2,7 @@ package gen
 
 import (
 	"fmt"
+	"go/token"
 	"strings"
 
 	"github.com/Gode-Ts/gode-compiler/internal/check"
@@ -699,6 +700,18 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 		g.helper("godeProcess")
 		args := g.seq(len(e.Args), func(i int) string { return g.expr(e.Args[i]) })
 		return strings.Replace(name, "__godeProcess", "godeProcess", 1) + "(" + strings.Join(args, ", ") + ")"
+	case "__godeAlsNew", "__godeAlsEnter", "__godeAlsExit", "__godeAlsGet":
+		g.helper("godeAls")
+		args := g.seq(len(e.Args), func(i int) string { return g.expr(e.Args[i]) })
+		if name == "__godeAlsEnter" {
+			// run's frame goes in its context, to the awaits of fn.
+			ctx := "nil"
+			if g.fn != nil && token.IsIdentifier(g.fn.ctx) {
+				ctx = "&" + g.fn.ctx
+			}
+			args = append([]string{ctx}, args...)
+		}
+		return strings.Replace(name, "__godeAls", "godeAls", 1) + "(" + strings.Join(args, ", ") + ")"
 	case "__godePinoBase", "__godePinoBindings", "__godePinoWrite":
 		g.helper("godePino")
 		ft := &check.Func{Params: []*check.Type{check.Number, check.Bool, check.String, check.String, check.String, check.Unknown, check.Unknown}}

@@ -300,6 +300,14 @@ func compileOnce(sources []sourceFile, cfg config.Config, srcDir string, npmDirs
 		}
 		files = append(files, file)
 	}
+	if importsModule(files, check.AsyncHooksModule) || importsModule(files, "async_hooks") {
+		// node:async_hooks' AsyncLocalStorage is TypeScript of its own.
+		file, diags := syntax.Parse(filepath.Join(srcDir, check.AsyncHooksFile), []byte(check.AsyncHooksSource))
+		if diags.HasErrors() {
+			panic(fmt.Sprintf("node:async_hooks does not parse: %v", diags))
+		}
+		files = append(files, file)
+	}
 	if importsModule(files, check.SQLiteModule) {
 		// gode:sqlite is TypeScript of its own, added to the program.
 		file, diags := syntax.Parse(filepath.Join(srcDir, check.SQLiteFile), []byte(check.SQLiteSource))
@@ -430,7 +438,7 @@ func compileOnce(sources []sourceFile, cfg config.Config, srcDir string, npmDirs
 // packageTypings reads the declarations of imported npm packages that the
 // program does not declare itself.
 func packageTypings(files []*syntax.File, cfg config.Config, srcDir string, more []string) ([]*syntax.File, diagnostics.List) {
-	declared := map[string]bool{"gopress": true, "gonext": true, check.SQLiteModule: true, "zod": true, "zod/v3": true, "neverthrow": true, "node:crypto": true, "node:util": true, "uuid": true, check.PinoModule: true}
+	declared := map[string]bool{"gopress": true, "gonext": true, check.SQLiteModule: true, "zod": true, "zod/v3": true, "neverthrow": true, "node:crypto": true, "node:util": true, "uuid": true, check.PinoModule: true, check.AsyncHooksModule: true, "async_hooks": true}
 	for _, f := range files {
 		for _, m := range f.Modules {
 			declared[m.Name] = true

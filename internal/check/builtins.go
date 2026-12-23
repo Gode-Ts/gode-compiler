@@ -21,7 +21,8 @@ func universe() *scope {
 		"__godeSqliteOpen", "__godeSqliteExec", "__godeSqliteRun", "__godeSqliteRows",
 		"__godePinoBase", "__godePinoBindings", "__godePinoWrite",
 		"__godePrismaOpen", "__godePrismaQuery", "__godePrismaRaw", "__godePrismaBegin", "__godePrismaEnd", "__godePrismaHook", "__godePrismaAs", "__godePrismaArgs",
-		"__godeProcessEnviron", "__godeProcessArgv", "__godeProcessInfo", "__godeProcessExit", "__godeProcessUptime"} {
+		"__godeProcessEnviron", "__godeProcessArgv", "__godeProcessInfo", "__godeProcessExit", "__godeProcessUptime",
+		"__godeAlsNew", "__godeAlsEnter", "__godeAlsExit", "__godeAlsGet"} {
 		s.syms[fn] = &Symbol{Name: fn, Kind: SymGlobalFunc, Type: Invalid, Const: true}
 	}
 	for fn := range nextIntrinsics {
@@ -549,6 +550,8 @@ func (c *Checker) globalCall(e *syntax.CallExpr, name string) *Type {
 		return c.prismaCall(e, name)
 	case "__godeProcessEnviron", "__godeProcessArgv", "__godeProcessInfo", "__godeProcessExit", "__godeProcessUptime":
 		return c.processCall(e, name)
+	case "__godeAlsNew", "__godeAlsEnter", "__godeAlsExit", "__godeAlsGet":
+		return c.asyncHooksCall(e, name)
 	case "renderToStaticMarkup":
 		// react-dom/server: the HTML of a node, which gode has already.
 		if t := one(); !IsHTML(NonNull(t)) && t.Kind != KInvalid {

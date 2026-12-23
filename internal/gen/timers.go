@@ -20,19 +20,34 @@ type godeTimer struct {
 }
 
 func godeSetTimer(cb func(), ms *float64, repeat bool) float64 {
+	frame := godeTimerFrame()
 	return godeStartTimer(func() {
 		godeMu.Lock()
 		defer godeMu.Unlock()
+		if godeAlsSwitch != nil {
+			godeAlsSwitch(frame)
+			defer godeAlsSwitch(nil)
+		}
 		cb()
 	}, ms, repeat)
+}
+
+// godeTimerFrame is the context of the code that sets a timer, of the
+// AsyncLocalStorage frame its callback runs in.
+func godeTimerFrame() context.Context {
+	if godeAlsKeep != nil {
+		return godeAlsKeep(context.Background())
+	}
+	return context.Background()
 }
 
 // godeSetTimerAsync is godeSetTimer of an async function, which takes the
 // lock as an async function does and lets go of it while it awaits. An
 // error it rejects with ends the program, as Node's unhandled rejection.
 func godeSetTimerAsync(cb func(context.Context) error, ms *float64, repeat bool) float64 {
+	frame := godeTimerFrame()
 	return godeStartTimer(func() {
-		ctx, done := godeTake(context.Background(), true)
+		ctx, done := godeTake(frame, true)
 		err := cb(ctx)
 		done()
 		if err != nil {
@@ -145,6 +160,10 @@ func godeDetach(ctx context.Context, f func(context.Context) error) {
 		uncaught(err)
 	}()
 	<-back
+	if godeAlsSwitch != nil {
+		// The caller goes on with its own frame.
+		godeAlsSwitch(ctx)
+	}
 }
 
 func godeTimersWait() {

@@ -2091,6 +2091,17 @@ yet: `digest()` of a Buffer, `update` of a Buffer, the rest of `Buffer`
 compares values as Node does: the same properties in any order, of equal
 values, numbers as `Object.is`.
 
+`import { AsyncLocalStorage } from "node:async_hooks"` keeps a store for
+the async code a call runs, as a unit of work keeps its transaction:
+`storage.run(store, fn)` calls `fn`, an async function, and
+`storage.getStore()` gives the store of the `run` it is called in, or
+`undefined` outside of one, also in a function that is not async, after
+its awaits, nested (the inner `run`'s), and in a timer set inside `run`.
+Code that uses one takes the lock for writing, so the store read is that
+of the code that runs: chains that interleave each read their own. Not
+supported: `run` of a function that is not async, `enterWith`, `exit`,
+`disable`, `AsyncResource` and the rest of node:async_hooks.
+
 ## uuid
 
 The npm package `uuid` is compiled to Go, not run in goja:

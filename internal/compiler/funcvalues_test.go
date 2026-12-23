@@ -110,3 +110,29 @@ export function messageOf(cause: unknown, fallbackMessage = DEFAULT_MESSAGE) {
 		t.Errorf("output = %q, want %q", got, want)
 	}
 }
+
+// TestAsyncLocalStorage: node:async_hooks' AsyncLocalStorage, whose
+// TypeScript the compiler adds: asynclocalrun, run nested and in
+// Promise.all, read by a function that is not async; asynclocalchains,
+// chains that interleave and a timer set in run. The output is Node's.
+func TestAsyncLocalStorage(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a Go program")
+	}
+	for _, dir := range []string{"asynclocalrun", "asynclocalchains"} {
+		t.Run(dir, func(t *testing.T) {
+			src, err := os.ReadFile(filepath.Join("testdata", dir, "main.ts"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, _ := os.ReadFile(filepath.Join("testdata", dir, "main.out"))
+			result := compileFiles(t, map[string]string{"main.ts": string(src)})
+			if result.Diagnostics.HasErrors() {
+				t.Fatal(result.Diagnostics.String())
+			}
+			if got := buildAndRun(t, t.TempDir(), result); !bytes.Equal(got, want) {
+				t.Errorf("output differs\n--- node\n%s--- go\n%s", want, got)
+			}
+		})
+	}
+}

@@ -84,18 +84,32 @@ type godeHeld struct {
 
 type godeHeldKey struct{}
 
+// godeAlsSwitch, of a program with an AsyncLocalStorage, makes the frame
+// of ctx the current one as code takes godeMu for writing; nil lets go.
+var godeAlsSwitch func(context.Context)
+
+// godeAlsKeep is ctx with the current frame, for code that runs later in
+// it, as a timer's callback.
+var godeAlsKeep func(context.Context) context.Context
+
 // godeTake takes godeMu for an async function; ctx carries it to the
 // function's awaits. done lets go of it when the function returns.
 func godeTake(ctx context.Context, write bool) (context.Context, func()) {
 	h := &godeHeld{write: write, locked: true, active: 1}
 	if write {
 		godeMu.Lock()
+		if godeAlsSwitch != nil {
+			godeAlsSwitch(ctx)
+		}
 	} else {
 		godeMu.RLock()
 	}
 	return context.WithValue(ctx, godeHeldKey{}, h), func() {
 		h.mu.Lock()
 		if h.locked {
+			if h.write && godeAlsSwitch != nil {
+				godeAlsSwitch(nil)
+			}
 			h.unlock()
 		}
 		h.done = true
@@ -148,6 +162,9 @@ func godeWait(ctx context.Context) {
 	if !h.done {
 		h.active--
 		if h.active == 0 && h.locked {
+			if h.write && h.handoff == nil && godeAlsSwitch != nil {
+				godeAlsSwitch(nil)
+			}
 			h.release()
 		}
 	}
@@ -169,6 +186,9 @@ func godeResume(ctx context.Context) {
 				godeMu.RLock()
 			}
 			h.locked = true
+		}
+		if h.write && godeAlsSwitch != nil {
+			godeAlsSwitch(ctx)
 		}
 		h.active++
 	}

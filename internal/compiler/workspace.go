@@ -929,7 +929,7 @@ func bareImport(source string) bool {
 	switch {
 	case source == "", strings.HasPrefix(source, "."), strings.HasPrefix(source, "/"), strings.HasPrefix(source, "@/"),
 		strings.HasSuffix(source, ".css"), check.IsGoImport(source), check.IsNextModule(source), check.IsReactModule(source),
-		strings.HasPrefix(source, "gode:"), source == "gopress", source == "gonext", source == "zod", source == "zod/v3", source == "neverthrow", source == "node:crypto", source == "node:util", source == "uuid", source == check.PinoModule:
+		strings.HasPrefix(source, "gode:"), source == "gopress", source == "gonext", source == "zod", source == "zod/v3", source == "neverthrow", source == "node:crypto", source == "node:util", source == "uuid", source == check.PinoModule, source == check.AsyncHooksModule, source == "async_hooks":
 		return false
 	}
 	return true

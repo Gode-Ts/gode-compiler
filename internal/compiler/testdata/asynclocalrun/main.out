@@ -1,0 +1,5 @@
+outside: no tx
+first: tx A / tx A
+second: tx B / tx B
+tx inner then tx outer
+after: no tx
