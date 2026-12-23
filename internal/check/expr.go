@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/Gode-Ts/gode-compiler/internal/syntax"
 )
@@ -295,6 +296,14 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 		}
 		if sym := c.scope.lookup(e.Name); sym != nil && sym.Kind != SymClass && sym.Type != nil && NonNull(sym.Type).Kind == KCtor {
 			return c.newCtor(e)
+		}
+		if dot := strings.IndexByte(e.Name, '.'); dot > 0 {
+			first := e.Name[:dot]
+			// new config.PrismaClient(...): a class held by a property
+			// of a value.
+			if sym := c.scope.lookup(first); sym != nil && (sym.Kind == SymLocal || sym.Kind == SymParam || sym.Kind == SymModuleVar) && sym.Type != nil && NonNull(sym.Type).Kind == KStruct {
+				return c.newCtor(e)
+			}
 		}
 		if sym := c.scope.lookup(e.Name); sym != nil && sym.Kind == SymClass {
 			if gc := c.genericClasses[e.Name]; gc != nil {

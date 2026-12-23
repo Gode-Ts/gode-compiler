@@ -394,7 +394,11 @@ Generated Go keeps TypeScript semantics where the languages differ:
   (`ProviderClass<T> & { readonly [metaKey]?: Meta }`). A class passes as
   one when its instances pass as `T` (as the class or an interface it
   `implements`), it takes what `new` passes, and it is not abstract but
-  for `abstract new`. On a value of a class type: `new c(...args)` and
+  for `abstract new`. `new (...args: any[]) => any` is any class, its
+  instance an `unknown`; a class held by a property, as
+  `new config.PrismaClient({ datasourceUrl } as Record<string, unknown>)`,
+  is made so too, a `Record` passed to options of an object type read as
+  them. On a value of a class type: `new c(...args)` and
   `Reflect.construct(c, args)` make a `T` (the arguments read as the
   constructor's parameters; a constructor that throws, throws there),
   `c.name`, `c[metaKey]`, `===` (the same class, of any class type),

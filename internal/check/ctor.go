@@ -66,7 +66,13 @@ func (c *Checker) ctorType(te *syntax.TypeExpr) *Type {
 	if fn.Kind != KFunc {
 		return Invalid
 	}
-	fn.Func.Result = c.resolveType(te.Result)
+	if r := te.Result; r != nil && r.Kind == syntax.TypeName && r.Name == "any" && len(r.Args) == 0 {
+		// new (...args: any[]) => any: a class whatever it makes, its
+		// instance read as unknown.
+		fn.Func.Result = Unknown
+	} else {
+		fn.Func.Result = c.resolveType(te.Result)
+	}
 	return &Type{Kind: KCtor, Func: fn.Func, Abstract: te.Name == "abstract", Struct: &Struct{}}
 }
 
@@ -308,12 +314,18 @@ type CtorNew struct {
 	Ref, As *Type
 }
 
-// newCtor types new c(...) of c a class type.
+// newCtor types new c(...) of c a class type, or new config.Client(...)
+// of a property of one.
 func (c *Checker) newCtor(e *syntax.NewExpr) *Type {
 	if len(e.TypeArgs) > 0 {
 		c.errorf(e.Pos, "GODE_TYPE_002", "%s takes no type arguments", e.Name)
 	}
-	cn := &CtorNew{X: &syntax.Ident{Pos: e.Pos, Name: e.Name}, Args: e.Args}
+	parts := strings.Split(e.Name, ".")
+	var x syntax.Expr = &syntax.Ident{Pos: e.Pos, Name: parts[0]}
+	for _, p := range parts[1:] {
+		x = &syntax.MemberExpr{Pos: e.Pos, X: x, Name: p}
+	}
+	cn := &CtorNew{X: x, Args: e.Args}
 	t := c.ctorNew(e.Pos, cn)
 	if cn.Fn != nil {
 		c.Info.CtorNews[e] = cn

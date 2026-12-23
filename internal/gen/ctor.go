@@ -60,6 +60,14 @@ func (g *gen) classNew(r *check.ClassRef, to *check.Type) string {
 					args = append(args, rest+"...")
 					continue
 				}
+				if u := check.NonNull(p); u.Kind == check.KStruct && u.Struct.Class == nil && !u.Struct.External && check.JSONReadable(u) && !check.HasMethods(u) {
+					// new config.Client({ datasourceUrl } as Record<string,
+					// unknown>): an object of the options, or a Record
+					// of them, read as the options.
+					g.helper("godeArgAs")
+					args = append(args, fmt.Sprintf("godeArgAs[%s](godeArgAt(a, %d))", g.goType(p), i))
+					continue
+				}
 				args = append(args, g.fromAny(fmt.Sprintf("godeArgAt(a, %d)", i), p))
 			}
 			call := ci.Ctor.GoName + "(" + strings.Join(args, ", ") + ")"

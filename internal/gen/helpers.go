@@ -1974,6 +1974,21 @@ func godeFieldKey(f reflect.StructField) string {
 	return f.Name
 }`},
 
+	"godeArgAs": {deps: []string{"godeAs"}, code: `
+// godeArgAs is an argument v of an object type T that a call passes as
+// unknown: v when it is a T, a Record of its properties read as one,
+// else T's zero value.
+func godeArgAs[T any](v any) T {
+	if t, ok := v.(T); ok {
+		return t
+	}
+	if r, ok := v.(interface{ GetAny(string) any }); ok {
+		return godeAs[T](r)
+	}
+	var zero T
+	return zero
+}`},
+
 	"godeAsOr": {code: `
 // godeAsOr is v as a T that may be missing: v when it is one, else T's
 // zero value, nil.
