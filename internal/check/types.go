@@ -69,7 +69,9 @@ const (
 
 // Type is a TypeScript type the compiler understands.
 type Type struct {
-	Kind   Kind
+	Kind Kind
+	// Weak marks a KSet a WeakSet: of objects, held by their identity.
+	Weak   bool
 	Elem   *Type
 	Key    *Type // the keys of a KMap
 	Struct *Struct
@@ -436,6 +438,9 @@ func (t *Type) str(seen map[*Struct]bool) string {
 	case KMap:
 		return "Map<" + t.Key.str(seen) + ", " + t.Elem.str(seen) + ">"
 	case KSet:
+		if t.Weak {
+			return "WeakSet<" + t.Elem.str(seen) + ">"
+		}
 		return "Set<" + t.Elem.str(seen) + ">"
 	case KIter:
 		return "IterableIterator<" + t.Elem.str(seen) + ">"
@@ -553,7 +558,7 @@ func Identical(a, b *Type) bool {
 	case KUnknown:
 		return Assignable(a, b) && Assignable(b, a) && len(a.Members) == len(b.Members)
 	case KArray, KRecord, KNullable, KSet, KIter:
-		return Identical(a.Elem, b.Elem)
+		return a.Weak == b.Weak && Identical(a.Elem, b.Elem)
 	case KMap:
 		return Identical(a.Key, b.Key) && Identical(a.Elem, b.Elem)
 	case KStruct:
@@ -622,6 +627,10 @@ func Assignable(src, dst *Type) bool {
 	if src.Kind == KLib && dst.Kind == KLib && src.Zod != nil && dst.Zod != nil && src.Lib == dst.Lib {
 		// A schema passes as a ZodType of what it reads, or ZodTypeAny;
 		// a ZodTypeAny, ZodType<any>, as any.
+		if dst.Zod.Dynamic {
+			// An object schema passes as z.ZodObject<z.ZodRawShape>.
+			return src.Zod.Kind == "object" || src.Zod.AnyOut
+		}
 		return dst.Zod.Out.Kind == KUnknown || src.Zod.AnyOut || Assignable(src.Zod.Out, dst.Zod.Out)
 	}
 	if zodStandard(src, dst) {

@@ -44,6 +44,38 @@ func (c *Checker) setType(pos syntax.Pos, elem *Type) *Type {
 	return SetOf(elem)
 }
 
+// weakSetType is WeakSet<T>, of objects.
+func (c *Checker) weakSetType(pos syntax.Pos, elem *Type) *Type {
+	switch NonNull(elem).Kind {
+	case KUnknown, KStruct, KArray, KRecord, KMap, KSet, KDate, KError, KFunc, KTuple:
+		return &Type{Kind: KSet, Elem: elem, Weak: true}
+	case KInvalid:
+		return Invalid
+	}
+	c.errorf(pos, "GODE_TYPE_001", "WeakSet elements are objects, not %s", elem)
+	return Invalid
+}
+
+// newWeakSet checks new WeakSet<T>().
+func (c *Checker) newWeakSet(e *syntax.NewExpr, expected *Type) *Type {
+	var t *Type
+	switch {
+	case len(e.TypeArgs) == 1:
+		t = c.weakSetType(e.Pos, c.resolveType(e.TypeArgs[0]))
+	case len(e.TypeArgs) == 0 && expected != nil && NonNull(expected).Kind == KSet && NonNull(expected).Weak:
+		t = NonNull(expected)
+	default:
+		c.errorf(e.Pos, "GODE_TYPE_001", "new WeakSet needs its element type, as new WeakSet<object>()")
+		c.args(e.Args)
+		return Invalid
+	}
+	if len(e.Args) > 0 {
+		c.errorf(e.Pos, "GODE_SUBSET_001", "new WeakSet takes no values; add them")
+		c.args(e.Args)
+	}
+	return t
+}
+
 // newCollection checks new Map(), new Map(entries), new Set() and
 // new Set(values). The types come from type arguments, the expected type or
 // the values given.
@@ -154,6 +186,11 @@ func (c *Checker) collectionCall(e *syntax.CallExpr, recv *Type, method string) 
 	c.Info.Calls[e] = &CallInfo{Kind: CallBuiltin, Builtin: kind + method, Recv: recv}
 	sig := func(result *Type, params ...*Type) *Type {
 		return c.fixedArgs(e, method, methodSig{params, len(params), result})
+	}
+	if recv.Weak && method != "has" && method != "delete" && method != "add" {
+		c.errorf(e.Pos, "GODE_SUBSET_001", "a WeakSet has add, has and delete, not %s", method)
+		c.args(e.Args)
+		return Invalid
 	}
 	switch method {
 	case "has", "delete":

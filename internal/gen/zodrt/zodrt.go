@@ -337,9 +337,26 @@ func godeZRecord(key, value *godeZod, msg *string) *godeZod {
 func godeZObject(msg *string, fields ...any) *godeZod {
 	s := &godeZod{kind: "object", msg: msg}
 	for i := 0; i+1 < len(fields); i += 2 {
-		s.shape = append(s.shape, godeZField{fields[i].(string), fields[i+1].(*godeZod)})
+		name, schema := fields[i].(string), fields[i+1].(*godeZod)
+		// A key given again, by ...other.shape or [key], takes the
+		// first one's place, as an object literal's does.
+		if j := slices.IndexFunc(s.shape, func(f godeZField) bool { return f.key == name }); j >= 0 {
+			s.shape[j].s = schema
+			continue
+		}
+		s.shape = append(s.shape, godeZField{name, schema})
 	}
 	return s
+}
+
+// godeZShapeOf is the properties of the object schema s, name and schema
+// one after the other, as ...s.shape spreads them.
+func godeZShapeOf(s *godeZod) []any {
+	var out []any
+	for _, f := range s.shape {
+		out = append(out, f.key, f.s)
+	}
+	return out
 }
 
 func godeZUnion(msg *string, options ...*godeZod) *godeZod {

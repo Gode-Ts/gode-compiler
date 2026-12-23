@@ -2031,6 +2031,11 @@ func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 			return Invalid
 		}
 		return c.setType(te.Pos, c.resolveType(te.Args[0]))
+	case "WeakSet":
+		if !arity(1) {
+			return Invalid
+		}
+		return c.weakSetType(te.Pos, c.resolveType(te.Args[0]))
 	case "Record":
 		if !arity(2) {
 			return Invalid

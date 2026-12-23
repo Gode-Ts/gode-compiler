@@ -841,6 +841,11 @@ func (c *Checker) literalType(e syntax.Expr) *Type {
 			if len(e.TypeArgs) == 1 {
 				return SetOf(c.resolveType(e.TypeArgs[0]))
 			}
+		case "WeakSet":
+			// seen = new WeakSet<object>(), as a parameter's default.
+			if len(e.TypeArgs) == 1 && c.scope.lookup("WeakSet") == nil {
+				return c.weakSetType(e.Pos, c.resolveType(e.TypeArgs[0]))
+			}
 		}
 	case *syntax.ArrayLit:
 		if len(e.Elems) > 0 {

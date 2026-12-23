@@ -314,6 +314,9 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 		if e.Name == "Map" || e.Name == "Set" {
 			return c.newCollection(e, expected)
 		}
+		if e.Name == "WeakSet" && c.scope.lookup("WeakSet") == nil {
+			return c.newWeakSet(e, expected)
+		}
 		if e.Name == "Array" && len(e.Args) == 1 {
 			// new Array<T>(n): n elements, written with fill(v) or set
 			// one by one; Go starts them at T's zero value.
@@ -923,7 +926,7 @@ func (c *Checker) memberOf(e *syntax.MemberExpr, x *Type) *Type {
 		c.Info.Members[e] = &MemberInfo{Builtin: "record.key"}
 		return x.Elem
 	case KMap, KSet:
-		if e.Name == "size" {
+		if e.Name == "size" && !x.Weak {
 			c.Info.Members[e] = &MemberInfo{Builtin: "collection.size"}
 			return Number
 		}

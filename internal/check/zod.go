@@ -41,6 +41,29 @@ type ZodInfo struct {
 	// AnyOut marks z.ZodTypeAny, ZodType<any>: it passes as a schema of
 	// any type, as TypeScript's any does.
 	AnyOut bool
+	// Dynamic marks an object schema whose keys the program knows only
+	// as it runs: z.ZodObject<z.ZodRawShape>, and z.object({ [key]: s,
+	// ...other.shape }) of one. Its values are Record<string, unknown>.
+	Dynamic bool
+	// Spreads are, of a Dynamic z.object, the schemas whose shapes it
+	// spreads (other in ...other.shape), and Computed its [key]: schema
+	// properties, by their place among Shape's.
+	Parts []ZodPart
+}
+
+// ZodPart is a property of a Dynamic z.object({ ... }) as written: a
+// name: schema one (Field), [key]: schema (Key, Field.Schema) or
+// ...other.shape (Spread).
+type ZodPart struct {
+	Field  *ZodField
+	Key    syntax.Expr
+	Spread syntax.Expr
+}
+
+// dynamicObject is the schema of an object of keys the program knows as
+// it runs.
+func dynamicObject(parts []ZodPart) *Type {
+	return zodSchema(&ZodInfo{Kind: "object", Dynamic: true, Parts: parts, Out: RecordOf(Unknown), In: RecordOf(Unknown)})
 }
 
 // ZodField is a property of an object schema.
@@ -104,7 +127,7 @@ func (Zod) Bind(c *Checker, imp *syntax.Import) bool {
 		switch name {
 		case "z":
 			declare(imp.Locals[i])
-		case "ZodError", "ZodIssue", "ZodType", "ZodTypeAny", "ZodSchema", "output", "input", "infer", "RefinementCtx", "ParseParams":
+		case "ZodError", "ZodIssue", "ZodType", "ZodTypeAny", "ZodSchema", "output", "input", "infer", "RefinementCtx", "ParseParams", "ZodObject", "AnyZodObject", "SomeZodObject", "ZodRawShape":
 			// types
 			local := name
 			if i < len(imp.Locals) {
@@ -169,6 +192,15 @@ func (c *Checker) zodTypeRef(te *syntax.TypeExpr, name string) *Type {
 		return LibType(LibZodError)
 	case "ZodIssue":
 		return c.zodIssue()
+	case "ZodObject", "AnyZodObject", "SomeZodObject":
+		// z.ZodObject<z.ZodRawShape>: an object schema of any keys.
+		if name == "ZodObject" {
+			if len(te.Args) == 0 || len(te.Args) > 1 || !c.zodRawShape(te.Args[0]) {
+				c.errorf(te.Pos, "GODE_TYPE_001", "z.ZodObject is supported as z.ZodObject<z.ZodRawShape>, an object schema of any keys; type schemas with z.infer<typeof Schema>")
+				return Invalid
+			}
+		}
+		return dynamicObject(nil)
 	case "ZodType", "ZodSchema", "ZodTypeAny":
 		// A schema of what it reads, ZodType<User>: any schema whose
 		// values are Users passes as one.
@@ -528,6 +560,19 @@ func (c *Checker) zodFactory(e *syntax.CallExpr, method string) *Type {
 			c.errorf(e.Pos, "GODE_TYPE_002", "z.%s takes the properties and a message", method)
 			return Invalid
 		}
+		if parts, dynamic, good := c.zodDynamicShape(e.Args[0]); dynamic {
+			if len(e.Args) == 2 {
+				c.zodMessage(e.Args[1], false)
+			}
+			if !good {
+				return Invalid
+			}
+			if method != "object" {
+				c.errorf(e.Pos, "GODE_SUBSET_001", "z.%s of keys known only as the program runs is not supported; use z.object", method)
+				return Invalid
+			}
+			return dynamicObject(parts)
+		}
 		shape, ok := c.zodShape(e.Args[0])
 		if len(e.Args) == 2 {
 			c.zodMessage(e.Args[1], false)
@@ -624,6 +669,84 @@ func (c *Checker) zodFactory(e *syntax.CallExpr, method string) *Type {
 	c.errorf(e.Pos, "GODE_SUBSET_001", "z.%s is not supported yet", method)
 	c.args(e.Args)
 	return Invalid
+}
+
+// zodRawShape reports z.ZodRawShape.
+func (c *Checker) zodRawShape(te *syntax.TypeExpr) bool {
+	if te == nil || te.Kind != syntax.TypeName || len(te.Args) > 0 {
+		return false
+	}
+	if c.zodTypes[te.Name] == "ZodRawShape" {
+		return true
+	}
+	root, ok := c.zodRoot(te.Name)
+	return ok && root == "ZodRawShape"
+}
+
+// zodDynamicShape reads z.object({ ... }) of a [key]: schema property or
+// a ...other.shape spread: nil, false when it has none.
+func (c *Checker) zodDynamicShape(arg syntax.Expr) ([]ZodPart, bool, bool) {
+	lit, ok := arg.(*syntax.ObjectLit)
+	if !ok {
+		return nil, false, false
+	}
+	dynamic := false
+	for _, p := range lit.Props {
+		if p.KeyExpr != nil || p.Spread && zodShapeRef(p.Value) != nil {
+			dynamic = true
+		}
+	}
+	if !dynamic {
+		return nil, false, false
+	}
+	var parts []ZodPart
+	good := true
+	for _, p := range lit.Props {
+		switch {
+		case p.Spread:
+			x := zodShapeRef(p.Value)
+			if x == nil {
+				c.errorf(p.Pos, "GODE_SUBSET_001", "a zod object spreads the shape of an object schema, as ...other.shape")
+				c.expr(p.Value, nil)
+				good = false
+				continue
+			}
+			t := c.expr(x, nil)
+			if !IsZodSchema(t) || t.Zod.Kind != "object" {
+				if t.Kind != KInvalid {
+					c.errorf(p.Pos, "GODE_TYPE_002", "...%s.shape spreads an object schema, not %s", describe(x), t)
+				}
+				good = false
+				continue
+			}
+			c.Info.Types[p.Value] = t
+			parts = append(parts, ZodPart{Spread: x})
+		case p.KeyExpr != nil:
+			c.want(p.KeyExpr, c.expr(p.KeyExpr, String), String)
+			s := c.zodSchemaArg(p.Value)
+			if s == nil {
+				good = false
+				continue
+			}
+			parts = append(parts, ZodPart{Key: p.KeyExpr, Field: &ZodField{Schema: s}})
+		default:
+			s := c.zodSchemaArg(p.Value)
+			if s == nil {
+				good = false
+				continue
+			}
+			parts = append(parts, ZodPart{Field: &ZodField{Name: p.Key, Schema: s}})
+		}
+	}
+	return parts, true, good
+}
+
+// zodShapeRef is other of other.shape.
+func zodShapeRef(e syntax.Expr) syntax.Expr {
+	if m, ok := e.(*syntax.MemberExpr); ok && m.Name == "shape" && !m.Optional {
+		return m.X
+	}
+	return nil
 }
 
 // zodShape reads the properties of z.object({ ... }).

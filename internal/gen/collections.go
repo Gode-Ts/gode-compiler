@@ -20,6 +20,10 @@ func (g *gen) collectionType(t *check.Type) string {
 		g.helper("godeOrdMap")
 		return "*godeOrdMap[" + g.goType(t.Key) + ", " + g.goType(t.Elem) + "]"
 	}
+	if t.Weak {
+		g.helper("godeWeakSet")
+		return "*godeWeakSet"
+	}
 	g.helper("godeOrdSet")
 	return "*godeOrdSet[" + g.goType(t.Elem) + "]"
 }

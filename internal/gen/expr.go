@@ -305,6 +305,10 @@ func (g *gen) expr(e syntax.Expr) string {
 		if (e.Name == "Map" || e.Name == "Set") && g.info.News[e] == nil {
 			return g.newCollection(e)
 		}
+		if t := g.typeOf(e); e.Name == "WeakSet" && t.Kind == check.KSet && t.Weak {
+			g.helper("godeWeakSet")
+			return "godeNewWeakSet()"
+		}
 		if fi := g.info.News[e]; fi != nil && fi.Ctor {
 			args := g.argsOf(e.Args, fi.Type)
 			return g.checkErr(fi.GoName+"("+strings.Join(args, ", ")+")", &check.Func{Result: g.typeOf(e), Throws: fi.Type.Throws})

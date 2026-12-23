@@ -1158,6 +1158,9 @@ them and their `keys()`, `values()` and `entries()` iterators live: an
 entry added during the loop is visited, one deleted is not, as in V8.
 `console.log` writes them as Node does (`Map(2) { 'a' => 1, 'b' => 2 }`,
 one entry a line when long); `JSON.stringify` gives `{}`.
+`WeakSet<T>` of objects (`new WeakSet<object>()`, also as a parameter's
+default) has `add`, `has` and `delete`, by identity, arrays among them;
+Go holds what it has until it is deleted.
 
 A `Record<string, T>` keeps JavaScript's key order: `Object.keys`,
 `Object.values` and JSON list array indexes (`"2"`, `"10"`) ascending and
@@ -1689,7 +1692,12 @@ z.null(), z.undefined()])`, a `T | null` of the others),
 `lazy(() => schema)`, of a schema that names itself (`const json:
 z.ZodType<Json> = z.lazy(() => z.union([z.string(), ..., z.array(json),
 z.record(json)]))`, as a JSON value's, read as it is, and whose type is
-its annotation's), `unknown`, `any`, `null`,
+its annotation's), an object of keys known only as the program runs
+(`z.object({ [config.databaseUrlEnvVar]: z.string(),
+...config.envSchema.shape })`, of `envSchema: z.ZodObject<z.ZodRawShape>`,
+which any object schema passes as, and `z.AnyZodObject`; its values a
+`Record<string, unknown>` in the shape's order, a key given again taking
+the first one's place), `unknown`, `any`, `null`,
 `undefined`, `preprocess`, the formats `email`, `url`, `uuid`, `guid` and
 `ipv4`, and `z.coerce.string/number/boolean/date` (`date` reads its
 input as `new Date(input)` does). Strings take `min`, `max`,

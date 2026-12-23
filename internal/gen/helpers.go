@@ -1974,6 +1974,38 @@ func godeFieldKey(f reflect.StructField) string {
 	return f.Name
 }`},
 
+	"godeWeakSet": {imports: []string{"reflect"}, code: `
+// godeWeakSet is a WeakSet: objects, by their identity (an array by
+// its elements' place), held until deleted.
+type godeWeakSet struct{ m map[any]bool }
+
+func godeNewWeakSet() *godeWeakSet { return &godeWeakSet{m: map[any]bool{}} }
+
+// godeIdentity is what tells the object v from others.
+func godeIdentity(v any) any {
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Slice:
+		return [3]uintptr{rv.Pointer(), uintptr(rv.Len()), uintptr(rv.Cap())}
+	case reflect.Map, reflect.Func, reflect.Chan:
+		return rv.Pointer()
+	}
+	return v
+}
+
+func (s *godeWeakSet) Add(v any) *godeWeakSet {
+	s.m[godeIdentity(v)] = true
+	return s
+}
+func (s *godeWeakSet) Has(v any) bool { return s.m[godeIdentity(v)] }
+func (s *godeWeakSet) Delete(v any) bool {
+	k := godeIdentity(v)
+	had := s.m[k]
+	delete(s.m, k)
+	return had
+}
+`},
+
 	"godeArgAs": {deps: []string{"godeAs"}, code: `
 // godeArgAs is an argument v of an object type T that a call passes as
 // unknown: v when it is a T, a Record of its properties read as one,

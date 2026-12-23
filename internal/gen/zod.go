@@ -174,6 +174,17 @@ func (g *gen) zodOpt(arg syntax.Expr, name string) string {
 }
 
 // zodShape writes the properties of z.object({ ... }) as "name", schema.
+// zodPartValue is the schema of the property p of the dynamic
+// z.object e.
+func (g *gen) zodPartValue(e *syntax.CallExpr, p check.ZodPart) string {
+	for _, prop := range e.Args[0].(*syntax.ObjectLit).Props {
+		if p.Key != nil && prop.KeyExpr == p.Key || p.Key == nil && !prop.Spread && prop.KeyExpr == nil && prop.Key == p.Field.Name {
+			return g.expr(prop.Value)
+		}
+	}
+	return "nil"
+}
+
 func (g *gen) zodShape(arg syntax.Expr) string {
 	var parts []string
 	for _, p := range arg.(*syntax.ObjectLit).Props {
@@ -271,6 +282,23 @@ func (g *gen) zodCallOf(e *syntax.CallExpr, ci *check.CallInfo) string {
 			}
 			return fmt.Sprintf("godeZRecord(%s, %s, %s)", arg(0), arg(1), g.zodMsg(e, 2))
 		case "object", "strictObject", "looseObject":
+			if t := g.typeOf(e); check.IsZodSchema(t) && t.Zod.Dynamic {
+				// z.object({ [key]: s, ...other.shape }): its properties
+				// as the program runs.
+				var parts []string
+				for _, p := range t.Zod.Parts {
+					switch {
+					case p.Spread != nil:
+						parts = append(parts, "godeZShapeOf("+g.expr(p.Spread)+")")
+					case p.Key != nil:
+						parts = append(parts, "[]any{"+g.expr(p.Key)+", "+g.zodPartValue(e, p)+"}")
+					default:
+						parts = append(parts, "[]any{"+strconv.Quote(p.Field.Name)+", "+g.zodPartValue(e, p)+"}")
+					}
+				}
+				g.use("slices")
+				return fmt.Sprintf("godeZObject(%s, slices.Concat(%s)...)", g.zodMsg(e, 1), strings.Join(parts, ", "))
+			}
 			out := fmt.Sprintf("godeZObject(%s", g.zodMsg(e, 1))
 			if shape := g.zodShape(e.Args[0]); shape != "" {
 				out += ", " + shape
