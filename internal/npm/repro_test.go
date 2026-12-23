@@ -26,7 +26,7 @@ func TestBundlesIgnoreBuildDirectory(t *testing.T) {
 		write("node_modules/contract/index.js", "export function message(){ return 'inbox' }")
 		source := filepath.Join(".gode/work", workID, "src/Card.js")
 		write(source, "export default function Card(){ return 'task' }")
-		ssr, browser, err := ClientBundles([]Component{{File: filepath.Join(root, source), Export: "default"}}, root)
+		ssr, browser, err := ClientBundles([]Component{{File: filepath.Join(root, source), Export: "default"}}, nil, root)
 		if err != nil {
 			t.Fatal(err)
 		}

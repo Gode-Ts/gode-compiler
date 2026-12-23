@@ -269,6 +269,11 @@ func directives(file *File) {
 					fd.ServerAction = true
 				}
 			}
+			for _, s := range file.Stmts {
+				if v, ok := s.(*VarStmt); ok && v.Exported && v.Name != "" && v.Value != nil {
+					v.ServerAction = true
+				}
+			}
 		case "use client":
 			file.Stmts = file.Stmts[1:]
 			file.Client = true
@@ -2075,12 +2080,21 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 			case "shorthand_property_identifier":
 				obj.Props = append(obj.Props, &Prop{Pos: c.pos(prop), Key: c.text(prop), Value: &Ident{Pos: c.pos(prop), Name: c.text(prop)}})
 			case "spread_element":
-				obj.Props = append(obj.Props, &Prop{Pos: c.pos(prop), Spread: true, Value: c.expr(namedChildren(prop)[0])})
+				v := c.expr(namedChildren(prop)[0])
+				if b, ok := v.(*BinaryExpr); ok && (b.Op == "??" || b.Op == "||") {
+					if o, ok := b.Y.(*ObjectLit); ok && len(o.Props) == 0 {
+						// ...(x ?? {}): ...x, which spreads nothing of
+						// undefined, null or another falsy value as {} does.
+						v = b.X
+					}
+				}
+				obj.Props = append(obj.Props, &Prop{Pos: c.pos(prop), Spread: true, Value: v})
 			case "method_definition":
 				// read(input) { ... }: the property holds the function, an
 				// arrow, as it does not read this.
 				name, body := prop.ChildByFieldName("name"), prop.ChildByFieldName("body")
-				if name == nil || body == nil || name.Kind() != "property_identifier" || hasToken(prop, "get") || hasToken(prop, "set") || hasToken(prop, "*") || usesThis(body) {
+				getter := hasToken(prop, "get") && name != nil && name.Kind() == "property_identifier" && len(namedChildren(prop.ChildByFieldName("parameters"))) == 0
+				if name == nil || body == nil || name.Kind() != "property_identifier" || hasToken(prop, "get") && !getter || hasToken(prop, "set") || hasToken(prop, "*") || usesThis(body) {
 					c.unsupported(prop, "object member")
 					continue
 				}
@@ -2091,7 +2105,7 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 				if ret := prop.ChildByFieldName("return_type"); ret != nil {
 					fn.Result = c.typeAnnotation(ret)
 				}
-				obj.Props = append(obj.Props, &Prop{Pos: c.pos(prop), Key: c.text(name), Value: fn})
+				obj.Props = append(obj.Props, &Prop{Pos: c.pos(prop), Key: c.text(name), Value: fn, Getter: getter})
 			case "comment":
 			default:
 				c.unsupported(prop, "object member")

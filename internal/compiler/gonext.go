@@ -465,7 +465,15 @@ func prepareGonext(files []*syntax.File, app string) ([]*syntax.File, *syntax.Fi
 		routes = append(routes, gen.GonextRoute{Kind: "notfound", Layouts: layoutsOf("", "", false)})
 	}
 	// The server actions, called with the form's data and the arguments
-	// bound to them.
+	// bound to them. A const of one, as createAction(...) makes, is
+	// called with the arguments its type takes.
+	for _, f := range kept {
+		for _, s := range f.Stmts {
+			if v, ok := s.(*syntax.VarStmt); ok && v.ServerAction {
+				fmt.Fprintf(&src, "export async function __gonextAction_%s(h: number): Promise<void> {\n  const result = await __gonextCallAction(%s, h, FormData.gonextOf(h))\n  __gonextActionResult(h, JSON.stringify(result) ?? \"null\")\n}\n", v.Name, v.Name)
+			}
+		}
+	}
 	for _, f := range kept {
 		for _, fd := range f.Funcs {
 			if !fd.ServerAction {

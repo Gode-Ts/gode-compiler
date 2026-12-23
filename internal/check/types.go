@@ -234,6 +234,40 @@ type Struct struct {
 	// Implemented marks an interface a class implements: a value of it
 	// may stand for an instance, which console.log and JSON write.
 	Implemented bool
+	// Getters are the properties an object literal of the type gives with
+	// a getter, get isRunning() { ... }: Go keeps the getter with the
+	// value, and reads the property through it.
+	Getters map[string]bool
+}
+
+// HasGetter reports whether a value of t may give the property name with
+// a getter.
+func HasGetter(t *Type, name string) bool {
+	t = NonNull(t)
+	if t == nil || t.Kind != KStruct {
+		return false
+	}
+	for st := t.Struct; st != nil; st = st.Embeds {
+		if st.Getters[name] {
+			return true
+		}
+	}
+	return false
+}
+
+// HasGetters reports whether a value of t may give properties with
+// getters, which a copy of it or its JSON reads first.
+func HasGetters(t *Type) bool {
+	t = NonNull(t)
+	if t == nil || t.Kind != KStruct {
+		return false
+	}
+	for st := t.Struct; st != nil; st = st.Embeds {
+		if len(st.Getters) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // EmbedsStruct reports whether s has the struct d embedded, at any

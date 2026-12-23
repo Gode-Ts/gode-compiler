@@ -260,6 +260,9 @@ type Info struct {
 	// { ...(args.where as object | undefined), tenantId }: their
 	// properties are read when it runs.
 	UnknownSpreads map[syntax.Expr]bool
+	// ConstActions are the server actions declared as consts, by name,
+	// which the app serves.
+	ConstActions []string
 	// Parallel marks `const [a, b] = await Promise.all([...])` statements.
 	Parallel map[*syntax.VarStmt]bool
 	// PromiseAll describes await Promise.all(...) read as an array, and
@@ -647,8 +650,11 @@ type Checker struct {
 	varsPhase bool
 	// varsBusy are the module variables being checked, in the variables
 	// phase.
-	varsBusy    map[*syntax.VarStmt]bool
-	implFields  []implField
+	varsBusy   map[*syntax.VarStmt]bool
+	implFields []implField
+	// asLits are the object literals asserted as a type, which may lack
+	// its properties.
+	asLits      map[*syntax.ObjectLit]bool
 	fieldWrites map[*Field][]fieldWrite
 	classes     map[string]*ClassInfo
 	// genericClasses are the generic classes of the program, whose
@@ -1525,6 +1531,9 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 		if (te.Name == "Parameters" || te.Name == "ReturnType") && len(te.Args) == 1 && c.named[te.Name] == nil {
 			// Parameters<typeof f>, ReturnType<typeof f>: of a function
 			// of the program.
+			if t := c.genericParameters(te); t != nil {
+				return t
+			}
 			fn := NonNull(c.resolveType(te.Args[0]))
 			if fn.Kind != KFunc {
 				if fn.Kind != KInvalid {
@@ -2045,6 +2054,10 @@ func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 		if !arity(2) {
 			return Invalid
 		}
+		if a := te.Args[0]; a.Kind == syntax.TypeName && a.Name == "never" && len(a.Args) == 0 && c.typeArgs["never"] == nil {
+			// Record<never, never>: an object of no properties, {}.
+			return &Type{Kind: KStruct, Struct: &Struct{}}
+		}
 		key := c.resolveType(te.Args[0])
 		if key.Kind == KSymbol {
 			// Record<symbol, M>, as a class read for the metadata
@@ -2346,7 +2359,7 @@ func (c *Checker) ensureBody(fi *FuncInfo) {
 				c.varsFirst(p.Default, c.varsBusy, true)
 			}
 		}
-		c.varsFirst(fi.Decl.Body, c.varsBusy, true)
+		c.varsFirst(fi.Decl.Body, c.varsBusy, true, fi.Decl.Params...)
 	}
 	c.funcBody(fi)
 	c.scope, c.fn, c.path, c.typeArgs = savedScope, savedFn, savedPath, savedArgs
@@ -4732,6 +4745,10 @@ func goLocal(name string) string {
 	if s == "ctx" {
 		// async functions take the Go context as ctx
 		return "godeCtx"
+	}
+	if s == "_" {
+		// const { ok: _, ...rest } = x: a name, which Go's _ is not.
+		return "godeUnderscore"
 	}
 	if goReserved[s] {
 		return s + "_"

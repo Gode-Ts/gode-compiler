@@ -321,6 +321,9 @@ type (
 		Names    []string // const [a, , b] = ...: by position, "" for a hole
 		Type     *TypeExpr
 		Value    Expr
+		// ServerAction marks an exported const of a "use server" file,
+		// a Next.js server action, as createAction(...) makes one.
+		ServerAction bool
 	}
 	ExprStmt struct {
 		Pos Pos
@@ -592,6 +595,9 @@ type Prop struct {
 	Spread bool
 	// KeyExpr is the key of { [k]: v }, computed; Key is then "".
 	KeyExpr Expr
+	// Getter marks get key() { ... }: Value is the function, of no
+	// parameters, read each time the property is.
+	Getter bool
 }
 
 func (e *Ident) ExprPos() Pos      { return e.Pos }

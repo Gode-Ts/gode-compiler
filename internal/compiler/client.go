@@ -33,12 +33,13 @@ func splitClient(files []*syntax.File, srcDir string) ([]*syntax.File, []npm.Com
 		}
 		return out
 	}
-	// Files the client files import, through any file.
+	// Files the client files import, through any file. A "use server"
+	// file stays on the server: the browser calls its actions there.
 	clientReach := map[*syntax.File]bool{}
 	var visitClient func(f *syntax.File)
 	visitClient = func(f *syntax.File) {
 		for _, t := range imports(f) {
-			if !clientReach[t] && !t.Client {
+			if !clientReach[t] && !t.Client && !actionFile(t) {
 				clientReach[t] = true
 				visitClient(t)
 			}
@@ -113,6 +114,47 @@ func splitClient(files []*syntax.File, srcDir string) ([]*syntax.File, []npm.Com
 		}
 	}
 	return kept, comps, diags
+}
+
+// actionFile reports whether f exports server actions, as a "use server"
+// file does: a client component importing it calls them on the server.
+func actionFile(f *syntax.File) bool {
+	if f.Client {
+		return false
+	}
+	for _, fd := range f.Funcs {
+		if fd.ServerAction && fd.Exported {
+			return true
+		}
+	}
+	for _, s := range f.Stmts {
+		if v, ok := s.(*syntax.VarStmt); ok && v.ServerAction {
+			return true
+		}
+	}
+	return false
+}
+
+// keepActionImports gives decl, the declaration standing for the client
+// file f of a workspace package, an import of each "use server" file f
+// imports: the program compiles their actions, which the browser calls.
+func keepActionImports(f, decl *syntax.File) {
+	for _, imp := range f.Imports {
+		if imp.TypeOnly || !relativeSource(imp.Source) {
+			continue
+		}
+		path := sourcePath(filepath.Join(filepath.Dir(f.Path), imp.Source))
+		if path == "" {
+			continue
+		}
+		src, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		if t, _ := syntax.Parse(path, src); t != nil && actionFile(t) {
+			decl.Imports = append(decl.Imports, &syntax.Import{Pos: imp.Pos, Source: imp.Source})
+		}
+	}
 }
 
 // clientDecl is the declaration file standing for the client file f: its

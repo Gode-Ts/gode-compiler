@@ -112,7 +112,7 @@ func runCompileLike(args []string, stdout, stderr io.Writer, emit bool) int {
 		}
 	}
 	if len(result.Client) > 0 {
-		ssr, browser, err := npm.ClientBundles(result.Client, cfg.NPMRoot)
+		ssr, browser, err := npm.ClientBundles(result.Client, result.ClientActions, cfg.NPMRoot)
 		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1

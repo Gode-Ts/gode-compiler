@@ -759,6 +759,7 @@ func (w *workspace) packageFor(from string, imp *syntax.Import) (pkg *workspaceP
 			pkg.client = func(f *syntax.File) (*syntax.File, diagnostics.List) {
 				decl, comps, ds := packageClientDecl(f, w.clientFirst+len(w.client))
 				w.client = append(w.client, comps...)
+				keepActionImports(f, decl)
 				return decl, ds
 			}
 		}

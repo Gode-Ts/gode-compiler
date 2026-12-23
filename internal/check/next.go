@@ -1,6 +1,7 @@
 package check
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/Gode-Ts/gode-compiler/internal/syntax"
@@ -51,6 +52,9 @@ var nextIntrinsics = map[string]struct {
 	// action: JSON read as the type expected of them.
 	"__gonextProps": {[]*Type{Number}, nil},
 	"__gonextArg":   {[]*Type{Number, Number}, nil},
+	// __gonextCallAction(action, h) calls a const server action with
+	// the arguments of the request, by the parameters of its type.
+	"__gonextCallAction": {nil, nil},
 	// The reference to a server action a client component gets as a prop:
 	// its id and the arguments bound to it, checked against it.
 	"__gonextActionRef": {nil, String},
@@ -71,6 +75,9 @@ func (c *Checker) nextCall(e *syntax.CallExpr, name string) *Type {
 	if name == "__gonextActionRef" {
 		c.Info.UsesNext = true
 		return String
+	}
+	if name == "__gonextCallAction" {
+		return c.callConstAction(e)
 	}
 	sig := nextIntrinsics[name]
 	if len(e.Args) != len(sig.params) {
@@ -205,4 +212,38 @@ func ServerActions(info *Info) []*FuncInfo {
 		}
 	}
 	return out
+}
+
+// callConstAction checks __gonextCallAction(action, h, form) of a const
+// server action, awaited: it becomes the call action(...), with form, the
+// FormData of the request, for a FormData parameter and the request's
+// arguments, read as their types, for the others.
+func (c *Checker) callConstAction(e *syntax.CallExpr) *Type {
+	c.Info.UsesNext = true
+	if len(e.Args) != 3 {
+		c.errorf(e.Pos, "GODE_TYPE_002", "__gonextCallAction takes an action, a handle and the form")
+		return Invalid
+	}
+	action, h, form := e.Args[0], e.Args[1], e.Args[2]
+	id, _ := action.(*syntax.Ident)
+	t := NonNull(c.expr(action, nil))
+	if t.Kind == KInvalid {
+		return Invalid
+	}
+	if t.Kind != KFunc || id == nil {
+		c.errorf(action.ExprPos(), "GODE_SUBSET_001", "the server action %s is not a function, %s", describe(action), t)
+		return Invalid
+	}
+	pos := e.Pos
+	args := make([]syntax.Expr, len(t.Func.Params))
+	for i, p := range t.Func.Params {
+		if ci := classOf(NonNull(p)); ci != nil && ci.Name == "FormData" && form != nil {
+			args[i], form = form, nil
+			continue
+		}
+		args[i] = &syntax.CallExpr{Pos: pos, Fn: &syntax.Ident{Pos: pos, Name: "__gonextArg"}, Args: []syntax.Expr{h, &syntax.NumberLit{Pos: pos, Text: strconv.Itoa(i), Value: float64(i)}}}
+	}
+	c.Info.ConstActions = append(c.Info.ConstActions, id.Name)
+	e.Fn, e.Args = action, args
+	return c.call(e, true)
 }

@@ -1325,6 +1325,12 @@ func godeJSONValue(b []byte, v reflect.Value) []byte {
 	if !v.IsValid() {
 		return append(b, "null"...)
 	}
+	if v.Kind() == reflect.Pointer && v.CanInterface() {
+		// An object of properties given with getters: their values now.
+		if f, ok := v.Interface().(interface{ GodeFresh() }); ok {
+			f.GodeFresh()
+		}
+	}
 	switch v.Kind() {
 	case reflect.Float64:
 		return godeAppendNum(b, v.Float())
@@ -1363,8 +1369,8 @@ func godeJSONValue(b []byte, v reflect.Value) []byte {
 				if undef != nil && undef.GodeUndef(k) {
 					continue
 				}
-				if x.GetAny(k) == nil || godeJSONSymbol(reflect.ValueOf(x.GetAny(k))) {
-					continue // undefined in an unknown, or a symbol
+				if x.GetAny(k) == nil || godeJSONSymbol(reflect.ValueOf(x.GetAny(k))) || reflect.ValueOf(x.GetAny(k)).Kind() == reflect.Func {
+					continue // undefined in an unknown, a symbol or a function
 				}
 				if !first {
 					b = append(b, ',')
@@ -1863,6 +1869,9 @@ func godeHasProp(v any, key string) bool {
 // them: a Record's entries, an object's set properties (an optional one
 // when it is set), a map's entries; nothing of null or undefined.
 func godeEntriesOf(v any, f func(k string, v any)) {
+	if g, ok := v.(interface{ GodeFresh() }); ok {
+		g.GodeFresh()
+	}
 	if r, ok := v.(godeJSONKeyed); ok {
 		if rv := reflect.ValueOf(v); rv.Kind() == reflect.Pointer && rv.IsNil() {
 			return
@@ -1944,6 +1953,9 @@ func godeMethodByKey(rv reflect.Value, key string) reflect.Value {
 // properties T names that v has, of their types; nil if v is not an
 // object.
 func godeObjectAs[T any](v any) *T {
+	if g, ok := v.(interface{ GodeFresh() }); ok {
+		g.GodeFresh()
+	}
 	rv := reflect.ValueOf(v)
 	if !rv.IsValid() || rv.Kind() != reflect.Pointer || rv.IsNil() || rv.Elem().Kind() != reflect.Struct {
 		return nil

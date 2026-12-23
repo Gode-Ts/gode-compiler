@@ -158,6 +158,7 @@ func Generate(files []*syntax.File, info *check.Info, opts Options) (string, err
 	for _, st := range info.Structs {
 		g.line("type %s %s", st.GoName, g.structBody(st))
 		g.line("")
+		g.getterMethods(st)
 		if st.Implemented {
 			// An instance passed as this interface: console.log and JSON
 			// write the instance.

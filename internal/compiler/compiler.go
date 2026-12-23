@@ -34,6 +34,9 @@ type Result struct {
 	// the order the generated Go numbers them: React renders them, from
 	// the bundles gen.ClientSSR and gen.ClientJS.
 	Client []npm.Component
+	// ClientActions are the server actions of the app, for the client
+	// components that import a "use server" file.
+	ClientActions npm.ServerActions
 	// Gonext is set for a Next.js app: the Go has BuildGonextApp, and
 	// imports github.com/Gode-Ts/gonext.
 	Gonext bool
@@ -372,6 +375,7 @@ func compileOnce(sources []sourceFile, cfg config.Config, srcDir string, npmDirs
 	result.NPMModules = info.NPMModules
 	if len(client) > 0 {
 		result.Client = client
+		result.ClientActions = serverActions(files)
 		goRequires[npm.GojaModule] = npm.GojaVersion
 	}
 	if info.UsesPrisma {
@@ -586,4 +590,29 @@ func bindPino(files []*syntax.File) (original map[string]string, diags diagnosti
 		}
 	}
 	return original, diags
+}
+
+// serverActions are the exported server actions of files, by the name the
+// app serves each by.
+func serverActions(files []*syntax.File) npm.ServerActions {
+	out := npm.ServerActions{}
+	add := func(f *syntax.File, pos syntax.Pos, name string) {
+		if out[f.Path] == nil {
+			out[f.Path] = map[[2]int]string{}
+		}
+		out[f.Path][[2]int{pos.Line, pos.Col}] = name
+	}
+	for _, f := range files {
+		for _, fd := range f.Funcs {
+			if fd.ServerAction && fd.Exported {
+				add(f, fd.Pos, fd.Name)
+			}
+		}
+		for _, s := range f.Stmts {
+			if v, ok := s.(*syntax.VarStmt); ok && v.ServerAction {
+				add(f, v.Pos, v.Name)
+			}
+		}
+	}
+	return out
 }

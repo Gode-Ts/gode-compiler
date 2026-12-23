@@ -120,6 +120,8 @@ func TestCheckReportsErrorsWithPositions(t *testing.T) {
 		"as never of a value":             {"function f(n: number): string {\n  return n as never\n}", "x as never is supported of Promise.reject"},
 		"then of two functions":           {"async function g(): Promise<number> {\n  return 1\n}\nasync function f(): Promise<number> {\n  return g().then((n) => n, () => 0)\n}", "then takes one function in gode"},
 		"floating promise":                {"async function g(): Promise<number> {\n  return 1\n}\nfunction f(): number {\n  const p = g()\n  return 0\n}", `async call "g" must be awaited`},
+		"getter of a writable property":   {"interface C {\n  n: number\n}\nfunction f(): C {\n  return { get n() { return 1 } }\n}\nfunction g(c: C): void {\n  c.n = 2\n}", `the getter n needs a readonly property`},
+		"getter without a type":           {"function f(): number {\n  const o = { get n() { return 1 } }\n  return o.n\n}", `the getter n needs the object's type`},
 		"async not awaited":               {"declare function a(): Promise<string>\nasync function f(): Promise<string> {\n  const x = a()\n  return \"\"\n}", `async call "a" must be awaited`},
 	}
 	for name, tc := range cases {

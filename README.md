@@ -131,12 +131,33 @@ Generated Go keeps TypeScript semantics where the languages differ:
   give when that is a union or may be null: `return this.run(() => { ...
   return { status: "updated" } })` where a `Mutation` union is returned,
   or `... return null` where a `Row | null` is.
+- A getter in an object literal, `return { get isRunning() { return
+  running }, start() { ... } }` of an interface with `readonly isRunning:
+  boolean`: reading the property calls the getter each time, as in
+  JavaScript. A copy of the object (`{ ...c }`, passing it as another
+  object type) and `JSON.stringify` take what the getters give then. The
+  property must be one the program does not set, of a named interface of
+  the program (not of an interface it extends), and the getter must not be
+  async or throw; setters are not supported.
+- `{ message, ok: true } as Success<TData>`: an object literal asserted
+  as a type may lack its properties, as TypeScript lets it; Go gives them
+  their zero values. `Record<never, never>` is `{}`, an object of no
+  properties, so `{ ok: true } & TData` of a `TData` that defaults to it
+  is `{ ok: true }`. `...(x ?? {})` and `...(x || {})` are `...x`, which
+  spreads nothing of undefined, also into a `Record` from one that may be
+  undefined. `JSON.stringify` leaves out a function a `Record<string,
+  unknown>` holds, as JavaScript does.
 - An object literal given for a generic interface of the program
   (`create({ schema, authorize: (credentials) => authenticate(credentials)
   })` of `create<C, U>(input: Input<C, U>)`) is typed as the object the
   interface stands for: its other properties (`schema: Schema<C>`) infer
   first and type the arrows' parameters, and the arrows' results infer
   the rest (`U` from `Promise<U>`).
+- A type parameter inside an intersection infers from an object as
+  TypeScript does: `{ ok: true } & TCtx` against `{ ok: true, tenantId,
+  userId }` makes `TCtx` the object of the other properties, also as a
+  member of a union parameter (`Ok<TCtx> | Fail | Result<TCtx, Error>`),
+  where a member of `ok: false` does not match `ok: true`.
 - `user as AppUser` of an object type (`User`, of optional properties)
   that `AppUser` is assignable to reads its properties as `AppUser`'s, as
   TypeScript lets a downcast: a copy, as `JSON.parse(text) as T` gives.
@@ -782,7 +803,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
 - `Parameters<typeof f>` and `ReturnType<typeof f>` of a function of the
   program (not an async one), also of one declared further on or in
   another file whose result is inferred from its body, and `typeof f<T>`
-  of a generic one, the type of that instance; `[string, ...string[]]`, a
+  of a generic one, the type of that instance, and `Parameters<typeof f>`
+  of a generic one, `f`'s parameters with each type parameter as its
+  constraint; `[string, ...string[]]`, a
   nonempty array, is an array, and in a library's types `[File[],
   ...unknown[]]` is the elements before the rest.
 - `...args: Parameters<typeof f>` of a function of the program, passed on
@@ -1341,8 +1364,12 @@ as a script that starts the server under tsx.
   runs before the requests its `config.matcher` takes (`"/admin/:path*"`,
   `"/((?!api|_next).*)"`, a string or an array of them): its
   `NextResponse` answers instead of the route, `NextResponse.next()` goes
-  on with the headers it set, `NextResponse.rewrite(url)` serves another
-  path, `NextResponse.redirect(new URL("/login", request.url))` redirects.
+  on with the headers it set, `NextResponse.next({ request: { headers }
+  })` goes on with the request's headers replaced by those (as Next.js, a
+  nonce or a client IP for the route), `NextResponse.rewrite(url)` serves
+  another path, `NextResponse.redirect(new URL("/login", request.url))`
+  redirects. `request.nextUrl.clone()` gives a URL to change:
+  its `pathname`, `search`, `hash` and `searchParams` set, `href` follows.
   A server action meets the middleware of the page it was posted from (its
   Referer), as in Next.js, where actions post to the page's URL; as Next.js
   advises, check the session inside the action too.
@@ -1393,7 +1420,10 @@ as a script that starts the server under tsx.
   `request.signal` is the one its init gives. The signal of a request
   gonext serves never aborts yet: the client going away does not reach it.
 - Server actions: the async functions a `"use server"` file exports, or
-  whose body starts with `"use server"`. `<form action={create}>` posts the
+  whose body starts with `"use server"`, and the consts it exports, as a
+  function makes them (`export const createUser =
+  createZentraOrchestratedAction({ ... })`), called with the arguments
+  their type takes, a `FormData` parameter the form's. `<form action={create}>` posts the
   form to the action, which gets its `FormData`;
   `action={remove.bind(null, id)}` binds arguments, sent as JSON. After the
   action the browser goes back to the page, or where it `redirect()`s.
@@ -1450,6 +1480,10 @@ the browser's bundle has the file, its imports found from the package.
   it now goes in place of what changed, as in Next.js: the client
   components keep their state and get their new props (gonext renders
   it whole, `X-Gonext-Refresh`). `router.refresh()` does the same.
+- A client component may import server actions from a `"use server"`
+  file, as in Next.js: the browser's bundle gets, for each one the file
+  exports, a function that posts to it, and none of the file's code or
+  of what it imports; the file stays the server's.
   `<form action={fn}>`, `useTransition` and
   `startTransition` work with it. An action returning a value, as
   `async function add(prev: State, formData: FormData): Promise<State>`,
@@ -2063,7 +2097,7 @@ inboxes, event registry, envelopes and unit of work) and
 `ValidatedInput`), as Node runs them.
 
 A function of such a package whose body holds what gode does not parse
-yet (a getter in an object literal, for one) does not keep the package
+yet (a setter in an object literal, for one) does not keep the package
 from compiling: it is left out, calling it throws an `Error` that names
 it, and a warning (`GODE_BIND_007`) says so. The program compiles when it
 does not call it, as an app uses a part of a package written for Node.

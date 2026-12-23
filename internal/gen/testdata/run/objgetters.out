@@ -1,0 +1,8 @@
+pull false
+true
+stopped after 1
+false false
+{"running":false,"n":1}
+stopped after 1
+true false {"isRunning":true,"name":"x"}
+false false {"isRunning":false,"name":"x"}

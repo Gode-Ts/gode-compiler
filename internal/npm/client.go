@@ -2,11 +2,73 @@ package npm
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/evanw/esbuild/pkg/api"
+
+	"github.com/Gode-Ts/gode-compiler/internal/syntax"
 )
+
+// ServerActions are the server actions of the program's "use server"
+// files: by file, the name the program serves each by, at the line and
+// column it is declared at.
+type ServerActions map[string]map[[2]int]string
+
+// actionsPlugin loads a "use server" file a client component imports as
+// Next.js does: each action it exports is a function that calls it on the
+// server, as one given as a prop is.
+func actionsPlugin(actions ServerActions) api.Plugin {
+	byFile := map[string]map[[2]int]string{}
+	for file, ids := range actions {
+		byFile[canonicalPath(file)] = ids
+	}
+	return api.Plugin{
+		Name: "gonext-actions",
+		Setup: func(b api.PluginBuild) {
+			b.OnLoad(api.OnLoadOptions{Filter: `\.[cm]?[jt]sx?$`}, func(args api.OnLoadArgs) (api.OnLoadResult, error) {
+				ids := byFile[canonicalPath(args.Path)]
+				if ids == nil {
+					return api.OnLoadResult{}, nil
+				}
+				src, err := os.ReadFile(args.Path)
+				if err != nil {
+					return api.OnLoadResult{}, err
+				}
+				f, _ := syntax.Parse(args.Path, src)
+				var out strings.Builder
+				stub := func(name, id string) {
+					fmt.Fprintf(&out, "export const %s = function () { return globalThis.__gonextServerAction({ id: %q, args: [] }).apply(this, arguments); };\n", name, id)
+				}
+				for _, fd := range f.Funcs {
+					if id := ids[[2]int{fd.Pos.Line, fd.Pos.Col}]; fd.ServerAction && fd.Exported && id != "" {
+						stub(fd.Name, id)
+					}
+				}
+				for _, s := range f.Stmts {
+					if v, ok := s.(*syntax.VarStmt); ok && v.ServerAction {
+						if id := ids[[2]int{v.Pos.Line, v.Pos.Col}]; id != "" {
+							stub(v.Name, id)
+						}
+					}
+				}
+				js := out.String()
+				return api.OnLoadResult{Contents: &js, Loader: api.LoaderJS}, nil
+			})
+		},
+	}
+}
+
+func canonicalPath(p string) string {
+	if abs, err := filepath.Abs(p); err == nil {
+		p = abs
+	}
+	if real, err := filepath.EvalSymlinks(p); err == nil {
+		p = real
+	}
+	return p
+}
 
 // Component is a client component: the file of a "use client" module, and
 // the name it is exported as ("default" for its default export).
@@ -334,6 +396,8 @@ function serverAction(ref) {
     await refresh(await res.text());
   };
 }
+// A server action a client component imports calls this, as it runs.
+globalThis.__gonextServerAction = serverAction;
 `)
 	return b.String()
 }
@@ -342,7 +406,10 @@ function serverAction(ref) {
 // node_modules above resolveDir: ssr renders them in the generated Go's
 // JavaScript runtime, as __godeRender(i, propsJSON, slots, url, params); browser
 // hydrates the elements the server rendered them in.
-func ClientBundles(comps []Component, resolveDir string) (ssr, browser []byte, err error) {
+//
+// actions are the program's server actions: a client component importing
+// a "use server" file calls them on the server.
+func ClientBundles(comps []Component, actions ServerActions, resolveDir string) (ssr, browser []byte, err error) {
 	ssrEntry := imports(comps) + `import { renderToString } from "react-dom/server.browser";
 const voidTags = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]);
 const rawTags = new Set(["script", "style", "textarea", "title"]);
@@ -775,7 +842,7 @@ function morphChildren(old, nu) {
 			Define:   map[string]string{"process.env.NODE_ENV": `"production"`},
 			LogLevel: api.LogLevelSilent,
 			Write:    false,
-			Plugins:  []api.Plugin{nextPlugin},
+			Plugins:  []api.Plugin{nextPlugin, actionsPlugin(actions)},
 		}
 		if browser {
 			opts.Target = api.ES2020

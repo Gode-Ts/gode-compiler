@@ -172,8 +172,54 @@ func (g *gen) structBody(st *check.Struct) string {
 		// The instance of a class this value stands for, if any.
 		b.WriteString("godeSrc any\n")
 	}
+	for _, f := range getterFields(st) {
+		// The getter an object literal gave the property with, if any.
+		fmt.Fprintf(&b, "godeGet%s func() %s\n", f.GoName, g.fieldType(st, f))
+	}
 	b.WriteString("}")
 	return b.String()
+}
+
+// getterFields are the fields of st some object literal gives with a
+// getter, in order.
+func getterFields(st *check.Struct) []*check.Field {
+	var out []*check.Field
+	for _, f := range st.Fields {
+		if st.Getters[f.Name] {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// getterMethods writes, for a struct of properties given with getters,
+// GodeGetX, which reads X through its getter, and GodeFresh, which sets
+// each such property to what its getter gives, as a copy, a spread or
+// JSON reads them.
+func (g *gen) getterMethods(st *check.Struct) {
+	fs := getterFields(st)
+	if len(fs) == 0 {
+		return
+	}
+	for _, f := range fs {
+		g.line("func (this *%s) GodeGet%s() %s {\nif this.godeGet%s != nil {\nreturn this.godeGet%s()\n}\nreturn this.%s\n}", st.GoName, f.GoName, g.fieldType(st, f), f.GoName, f.GoName, f.GoName)
+		g.line("")
+	}
+	g.line("func (this *%s) GodeFresh() {", st.GoName)
+	g.line("if this == nil {\nreturn\n}")
+	for _, f := range fs {
+		g.line("if this.godeGet%s != nil {\nthis.%s = this.godeGet%s()\n}", f.GoName, f.GoName, f.GoName)
+	}
+	g.line("}")
+	g.line("")
+}
+
+// fresh sets, before x of type t is copied or written, the properties it
+// gives with getters to their values.
+func (g *gen) fresh(x string, t *check.Type) {
+	if check.HasGetters(t) {
+		g.line("%s.GodeFresh()", paren(x))
+	}
 }
 
 func (g *gen) fieldType(st *check.Struct, f *check.Field) string {
@@ -435,6 +481,8 @@ func (g *gen) dataCopy(from, to *check.Type) string {
 	case from.Kind == check.KStruct:
 		st := to.Struct
 		g.line("if v == nil {\nreturn nil\n}")
+		// The values its getters give now.
+		g.fresh("v", from)
 		set := map[string]string{}
 		for _, f := range st.Fields {
 			src := check.FieldOf(from.Struct, f.Name)

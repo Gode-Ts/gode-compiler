@@ -171,6 +171,11 @@ func (g *gen) gonextApp(routes []GonextRoute) {
 			g.line("app.Action(%s, %s)", strconv.Quote(fi.Name), w)
 		}
 	}
+	for _, name := range g.info.ConstActions {
+		if w, ok := funcs["__gonextAction_"+name]; ok {
+			g.line("app.Action(%s, %s)", strconv.Quote(name), w)
+		}
+	}
 	g.line("}")
 	g.line("")
 }

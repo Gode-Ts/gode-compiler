@@ -214,6 +214,10 @@ func TestGonextServes(t *testing.T) {
 	expect("route of a handler of one parameter", code == 200 && page == `{"plain":true,"method":"GET"}`, code, page)
 	code, _, page = do("GET", "/api/zip", "", "x-real-ip", " 10.0.0.7 ")
 	expect("next/headers.js imported as the program runs", code == 200 && page == `{"ip":"10.0.0.7"}`, code, page)
+	code, hdr, page = do("GET", "/api/zip", "", "x-real-ip", "10.0.0.7", "x-override", "1")
+	expect("NextResponse.next({ request: { headers } })", code == 200 && page == `{"ip":"10.9.9.9"}` && hdr.Get("x-middleware-override-headers") == "" && hdr.Get("x-middleware-request-x-real-ip") == "", code, page, hdr)
+	code, hdr, _ = do("GET", "/api/private?x=1&y=a%20b", "")
+	expect("nextUrl.clone() with its path and query set", code == 307 && strings.HasSuffix(hdr.Get("Location"), "/login?x=1&y=a+b&callbackUrl=%2Fapi%2Fprivate%3Fx%3D1%26y%3Da%2520b"), code, hdr)
 	code, _, page = do("GET", "/api/upstream", "")
 	expect("route that fetches", code == 200 && page == `{"status":200,"ok":true,"type":"application/json","body":"{\"apiId\":\"drivers.list\",\"method\":\"GET\",\"params\":{}}","late":"TimeoutError: The operation was aborted due to timeout","closed":"TypeError: fetch failed"}`, code, page)
 	var upload bytes.Buffer
@@ -338,7 +342,7 @@ func TestGonextWorkspaceClient(t *testing.T) {
 	if got := strings.Join(comps, " "); got != "counter.tsx:Counter card.tsx:Card" {
 		t.Errorf("client components: %s", got)
 	}
-	ssr, browser, err := npm.ClientBundles(result.Client, app)
+	ssr, browser, err := npm.ClientBundles(result.Client, result.ClientActions, app)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -385,7 +389,7 @@ func TestGonextTable(t *testing.T) {
 	if got := strings.Join(comps, " "); got != "table.tsx:TableCell table.tsx:TableCard.Root table.tsx:TableCard.Header table.tsx:Table table.tsx:Table.Row table.tsx:Table.Cell fx-icons:Star" {
 		t.Errorf("client components: %s", got)
 	}
-	ssr, browser, err := npm.ClientBundles(result.Client, app)
+	ssr, browser, err := npm.ClientBundles(result.Client, result.ClientActions, app)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -409,6 +413,52 @@ func TestGonextTable(t *testing.T) {
 		`</gode-island></main></body>`
 	if !strings.Contains(page, want) {
 		t.Errorf("page:\n%s\nwant:\n%s", page, want)
+	}
+}
+
+// TestGonextClientActions compiles an app whose client component imports
+// server actions, a function and a const that a function made: the browser
+// gets stubs that call the server, and none of the actions' code.
+func TestGonextClientActions(t *testing.T) {
+	result := compiler.CompileDir("testdata/gonext-actions/src", config.Default().WithPackage("main").WithFramework("gonext"))
+	if result.Diagnostics.HasErrors() {
+		t.Fatalf("diagnostics:\n%s", result.Diagnostics.String())
+	}
+	for _, want := range []string{`app.Action("bump", `, `app.Action("bumpConst", `} {
+		if !strings.Contains(result.Go, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+	root, _ := filepath.Abs("testdata/gonext-actions")
+	ssr, browser, err := npm.ClientBundles(result.Client, result.ClientActions, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, b := range map[string][]byte{"ssr": ssr, "browser": browser} {
+		js := string(b)
+		if strings.Contains(js, "SERVER-ONLY-SECRET") {
+			t.Errorf("the %s bundle has the actions' code", name)
+		}
+		for _, want := range []string{`"bump"`, `"bumpConst"`} {
+			if !strings.Contains(js, want) {
+				t.Errorf("the %s bundle has no stub %s:\n%s", name, want, js[max(0, strings.Index(js, "__gonextServerAction")-200):][:600])
+			}
+		}
+	}
+	base := serveGonext(t, result, map[string][]byte{gen.ClientSSR: ssr, gen.ClientJS: browser}, t.TempDir())
+	// The const action, called as a client component calls it: its
+	// arguments by its parameters, the FormData from the form's data.
+	req, _ := http.NewRequest("POST", base+"/_gonext/action/bumpConst?args="+url.QueryEscape(`[{"n":4,"by":""}]`), strings.NewReader("step=3"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("X-Gonext-Action", "1")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || !strings.Contains(string(b), `{"n":7,"by":"c18"}`) {
+		t.Errorf("bumpConst: %d %s", resp.StatusCode, b)
 	}
 }
 
@@ -443,7 +493,7 @@ func TestGonextClient(t *testing.T) {
 		t.Error("ui/fmt.ts, which only client code imports, is in the Go program")
 	}
 	root, _ := filepath.Abs("testdata/gonext-client")
-	ssr, browser, err := npm.ClientBundles(result.Client, root)
+	ssr, browser, err := npm.ClientBundles(result.Client, result.ClientActions, root)
 	if err != nil {
 		t.Fatal(err)
 	}

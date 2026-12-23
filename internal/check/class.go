@@ -1407,10 +1407,16 @@ func (c *Checker) importedVarsFirst(v *syntax.VarStmt, busy map[*syntax.VarStmt]
 // varsFirst checks the module variables of other files that n reads, and
 // those declared before them in their files, if they are not yet; of its
 // own file too when sameFile (n is a function's body, checked early).
-func (c *Checker) varsFirst(n any, busy map[*syntax.VarStmt]bool, sameFile bool) {
+func (c *Checker) varsFirst(n any, busy map[*syntax.VarStmt]bool, sameFile bool, params ...*syntax.Param) {
+	// A name n declares itself, as a local `auth` of a method, is not
+	// the module variable of that name in another file.
+	local := declaredNames(n)
+	for _, p := range params {
+		local[p.Name] = true
+	}
 	syntax.Walk(n, func(n any) bool {
 		id, ok := n.(*syntax.Ident)
-		if !ok {
+		if !ok || local[id.Name] {
 			return true
 		}
 		top := c.topVars[id.Name]
@@ -1439,6 +1445,37 @@ func (c *Checker) varsFirst(n any, busy map[*syntax.VarStmt]bool, sameFile bool)
 		}
 		return true
 	})
+}
+
+// declaredNames are the names n declares: its variables, those of its
+// loops and catch clauses, and the parameters of its functions.
+func declaredNames(n any) map[string]bool {
+	names := map[string]bool{}
+	add := func(xs ...string) {
+		for _, x := range xs {
+			if x != "" {
+				names[x] = true
+			}
+		}
+	}
+	syntax.Walk(n, func(n any) bool {
+		switch n := n.(type) {
+		case *syntax.VarStmt:
+			add(n.Name)
+			add(n.Names...)
+		case *syntax.ForOfStmt:
+			add(n.Name)
+			add(n.Names...)
+		case *syntax.TryStmt:
+			add(n.CatchName)
+		case *syntax.ArrowFunc:
+			for _, p := range n.Params {
+				add(p.Name)
+			}
+		}
+		return true
+	})
+	return names
 }
 
 // declareLiteralConsts declares, before the static fields, the top-level

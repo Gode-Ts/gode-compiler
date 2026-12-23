@@ -1468,6 +1468,10 @@ func (g *gen) memberOn(x string, e *syntax.MemberExpr) string {
 		if strings.HasPrefix(x, "*") {
 			x = "(" + x + ")"
 		}
+		if check.HasGetter(g.typeOf(e.X), info.Field.Name) {
+			// A property an object may give with a getter: read through it.
+			return x + ".GodeGet" + info.Field.GoName + "()"
+		}
 		v := x + "." + info.Field.GoName
 		// a.b checked not null, whose Go field is a pointer
 		if info.Narrowed {
@@ -1519,6 +1523,7 @@ func (g *gen) object(e *syntax.ObjectLit) string {
 				}
 				if st := g.typeOf(p.Value); st.Kind == check.KStruct {
 					// An object's properties, those it has.
+					g.fresh(src, st)
 					for _, f := range st.Struct.Fields {
 						if f.GoName == "" || f.Private {
 							continue
@@ -1535,7 +1540,12 @@ func (g *gen) object(e *syntax.ObjectLit) string {
 					}
 					continue
 				}
-				g.line("for _, k := range %s.Keys() {\n%s.Set(k, %s.Get(k))\n}", src, tmp, src)
+				loop := fmt.Sprintf("for _, k := range %s.Keys() {\n%s.Set(k, %s.Get(k))\n}", src, tmp, src)
+				if g.typeOf(p.Value).Kind == check.KNullable {
+					// Of undefined, nothing.
+					loop = "if " + src + " != nil {\n" + loop + "\n}"
+				}
+				g.line("%s", loop)
 				continue
 			}
 			if p.KeyExpr != nil {
@@ -1577,13 +1587,31 @@ func (g *gen) object(e *syntax.ObjectLit) string {
 		}
 		return f.Type
 	}
+	getter := func(p *syntax.Prop) string {
+		f := field(p.Key)
+		return g.valueAs(p.Value, &check.Type{Kind: check.KFunc, Func: &check.Func{Result: slot(f)}})
+	}
 	if !spread {
-		vals := g.seq(len(e.Props), func(i int) string { return g.valueAs(e.Props[i].Value, slot(field(e.Props[i].Key))) })
+		vals := g.seq(len(e.Props), func(i int) string {
+			if e.Props[i].Getter {
+				return getter(e.Props[i])
+			}
+			return g.valueAs(e.Props[i].Value, slot(field(e.Props[i].Key)))
+		})
 		set := map[string]string{}
+		var getters []string
 		for i, p := range e.Props {
+			if p.Getter {
+				getters = append(getters, "godeGet"+field(p.Key).GoName+": "+vals[i])
+				continue
+			}
 			set[field(p.Key).GoName] = vals[i]
 		}
-		return addr + typeName + "{" + keyedFields(st, set) + "}"
+		fields := keyedFields(st, set)
+		if len(getters) > 0 {
+			fields = strings.Join(append([]string{fields}[:min(1, len(fields))], getters...), ", ")
+		}
+		return addr + typeName + "{" + fields + "}"
 	}
 	tmp := g.temp()
 	g.line("%s := %s{}", tmp, typeName)
@@ -1614,11 +1642,21 @@ func (g *gen) object(e *syntax.ObjectLit) string {
 			nullable := g.typeOf(p.Value).Kind == check.KNullable
 			srcType := check.NonNull(g.typeOf(p.Value))
 			if srcType.Struct == st && i == 0 && !nullable {
-				// {...base, ...}: a copy of base.
+				// {...base, ...}: a copy of base, of the values its
+				// getters give.
+				if check.HasGetters(srcType) {
+					s := g.temp()
+					g.line("%s := %s", s, src)
+					g.fresh(s, srcType)
+					src = s
+				}
 				if !st.External {
 					src = "*" + paren(src)
 				}
 				g.line("%s = %s", tmp, src)
+				for _, f := range getterFields(st) {
+					g.line("%s.godeGet%s = nil", tmp, f.GoName)
+				}
 				continue
 			}
 			if nullable {
@@ -1642,6 +1680,7 @@ func (g *gen) object(e *syntax.ObjectLit) string {
 				g.line("%s := %s", s, src)
 				src = s
 			}
+			g.fresh(src, srcType)
 			for _, f := range srcType.Struct.Fields {
 				if later[f.Name] || !hasField(st, f.Name) {
 					// Replaced later, or a property of a wider object the
@@ -1669,6 +1708,14 @@ func (g *gen) object(e *syntax.ObjectLit) string {
 			continue
 		}
 		f := field(p.Key)
+		if p.Getter {
+			g.line("%s.godeGet%s = %s", tmp, f.GoName, getter(p))
+			continue
+		}
+		if st.Getters[f.Name] {
+			// A value set after a spread that gave the property's getter.
+			g.line("%s.godeGet%s = nil", tmp, f.GoName)
+		}
 		g.line("%s.%s = %s", tmp, f.GoName, g.valueAs(p.Value, slot(f)))
 	}
 	return addr + tmp

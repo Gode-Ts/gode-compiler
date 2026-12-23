@@ -163,6 +163,8 @@ func (g *gen) encodeValue(x string, t *check.Type, top bool) {
 		if !st.External {
 			g.line("if %s == nil {\nreturn append(b, \"null\"...)\n}", x)
 		}
+		// The values its getters give now.
+		g.fresh(x, t)
 		if ci := st.Class; ci != nil && len(ci.Children) > 0 {
 			// An instance of a class under this one: its own properties.
 			var under []*check.ClassInfo

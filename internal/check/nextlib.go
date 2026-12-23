@@ -71,6 +71,15 @@ export interface ResponseInit {
   headers?: HeadersInit
 }
 
+// MiddlewareResponseInit is what NextResponse.next and rewrite take: the
+// response's, and the headers the request goes on with.
+export interface MiddlewareResponseInit {
+  status?: number
+  statusText?: string
+  headers?: HeadersInit
+  request?: { headers?: HeadersInit }
+}
+
 export interface RequestInit {
   method?: string
   body?: string | Blob
@@ -334,6 +343,22 @@ function gonextQueryName(part: string): string {
   return decodeURIComponent((eq >= 0 ? part.slice(0, eq) : part).replaceAll("+", " "))
 }
 
+// gonextQueryValue is the value of a part of a query, name=value.
+function gonextQueryValue(part: string): string {
+  const eq = part.indexOf("=")
+  return eq >= 0 ? decodeURIComponent(part.slice(eq + 1).replaceAll("+", " ")) : ""
+}
+
+// gonextQueryWrite is the query of parts, each written anew, as
+// URLSearchParams writes its list once it changes.
+function gonextQueryWrite(parts: string[]): string {
+  return parts.map((p) => gonextQueryPair(gonextQueryName(p), gonextQueryValue(p))).join("&")
+}
+
+function gonextQueryParts(query: string): string[] {
+  return query.split("&").filter((p) => p !== "")
+}
+
 export class URLSearchParams {
   private query: string
 
@@ -356,7 +381,7 @@ export class URLSearchParams {
   set(name: string, value: string): void {
     const out: string[] = []
     let done = false
-    for (const part of this.query === "" ? [] : this.query.split("&")) {
+    for (const part of gonextQueryParts(this.query)) {
       if (gonextQueryName(part) === name) {
         if (!done) {
           out.push(gonextQueryPair(name, value))
@@ -369,16 +394,17 @@ export class URLSearchParams {
     if (!done) {
       out.push(gonextQueryPair(name, value))
     }
-    this.query = out.join("&")
+    this.query = gonextQueryWrite(out)
   }
 
   append(name: string, value: string): void {
-    const pair = gonextQueryPair(name, value)
-    this.query = this.query === "" ? pair : this.query + "&" + pair
+    const parts = gonextQueryParts(this.query)
+    parts.push(gonextQueryPair(name, value))
+    this.query = gonextQueryWrite(parts)
   }
 
   delete(name: string): void {
-    this.query = (this.query === "" ? [] : this.query.split("&")).filter((part) => gonextQueryName(part) !== name).join("&")
+    this.query = gonextQueryWrite(gonextQueryParts(this.query).filter((part) => gonextQueryName(part) !== name))
   }
 
   get(name: string): string | null {
@@ -400,10 +426,18 @@ export class URLSearchParams {
   toString(): string {
     return this.query
   }
+
+  // gonextReset gives it the parameters of query, as url.search = query
+  // does.
+  gonextReset(query: string): void {
+    this.query = query.startsWith("?") ? query.slice(1) : query
+  }
 }
 
+// URL is a URL whose path, query and fragment may be set, as a
+// middleware sets url.pathname and url.searchParams of a clone of
+// request.nextUrl: href and search follow them.
 export class URL {
-  href: string
   origin: string
   protocol: string
   username: string
@@ -411,17 +445,20 @@ export class URL {
   host: string
   hostname: string
   port: string
-  pathname: string
-  search: string
-  hash: string
   searchParams: URLSearchParams
+  private path: string
+  private fragment: string
+  private given: string
+  private givenPath: string
+  private givenSearch: string
+  private givenFragment: string
 
   constructor(url: string, base?: string) {
     const b = base ?? ""
     if (__gonextURL(url, b, "valid") === "") {
       throw new TypeError("Invalid URL")
     }
-    this.href = __gonextURL(url, b, "href")
+    this.given = __gonextURL(url, b, "href")
     this.origin = __gonextURL(url, b, "origin")
     this.protocol = __gonextURL(url, b, "protocol")
     this.username = __gonextURL(url, b, "username")
@@ -429,10 +466,48 @@ export class URL {
     this.host = __gonextURL(url, b, "host")
     this.hostname = __gonextURL(url, b, "hostname")
     this.port = __gonextURL(url, b, "port")
-    this.pathname = __gonextURL(url, b, "pathname")
-    this.search = __gonextURL(url, b, "search")
-    this.hash = __gonextURL(url, b, "hash")
-    this.searchParams = new URLSearchParams(this.search)
+    this.path = __gonextURL(url, b, "pathname")
+    this.givenPath = this.path
+    this.givenSearch = __gonextURL(url, b, "search")
+    this.fragment = __gonextURL(url, b, "hash")
+    this.givenFragment = this.fragment
+    this.searchParams = new URLSearchParams(this.givenSearch)
+  }
+
+  get pathname(): string {
+    return this.path
+  }
+
+  // set pathname reads the path as a URL's, ? and # in it escaped.
+  set pathname(value: string) {
+    const p = value.replaceAll("?", "%3F").replaceAll("#", "%23")
+    this.path = __gonextURL(this.protocol + "//" + this.host + (p.startsWith("/") ? "" : "/") + p, "", "pathname")
+  }
+
+  get search(): string {
+    const q = this.searchParams.toString()
+    return q === "" ? "" : "?" + q
+  }
+
+  set search(value: string) {
+    this.searchParams.gonextReset(value)
+  }
+
+  get hash(): string {
+    return this.fragment
+  }
+
+  set hash(value: string) {
+    this.fragment = value === "" || value === "#" ? "" : value.startsWith("#") ? value : "#" + value
+  }
+
+  get href(): string {
+    const search = this.search
+    if (this.path === this.givenPath && search === this.givenSearch && this.fragment === this.givenFragment) {
+      return this.given
+    }
+    const auth = this.username === "" ? "" : this.username + (this.password === "" ? "" : ":" + this.password) + "@"
+    return this.protocol + "//" + auth + this.host + this.path + search + this.fragment
   }
 
   toString(): string {
@@ -742,6 +817,10 @@ export class NextURL extends URL {
   constructor(url: string) {
     super(url)
   }
+
+  clone(): NextURL {
+    return new NextURL(this.href)
+  }
 }
 
 export class NextRequest extends Request {
@@ -838,18 +917,40 @@ export class NextResponse extends Response {
     return r
   }
 
-  // In a middleware: go on to the route, with this response's headers.
-  static next(init?: ResponseInit): NextResponse {
-    const r = new NextResponse(null, init)
+  // In a middleware: go on to the route, with this response's headers,
+  // and the request's headers init.request.headers when it gives them.
+  static next(init?: MiddlewareResponseInit): NextResponse {
+    const r = new NextResponse(null, { status: init?.status, statusText: init?.statusText, headers: init?.headers })
     r.headers.set("x-middleware-next", "1")
+    r.gonextRequestHeaders(init)
     return r
   }
 
   // In a middleware: serve url, a path of the app, instead.
-  static rewrite(url: string | URL, init?: ResponseInit): NextResponse {
-    const r = new NextResponse(null, init)
+  static rewrite(url: string | URL, init?: MiddlewareResponseInit): NextResponse {
+    const r = new NextResponse(null, { status: init?.status, statusText: init?.statusText, headers: init?.headers })
     r.headers.set("x-middleware-rewrite", typeof url === "string" ? url : url.href)
+    r.gonextRequestHeaders(init)
     return r
+  }
+
+  // The request headers the route sees, as Next.js passes them on: the
+  // names in x-middleware-override-headers, each value in
+  // x-middleware-request-<name>.
+  gonextRequestHeaders(init?: MiddlewareResponseInit): void {
+    const given = init?.request?.headers
+    if (given === undefined) {
+      return
+    }
+    const h = given instanceof Headers ? given : new Headers(given)
+    const names: string[] = []
+    for (const k of h.keys()) {
+      if (!names.includes(k)) {
+        names.push(k)
+        this.headers.set("x-middleware-request-" + k, h.get(k) ?? "")
+      }
+    }
+    this.headers.set("x-middleware-override-headers", names.join(","))
   }
 }
 

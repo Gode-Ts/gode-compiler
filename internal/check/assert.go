@@ -9,6 +9,14 @@ import (
 
 // assertExpr checks x as T, x as const, x satisfies T and x!.
 func (c *Checker) assertExpr(e *syntax.AssertExpr, expected *Type) *Type {
+	if lit, ok := e.X.(*syntax.ObjectLit); ok && e.Op == "as" {
+		// { message, ok: true } as Success<TData>: TypeScript lets it
+		// lack properties of the type; Go gives them their zero values.
+		if c.asLits == nil {
+			c.asLits = map[*syntax.ObjectLit]bool{}
+		}
+		c.asLits[lit] = true
+	}
 	if e.Op == "as" && e.Type != nil && e.Type.Kind == syntax.TypeName && e.Type.Name == "never" && len(e.Type.Args) == 0 {
 		// Promise.reject(e) as never: a value there never is, which
 		// passes as any type.
@@ -186,7 +194,12 @@ func (c *Checker) assertExpr(e *syntax.AssertExpr, expected *Type) *Type {
 		c.Info.Asserts[e] = "same"
 	case (x.Kind == KUnknown || x.Kind == KOneOf) && (HasMethods(NonNull(t)) || AsFromUnknown(NonNull(t)) && NonNull(t).Kind == KStruct && !jsonReadable(NonNull(t), map[*Struct]bool{})):
 		// dependency as RepositoryPort: the object, an instance of a
-		// class that implements it, or an object of its members.
+		// class that implements it, or an object of its members, which
+		// keeps the instance, as `client as ExtendablePrismaClient`
+		// read back `as unknown as PrismaClient` is the client.
+		if x.Kind == KUnknown && HasMethods(NonNull(t)) {
+			implementedView(NonNull(t))
+		}
 		c.Info.Asserts[e] = "dynamic"
 	case (x.Kind == KUnknown || x.Kind == KClassRef || x.Kind == KCtor) && IsSymbolRecord(t):
 		// target as Record<symbol, M>: the object itself.

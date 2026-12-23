@@ -1830,6 +1830,11 @@ func (c *Checker) object(e *syntax.ObjectLit, expected *Type) *Type {
 			}
 			if p.Spread {
 				t := c.expr(p.Value, target)
+				if t.Kind == KNullable && NonNull(t).Kind == KRecord {
+					// ...(options.logContext ?? {}), written ...x: nothing
+					// of undefined.
+					t = NonNull(t)
+				}
 				if st := NonNull(t); st.Kind == KUnknown && len(st.Members) == 0 && !st.JSONArg && target.Elem.Kind == KUnknown && len(target.Elem.Members) == 0 {
 					// { ...(args.where as object | undefined), tenantId }:
 					// the properties the value has when it runs.
@@ -1860,6 +1865,11 @@ func (c *Checker) object(e *syntax.ObjectLit, expected *Type) *Type {
 	for _, p := range e.Props {
 		if p.Spread {
 			c.errorf(p.Pos, "GODE_TYPE_001", "spread needs a known object type; annotate the variable")
+			c.expr(p.Value, nil)
+			continue
+		}
+		if p.Getter {
+			c.errorf(p.Pos, "GODE_SUBSET_001", "the getter %s needs the object's type, an interface with %s readonly; annotate it", p.Key, p.Key)
 			c.expr(p.Value, nil)
 			continue
 		}
@@ -1930,6 +1940,10 @@ func (c *Checker) structLiteral(e *syntax.ObjectLit, target *Type) *Type {
 		if field.Optional && !target.Struct.External {
 			ft = NullableOf(ft)
 		}
+		if p.Getter {
+			c.getterProp(p, target, field, ft)
+			continue
+		}
 		if f := NonNull(ft); f.Kind == KFunc && f.Func.NPMCallback {
 			t := c.expr(p.Value, ft)
 			if !callbackFits(t, ft) {
@@ -1943,7 +1957,7 @@ func (c *Checker) structLiteral(e *syntax.ObjectLit, target *Type) *Type {
 		}
 		c.want(p.Value, c.expr(p.Value, ft), ft)
 	}
-	if !spread {
+	if !spread && !c.asLits[e] {
 		for _, f := range target.Struct.Fields {
 			if !f.Optional && !set[f.Name] {
 				c.errorf(e.Pos, "GODE_TYPE_002", "property %q is missing in %s", f.Name, target)
@@ -2549,6 +2563,11 @@ func (c *Checker) spreadObject(e *syntax.ObjectLit) (*Type, bool) {
 	}
 	if len(spreads) == 1 {
 		base := c.expr(spreads[0].Value, nil)
+		if base.Kind == KNullable && (base.Elem.Kind == KRecord || base.Elem.Kind == KStruct) {
+			// ...(input.context ?? {}), written ...input.context: of
+			// undefined, nothing.
+			base = base.Elem
+		}
 		switch base.Kind {
 		case KInvalid:
 			return Invalid, true
@@ -3339,4 +3358,31 @@ var emptyElem = &Type{Kind: KUnknown}
 // passes as an array of any type.
 func EmptyArray(t *Type) bool {
 	return t.Kind == KArray && t.Elem == emptyElem
+}
+
+// getterProp checks get key() { ... } of an object literal of the type
+// target: a function of no parameters returning the property's type, for
+// a readonly property of an interface of the program, which Go keeps the
+// getter for.
+func (c *Checker) getterProp(p *syntax.Prop, target *Type, field *Field, ft *Type) {
+	st := target.Struct
+	ok := st.Name != "" && st.Class == nil && !st.External && !st.Incomplete && st.Of == nil && field.Readonly
+	for e := st.Embeds; e != nil && ok; e = e.Embeds {
+		ok = FieldOf(e, field.Name) == nil
+	}
+	want := &Type{Kind: KFunc, Func: &Func{Result: ft}}
+	t := c.expr(p.Value, want)
+	if !ok {
+		c.errorf(p.Pos, "GODE_SUBSET_001", "the getter %s needs a readonly property of an interface of the program, its own and not of one it extends; %s is not", p.Key, target)
+		return
+	}
+	if f := NonNull(t); f.Kind == KFunc && (f.Func.Async || f.Func.Throws) {
+		c.errorf(p.Pos, "GODE_SUBSET_001", "the getter %s must not be async or throw", p.Key)
+		return
+	}
+	c.want(p.Value, t, want)
+	if st.Getters == nil {
+		st.Getters = map[string]bool{}
+	}
+	st.Getters[field.Name] = true
 }

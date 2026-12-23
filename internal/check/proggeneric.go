@@ -675,3 +675,55 @@ func (c *Checker) inferPlainProps(te *syntax.TypeExpr, x *syntax.ObjectLit, bind
 		}
 	}
 }
+
+// genericParameters is Parameters<typeof f> of a generic function of the
+// program, as TypeScript reads it: of f with each type parameter its
+// constraint (its default, or unknown, when it has none), as
+// `client as Parameters<typeof createTenantSafetyNetClient>[0]` gives
+// the client the type f takes. Nil when f is not one.
+func (c *Checker) genericParameters(te *syntax.TypeExpr) *Type {
+	q := te.Args[0]
+	if te.Name != "Parameters" || q.Kind != syntax.TypeQuery || len(q.Args) > 0 || strings.Contains(q.Name, ".") || c.inTemplate > 0 {
+		return nil
+	}
+	if sym := c.scope.lookup(q.Name); sym != nil && sym.Kind != SymFunc {
+		return nil
+	}
+	c.declareEarly(q.Name)
+	fi := c.funcs[q.Name]
+	if fi == nil || fi.progGeneric == nil {
+		return nil
+	}
+	fd := fi.progGeneric.decl
+	if len(fd.Params) == 0 || len(fd.Params) > MaxTuple {
+		return nil
+	}
+	bind := map[string]*Type{}
+	for name, t := range fi.progGeneric.outer {
+		bind[name] = t
+	}
+	var params []*Type
+	c.withTypeArgs(bind, func() {
+		for _, tp := range fd.TypeParams {
+			switch {
+			case tp.Constraint != nil:
+				bind[tp.Name] = c.resolveType(tp.Constraint)
+			case tp.Default != nil:
+				bind[tp.Name] = c.resolveType(tp.Default)
+			default:
+				bind[tp.Name] = Unknown
+			}
+		}
+		for _, p := range fd.Params {
+			t := Unknown
+			if p.Type != nil {
+				t = c.resolveType(p.Type)
+			}
+			if p.Optional || p.Default != nil {
+				t = NullableOf(t)
+			}
+			params = append(params, t)
+		}
+	})
+	return TupleOf(params...)
+}

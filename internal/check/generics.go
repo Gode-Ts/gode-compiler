@@ -595,6 +595,36 @@ func (c *Checker) infer(pos syntax.Pos, te *syntax.TypeExpr, t *Type, bind map[s
 				}
 			}
 		}
+	case syntax.TypeIntersection:
+		// { ok: true } & TCtx against an object: the object types'
+		// properties, and TCtx the object of the others.
+		if t.Kind != KStruct {
+			return
+		}
+		named := map[string]bool{}
+		var bare *syntax.TypeExpr
+		for _, m := range te.Members {
+			switch {
+			case m.Kind == syntax.TypeObject:
+				c.infer(pos, m, t, bind, vars)
+				for _, f := range m.Fields {
+					named[f.Name] = true
+				}
+			case m.Kind == syntax.TypeName && vars[m.Name] && len(m.Args) == 0 && bare == nil:
+				bare = m
+			default:
+				return
+			}
+		}
+		if bare != nil {
+			rest := &Struct{}
+			for _, f := range t.Struct.Fields {
+				if !named[f.Name] {
+					rest.Fields = append(rest.Fields, f)
+				}
+			}
+			c.infer(pos, bare, &Type{Kind: KStruct, Struct: rest}, bind, vars)
+		}
 	}
 }
 
@@ -731,6 +761,21 @@ func (c *Checker) unionCandidates(te *syntax.TypeExpr, depth int) []*syntax.Type
 				out = append(out, c.unionCandidates(substTypeExpr(nt.decl.Type, sub), depth+1)...)
 				continue
 			}
+			if nt := c.named[m.Name]; nt != nil && nt.decl.Type != nil && nt.decl.Type.Kind == syntax.TypeIntersection && len(nt.decl.TypeParams) >= len(m.Args) {
+				// Ok<TCtx> = { ok: true } & TCtx: the intersection, of
+				// the arguments.
+				sub := map[string]*syntax.TypeExpr{}
+				for i, tp := range nt.decl.TypeParams {
+					switch {
+					case i < len(m.Args):
+						sub[tp.Name] = m.Args[i]
+					case tp.Default != nil:
+						sub[tp.Name] = tp.Default
+					}
+				}
+				out = append(out, substTypeExpr(nt.decl.Type, sub))
+				continue
+			}
 		}
 		out = append(out, m)
 	}
@@ -775,12 +820,27 @@ func hasAll(t *Type, te *syntax.TypeExpr) bool {
 // hasRequired reports whether t, an object, has the properties the object
 // type te requires; other shapes match by shape alone.
 func hasRequired(te *syntax.TypeExpr, t *Type) bool {
+	if te.Kind == syntax.TypeIntersection {
+		for _, m := range te.Members {
+			if !hasRequired(m, t) {
+				return false
+			}
+		}
+		return true
+	}
 	if te.Kind != syntax.TypeObject || t.Kind != KStruct {
 		return true
 	}
 	for _, f := range te.Fields {
-		if !f.Optional && fieldOf(t.Struct, f.Name) == nil {
+		sf := fieldOf(t.Struct, f.Name)
+		if !f.Optional && sf == nil {
 			return false
+		}
+		if sf != nil && f.Type != nil && (f.Type.Kind == syntax.TypeLiteral || f.Type.Kind == syntax.TypeName && (f.Type.Name == "true" || f.Type.Name == "false")) {
+			// ok: true does not take an object of ok: false.
+			if lit := fieldLit(sf); lit != "" && lit != strings.Trim(f.Type.Name, `"'`) {
+				return false
+			}
 		}
 	}
 	return true
@@ -793,6 +853,9 @@ func shapeOf(te *syntax.TypeExpr) string {
 	case te.Kind == syntax.TypeFunc:
 		return "func"
 	case te.Kind == syntax.TypeName && te.Name == "Record", te.Kind == syntax.TypeObject:
+		return "object"
+	case te.Kind == syntax.TypeIntersection && slices.ContainsFunc(te.Members, func(m *syntax.TypeExpr) bool { return m.Kind == syntax.TypeObject }):
+		// { ok: true } & TCtx
 		return "object"
 	}
 	return ""

@@ -61,7 +61,7 @@ func TestSourcesConfig(t *testing.T) {
 	write("app/node_modules/@acme/money/dist/index.d.ts", "export declare function format(cents: number): string\n")
 	// Its sources, in another checkout.
 	write("framework/packages/money/package.json", `{ "name": "@acme/money", "type": "module", "exports": { ".": "./src/index.ts" } }`)
-	write("framework/packages/money/src/index.ts", "export interface Money {\n  readonly cents: number\n  readonly currency: string\n}\n\nexport function format(m: Money): string {\n  return `${(m.cents / 100).toFixed(2)} ${m.currency}`\n}\n\n// What gode does not compile, which the program does not call.\nexport function counter(): { readonly value: number } {\n  let n = 0\n  return {\n    get value() {\n      n++\n      return n\n    },\n  }\n}\n")
+	write("framework/packages/money/src/index.ts", "export interface Money {\n  readonly cents: number\n  readonly currency: string\n}\n\nexport function format(m: Money): string {\n  return `${(m.cents / 100).toFixed(2)} ${m.currency}`\n}\n\n// What gode does not compile, which the program does not call.\nexport function counter(): { value: number } {\n  let n = 0\n  return {\n    get value() {\n      return n\n    },\n    set value(v: number) {\n      n = v\n    },\n  }\n}\n")
 	write("app/src/main.ts", "import { format } from \"@acme/money\"\n\nexport function main(): void {\n  console.log(format({ cents: 12345, currency: \"UYU\" }))\n}\n")
 	write("app/gode.json", `{ "sources": { "@acme/*": "../framework/packages/*" } }`)
 	cfg, err := config.Load(filepath.Join(root, "app", "gode.json"))
