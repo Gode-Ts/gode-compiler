@@ -98,6 +98,43 @@ func prismaDelegate(ci *ClassInfo) (*prisma.Schema, string, string) {
 	return nil, "", ""
 }
 
+// prismaMethodArgs is the type of the arguments of a method of the class
+// of a model's delegate, as Parameters<...>[0] reads them: the client's,
+// where and data of the model's input. nil of another class.
+func (c *Checker) prismaMethodArgs(ci *ClassInfo) *Type {
+	s, model, suffix := prismaDelegate(ci)
+	if s == nil {
+		return nil
+	}
+	named := func(name string) *Type {
+		te := parseTypeText(name)
+		if te == nil {
+			return nil
+		}
+		mark := len(c.diags)
+		t := c.resolveType(te)
+		c.diags = c.diags[:mark]
+		if t.Kind != KStruct {
+			return nil
+		}
+		return t
+	}
+	args, input := named(prisma.Prefix+"Args"+suffix), named(prisma.Prefix+model+"Input"+suffix)
+	if args == nil || input == nil {
+		return nil
+	}
+	st := &Struct{}
+	for _, f := range args.Struct.Fields {
+		copied := *f
+		switch f.Name {
+		case "where", "data", "create", "update":
+			copied.Type = input
+		}
+		st.Fields = append(st.Fields, &copied)
+	}
+	return &Type{Kind: KStruct, Struct: st}
+}
+
 // prismaTypeArgs gives a call of a delegate's method (prisma.customer.
 // findMany({ ... })) the type of what it gives as its type argument.
 func (c *Checker) prismaTypeArgs(e *syntax.CallExpr, fn *syntax.MemberExpr, ci *ClassInfo) {

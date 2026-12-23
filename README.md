@@ -73,7 +73,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
 - Indexed access types read a property or a method of the program's
   classes, also before the class's members are declared:
   `NonNullable<Parameters<Client["ride"]["count"]>[0]>["where"]` is the
-  type of the method's first parameter's `where`.
+  type of the method's first parameter's `where`; of a Prisma client's
+  delegate, it is the model's (whose `status` a function may return
+  as `{ status?: NonNullable<Where>["status"] }`).
 - A non-null assertion binds as in TypeScript: `1 - d!.getTime()` and
   `1 + m.get(k)! * 2` (tree-sitter's grammar reads them as `(1 - d)!...`;
   the parser puts the `!` back on its operand).

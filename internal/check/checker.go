@@ -11,6 +11,7 @@ import (
 
 	"github.com/Gode-Ts/gode-compiler/internal/diagnostics"
 	"github.com/Gode-Ts/gode-compiler/internal/names"
+	"github.com/Gode-Ts/gode-compiler/internal/prisma"
 	"github.com/Gode-Ts/gode-compiler/internal/syntax"
 )
 
@@ -4988,7 +4989,11 @@ func (c *Checker) indexType(te *syntax.TypeExpr) *Type {
 			}
 			if ft == nil && x.Struct.Class != nil {
 				// Client["ride"]["count"]: the method's function type.
-				if fi := x.Struct.Class.Method(key); fi != nil && fi.Type != nil {
+				if args := c.prismaMethodArgs(x.Struct.Class); args != nil && slices.Contains(prisma.Actions, key) {
+					// Parameters<Client["ride"]["count"]>[0]: the
+					// arguments, whose where and data are the model's.
+					ft = &Type{Kind: KFunc, Func: &Func{Params: []*Type{UndefOf(args)}, Result: Unknown, Async: true}}
+				} else if fi := x.Struct.Class.Method(key); fi != nil && fi.Type != nil {
 					ft = &Type{Kind: KFunc, Func: fi.Type}
 				} else {
 					// Read before the class's members are declared: the

@@ -1,0 +1,3 @@
+{"tenantId":"t1","customerId":"c1"}
+{"tenantId":"t1","customerId":"c1","status":"PAID"}
+{"tenantId":"t1","customerId":"c1","status":{"in":["PENDING"]}}

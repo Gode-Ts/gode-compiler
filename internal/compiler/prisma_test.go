@@ -410,11 +410,24 @@ func buildPrismaProgram(t *testing.T, result compiler.Result) string {
 // that imports it from there, and as an alias of its own name,
 // export type PrismaClient = import("...").PrismaClient.
 func TestPrismaPassedOn(t *testing.T) {
+	runPrismaFixture(t, "prisma-passed-on")
+}
+
+// TestPrismaWhereParams: the where of a delegate's arguments, as
+// NonNullable<Parameters<PrismaClient["order"]["count"]>[0]>["where"], is
+// the model's, of which a property is read.
+func TestPrismaWhereParams(t *testing.T) {
+	runPrismaFixture(t, "prisma-where-params")
+}
+
+// runPrismaFixture compiles testdata/name, a program of a client that
+// needs no database, runs it and compares its output with main.out.
+func runPrismaFixture(t *testing.T, name string) {
 	if testing.Short() {
 		t.Skip("builds a Go program")
 	}
 	app := t.TempDir()
-	copyTree(t, filepath.Join("testdata", "prisma-passed-on"), app)
+	copyTree(t, filepath.Join("testdata", name), app)
 	result := compiler.CompileDir(filepath.Join(app, "src"), config.Default().WithPackage("main"))
 	if result.Diagnostics.HasErrors() {
 		t.Fatal(result.Diagnostics.String())
