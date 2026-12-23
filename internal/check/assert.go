@@ -1,6 +1,7 @@
 package check
 
 import (
+	"fmt"
 	"slices"
 
 	"github.com/Gode-Ts/gode-compiler/internal/syntax"
@@ -60,6 +61,49 @@ func (c *Checker) assertExpr(e *syntax.AssertExpr, expected *Type) *Type {
 		return x
 	}
 	t := c.resolveType(e.Type)
+	if id, ok := e.X.(*syntax.Ident); ok && id.Name == "globalThis" && e.Op == "as" && c.scope.lookup("globalThis") == nil {
+		// globalThis as typeof globalThis & { [KEY]?: Registry }: one
+		// object of the type for the process, which keeps what is set on
+		// it, as a registry kept on globalThis does.
+		if t.Kind == KCtor && t.Func == nil && t.Struct != nil {
+			// { [KEY]?: Registry }, a class's shape elsewhere: here an
+			// object of those properties, one for the type.
+			if c.globalShapes == nil {
+				c.globalShapes = map[*Struct]*Type{}
+			}
+			if c.globalShapes[t.Struct] == nil {
+				st := &Struct{Name: "GlobalThis", GoName: fmt.Sprintf("GodeGlobalThis%d", len(c.globalShapes)+1)}
+				for i, f := range t.Struct.Fields {
+					g := *f
+					if g.GoName == "" {
+						// A property keyed by a symbol: Go's field of it.
+						g.GoName = fmt.Sprintf("GodeSym%d", i+1)
+					}
+					st.Fields = append(st.Fields, &g)
+				}
+				c.Info.Structs = append(c.Info.Structs, st)
+				c.globalShapes[t.Struct] = &Type{Kind: KStruct, Struct: st}
+			}
+			t = c.globalShapes[t.Struct]
+		}
+		if t.Kind != KStruct || t.Struct.Class != nil || t.Struct.External {
+			if t.Kind != KInvalid {
+				c.errorf(e.Pos, "GODE_SUBSET_001", "globalThis as T takes an object type of the properties the program keeps on it, as typeof globalThis & { [KEY]?: T }, not %s", t)
+			}
+			return Invalid
+		}
+		c.Info.Asserts[e] = "globalThis"
+		if c.fn != nil {
+			// What it keeps is module state: read and set holding the lock.
+			if c.fn.info != nil {
+				c.fn.info.UsesModuleState = true
+			}
+			if c.fn.arrow != nil {
+				c.fn.arrow.UsesModuleState = true
+			}
+		}
+		return t
+	}
 	if inner, ok := e.X.(*syntax.AssertExpr); ok && IsZodSchema(t) && inner.Op == "as" {
 		// schema as unknown as ZodType<string>: the schema, read as
 		// giving what the type says.

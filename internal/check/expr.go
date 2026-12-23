@@ -1188,6 +1188,13 @@ func (c *Checker) indexOf(e *syntax.IndexExpr, x *Type) *Type {
 	case KStruct:
 		// obj[key] with key a property's name, as K extends keyof T
 		// bound to "size": that property.
+		if id, ok := e.Index.(*syntax.Ident); ok && c.symbolConst(id.Name) && c.scope.lookup(id.Name) == c.module.syms[id.Name] && fieldOf(x.Struct, SymbolKey(id.Name)) != nil {
+			// registry[KEY] of an object type of [KEY]?: Registry.
+			c.expr(e.Index, nil)
+			m := &syntax.MemberExpr{Pos: e.Pos, X: e.X, Name: SymbolKey(id.Name)}
+			c.Info.IndexMembers[e] = m
+			return c.expr(m, nil)
+		}
 		k := c.expr(e.Index, nil)
 		if lit, ok := e.Index.(*syntax.StringLit); ok {
 			k = KeysOf(lit.Value)

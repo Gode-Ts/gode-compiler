@@ -276,6 +276,23 @@ type godeZod struct {
 	v3 bool
 	// disc is the key of a discriminated union.
 	disc string
+	// lazy is z.lazy's function, which gives the schema when it reads
+	// first (a schema of itself, as a JSON value's).
+	lazy *func() *godeZod
+	got  *godeZod
+}
+
+// godeZLazy is z.lazy(get): the schema get gives, asked when it first
+// reads. get is held where Go sets it once the program's values are
+// made, so get may name the schema it is the value of.
+func godeZLazy(get *func() *godeZod) *godeZod { return &godeZod{kind: "lazy", lazy: get} }
+
+// target is a lazy schema's: nil while its function is not there yet.
+func (s *godeZod) target() *godeZod {
+	if s.got == nil && s.lazy != nil && *s.lazy != nil {
+		s.got = (*s.lazy)()
+	}
+	return s.got
 }
 
 // godeZ3 marks a schema z of zod/v3 made.
@@ -635,6 +652,10 @@ func (s *godeZod) optin() string {
 		return s.inner.optin()
 	case "transform":
 		return "optional"
+	case "lazy":
+		if t := s.target(); t != nil {
+			return t.optin()
+		}
 	case "union":
 		out := ""
 		for _, o := range s.options {
@@ -658,6 +679,9 @@ func (s *godeZod) optout() bool {
 		return s.inner.optout()
 	case "pipe":
 		return s.out.optout()
+	case "lazy":
+		t := s.target()
+		return t != nil && t.optout()
 	case "union":
 		return slices.ContainsFunc(s.options, (*godeZod).optout)
 	}
@@ -767,6 +791,8 @@ func (s *godeZod) typeIssue(iss *[]*godeZIss, expected string, input any) {
 
 func (s *godeZod) parse(v any, iss *[]*godeZIss) any {
 	switch s.kind {
+	case "lazy":
+		return s.target().run(v, iss)
 	case "string":
 		if s.coerce {
 			v = godeZString(v)

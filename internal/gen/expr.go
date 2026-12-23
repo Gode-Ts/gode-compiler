@@ -191,6 +191,10 @@ func (g *gen) expr(e syntax.Expr) string {
 			return g.convert(x, g.typeOf(e.X), t)
 		case "dynamic":
 			return g.asFromUnknown(g.expr(e.X), t)
+		case "globalThis":
+			// The process's one object of the type.
+			g.helper("godeGlobalOf")
+			return "godeGlobalOf[" + strings.TrimPrefix(g.goType(t), "*") + "]()"
 		case "downcast":
 			// user as AppUser: the object's properties, read as t's.
 			xt := g.typeOf(e.X)

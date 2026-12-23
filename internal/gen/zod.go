@@ -283,6 +283,21 @@ func (g *gen) zodCallOf(e *syntax.CallExpr, ci *check.CallInfo) string {
 				out += ".Passthrough()"
 			}
 			return out
+		case "lazy":
+			// The function is set where Go sets values once all are made,
+			// so it may name the schema it gives.
+			slot := fmt.Sprintf("godeZLazyFn%d", len(g.encoders)+1)
+			g.encoders["lazy "+slot] = slot
+			var fn string
+			pre := g.capture(func() { fn = g.expr(e.Args[0]) })
+			if g.fn != nil {
+				g.line("var %s func() *godeZod", slot)
+				g.line("%s", pre)
+				g.line("%s = %s", slot, fn)
+				return fmt.Sprintf("godeZLazy(&%s)", slot)
+			}
+			g.encoderSrc.WriteString(fmt.Sprintf("\nvar %s func() *godeZod\n\nfunc init() {\n%s%s = %s\n}\n", slot, pre, slot, fn))
+			return fmt.Sprintf("godeZLazy(&%s)", slot)
 		case "union":
 			var opts []string
 			for _, el := range e.Args[0].(*syntax.ArrayLit).Elems {

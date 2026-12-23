@@ -1982,6 +1982,16 @@ func godeIndexRef[T any](xs []T, i float64) T {
 	return zero
 }`},
 
+	"godeGlobalOf": {imports: []string{"reflect", "sync"}, code: `
+// godeGlobals are the objects globalThis as T gives: one of each type
+// for the process, which keeps what the program sets on it.
+var godeGlobals sync.Map
+
+func godeGlobalOf[T any]() *T {
+	v, _ := godeGlobals.LoadOrStore(reflect.TypeFor[T](), new(T))
+	return v.(*T)
+}
+`},
 	"godeRecord": {imports: []string{"bytes", "encoding/json", "reflect", "sort", "strconv", "strings", "sync"}, deps: []string{"godeNull"}, code: `
 // godeRecord is a JavaScript object used as a map, Record<string, T>: its
 // keys keep JavaScript's order, array indexes ascending and then the

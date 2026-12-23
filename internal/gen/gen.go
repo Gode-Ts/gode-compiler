@@ -1107,6 +1107,10 @@ func (g *gen) lvalue(e syntax.Expr) string {
 		}
 		return g.expr(e.X) + "." + g.info.Members[e].Field.GoName
 	case *syntax.IndexExpr:
+		if m := g.info.IndexMembers[e]; m != nil {
+			// registry[KEY] = r, of a property keyed by a symbol.
+			return g.lvalue(m)
+		}
 		x := g.expr(e.X)
 		if t := g.info.Types[e.X]; t != nil && t.Kind == check.KRecord {
 			return fmt.Sprintf("(*%s.Slot(%s))", x, g.expr(e.Index))

@@ -1,0 +1,7 @@
+ok {"type":"a","payload":{"n":1,"s":"x","nested":{"list":[1,"two",null,{"deep":[true]}]}}}
+ok {"type":"b","payload":{"bad":[1,{"x":"u"}]}}
+bad payload:invalid_type
+ok {"type":"c","payload":{"f":[1,{"g":{}}],"h":[[[]]]}}
+bad payload:invalid_type
+ok {"type":"e","payload":{"x":[1,{"y":[2,{"z":{"w":"deep"}}]}]}}
+true false true

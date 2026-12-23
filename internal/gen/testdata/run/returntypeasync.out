@@ -1,0 +1,3 @@
+{"allowed":true,"remaining":10} {"allowed":true,"remaining":0} {"allowed":false,"remaining":0}
+FailingStoreError: store unavailable
+{"id":"abab","n":4}

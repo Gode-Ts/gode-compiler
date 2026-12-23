@@ -753,6 +753,7 @@ type Checker struct {
 	// errorOptions is ErrorOptions, made when first used.
 	errorOptions   *Type
 	htmlAttributes *Type
+	globalShapes   map[*Struct]*Type
 	// npmBound are the npm exports bound as module names, by name: module
 	// and export.
 	npmBound map[string]string
@@ -2263,6 +2264,14 @@ func (c *Checker) signature(pos syntax.Pos, name string, params []*syntax.Param,
 		} else {
 			fn.Result = c.resolveType(result.Args[0])
 		}
+	case result.Kind == syntax.TypeName && result.Name == "ReturnType" && len(result.Args) == 1 && c.asyncFuncType(result.Args[0]):
+		// override async consume(...): ReturnType<RateLimiter["consume"]>,
+		// a Promise of what the method resolves to: async, of that.
+		fn.Async = true
+		saved := c.awaitedReturn
+		c.awaitedReturn = true
+		fn.Result = c.resolveType(result)
+		c.awaitedReturn = saved
 	default:
 		if async {
 			c.errorf(result.Pos, "GODE_TYPE_002", "async function %q must return Promise<T>", name)
@@ -2271,6 +2280,15 @@ func (c *Checker) signature(pos syntax.Pos, name string, params []*syntax.Param,
 		fn.Guard = c.guard(fn.Names, result)
 	}
 	return fn
+}
+
+// asyncFuncType reports whether te is the type of an async function, as
+// typeof f or C["method"] of an async f or method.
+func (c *Checker) asyncFuncType(te *syntax.TypeExpr) bool {
+	mark := len(c.diags)
+	t := c.resolveType(te)
+	c.diags = c.diags[:mark]
+	return t.Kind == KFunc && t.Func.Async
 }
 
 // guard reads the result x is T of a type guard with the given
@@ -2611,6 +2629,13 @@ func (c *Checker) moduleVar(v *syntax.VarStmt) {
 			return
 		}
 	}
+	var early *Symbol
+	if v.Type != nil && isZodLazy(v.Value) {
+		// const json: z.ZodType<Json> = z.lazy(() => z.array(json)): the
+		// schema, named in its own function, is there for it.
+		early = &Symbol{Name: v.Name, GoName: goModuleVar(v.Name), Kind: SymModuleVar, Type: c.resolveType(v.Type), Const: v.Const}
+		c.module.syms[v.Name] = early
+	}
 	typ := c.varType(v)
 	mutable := !v.Const || typ.Kind == KArray || typ.Kind == KRecord || typ.Kind == KMap || typ.Kind == KSet || (typ.Kind == KStruct && !typ.Struct.External)
 	if v.Const && typ.Kind == KStruct && typ.Struct.Class != nil && c.immutableInstance(typ.Struct.Class, v.Name) {
@@ -2634,6 +2659,10 @@ func (c *Checker) moduleVar(v *syntax.VarStmt) {
 		mutable = false
 	}
 	sym := &Symbol{Name: v.Name, GoName: goModuleVar(v.Name), Kind: SymModuleVar, Type: typ, Const: v.Const, Mutable: mutable}
+	if early != nil {
+		*early = *sym
+		sym = early
+	}
 	c.module.syms[v.Name] = sym
 	c.Info.Defs[v] = []*Symbol{sym}
 	c.Info.ModuleVars = append(c.Info.ModuleVars, &ModuleVar{Stmt: v, Sym: sym})
@@ -5768,4 +5797,14 @@ func (c *Checker) readsVarType(te *syntax.TypeExpr) bool {
 		}
 	}
 	return false
+}
+
+// isZodLazy reports a call z.lazy(...).
+func isZodLazy(e syntax.Expr) bool {
+	call, ok := e.(*syntax.CallExpr)
+	if !ok {
+		return false
+	}
+	m, ok := call.Fn.(*syntax.MemberExpr)
+	return ok && m.Name == "lazy"
 }

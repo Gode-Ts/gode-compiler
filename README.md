@@ -359,6 +359,11 @@ Generated Go keeps TypeScript semantics where the languages differ:
   global object: the program's variable, which the file declaring it reads
   and sets. An `interface` or `type` there (`interface Window { ... }`, of
   browser code) is a type of the file.
+- `globalThis as typeof globalThis & { [KEY]?: Registry }`, of `KEY` a
+  `Symbol.for(...)` const, as a registry kept on the global object (`const
+  g = globalThis as GlobalWithRegistry; g[KEY] ??= new Map()`): one object
+  of the type for the process, whose `g[KEY]` the program reads and sets,
+  holding the module lock. Two types that name one key are two objects.
 - `{ ...s, x: v }` where `s` is a discriminated union (a name, a
   property path or an index): a copy of the member `s` holds, with
   properties every member requires, of one type, set; it keeps the
@@ -768,7 +773,10 @@ Generated Go keeps TypeScript semantics where the languages differ:
   returns its promise, so it is async: its callers await it.
 - `Awaited<T>` is what `T` settles to: `Awaited<ReturnType<typeof f>>` of
   an async `f` is the type it resolves to, of a `ResultAsync<T, E>` the
-  `Result<T, E>`. `PromiseLike<T>` is a `Promise<T>`, and `TypeError`,
+  `Result<T, E>`. An async function or method may return
+  `ReturnType<typeof f>` or `ReturnType<Limiter["consume"]>` of an async
+  `f` or method, the `Promise` of what it resolves to (an `override async
+  consume(...)` of the method it overrides). `PromiseLike<T>` is a `Promise<T>`, and `TypeError`,
   `RangeError` and `SyntaxError` are `Error` types. An async call passed
 where a function takes a `Promise<T>` or `PromiseLike<T>` is awaited
 first: the function gets what it resolves to.
@@ -1654,7 +1662,11 @@ string[]`, of objects with a literal key, read and narrowed by it, and
 with `z.null()` or `z.undefined()` among its options, `z.union([z.string(),
 z.null(), z.undefined()])`, a `T | null` of the others),
 `discriminatedUnion` (its issue for a key no option has is zod's:
-`invalid_union` with zod 4, `invalid_union_discriminator` with zod 3), `unknown`, `any`, `null`,
+`invalid_union` with zod 4, `invalid_union_discriminator` with zod 3),
+`lazy(() => schema)`, of a schema that names itself (`const json:
+z.ZodType<Json> = z.lazy(() => z.union([z.string(), ..., z.array(json),
+z.record(json)]))`, as a JSON value's, read as it is, and whose type is
+its annotation's), `unknown`, `any`, `null`,
 `undefined`, `preprocess`, the formats `email`, `url`, `uuid`, `guid` and
 `ipv4`, and `z.coerce.string/number/boolean/date` (`date` reads its
 input as `new Date(input)` does). Strings take `min`, `max`,
@@ -1673,6 +1685,11 @@ the refinements after it, and which returns `z.NEVER` then),
 `pipe`, `parse` and `safeParse`. A message is a string or `{ message }`.
 `z.infer`, `z.output` and `z.input` of `typeof Schema` name the types;
 `e instanceof z.ZodError` tells the error apart in a `catch`.
+A schema reads an object the program made (not one `JSON.parse` gave)
+through its JSON, so a non-finite number in it reads as `null` and a
+`Date` in it as its ISO string: `z.number().finite()` on `{ x: Infinity
+}` itself fails as zod's, but nested in an object of a union with
+`z.null()` reads as `null`.
 
 Schemas pass to functions through zod's types, imported by name:
 `ZodType<T>` (or `ZodSchema<T>`) is any schema that reads a `T`,

@@ -363,6 +363,29 @@ func (c *Checker) zodSchemaArg(a syntax.Expr) *Type {
 func (c *Checker) zodFactory(e *syntax.CallExpr, method string) *Type {
 	prim := map[string]*Type{"string": String, "number": Number, "boolean": Bool, "unknown": Unknown, "any": Unknown, "null": Null, "undefined": Null, "int": Number,
 		"email": String, "url": String, "uuid": String, "guid": String, "ipv4": String}
+	if method == "lazy" {
+		// z.lazy(() => schema): the schema's type, which may name the
+		// schema itself (a JSON value of arrays and records of values).
+		if len(e.Args) != 1 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "z.lazy takes a function returning a schema")
+			c.args(e.Args)
+			return Invalid
+		}
+		a, ok := e.Args[0].(*syntax.ArrowFunc)
+		if !ok || len(a.Params) != 0 {
+			c.errorf(e.Args[0].ExprPos(), "GODE_SUBSET_001", "z.lazy needs its function written in place, as z.lazy(() => schema)")
+			c.args(e.Args)
+			return Invalid
+		}
+		ft := c.expr(a, nil)
+		if ft.Kind != KFunc || ft.Func.Result == nil || !IsZodSchema(ft.Func.Result) {
+			if ft.Kind != KInvalid {
+				c.errorf(a.Pos, "GODE_TYPE_002", "z.lazy needs a function returning a schema, got %s", ft)
+			}
+			return Invalid
+		}
+		return ft.Func.Result
+	}
 	if out, ok := prim[method]; ok {
 		c.zodArgs(e, method, 0)
 		kind := method
@@ -1136,6 +1159,11 @@ func (c *Checker) typeQuery(te *syntax.TypeExpr) *Type {
 		}
 	}
 	top := c.topVars[te.Name]
+	if top == nil && te.Name == "globalThis" {
+		// typeof globalThis & { [KEY]?: Registry }: the process's object,
+		// of no properties the program reads but those it adds.
+		return &Type{Kind: KStruct, Struct: &Struct{}}
+	}
 	if top == nil || top.stmt.Value == nil {
 		c.errorf(te.Pos, "GODE_BIND_002", "typeof %s: no variable %s", te.Name, te.Name)
 		return Invalid
