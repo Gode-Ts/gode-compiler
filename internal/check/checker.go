@@ -3900,8 +3900,49 @@ func (c *Checker) assignStmt(s *syntax.AssignStmt) {
 	}
 }
 
+// awaitBranches is e, a ternary, with each branch that is a call of an
+// async function awaited, as returning it from an async function, or
+// handing it on as a promise, awaits it.
+func (c *Checker) awaitBranches(e *syntax.CondExpr) *syntax.CondExpr {
+	branch := func(x syntax.Expr) syntax.Expr {
+		switch b := x.(type) {
+		case *syntax.CondExpr:
+			return c.awaitBranches(b)
+		case *syntax.CallExpr:
+			if c.asyncCallee(b) && !c.maybeSyncCallee(b) {
+				return &syntax.AwaitExpr{Pos: b.Pos, X: b}
+			}
+		}
+		return x
+	}
+	return &syntax.CondExpr{Pos: e.Pos, Cond: e.Cond, Then: branch(e.Then), Else: branch(e.Else)}
+}
+
+// asyncBranches reports a ternary of which a branch is a call of an
+// async function.
+func (c *Checker) asyncBranches(e *syntax.CondExpr) bool {
+	for _, x := range []syntax.Expr{e.Then, e.Else} {
+		switch b := x.(type) {
+		case *syntax.CondExpr:
+			if c.asyncBranches(b) {
+				return true
+			}
+		case *syntax.CallExpr:
+			if c.asyncCallee(b) && !c.maybeSyncCallee(b) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (c *Checker) returnStmt(s *syntax.ReturnStmt) {
 	fn := c.fn
+	if cond, ok := s.Value.(*syntax.CondExpr); ok && fn.async {
+		// return n === 1 ? 1 : compare(id), in an async function: each
+		// branch that is an async call returns what it resolves to.
+		s.Value = c.awaitBranches(cond)
+	}
 	if call, ok := s.Value.(*syntax.CallExpr); ok && fn.async && c.asyncCallee(call) {
 		// return f() of an async f, in an async function, returns what
 		// f resolves to: return await f().

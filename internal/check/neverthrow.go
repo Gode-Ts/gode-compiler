@@ -657,6 +657,15 @@ func (c *Checker) resultAsyncStatic(e *syntax.CallExpr, method string) *Type {
 		t = c.promiseAllAs(call, true)
 		c.Info.Types[call] = t
 	} else {
+		if cond, ok := e.Args[0].(*syntax.CondExpr); ok && c.asyncBranches(cond) {
+			// fromPromise(v === 0 ? insert(r) : update(r, v), f): the
+			// promise of the branch taken, as an async arrow called in
+			// place returns it.
+			pos := cond.Pos
+			e.Args[0] = &syntax.CallExpr{Pos: pos, Fn: &syntax.ArrowFunc{Pos: pos, Async: true, Body: &syntax.Block{Pos: pos, Stmts: []syntax.Stmt{
+				&syntax.ReturnStmt{Pos: pos, Value: c.awaitBranches(cond)},
+			}}}}
+		}
 		if call, ok := e.Args[0].(*syntax.CallExpr); ok {
 			c.promiseOK[call] = true
 		}

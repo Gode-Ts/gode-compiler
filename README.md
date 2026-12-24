@@ -2248,7 +2248,10 @@ of either, the union of the two objects (or `unknown`); `ok(undefined)` is a
 `andThen` callback), `Result<void, never>` there. A `Result<never, E>`,
 of a helper that only fails (`invalidInput(m): Result<never,
 AppError>`), passes as a `Result<T, Error>` of any `T`, and a
-`Result<T, never>` as one of any error. `return r.orElse(() =>
+`Result<T, never>` as one of any error. A ternary with an async call in a
+branch, `return n === 1 ? 1 : compare(id)` in an async function, or
+`ResultAsync.fromPromise(v === 0 ? insert(r) : update(r, v), f)`, awaits
+the branch it takes. `return r.orElse(() =>
 okAsync([]))` of a function returning a `ResultAsync<string[], E>`: the
 callback returns a Result of the value expected, so `[]` is a
 `string[]`.
