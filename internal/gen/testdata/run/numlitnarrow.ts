@@ -4,19 +4,19 @@
 import { err, ok, type Result } from "neverthrow"
 import { z } from "zod"
 
-type PassengerV2 = { aud: "movitaxi-passenger"; contractVersion: 2; distributionId: string; tenantId: string; passengerId: string }
+type PassengerV2 = { aud: "globex-passenger"; contractVersion: 2; distributionId: string; tenantId: string; passengerId: string }
 type PassengerV1 = { sub: string; tenantId: string; passengerId: string; contractVersion?: 1 }
-type DriverV2 = { aud: "movitaxi-driver"; contractVersion: 2; distributionId: string; tenantId: string; driverId: string }
+type DriverV2 = { aud: "globex-driver"; contractVersion: 2; distributionId: string; tenantId: string; driverId: string }
 type DriverV1 = { sub: string; driverId: string; contractVersion?: 1 }
 
 function verifyPassenger(token: string): Result<PassengerV2 | PassengerV1, Error> {
-  if (token === "p2") return ok({ aud: "movitaxi-passenger", contractVersion: 2, distributionId: "movitaxi-cliente", tenantId: "t1", passengerId: "p" })
+  if (token === "p2") return ok({ aud: "globex-passenger", contractVersion: 2, distributionId: "globex-cliente", tenantId: "t1", passengerId: "p" })
   if (token === "p1") return ok({ sub: "s", tenantId: "t1", passengerId: "p" })
   return err(new Error("bad passenger token"))
 }
 
 function verifyDriver(token: string): Result<DriverV2 | DriverV1, Error> {
-  if (token === "d2") return ok({ aud: "movitaxi-driver", contractVersion: 2, distributionId: "movitaxi-conductor", tenantId: "t2", driverId: "d" })
+  if (token === "d2") return ok({ aud: "globex-driver", contractVersion: 2, distributionId: "globex-conductor", tenantId: "t2", driverId: "d" })
   if (token === "d1") return ok({ sub: "s", driverId: "d" })
   return err(new Error("bad driver token"))
 }
@@ -55,5 +55,5 @@ function describe(input: unknown): string {
 
 export function main(): void {
   mainTypes()
-  console.log(describe({ contractVersion: 2, distributionId: "apex-cliente", tenantId: "t9" }), describe({ sub: "s" }), describe(3))
+  console.log(describe({ contractVersion: 2, distributionId: "acme-cliente", tenantId: "t9" }), describe({ sub: "s" }), describe(3))
 }

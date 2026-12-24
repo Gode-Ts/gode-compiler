@@ -45,6 +45,6 @@ function describe(options: ModuleOptions): string {
 
 export async function main(): Promise<void> {
   const all = [...driverApis, ...fleetApis]
-  console.log(describe({ id: "movitaxi", apis: [...driverApis, ...fleetApis] }), all.length, driverApis[1].name)
+  console.log(describe({ id: "globex", apis: [...driverApis, ...fleetApis] }), all.length, driverApis[1].name)
   console.log(await AcceptApi.handle("x"), await ListApi.handle("y"))
 }

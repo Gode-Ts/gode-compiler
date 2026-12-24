@@ -1,8 +1,8 @@
 {"ALERT_DB":"postgres://a"}
 "ALERT_DB: Required"
-{"MOVITAXI_DB":"postgres://m","MAPS_KEY":"abcd","RIDES_LIMIT":9}
+{"GLOBEX_DB":"postgres://m","MAPS_KEY":"abcd","RIDES_LIMIT":9}
 "MAPS_KEY: String must contain at least 3 character(s)"
-{"MOVITAXI_DB":"postgres://m","MAPS_KEY":"abcd","RIDES_LIMIT":5}
+{"GLOBEX_DB":"postgres://m","MAPS_KEY":"abcd","RIDES_LIMIT":5}
 {"DB":42,"EXTRA":"e"}
-{"MOVITAXI_DB":"postgres://m","MAPS_KEY":"abcd","RIDES_LIMIT":2}
+{"GLOBEX_DB":"postgres://m","MAPS_KEY":"abcd","RIDES_LIMIT":2}
 "String must contain at least 1 character(s)"

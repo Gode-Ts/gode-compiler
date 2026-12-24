@@ -20,8 +20,8 @@ class Relay {
 
 export function main(): void {
   const consumers = {
-    apex: new Consumer("apex"),
-    movitaxi: new Consumer("movitaxi"),
+    acme: new Consumer("acme"),
+    globex: new Consumer("globex"),
   } as const;
   const relay = new Relay(consumers);
   console.log(relay.run("ride.created").join("\n"));

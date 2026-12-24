@@ -9,7 +9,7 @@ export async function main(): Promise<void> {
     console.log(JSON.stringify(normalizeQuery(s)), k.length, JSON.stringify(s.normalize("NFKC").toLocaleUpperCase("es")))
   }
   console.log("İstanbul".toLocaleLowerCase("en-US").length, "ß".toLocaleUpperCase("de"))
-  for (const w of ["ΟΔΥΣΣΕΥΣ", "ΣΑΣ ΣΟΦΟΣ.", "Σ", "AΣ'", "ﬀ straße ǅ", "ŉ ΐ ᾳ", "Ꞔ Ꟁꟁ 𐲀 𞤀", "MOVITAXI Ñandú"]) {
+  for (const w of ["ΟΔΥΣΣΕΥΣ", "ΣΑΣ ΣΟΦΟΣ.", "Σ", "AΣ'", "ﬀ straße ǅ", "ŉ ΐ ᾳ", "Ꞔ Ꟁꟁ 𐲀 𞤀", "GLOBEX Ñandú"]) {
     console.log(w.toLowerCase(), w.toUpperCase(), w.toLowerCase().length, w.toUpperCase().length)
   }
 }

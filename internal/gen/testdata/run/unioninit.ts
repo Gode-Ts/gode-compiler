@@ -6,7 +6,7 @@ import { z } from "zod"
 const nonEmpty = z.string().trim().min(1)
 const exactApiSchema = z.object({ mode: z.literal("exact"), url: z.string().url() }).strict()
 const blockedApiSchema = z.object({ mode: z.literal("blocked"), blocker: nonEmpty }).strict()
-const localPassengerApiSchema = z.object({ mode: z.literal("local"), tenantKey: z.enum(["movitaxi-local", "apex-local"]), url: z.string() }).strict()
+const localPassengerApiSchema = z.object({ mode: z.literal("local"), tenantKey: z.enum(["globex-local", "acme-local"]), url: z.string() }).strict()
 const localDriverApiSchema = z.object({ mode: z.literal("local"), tenantBinding: z.literal("backend-derived"), url: z.string() }).strict()
 const localApiSchema = z.union([localPassengerApiSchema, localDriverApiSchema])
 const fixedTenantApiSchema = z.discriminatedUnion("mode", [
@@ -28,7 +28,7 @@ function parseDistribution(input: Distribution): Distribution {
 
 const catalog = [
   parseDistribution({ id: "driver", profiles: { preview: { api: { mode: "exact", url: "https://a.example" }, name: "p" }, local: { api: { mode: "local", tenantBinding: "backend-derived", url: "http://x" }, name: "l" } } }),
-  parseDistribution({ id: "passenger", profiles: { prod: { api: { mode: "exact", url: "https://b.example", tenantId: "t1" }, name: "p" }, blocked: { api: { mode: "blocked", blocker: "no" }, name: "b" }, local: { api: { mode: "local", tenantKey: "movitaxi-local", url: "http://y" }, name: "l" } } }),
+  parseDistribution({ id: "passenger", profiles: { prod: { api: { mode: "exact", url: "https://b.example", tenantId: "t1" }, name: "p" }, blocked: { api: { mode: "blocked", blocker: "no" }, name: "b" }, local: { api: { mode: "local", tenantKey: "globex-local", url: "http://y" }, name: "l" } } }),
 ] as const satisfies readonly Distribution[]
 
 function owner(tenantId: string): string {

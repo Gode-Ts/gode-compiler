@@ -858,7 +858,7 @@ func (g *gen) interfaceFromAny(st *check.Struct) string {
 			if ci.Struct == nil || ci.Implements(st) || slices.Contains(impls, ci) {
 				continue
 			}
-			// client as unknown as MovitaxiOutboxClient, of a class no
+			// client as unknown as OutboxClient, of a class no
 			// implements names that has the port's methods: the port's
 			// value Go makes of the instance.
 			from := &check.Type{Kind: check.KStruct, Struct: ci.Struct}
@@ -866,7 +866,7 @@ func (g *gen) interfaceFromAny(st *check.Struct) string {
 			case check.AdaptsTo(from, port):
 				cases = append(cases, fmt.Sprintf("case *%s:\nreturn %s(x)", ci.GoName, g.adaptClass(from, port)))
 			case check.LooseAdaptsTo(from, port):
-				// input.transaction as MovitaxiProjectionTransaction, of a
+				// input.transaction as ProjectionTransaction, of a
 				// Prisma client: its looser types read through their data.
 				cases = append(cases, fmt.Sprintf("case *%s:\nreturn %s(x)", ci.GoName, g.adaptLoose(from, port)))
 			}

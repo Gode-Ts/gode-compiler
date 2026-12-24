@@ -33,17 +33,17 @@ function contractFor(config: PersistenceOptions, input: unknown): string {
 
 export async function main(): Promise<void> {
   const alert: PersistenceOptions = { databaseUrlEnvVar: "ALERT_DB", envSchema: z.object({}) }
-  const movitaxi: PersistenceOptions = {
-    databaseUrlEnvVar: "MOVITAXI_DB",
+  const globex: PersistenceOptions = {
+    databaseUrlEnvVar: "GLOBEX_DB",
     envSchema: z.object({ MAPS_KEY: z.string().min(3), RIDES_LIMIT: z.coerce.number().default(5) }),
   }
   console.log(JSON.stringify(readEnv(alert, { ALERT_DB: "postgres://a", OTHER: "x" })))
   console.log(JSON.stringify(readEnv(alert, {})))
-  console.log(JSON.stringify(readEnv(movitaxi, { MOVITAXI_DB: "postgres://m", MAPS_KEY: "abcd", RIDES_LIMIT: "9" })))
-  console.log(JSON.stringify(readEnv(movitaxi, { MOVITAXI_DB: "postgres://m", MAPS_KEY: "ab" })))
-  console.log(JSON.stringify(readEnv(movitaxi, { MOVITAXI_DB: "postgres://m", MAPS_KEY: "abcd" })))
+  console.log(JSON.stringify(readEnv(globex, { GLOBEX_DB: "postgres://m", MAPS_KEY: "abcd", RIDES_LIMIT: "9" })))
+  console.log(JSON.stringify(readEnv(globex, { GLOBEX_DB: "postgres://m", MAPS_KEY: "ab" })))
+  console.log(JSON.stringify(readEnv(globex, { GLOBEX_DB: "postgres://m", MAPS_KEY: "abcd" })))
   const override: PersistenceOptions = { databaseUrlEnvVar: "DB", envSchema: z.object({ EXTRA: z.string(), DB: z.coerce.number() }) }
   console.log(JSON.stringify(readEnv(override, { DB: "42", EXTRA: "e" })))
-  console.log(contractFor(movitaxi, { MOVITAXI_DB: "postgres://m", MAPS_KEY: "abcd", RIDES_LIMIT: 2 }))
+  console.log(contractFor(globex, { GLOBEX_DB: "postgres://m", MAPS_KEY: "abcd", RIDES_LIMIT: 2 }))
   console.log(contractFor(alert, { ALERT_DB: "" }))
 }

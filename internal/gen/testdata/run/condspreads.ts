@@ -24,7 +24,7 @@ function respond(distributionId: string | null, tenantId: string): string {
 }
 
 export function main(): void {
-  console.log(respond("movitaxi-cliente", "t1"), respond(null, "t2"))
+  console.log(respond("globex-cliente", "t1"), respond(null, "t2"))
   const a = binding({ id: "a", tags: [] })
   const b = binding({ id: "b", source: "billing", retry: { attempts: 3 }, tags: ["x", "y"] })
   console.log(JSON.stringify(a), a.source === undefined, a.tags.length)

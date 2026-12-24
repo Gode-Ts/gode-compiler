@@ -36,7 +36,7 @@ func (c *Checker) assertExpr(e *syntax.AssertExpr, expected *Type) *Type {
 		}
 		if lit, ok := e.X.(*syntax.ArrayLit); ok && expected == nil {
 			if row := c.constRows(lit); row != nil {
-				// [["movitaxi-cliente", a], ["apex-cliente", b]] as const:
+				// [["globex-cliente", a], ["acme-cliente", b]] as const:
 				// an array of tuples, which for (const [id, tenant] of ...)
 				// reads each part of, as TypeScript reads readonly tuples.
 				return c.expr(e.X, ArrayOf(row))
@@ -370,7 +370,7 @@ func (c *Checker) constRows(lit *syntax.ArrayLit) *Type {
 		for i, x := range el.(*syntax.ArrayLit).Elems {
 			t := NonNull(c.expr(x, nil))
 			if t.Kind == KString {
-				// "apex-cliente" in each row: one of the literals, as
+				// "acme-cliente" in each row: one of the literals, as
 				// TypeScript reads as const; any string once one is not.
 				if s, ok := x.(*syntax.StringLit); ok && (places[i] == nil || lits[i] != nil) {
 					if !slices.Contains(lits[i], s.Value) {

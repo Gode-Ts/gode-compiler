@@ -1,4 +1,4 @@
-// What a contract's claims parse does (Movitaxi's mobile auth): a
+// What a contract's claims parse does (a mobile app's auth): a
 // Result of one member returned as a Result of the union, one of a plain
 // object copied as the member of the intersection it is, a generic
 // function whose constraint has an optional property its type argument

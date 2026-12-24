@@ -25,7 +25,7 @@ function store(e: Envelope): string {
 }
 
 export function main(): void {
-  const event: Event = { id: "e1", data: { audience: { brandId: "apex" }, payload: [1, 2] } }
+  const event: Event = { id: "e1", data: { audience: { brandId: "acme" }, payload: [1, 2] } }
   console.log(store(event))
   const env: Envelope = event
   console.log(env.data === null ? "none" : String(env.data["payload"] !== undefined))

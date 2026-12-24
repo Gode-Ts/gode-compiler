@@ -368,7 +368,7 @@ Generated Go keeps TypeScript semantics where the languages differ:
   extends Tx`) holds the other's methods too.
 - `client as unknown as Port`, which TypeScript does not check, also
   makes the port's value of a port of looser types than the class's, as
-  Movitaxi's adapters declare Prisma's (`create(input: { data:
+  an app's adapters may declare Prisma's (`create(input: { data:
   Record<string, unknown> }): Promise<OutboxRow>` of a delegate whose
   `create` takes `{ data: IntegrationEventOutboxCreateInput }`): each
   argument and result whose types differ is read through its data (its
@@ -378,12 +378,12 @@ Generated Go keeps TypeScript semantics where the languages differ:
   pass gets none (`$queryRaw(query, ...values)` of a port's
   `$queryRaw(query)`). So does `transaction as Port` of an `unknown` that
   holds such an instance (`input.transaction as
-  MovitaxiProjectionTransaction`), a port of methods or of properties
+  ProjectionTransaction`), a port of methods or of properties
   holding them, and of one whose class does not name a port read back
   from an `unknown`, the value keeps the instance. As with `as`, the
   copies hold the properties the types name, and a property both optional
   and nullable is written without its `null`.
-- An object of instances, `{ apex: new Consumer(...), movitaxi: new
+- An object of instances, `{ acme: new Consumer(...), globex: new
   Consumer(...) } as const`, passes as a `Record<string, Port>` of a port
   their class implements, or one they pass as by their shape: each the
   port's value of its instance.
@@ -1039,8 +1039,8 @@ first: the function gets what it resolves to.
   types `as const` is a tuple (not one of object literals of data only, a
   catalog, which is an array of one type of them, as without `as const`, nor
   one of classes): `new Map(users.map((u) => [u.id, u] as
-  const))`. One of rows, array literals of one length (`[["movitaxi-cliente",
-  a], ["apex-cliente", b]] as const`), is an array of tuples, each place
+  const))`. One of rows, array literals of one length (`[["globex-cliente",
+  a], ["acme-cliente", b]] as const`), is an array of tuples, each place
   of the type its elements share (the literals, when all are, as a
   `z.enum`'s members), which `for (const [id, tenant] of ...)` reads.
 - An array literal of elements of different primitive types, or of

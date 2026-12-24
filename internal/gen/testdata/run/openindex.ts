@@ -12,11 +12,11 @@ export interface EventData<TPayload = unknown> {
 }
 
 function parse(input: { brandId: string }): EventData {
-  return { audience: { brandId: input.brandId, productId: "movitaxi" }, payload: { n: 1 } }
+  return { audience: { brandId: input.brandId, productId: "globex" }, payload: { n: 1 } }
 }
 
 export function main(): void {
-  const data = parse({ brandId: "apex" })
+  const data = parse({ brandId: "acme" })
   const { brandId } = data.audience
   console.log(brandId, data.audience.productId, JSON.stringify(data))
 }

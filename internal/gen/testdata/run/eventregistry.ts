@@ -38,7 +38,7 @@ const definitions = {
   rideRequested: { description: "A ride", owner: "dispatch", topic: "ride-events", type: "ride.requested.v1", version: 1 },
 } as const
 
-export const events = defineEvents({ events: definitions, moduleId: "movitaxi" })
+export const events = defineEvents({ events: definitions, moduleId: "globex" })
 
 export function main(): void {
   console.log(events.moduleId, events.list().map((e) => e.key + ":" + e.topic).join(","))

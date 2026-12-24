@@ -1,7 +1,7 @@
 import { z } from "zod"
 
 export const TOKEN_TYPE = "mobile-access" as const
-const ISSUER = "movitaxi"
+const ISSUER = "globex"
 const DEFAULTS: { currency: string; tip: number } = { currency: "UYU", tip: 0 }
 
 const claimsSchema = z.object({
@@ -23,11 +23,11 @@ function show(s: Settings): string {
 }
 
 export async function main(): Promise<void> {
-  const r = claimsSchema.safeParse({ typ: "mobile-access", iss: "movitaxi", exp: 5 })
+  const r = claimsSchema.safeParse({ typ: "mobile-access", iss: "globex", exp: 5 })
   if (r.success) {
     const c: Claims = r.data
     console.log(c.typ, c.iss, c.exp)
   }
-  console.log(claimsSchema.safeParse({ typ: "x", iss: "movitaxi", exp: 5 }).success)
+  console.log(claimsSchema.safeParse({ typ: "x", iss: "globex", exp: 5 }).success)
   console.log(show(settings("t1", null)), show(settings("t2", { tenantId: "t2", currency: "USD", tip: 5 })))
 }

@@ -1003,7 +1003,7 @@ func RecordFields(st *Struct, elem *Type) bool {
 			return false
 		}
 		if !Assignable(f.Type, elem) && !(classOf(f.Type) != nil && AdaptsTo(f.Type, NonNull(elem))) {
-			// { apex: new Consumer(...) } as a Record of a port: each
+			// { acme: new Consumer(...) } as a Record of a port: each
 			// instance passes as the port by its shape.
 			return false
 		}

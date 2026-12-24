@@ -31,10 +31,10 @@ class Consumer<TTransaction = unknown> {
 export function main(): void {
   const unitOfWork = new TxUnitOfWork<Tx>(() => new Tx("tx1"));
   const consumers = {
-    apex: new Consumer({ brandId: "apex", unitOfWork }),
-    movitaxi: new Consumer({ brandId: "movitaxi", unitOfWork }),
+    acme: new Consumer({ brandId: "acme", unitOfWork }),
+    globex: new Consumer({ brandId: "globex", unitOfWork }),
   } as const;
-  for (const c of [consumers.apex, consumers.movitaxi]) {
+  for (const c of [consumers.acme, consumers.globex]) {
     console.log(c.consume("ride.created", (tx) => tx.query("select 1")));
   }
 }

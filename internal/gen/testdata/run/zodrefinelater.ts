@@ -1,6 +1,6 @@
 import { z } from "zod"
 
-export const brandSchema = z.enum(["movitaxi", "apex"])
+export const brandSchema = z.enum(["globex", "acme"])
 export type Brand = z.infer<typeof brandSchema>
 
 function isPrivate(hostname: string): boolean {
@@ -20,6 +20,6 @@ export const configSchema = z.object({ brand: brandSchema, url: localUrlSchema }
 export type Config = z.infer<typeof configSchema>
 
 export async function main(): Promise<void> {
-  const c: Config = { brand: "apex", url: "printer.local" }
+  const c: Config = { brand: "acme", url: "printer.local" }
   console.log(configSchema.safeParse(c).success, localUrlSchema.safeParse("example.com").success)
 }

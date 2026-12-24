@@ -2,10 +2,10 @@
 // string. constrowsenum.out is Node's.
 import { z } from "zod"
 
-const distributionIdSchema = z.enum(["movitaxi-conductor", "movitaxi-cliente", "apex-cliente"])
+const distributionIdSchema = z.enum(["globex-conductor", "globex-cliente", "acme-cliente"])
 type DistributionId = z.infer<typeof distributionIdSchema>
 
-function bind(input: { distributionId: Extract<DistributionId, "movitaxi-cliente" | "apex-cliente">; tenantId: string }): string {
+function bind(input: { distributionId: Extract<DistributionId, "globex-cliente" | "acme-cliente">; tenantId: string }): string {
   return input.distributionId + "@" + input.tenantId
 }
 
@@ -13,8 +13,8 @@ export function main(): void {
   const a = "t-1"
   const b = "t-2"
   for (const [distributionId, candidate] of [
-    ["movitaxi-cliente", a],
-    ["apex-cliente", b],
+    ["globex-cliente", a],
+    ["acme-cliente", b],
   ] as const) {
     console.log(bind({ distributionId, tenantId: candidate }))
   }
