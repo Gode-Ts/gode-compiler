@@ -962,7 +962,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
   (`exec: <T>(fn: (ctx: Ctx) => Promise<T>) => Promise<T>`) is called as
   a generic function is, with `T` inferred from each call, and a generic
   alias of a function, an object or an intersection type
-  (`ContextResolver<TCtx>`) infers its arguments from what is passed.
+  (`ContextResolver<TCtx>`) infers its arguments from what is passed, as
+  does an alias of another generic type (`type DeadLetterSqlDialect<TSql>
+  = ZentraSqlDialect<TSql>`).
 - `typeof o.v === "number"` narrows a property or a Record key of a union
   of primitives, and its negation narrows to the one other member, until
   the path is assigned. `typeof` of a value that may be missing is

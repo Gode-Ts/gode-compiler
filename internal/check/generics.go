@@ -683,9 +683,11 @@ func (c *Checker) inferGeneric(pos syntax.Pos, te *syntax.TypeExpr, t *Type, bin
 		return
 	}
 	// An alias of an object type, of a function type (ContextResolver<TCtx>
-	// of (formData) => Promise<Ctx<TCtx>>) or of an intersection: as the
-	// type it stands for.
-	expands := decl != nil && (decl.Kind == syntax.TypeObject && t.Kind == KStruct || decl.Kind == syntax.TypeFunc && t.Kind == KFunc || decl.Kind == syntax.TypeIntersection && t.Kind == KStruct)
+	// of (formData) => Promise<Ctx<TCtx>>), of an intersection, or of
+	// another generic type (type DeadLetterSqlDialect<TSql> =
+	// ZentraSqlDialect<TSql>): as the type it stands for.
+	expands := decl != nil && (decl.Kind == syntax.TypeObject && t.Kind == KStruct || decl.Kind == syntax.TypeFunc && t.Kind == KFunc || decl.Kind == syntax.TypeIntersection && t.Kind == KStruct ||
+		decl.Kind == syntax.TypeName && len(decl.Args) > 0 && decl.Name != te.Name)
 	if !expands || nt.decl.Handle || c.inferDepth > 8 {
 		return
 	}
