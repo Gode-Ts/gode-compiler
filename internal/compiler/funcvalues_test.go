@@ -3,6 +3,7 @@ package compiler_test
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -233,6 +234,41 @@ func TestProcessSignal(t *testing.T) {
 		t.Fatalf("the program ended of the signal: %v\n%s", err, rest)
 	}
 	if got := string(rest); got != "got SIGTERM\nstopped 0\n" {
+		t.Errorf("output %q", got)
+	}
+}
+
+// TestProgramExit: a program of no main, as a job, whose module starts
+// its work and sets process.exitCode: GodeProgramExit waits for the timers
+// and the async work it left, and gives the code, as Node exits with.
+func TestProgramExit(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a Go program")
+	}
+	result := compileFiles(t, map[string]string{"main.ts": `async function work(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  console.log("work done")
+  process.exitCode = 3
+}
+
+function start(): void {
+  console.log("module ran")
+  void work()
+  setTimeout(() => console.log("timer fired"), 60)
+}
+
+start()
+`})
+	if result.Diagnostics.HasErrors() {
+		t.Fatal(result.Diagnostics.String())
+	}
+	bin := buildProgramMain(t, t.TempDir(), result, "package main\n\nimport \"os\"\n\nfunc main() { os.Exit(GodeProgramExit()) }\n")
+	out, err := exec.Command(bin).CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 3 {
+		t.Fatalf("exit: %v\n%s", err, out)
+	}
+	if got := string(out); got != "module ran\nwork done\ntimer fired\n" {
 		t.Errorf("output %q", got)
 	}
 }

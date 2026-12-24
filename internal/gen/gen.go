@@ -9,6 +9,7 @@ package gen
 import (
 	"fmt"
 	"go/format"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -324,6 +325,9 @@ func Generate(files []*syntax.File, info *check.Info, opts Options) (string, err
 	file.WriteString(body.String())
 	file.WriteString(encoderSrc)
 	file.WriteString(helperSrc)
+	if opts.Package == "main" {
+		file.WriteString(g.programExit(files))
+	}
 	src, err := format.Source([]byte(file.String()))
 	if err != nil {
 		return file.String(), fmt.Errorf("generated Go does not parse: %w", err)
@@ -899,6 +903,45 @@ func (g *gen) localVar(v *syntax.VarStmt, simple bool) {
 	}
 }
 
+// programExit is GodeProgramExit, which a program's main calls once its
+// package is initialized, as Node ends a program whose module has run: it
+// waits for the timers and the async work still pending, and gives the
+// code to exit with, process.exitCode's.
+func (g *gen) programExit(files []*syntax.File) string {
+	var b strings.Builder
+	b.WriteString("\n// GodeProgramExit waits for the program's pending timers and async\n// work, as Node does before it ends, and gives process.exitCode.\nfunc GodeProgramExit() int {\n")
+	if g.helpers["godeTimers"] {
+		b.WriteString("godeTimersWait()\n")
+	}
+	if name := processVar(files, g.info); name != "" {
+		fmt.Fprintf(&b, "if code := %s.ExitCode; code != nil {\nreturn int(*code)\n}\n", name)
+	}
+	b.WriteString("return 0\n}\n")
+	return b.String()
+}
+
+// processVar is the Go name of Node's process, of the program that reads
+// it, or "".
+func processVar(files []*syntax.File, info *check.Info) string {
+	for _, f := range files {
+		if filepath.Base(f.Path) != check.ProcessFile {
+			continue
+		}
+		for _, st := range f.Stmts {
+			v, ok := st.(*syntax.VarStmt)
+			if !ok {
+				continue
+			}
+			for _, sym := range info.Defs[v] {
+				if sym.Name == "process" {
+					return sym.GoName
+				}
+			}
+		}
+	}
+	return ""
+}
+
 // tupleOf is the type a destructured value is read as: the declared one,
 // or the value's.
 func (g *gen) tupleOf(v *syntax.VarStmt) *check.Type {
@@ -912,6 +955,12 @@ func (g *gen) markUnused(sym *check.Symbol) {
 }
 
 func (g *gen) exprStmt(e syntax.Expr) {
+	if aw, ok := e.(*syntax.AwaitExpr); ok && g.info.AwaitPromises[aw] {
+		if v := g.awaitPromise(aw); v != "" {
+			g.line("_ = %s", v)
+		}
+		return
+	}
 	if aw, ok := e.(*syntax.AwaitExpr); ok {
 		e = aw.X
 	}

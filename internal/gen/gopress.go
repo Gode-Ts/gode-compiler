@@ -20,6 +20,10 @@ func (g *gen) libType(t *check.Type) string {
 	if strings.HasPrefix(t.Lib, "zod") {
 		return g.zodType(t)
 	}
+	if t.Lib == check.LibPromise {
+		g.helper("godePromise")
+		return "*godePromise[" + g.promiseElem(t.Elem) + "]"
+	}
 	if t.Lib == check.LibNodeHash {
 		g.helper("godeHash")
 		return "*godeHash"

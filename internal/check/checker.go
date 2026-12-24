@@ -316,7 +316,13 @@ type Info struct {
 	// PromiseAll describes await Promise.all(...) read as an array, and
 	// Sleeps await new Promise((r) => setTimeout(r, ms)), by ms.
 	PromiseAll map[*syntax.CallExpr]*PromiseAllInfo
-	Sleeps     map[*syntax.NewExpr]syntax.Expr
+	// NewPromises are new Promise(executor) kept as values, of the type
+	// each resolves to; AwaitPromises the awaits of such a promise;
+	// PromiseRaces await Promise.race([...]).
+	NewPromises   map[*syntax.NewExpr]*Type
+	AwaitPromises map[*syntax.AwaitExpr]bool
+	PromiseRaces  map[*syntax.CallExpr]*PromiseRaceInfo
+	Sleeps        map[*syntax.NewExpr]syntax.Expr
 	// UsesTimers is set when the program calls setTimeout or setInterval:
 	// its main waits for them, as Node does.
 	UsesTimers bool
@@ -935,6 +941,9 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 			Arrows:            map[*syntax.ArrowFunc]*ArrowInfo{},
 			Parallel:          map[*syntax.VarStmt]bool{},
 			PromiseAll:        map[*syntax.CallExpr]*PromiseAllInfo{},
+			NewPromises:       map[*syntax.NewExpr]*Type{},
+			AwaitPromises:     map[*syntax.AwaitExpr]bool{},
+			PromiseRaces:      map[*syntax.CallExpr]*PromiseRaceInfo{},
 			Sleeps:            map[*syntax.NewExpr]syntax.Expr{},
 			BoxedAssign:       map[*syntax.AssignStmt]bool{},
 			Labels:            map[*syntax.LabeledStmt]LabelUse{},
@@ -3533,6 +3542,26 @@ func (c *Checker) parallelVar(v *syntax.VarStmt) {
 func isPromiseAllSettled(fn syntax.Expr) bool {
 	m, ok := fn.(*syntax.MemberExpr)
 	if !ok || m.Name != "allSettled" {
+		return false
+	}
+	id, ok := m.X.(*syntax.Ident)
+	return ok && id.Name == "Promise"
+}
+
+// isPromiseResolve reports whether fn is Promise.resolve.
+func isPromiseResolve(fn syntax.Expr) bool {
+	m, ok := fn.(*syntax.MemberExpr)
+	if !ok || m.Name != "resolve" {
+		return false
+	}
+	id, ok := m.X.(*syntax.Ident)
+	return ok && id.Name == "Promise"
+}
+
+// isPromiseRace reports whether fn is Promise.race.
+func isPromiseRace(fn syntax.Expr) bool {
+	m, ok := fn.(*syntax.MemberExpr)
+	if !ok || m.Name != "race" {
 		return false
 	}
 	id, ok := m.X.(*syntax.Ident)

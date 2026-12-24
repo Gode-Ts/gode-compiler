@@ -16,6 +16,9 @@ func (g *gen) call(e *syntax.CallExpr) string {
 	if pa := g.info.PromiseAll[e]; pa != nil {
 		return g.promiseAll(pa)
 	}
+	if pr := g.info.PromiseRaces[e]; pr != nil {
+		return g.promiseRace(pr)
+	}
 	if g.info.ErrorSupers[e] {
 		// super(message) of a class that extends Error.
 		msg := `""`

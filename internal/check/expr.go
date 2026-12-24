@@ -334,6 +334,9 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 			c.want(e.Args[0], c.expr(e.Args[0], Number), Number)
 			return ArrayOf(elem)
 		}
+		if e.Name == "Promise" && c.classes["Promise"] == nil {
+			return c.newPromise(e)
+		}
 		if len(e.TypeArgs) > 0 {
 			c.errorf(e.Pos, "GODE_TYPE_002", "type arguments are only supported on generic classes of npm packages")
 		}
@@ -402,6 +405,12 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 			}
 			return c.promiseAllSettled(call)
 		}
+		if ok && isPromiseRace(call.Fn) {
+			if c.fn == nil || !c.fn.async {
+				c.errorf(e.Pos, "GODE_SUBSET_001", "await is only valid inside async functions")
+			}
+			return c.promiseRace(call)
+		}
 		if ok {
 			if m, isMember := call.Fn.(*syntax.MemberExpr); isMember && m.Name == "resolve" {
 				if id, isIdent := m.X.(*syntax.Ident); isIdent && id.Name == "Promise" {
@@ -419,6 +428,9 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 			t := c.expr(e.X, expected)
 			if IsResultAsync(t) {
 				return ResultOf(ResultValue(t), ResultError(t))
+			}
+			if IsPromiseValue(t) {
+				return c.awaitPromise(e, t)
 			}
 			return t
 		}
@@ -581,6 +593,12 @@ func (c *Checker) unify(pos syntax.Pos, a, b, expected *Type) *Type {
 		return b
 	case isNeverT(b):
 		return a
+	case a.Kind == KUnknown && len(a.Members) == 0 && b.Kind != KVoid:
+		// f ? f(input) : input, of an input of unknown: unknown, which
+		// holds the other branch's value too.
+		return a
+	case b.Kind == KUnknown && len(b.Members) == 0 && a.Kind != KVoid:
+		return b
 	case a.Kind == KOneOf && Assignable(b, a):
 		// c ? token : "-", of a string | symbol: the union.
 		return a

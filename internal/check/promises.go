@@ -204,6 +204,40 @@ func (c *Checker) awaitBody(e *syntax.ArrowFunc, always bool) {
 			e.Async = true
 			e.Expr = &syntax.AwaitExpr{Pos: body.Pos, X: body}
 		}
+	case *syntax.CondExpr:
+		// () => options.cleanup?.(input): the call awaited, where there
+		// is a function.
+		if cond, call := c.optionalAsyncCall(body); call != nil && (e.Async || always) {
+			e.Async, e.Expr = true, nil
+			e.Body = optionalAwait(cond, call, nil)
+		}
+	case *syntax.BinaryExpr:
+		// () => f() ?? Promise.resolve(), also of f?.(input): the call
+		// awaited, or, of no function, what Promise.resolve gives.
+		res, isRes := body.Y.(*syntax.CallExpr)
+		if body.Op != "??" || !isRes || !isPromiseResolve(res.Fn) || len(res.Args) > 1 || !(e.Async || always) {
+			break
+		}
+		var other syntax.Expr
+		if len(res.Args) == 1 {
+			other = res.Args[0]
+		}
+		if call, ok := body.X.(*syntax.CallExpr); ok && c.asyncCallee(call) {
+			e.Async = true
+			if other == nil {
+				e.Expr = &syntax.AwaitExpr{Pos: call.Pos, X: call}
+				break
+			}
+			body.X = &syntax.AwaitExpr{Pos: call.Pos, X: call}
+			body.Y = other
+			break
+		}
+		if cx, ok := body.X.(*syntax.CondExpr); ok {
+			if cond, call := c.optionalAsyncCall(cx); call != nil {
+				e.Async, e.Expr = true, nil
+				e.Body = optionalAwait(cond, call, other)
+			}
+		}
 	case *syntax.NewExpr:
 		if !e.Async && body.Name == "Promise" && sleepMs(body) != nil {
 			e.Async = true
@@ -211,6 +245,36 @@ func (c *Checker) awaitBody(e *syntax.ArrowFunc, always bool) {
 			e.Body = sleepBody(body)
 		}
 	}
+}
+
+// optionalAsyncCall reads x, the a?.b(...) of an async b, as the parser
+// writes it, a != null ? a.b(...) : undefined: the test and the call.
+func (c *Checker) optionalAsyncCall(x *syntax.CondExpr) (syntax.Expr, *syntax.CallExpr) {
+	call, ok := x.Then.(*syntax.CallExpr)
+	if lit, isNull := x.Else.(*syntax.NullLit); !ok || !isNull || !lit.Undefined || !c.asyncCallee(call) {
+		return nil, nil
+	}
+	return x.Cond, call
+}
+
+// optionalAwait is the body of an async arrow that awaits call where
+// cond holds: { if (cond) return await call }, or, of other, the value
+// of no call or of a call that gives null, { if (cond) return (await
+// call) ?? other; return other }.
+func optionalAwait(cond syntax.Expr, call *syntax.CallExpr, other syntax.Expr) *syntax.Block {
+	pos := call.Pos
+	var awaited syntax.Expr = &syntax.AwaitExpr{Pos: pos, X: call}
+	if other != nil {
+		awaited = &syntax.BinaryExpr{Pos: pos, Op: "??", X: awaited, Y: other}
+	}
+	ifs := &syntax.IfStmt{Pos: pos, Cond: cond, Then: &syntax.Block{Pos: pos, Stmts: []syntax.Stmt{
+		&syntax.ReturnStmt{Pos: pos, Value: awaited, Body: true},
+	}}}
+	b := &syntax.Block{Pos: pos, Stmts: []syntax.Stmt{ifs}}
+	if other != nil {
+		b.Stmts = append(b.Stmts, &syntax.ReturnStmt{Pos: pos, Value: other, Body: true})
+	}
+	return b
 }
 
 // asyncCallee reports whether e calls an async function of the program.
@@ -442,8 +506,127 @@ func (c *Checker) sleep(e *syntax.AwaitExpr, n *syntax.NewExpr) *Type {
 		c.Info.Types[n] = Void
 		return Void
 	}
-	c.errorf(n.Pos, "GODE_SUBSET_001", "new Promise is only supported as await new Promise((resolve) => setTimeout(resolve, ms))")
-	return Invalid
+	t := c.expr(n, nil)
+	if !IsPromiseValue(t) {
+		return Invalid
+	}
+	return c.awaitPromise(e, t)
+}
+
+// awaitPromise is await p of a promise the program holds: what it
+// resolves to, or the error it rejects with, raised.
+func (c *Checker) awaitPromise(e *syntax.AwaitExpr, t *Type) *Type {
+	c.Info.AwaitPromises[e] = true
+	if c.fn != nil && c.fn.async {
+		c.markThrow(e.Pos)
+	}
+	c.Info.Types[e] = t.Elem
+	return t.Elem
+}
+
+// newPromise is new Promise<T>((resolve, reject) => ...), kept as a
+// value: the executor runs at once, and the promise settles when it, or
+// code it leaves (a timer's callback), calls resolve(value) or
+// reject(error); an error the executor throws rejects it. Of no type
+// argument it is of unknown, as TypeScript reads it.
+func (c *Checker) newPromise(e *syntax.NewExpr) *Type {
+	elem := Unknown
+	switch len(e.TypeArgs) {
+	case 0:
+	case 1:
+		elem = c.resolveType(e.TypeArgs[0])
+	default:
+		c.errorf(e.Pos, "GODE_TYPE_002", "Promise takes one type argument")
+	}
+	if len(e.Args) != 1 {
+		c.errorf(e.Pos, "GODE_TYPE_002", "new Promise takes an executor, (resolve, reject) => ...")
+		c.args(e.Args)
+		return Invalid
+	}
+	resolve := &Func{Result: Void}
+	if elem.Kind != KVoid && !isNeverT(elem) {
+		resolve.Params, resolve.Names = []*Type{elem}, []string{"value"}
+	}
+	reject := &Func{Params: []*Type{ErrorT}, Names: []string{"reason"}, Result: Void}
+	want := &Type{Kind: KFunc, Func: &Func{
+		Params: []*Type{{Kind: KFunc, Func: resolve}, {Kind: KFunc, Func: reject}},
+		Names:  []string{"resolve", "reject"},
+		Result: Void,
+	}}
+	if a, ok := e.Args[0].(*syntax.ArrowFunc); ok && a.Async {
+		c.errorf(a.Pos, "GODE_SUBSET_001", "a Promise's executor cannot be async")
+	}
+	c.want(e.Args[0], c.expr(e.Args[0], want), want)
+	c.Info.NewPromises[e] = elem
+	t := PromiseOf(elem)
+	c.Info.Types[e] = t
+	return t
+}
+
+// PromiseRaceInfo is await Promise.race([...]): of calls of async
+// functions, each started as a promise, and promises the program holds.
+type PromiseRaceInfo struct {
+	Elems []syntax.Expr
+	// Calls tells the elements that are calls, started where the race
+	// is, from the promises.
+	Calls  []bool
+	Result *Type
+}
+
+// promiseRace is await Promise.race([f(), p]): what the first of them to
+// settle resolves to, or the error it rejects with. The others go on, as
+// in JavaScript. A promise of never (one that only rejects, as a timeout)
+// takes the type of the others.
+func (c *Checker) promiseRace(call *syntax.CallExpr) *Type {
+	arr, ok := call.Args[0].(*syntax.ArrayLit)
+	if len(call.Args) != 1 || !ok || len(arr.Elems) == 0 {
+		c.errorf(call.Pos, "GODE_SUBSET_001", "Promise.race is supported over [f(), p], of calls of async functions and promises")
+		c.args(call.Args)
+		return Invalid
+	}
+	info := &PromiseRaceInfo{}
+	var result *Type
+	for _, el := range arr.Elems {
+		var t *Type
+		isCall := false
+		if ec, ok := el.(*syntax.CallExpr); ok && c.asyncCallee(ec) {
+			// f(): started as void f() is, by an async arrow that awaits
+			// it, whose result settles the promise.
+			arrow := &syntax.ArrowFunc{Pos: ec.Pos, Async: true, Expr: &syntax.AwaitExpr{Pos: ec.Pos, X: ec}}
+			ft := c.expr(arrow, nil)
+			if ft.Kind != KFunc {
+				return Invalid
+			}
+			el, t, isCall = arrow, ft.Func.Result, true
+		} else {
+			pt := c.expr(el, nil)
+			if !IsPromiseValue(pt) {
+				if pt.Kind != KInvalid {
+					c.errorf(el.ExprPos(), "GODE_SUBSET_001", "Promise.race elements must be calls of async functions or promises, not %s", pt)
+				}
+				return Invalid
+			}
+			t = pt.Elem
+		}
+		info.Elems = append(info.Elems, el)
+		info.Calls = append(info.Calls, isCall)
+		switch {
+		case t.Kind == KInvalid || isNeverT(t):
+		case result == nil:
+			result = t
+		case !Identical(t, result):
+			c.errorf(el.ExprPos(), "GODE_SUBSET_001", "Promise.race of results of different types is not supported: %s and %s", result, t)
+			return Invalid
+		}
+	}
+	if result == nil {
+		result = Never
+	}
+	info.Result = result
+	c.Info.PromiseRaces[call] = info
+	c.markThrow(call.Pos)
+	c.Info.Types[call] = result
+	return result
 }
 
 // sleepMs is the ms of new Promise((r) => setTimeout(r, ms)), also

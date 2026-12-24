@@ -1081,7 +1081,26 @@ first: the function gets what it resolves to.
   setTimeout, unless the context ends first. A helper returning
   `new Promise((resolve) => setTimeout(() => resolve(v), ms))`, as
   `delay<T>(ms, v: T): Promise<T>`, waits and then resolves to `v`, read
-  when the timer fires. Arrows can be async anywhere a function value
+  when the timer fires.
+  Any other `new Promise<T>((resolve, reject) => ...)` is a promise the
+  program holds, as a value (`const timeout = new Promise<never>(...)`):
+  the executor runs at once, and the promise settles once, when it or code
+  it leaves behind (a timer's callback) calls `resolve(value)` or
+  `reject(error)`; an error the executor throws rejects it. `await p`
+  waits for it, letting go of the module lock, and gives the value or
+  raises the error, as many times as it is awaited; `return new
+  Promise(...)` of a function of `Promise<T>` returns what it resolves to.
+  `await Promise.race([f(), p])`, of calls of async functions and of such
+  promises, starts the calls as `void f()` does and gives what the first
+  of them to settle gives (the first already settled, if one is): the
+  others go on, and the program waits for them before it ends, as Node
+  does. A promise of `never`, one that only rejects (a timeout), takes the
+  type of the others; elements of different types are not supported, nor
+  are `reject` of a value that is not an `Error`, an `async` executor, or
+  a promise held in a variable or a field declared `Promise<T>` (that is
+  the settled `T`). `() => f() ?? Promise.resolve()`, also of an optional
+  `f?.(x)`, is the async arrow that awaits the call, or gives
+  `Promise.resolve`'s value of no function. Arrows can be async anywhere a function value
   can be made, in functions that are not async too (`function logged(fn)
   { return async (n) => ... }`); they are called with `await`. A function
   type returning `Promise<T>`, as `(n: number) => Promise<number>`, is an
@@ -2218,6 +2237,12 @@ entry module (the file compiled, or the `index.ts` or `main.ts` of the
 directory), `import.meta` is of the executable, so that
 `import.meta.url === pathToFileURL(process.argv[1]).href` holds there,
 as a job's "run if it is the entry point" reads.
+
+A program compiled as package `main` also has `GodeProgramExit() int`,
+for the `main` of a program that runs and ends, as a job (gode's
+`"kind": "program"` writes it): it waits, as Node does before a program
+ends, for the timers and the async work its module left pending, and
+gives the code to exit with, `process.exitCode`'s, or 0.
 
 ## uuid
 

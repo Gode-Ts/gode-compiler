@@ -84,6 +84,13 @@ func buildAndRun(t *testing.T, app string, result compiler.Result) []byte {
 // gives its binary.
 func buildProgram(t *testing.T, app string, result compiler.Result) string {
 	t.Helper()
+	return buildProgramMain(t, app, result, "")
+}
+
+// buildProgramMain is buildProgram, of mainSrc, a file of its own, as the
+// main of the program when it is not "".
+func buildProgramMain(t *testing.T, app string, result compiler.Result, mainSrc string) string {
+	t.Helper()
 	bundle, err := npm.Bundle(result.NPMModules, app, gen.NPMGlobal, result.NPMPaths...)
 	if err != nil {
 		t.Fatal(err)
@@ -95,7 +102,10 @@ func buildProgram(t *testing.T, app string, result compiler.Result) string {
 		}
 	}
 	write("go.mod", "module run\n\ngo 1.22\n\nrequire "+npm.GojaModule+" "+npm.GojaVersion+"\n")
-	if strings.Contains(result.Go, "func Main(ctx context.Context) error") {
+	if mainSrc != "" {
+		write("main.go", result.Go)
+		write("wrapper.go", mainSrc)
+	} else if strings.Contains(result.Go, "func Main(ctx context.Context) error") {
 		write("main.go", result.Go+"\nfunc main() {\nif err := Main(context.Background()); err != nil {\npanic(err)\n}\n}\n")
 	} else if strings.Contains(result.Go, "func Main() error") {
 		write("main.go", result.Go+"\nfunc main() {\nif err := Main(); err != nil {\npanic(err)\n}\n}\n")

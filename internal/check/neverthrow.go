@@ -29,6 +29,17 @@ const (
 // value of err(e). It is assignable to every type.
 var Never = &Type{Kind: KLib, Lib: LibNever}
 
+// LibPromise is a promise the program holds and awaits later: of new
+// Promise(executor), of Elem. A promise the program is given (a
+// parameter of Promise<T>) is T, already settled.
+const LibPromise = "Promise"
+
+// PromiseOf is a promise of t.
+func PromiseOf(t *Type) *Type { return &Type{Kind: KLib, Lib: LibPromise, Elem: t} }
+
+// IsPromiseValue reports whether t is a promise the program holds.
+func IsPromiseValue(t *Type) bool { return t != nil && t.Kind == KLib && t.Lib == LibPromise }
+
 // ResultOf is Result<t, e>.
 func ResultOf(t, e *Type) *Type {
 	return &Type{Kind: KLib, Lib: LibResult, Members: []*Type{t, e}}

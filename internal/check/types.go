@@ -576,6 +576,9 @@ func (t *Type) str(seen map[*Struct]bool) string {
 		if t.Lib == LibNodeBuffer {
 			return "Buffer"
 		}
+		if t.Lib == LibPromise {
+			return "Promise<" + t.Elem.str(seen) + ">"
+		}
 		return t.Lib
 	case KHandle:
 		return t.Class.Name
@@ -643,6 +646,9 @@ func Identical(a, b *Type) bool {
 		}
 		if a.Zod != nil && b.Zod != nil && a.Lib == b.Lib {
 			return Identical(a.Zod.Out, b.Zod.Out)
+		}
+		if a.Lib == LibPromise && b.Lib == LibPromise {
+			return Identical(a.Elem, b.Elem)
 		}
 		return a.Lib == b.Lib
 	case KHandle:

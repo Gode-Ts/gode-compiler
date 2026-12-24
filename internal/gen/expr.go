@@ -293,8 +293,14 @@ func (g *gen) expr(e syntax.Expr) string {
 	case *syntax.CallExpr:
 		return g.call(e)
 	case *syntax.AwaitExpr:
+		if g.info.AwaitPromises[e] {
+			return g.awaitPromise(e)
+		}
 		return g.expr(e.X)
 	case *syntax.NewExpr:
+		if elem := g.info.NewPromises[e]; elem != nil {
+			return g.newPromise(e, elem)
+		}
 		if cn := g.info.CtorNews[e]; cn != nil {
 			return g.ctorNew(cn)
 		}
