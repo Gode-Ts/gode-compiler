@@ -198,18 +198,60 @@ export class AbortController {
 
 // ---- bytes and streams ----
 
+// ArrayBuffer is bytes, as a digest gives them, read through a
+// Uint8Array.
+export class ArrayBuffer {
+  gonextData: string
+
+  constructor(length?: number) {
+    this.gonextData = __gonextBytesOf(new Array<number>(length ?? 0).fill(0))
+  }
+
+  static gonextOf(bytes: string): ArrayBuffer {
+    const b = new ArrayBuffer()
+    b.gonextData = bytes
+    return b
+  }
+
+  get byteLength(): number {
+    return __gonextByteLen(this.gonextData)
+  }
+
+  slice(start?: number, end?: number): ArrayBuffer {
+    return ArrayBuffer.gonextOf(__gonextByteSlice(this.gonextData, start ?? 0, end ?? this.byteLength))
+  }
+}
+
 // Uint8Array is bytes, which gode holds as a Go string holds them: made of
-// numbers, by TextEncoder, or read from a stream. Its length, subarray,
-// slice and the reading of a byte, bytes[i], are supported.
+// numbers, of an ArrayBuffer, by TextEncoder, or read from a stream. Its
+// length, subarray, slice, the reading of a byte, bytes[i], and for...of
+// are supported.
 export class Uint8Array {
   gonextData: string
 
-  constructor(input?: number | number[]) {
+  // input is a length, numbers or an ArrayBuffer.
+  constructor(input?: unknown) {
     if (typeof input === "number") {
       this.gonextData = __gonextBytesOf(new Array<number>(input).fill(0))
+    } else if (input instanceof ArrayBuffer) {
+      this.gonextData = input.gonextData
+    } else if (Array.isArray(input)) {
+      this.gonextData = __gonextBytesOf(input.map((x) => Number(x)))
     } else {
-      this.gonextData = __gonextBytesOf(input ?? [])
+      this.gonextData = ""
     }
+  }
+
+  get buffer(): ArrayBuffer {
+    return ArrayBuffer.gonextOf(this.gonextData)
+  }
+
+  gonextValues(): number[] {
+    return __gonextByteValues(this.gonextData)
+  }
+
+  join(separator?: string): string {
+    return this.gonextValues().join(separator ?? ",")
   }
 
   static gonextOf(bytes: string): Uint8Array {
@@ -280,6 +322,122 @@ export class TextDecoder {
     this.started = stream && (this.started || text !== "" || out[0] !== "")
     return text
   }
+}
+
+// Uint32Array is numbers of 32 bits, held as their bytes, little-endian,
+// as getRandomValues fills them. Its length, the reading of a number,
+// xs[i], and for...of are supported.
+export class Uint32Array {
+  gonextData: string
+
+  constructor(input?: number | number[]) {
+    if (typeof input === "number") {
+      this.gonextData = __gonextBytesOf(new Array<number>(input * 4).fill(0))
+    } else {
+      this.gonextData = __gonextUint32Of(input ?? [])
+    }
+  }
+
+  get length(): number {
+    return __gonextByteLen(this.gonextData) / 4
+  }
+
+  get byteLength(): number {
+    return __gonextByteLen(this.gonextData)
+  }
+
+  gonextAt(i: number): number | undefined {
+    return __gonextUint32At(this.gonextData, i)
+  }
+
+  gonextValues(): number[] {
+    return __gonextUint32Values(this.gonextData)
+  }
+
+  join(separator?: string): string {
+    return this.gonextValues().join(separator ?? ",")
+  }
+}
+
+// GonextSubtleCrypto is crypto.subtle: its digest, of SHA-1, SHA-256,
+// SHA-384 and SHA-512.
+export class GonextSubtleCrypto {
+  // data is a Uint8Array or an ArrayBuffer.
+  async digest(algorithm: string | { name: string }, data: unknown): Promise<ArrayBuffer> {
+    const name = typeof algorithm === "string" ? algorithm : algorithm.name
+    let bytes = ""
+    if (data instanceof Uint8Array) {
+      bytes = data.gonextData
+    } else if (data instanceof ArrayBuffer) {
+      bytes = data.gonextData
+    } else {
+      throw new TypeError("The \"data\" argument must be an instance of ArrayBuffer or ArrayBufferView")
+    }
+    const out = __gonextDigest(name, bytes)
+    if (out === null) {
+      throw new DOMException("Unrecognized algorithm name", "NotSupportedError")
+    }
+    return ArrayBuffer.gonextOf(out)
+  }
+}
+
+// GonextCrypto is the Web Crypto of globalThis.crypto: random bytes, of
+// at most 65,536, random UUIDs and subtle's digest.
+export class GonextCrypto {
+  readonly subtle: GonextSubtleCrypto
+
+  constructor() {
+    this.subtle = new GonextSubtleCrypto()
+  }
+
+  // array is a Uint8Array or a Uint32Array, filled.
+  getRandomValues<T>(array: T): T {
+    const target: unknown = array
+    if (target instanceof Uint8Array) {
+      target.gonextData = this.gonextRandom(target.byteLength)
+    } else if (target instanceof Uint32Array) {
+      target.gonextData = this.gonextRandom(target.byteLength)
+    } else {
+      throw new TypeError("The \"typedArray\" argument must be an instance of Int8Array, Int16Array, Int32Array, Uint8Array, Uint16Array, Uint32Array, or Uint8ClampedArray.")
+    }
+    return array
+  }
+
+  private gonextRandom(n: number): string {
+    if (n > 65536) {
+      throw new DOMException("The requested length exceeds 65,536 bytes", "QuotaExceededError")
+    }
+    return __gonextRandomBytes(n)
+  }
+
+  randomUUID(): string {
+    return __gonextRandomUUID()
+  }
+}
+
+export const gonextCrypto = new GonextCrypto()
+
+// btoa is the base64 of text whose characters are bytes, of U+0000 to
+// U+00FF.
+export function btoa(data: string): string {
+  const out = __gonextBtoa(data)
+  if (out === null) {
+    throw new DOMException("Invalid character", "InvalidCharacterError")
+  }
+  return out
+}
+
+// atob reads base64 as Node does, forgiving: of whitespace, and of no
+// padding; each byte is a character.
+export function atob(data: string): string {
+  const out = __gonextAtob(data)
+  if (out[1] === "length") {
+    throw new DOMException("The string to be decoded is not correctly encoded.", "InvalidCharacterError")
+  }
+  if (out[1] !== "") {
+    throw new DOMException("Invalid character", "InvalidCharacterError")
+  }
+  return out[0]
 }
 
 // UnderlyingDefaultSource is what new ReadableStream(source) reads from:

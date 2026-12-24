@@ -28,6 +28,16 @@ func (g *gen) nextCall(e *syntax.CallExpr, name string) string {
 		args := g.seq(len(e.Args), func(i int) string { return g.expr(e.Args[i]) })
 		return "godeBytes" + strings.TrimPrefix(name, "__gonext") + "(" + strings.Join(args, ", ") + ")"
 	}
+	if cryptoIntrinsics[name] {
+		// Web Crypto and base64, in an app as in any program.
+		g.helper("godeCrypto")
+		if name == "__gonextRandomUUID" {
+			g.helper("godeRandomUUID")
+			return "godeRandomUUID()"
+		}
+		args := g.seq(len(e.Args), func(i int) string { return g.expr(e.Args[i]) })
+		return "godeCrypto" + strings.TrimPrefix(name, "__gonext") + "(" + strings.Join(args, ", ") + ")"
+	}
 	if g.localWeb {
 		return g.localWebCall(e, name)
 	}
@@ -237,12 +247,154 @@ func (g *gen) localWebCall(e *syntax.CallExpr, name string) string {
 
 // bytesIntrinsics are the Web API's functions of bytes, which need no
 // request.
-var bytesIntrinsics = map[string]bool{"__gonextByteAt": true, "__gonextByteLen": true, "__gonextByteSlice": true, "__gonextBytesOf": true, "__gonextUTF8Decode": true}
+var bytesIntrinsics = map[string]bool{"__gonextByteAt": true, "__gonextByteLen": true, "__gonextByteSlice": true, "__gonextBytesOf": true, "__gonextUTF8Decode": true,
+	"__gonextByteValues": true, "__gonextUint32Of": true, "__gonextUint32At": true, "__gonextUint32Values": true}
+
+// cryptoIntrinsics are Web Crypto's and base64's functions.
+var cryptoIntrinsics = map[string]bool{"__gonextRandomBytes": true, "__gonextRandomUUID": true, "__gonextDigest": true, "__gonextBtoa": true, "__gonextAtob": true}
 
 func init() {
-	helperDefs["godeBytes"] = helperDef{imports: []string{"math", "strings", "unicode/utf8"}, code: `
+	helperDefs["godeCrypto"] = helperDef{imports: []string{"crypto/rand", "crypto/sha1", "crypto/sha256", "crypto/sha512", "encoding/base64", "strings"}, code: `
+// godeCryptoRandomBytes is n random bytes, as getRandomValues fills them.
+func godeCryptoRandomBytes(n float64) string {
+	b := make([]byte, int(n))
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return string(b)
+}
+
+// godeCryptoDigest is subtle.digest's: of SHA-1, SHA-256, SHA-384 and
+// SHA-512, by any case; nil of another algorithm.
+func godeCryptoDigest(algorithm, data string) *string {
+	var sum []byte
+	switch strings.ToUpper(algorithm) {
+	case "SHA-1":
+		s := sha1.Sum([]byte(data))
+		sum = s[:]
+	case "SHA-256":
+		s := sha256.Sum256([]byte(data))
+		sum = s[:]
+	case "SHA-384":
+		s := sha512.Sum384([]byte(data))
+		sum = s[:]
+	case "SHA-512":
+		s := sha512.Sum512([]byte(data))
+		sum = s[:]
+	default:
+		return nil
+	}
+	out := string(sum)
+	return &out
+}
+
+// godeCryptoBtoa is btoa: the base64 of the characters as bytes, nil
+// where one is past U+00FF.
+func godeCryptoBtoa(s string) *string {
+	b := make([]byte, 0, len(s))
+	for _, r := range s {
+		if r > 0xff {
+			return nil
+		}
+		b = append(b, byte(r))
+	}
+	out := base64.StdEncoding.EncodeToString(b)
+	return &out
+}
+
+// godeCryptoAtob is atob, as Node reads base64: whitespace left out, at
+// most two "=" at the end, of no padding too; the bytes as characters,
+// and "length" or "character" where it fails.
+func godeCryptoAtob(s string) []string {
+	var data strings.Builder
+	count, equals := 0, 0
+	for _, r := range s {
+		switch {
+		case r == '\t' || r == '\n' || r == '\f' || r == '\r' || r == ' ':
+			continue
+		case r == '=':
+			equals++
+		case r < 0x80 && (r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '+' || r == '/'):
+			if equals > 0 {
+				return []string{"", "character"}
+			}
+			data.WriteRune(r)
+		default:
+			return []string{"", "character"}
+		}
+		count++
+		if equals > 2 {
+			return []string{"", "character"}
+		}
+	}
+	rest := count % 4
+	if rest == 0 {
+		rest = (count - equals) % 4
+	} else if equals > 0 {
+		return []string{"", "character"}
+	}
+	if rest == 1 {
+		return []string{"", "length"}
+	}
+	raw, err := base64.RawStdEncoding.DecodeString(data.String())
+	if err != nil {
+		return []string{"", "character"}
+	}
+	var out strings.Builder
+	for _, c := range raw {
+		out.WriteRune(rune(c))
+	}
+	return []string{out.String(), ""}
+}
+`}
+	helperDefs["godeBytes"] = helperDef{imports: []string{"encoding/binary", "math", "strings", "unicode/utf8"}, code: `
 // The bytes of a Uint8Array, held as a Go string holds them.
 func godeBytesByteLen(b string) float64 { return float64(len(b)) }
+
+// godeBytesByteValues is the bytes' numbers, as for...of reads them.
+func godeBytesByteValues(b string) []float64 {
+	out := make([]float64, len(b))
+	for i := 0; i < len(b); i++ {
+		out[i] = float64(b[i])
+	}
+	return out
+}
+
+// godeBytesUint32Of is the bytes of numbers, each as a Uint32Array keeps
+// it: modulo 2^32, little-endian.
+func godeBytesUint32Of(xs []float64) string {
+	out := make([]byte, 4*len(xs))
+	for i, x := range xs {
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			continue
+		}
+		v := math.Mod(math.Trunc(x), 4294967296)
+		if v < 0 {
+			v += 4294967296
+		}
+		binary.LittleEndian.PutUint32(out[4*i:], uint32(v))
+	}
+	return string(out)
+}
+
+// godeBytesUint32At is xs[i] of a Uint32Array: the number, nil where i is
+// not an index.
+func godeBytesUint32At(b string, i float64) *float64 {
+	if i != math.Trunc(i) || i < 0 || i >= float64(len(b)/4) {
+		return nil
+	}
+	v := float64(binary.LittleEndian.Uint32([]byte(b[4*int(i):])))
+	return &v
+}
+
+// godeBytesUint32Values is a Uint32Array's numbers.
+func godeBytesUint32Values(b string) []float64 {
+	out := make([]float64, len(b)/4)
+	for i := range out {
+		out[i] = float64(binary.LittleEndian.Uint32([]byte(b[4*i:])))
+	}
+	return out
+}
 
 // godeBytesByteAt is bytes[i]: the byte, nil where i is not an index.
 func godeBytesByteAt(b string, i float64) *float64 {

@@ -48,6 +48,12 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 		if sym == nil {
 			sym = c.earlyStatic(e.Name)
 		}
+		if sym == nil && e.Name == "crypto" {
+			// crypto, of none declared: the Web API's.
+			if sym = c.scope.lookup("gonextCrypto"); sym != nil {
+				e.Name = "gonextCrypto"
+			}
+		}
 		if sym == nil {
 			c.unknownName(e.Pos, "name", e.Name)
 			return Invalid
@@ -318,6 +324,10 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 		}
 		return c.unify(e.Pos, then, otherwise, expected)
 	case *syntax.MemberExpr:
+		if id := c.globalMember(e.X); id != nil {
+			// globalThis.crypto.subtle: crypto's.
+			e.X = id
+		}
 		t := c.member(e)
 		if recv := c.Info.Types[e.X]; t.Kind == KFunc && recv != nil && recv.Kind == KStruct && recv.Struct.Class == nil {
 			// repo.list taken as a value: the methods of the classes
@@ -1162,6 +1172,15 @@ func (c *Checker) call(e *syntax.CallExpr, awaited bool) *Type {
 }
 
 func (c *Checker) call0(e *syntax.CallExpr, awaited bool) *Type {
+	if id := c.globalMember(e.Fn); id != nil {
+		// globalThis.btoa(text): btoa's call.
+		e.Fn = id
+	} else if m, ok := e.Fn.(*syntax.MemberExpr); ok {
+		if id := c.globalMember(m.X); id != nil {
+			// globalThis.crypto.getRandomValues(bytes): crypto's.
+			m.X = id
+		}
+	}
 	if t, ok := c.symbolIterator(e); ok {
 		return t
 	}
@@ -1437,8 +1456,9 @@ func (c *Checker) indexOf(e *syntax.IndexExpr, x *Type) *Type {
 		c.expr(e.Index, nil)
 		return Invalid
 	case KStruct:
-		if ci := x.Struct.Class; ci != nil && ci.Name == "Uint8Array" && ci.Method("gonextAt") != nil {
-			// bytes[i] of a Uint8Array: the byte, undefined past the end.
+		if ci := x.Struct.Class; ci != nil && (ci.Name == "Uint8Array" || ci.Name == "Uint32Array") && ci.Method("gonextAt") != nil {
+			// bytes[i] of a Uint8Array: the byte, undefined past the end;
+			// of a Uint32Array the number.
 			call := &syntax.CallExpr{Pos: e.Pos, Fn: &syntax.MemberExpr{Pos: e.Pos, X: e.X, Name: "gonextAt"}, Args: []syntax.Expr{e.Index}}
 			c.Info.IndexCalls[e] = call
 			return c.expr(call, nil)
@@ -1691,6 +1711,33 @@ func (c *Checker) valueCall(e *syntax.CallExpr, ft *Type, awaited bool) *Type {
 
 // webCrypto reports whether x is the global crypto: crypto, of no name of
 // the program, or globalThis.crypto.
+// webGlobals are the Web API's globals that globalThis.X names.
+var webGlobals = map[string]bool{"crypto": true, "btoa": true, "atob": true, "fetch": true}
+
+// globalMember is globalThis.crypto, globalThis.btoa and the Web API's
+// other globals, of no globalThis declared, as the name: nil of another
+// expression, and where the Web API is not there.
+func (c *Checker) globalMember(x syntax.Expr) *syntax.Ident {
+	m, ok := x.(*syntax.MemberExpr)
+	if !ok || m.Optional || !webGlobals[m.Name] {
+		return nil
+	}
+	id, ok := m.X.(*syntax.Ident)
+	if !ok || id.Name != "globalThis" || c.scope.lookup("globalThis") != nil {
+		return nil
+	}
+	name := m.Name
+	switch {
+	case name == "crypto" && c.scope.lookup("gonextCrypto") != nil:
+		name = "gonextCrypto"
+	case name == "crypto" && c.scope.lookup("crypto") == nil:
+		// globalThis.crypto.randomUUID() of no Web API: Node's.
+	case c.scope.lookup(name) == nil:
+		return nil
+	}
+	return &syntax.Ident{Pos: m.Pos, Name: name}
+}
+
 func (c *Checker) webCrypto(x syntax.Expr) bool {
 	switch x := x.(type) {
 	case *syntax.Ident:
@@ -3650,6 +3697,11 @@ var pairHint = &Type{Kind: KTuple}
 // spread and Array.from; other values stay as they are.
 func (c *Checker) iterable(x syntax.Expr, t *Type) (syntax.Expr, *Type) {
 	ci := classOf(t)
+	if t.Kind == KStruct && ci != nil && (ci.Name == "Uint8Array" || ci.Name == "Uint32Array") && ci.Method("gonextValues") != nil {
+		// for (const byte of bytes): their numbers.
+		call := &syntax.CallExpr{Pos: x.ExprPos(), Fn: &syntax.MemberExpr{Pos: x.ExprPos(), X: x, Name: "gonextValues"}}
+		return call, c.expr(call, nil)
+	}
 	if t.Kind != KStruct || ci == nil || ci.Method(syntax.IteratorMethod) == nil {
 		return x, t
 	}

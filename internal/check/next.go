@@ -51,6 +51,20 @@ var nextIntrinsics = map[string]struct {
 	"__gonextByteSlice":  {[]*Type{String, Number, Number}, String},
 	"__gonextBytesOf":    {[]*Type{ArrayOf(Number)}, String},
 	"__gonextUTF8Decode": {[]*Type{String, Bool}, ArrayOf(String)},
+	// The numbers of bytes, and of a Uint32Array: made of numbers, one,
+	// and all.
+	"__gonextByteValues":   {[]*Type{String}, ArrayOf(Number)},
+	"__gonextUint32Of":     {[]*Type{ArrayOf(Number)}, String},
+	"__gonextUint32At":     {[]*Type{String, Number}, UndefOf(Number)},
+	"__gonextUint32Values": {[]*Type{String}, ArrayOf(Number)},
+	// Web Crypto and base64: random bytes, a UUID, a digest (null of
+	// another algorithm), btoa (null of a character past U+00FF) and atob
+	// (the text, and "length" or "character" where it fails).
+	"__gonextRandomBytes": {[]*Type{Number}, String},
+	"__gonextRandomUUID":  {nil, String},
+	"__gonextDigest":      {[]*Type{String, String}, NullableOf(String)},
+	"__gonextBtoa":        {[]*Type{String}, NullableOf(String)},
+	"__gonextAtob":        {[]*Type{String}, ArrayOf(String)},
 	// A response of chunks: its status and headers sent, then each chunk
 	// as it comes, until its end; cancel is called if the client goes
 	// away first.

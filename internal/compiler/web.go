@@ -10,7 +10,8 @@ import (
 // declares, which any program may use.
 var webNames = map[string]bool{"Request": true, "Response": true, "Headers": true, "URL": true, "URLSearchParams": true, "FormData": true, "fetch": true, "AbortSignal": true, "AbortController": true, "DOMException": true, "AddEventListenerOptions": true, "Blob": true, "File": true, "FormDataEntryValue": true,
 	"Uint8Array": true, "TextEncoder": true, "TextDecoder": true, "ReadableStream": true, "ReadableStreamDefaultController": true, "UnderlyingDefaultSource": true, "UnderlyingSource": true,
-	"TransformStream": true, "TransformStreamDefaultController": true, "Transformer": true}
+	"TransformStream": true, "TransformStreamDefaultController": true, "Transformer": true,
+	"ArrayBuffer": true, "Uint32Array": true, "btoa": true, "atob": true}
 
 // usesWeb reports whether a program that is not a Next.js app uses the
 // Web API (new Response(body, init), a Request parameter, new URL(...)),
@@ -64,6 +65,15 @@ func namesWeb(v reflect.Value) bool {
 			}
 		case *syntax.Ident:
 			if webNames[n.Name] {
+				return true
+			}
+		case *syntax.MemberExpr:
+			// globalThis.crypto, globalThis.btoa, crypto.getRandomValues
+			// and crypto.subtle: Web Crypto.
+			if id, ok := n.X.(*syntax.Ident); ok && id.Name == "globalThis" && (n.Name == "crypto" || webNames[n.Name]) {
+				return true
+			}
+			if id, ok := n.X.(*syntax.Ident); ok && id.Name == "crypto" && (n.Name == "getRandomValues" || n.Name == "subtle") {
 				return true
 			}
 		}

@@ -1,0 +1,20 @@
+btoa wide InvalidCharacterError Invalid character
+btoa latin1 ok /+lh
+atob short InvalidCharacterError The string to be decoded is not correctly encoded.
+atob char InvalidCharacterError Invalid character
+atob eq inside InvalidCharacterError Invalid character
+atob three eq InvalidCharacterError Invalid character
+atob spaces ok abcd
+atob nopad ok a
+atob pad ok "ÿ"
+quota QuotaExceededError The requested length exceeds 65,536 bytes
+3 12 1,5,4294967295 5 undefined
+true 16
+4 true
+SHA-1 20 a9993e364706816a
+sha-256 32 ba7816bf8f01cfea
+SHA-384 48 cb00753f45a35e8b
+SHA-512 64 ddaf35a193617aba
+ba7816bf8f01cfea 2
+NotSupportedError Unrecognized algorithm name
+44,255,2 3

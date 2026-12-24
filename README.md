@@ -1779,7 +1779,9 @@ as a script that starts the server under tsx.
   that uses `Response`, `Request`, `Headers`, `URL`, `URLSearchParams`,
   `FormData`, `Blob`, `File`, `AbortController`, `AbortSignal`,
   `DOMException`, `TextEncoder`, `TextDecoder`, `Uint8Array`,
-  `ReadableStream` or `TransformStream` gets the same classes, as Go of
+  `Uint32Array`, `ArrayBuffer`, `ReadableStream`, `TransformStream`,
+  `btoa`, `atob`, `crypto.getRandomValues` or `crypto.subtle` (also as
+  `globalThis.crypto`) gets the same classes, as Go of
   the program (no gonext). It
   makes and reads responses (`new Response(JSON.stringify(e), { status:
   404, headers })`, `Response.json`, `Response.redirect`,
@@ -1802,7 +1804,24 @@ as a script that starts the server under tsx.
   next call); a `Uint8Array` (`new Uint8Array([104, 105])`, or of a
   length) has `length`, `byteLength`, `subarray` and `slice`, and
   `bytes[i]` reads a byte, `undefined` past the end (a file signature's
-  `b[0] === 0x89 && b[1] === 0x50`); a byte is not written by index yet.
+  `b[0] === 0x89 && b[1] === 0x50`), `for (const byte of bytes)` reads
+  them all and `join` writes them; a byte is not written by index yet.
+  `new Uint8Array(buffer)` reads an `ArrayBuffer`, and `bytes.buffer` is
+  one. A `Uint32Array` (of a length, or of numbers, each modulo 2^32) has
+  `length`, `byteLength`, `xs[i]`, `join` and `for...of`.
+- Web Crypto and base64: `crypto.getRandomValues(bytes)` fills a
+  `Uint8Array` or a `Uint32Array` of at most 65,536 bytes with random
+  ones and gives it back (a `QuotaExceededError` past that),
+  `crypto.randomUUID()` is a UUID v4, and `await
+  crypto.subtle.digest("SHA-256", data)` the digest of a `Uint8Array` or
+  an `ArrayBuffer`, an `ArrayBuffer`, of `SHA-1`, `SHA-256`, `SHA-384` and
+  `SHA-512` (by any case; a `NotSupportedError` of another).
+  `globalThis.crypto`, `globalThis.btoa`, `globalThis.atob` and
+  `globalThis.fetch` are those names. `btoa(text)` is the base64 of
+  characters of U+0000 to U+00FF, and `atob(base64)` reads it back as
+  Node does (whitespace and missing padding allowed); either throws an
+  `InvalidCharacterError` `DOMException` with Node's message where the
+  text is not of that kind.
   `new ReadableStream<Uint8Array>({ async start(controller)
   { ... }, cancel() { ... } })` is chunks its source enqueues
   (`controller.enqueue`, `close`, `error`); `stream.pipeThrough(new
