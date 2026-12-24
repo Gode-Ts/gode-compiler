@@ -67,7 +67,8 @@ Generated Go keeps TypeScript semantics where the languages differ:
   they are only tested, as conditions (`if (cur && cur.length > 9)`,
   `while`, `!`, `?:`): each operand is tested as JavaScript does. So is
   `a && b` of operands of one type, as `row.bucket && row.key ? ... : null`
-  of strings that may be null. `where?.status !== undefined` narrows
+  of strings that may be null, and `a || b` of which one may be null, as
+  `if (failed || signal?.aborted)`. `where?.status !== undefined` narrows
   `where` too, and so does `where?.status === undefined` where it fails,
   as in `where?.status === undefined || r.status === where.status`.
 - Indexed access types read a property or a method of the program's
@@ -1270,7 +1271,9 @@ first: the function gets what it resolves to.
   (`function f({ lines }: Order)`, `({ qty, price }) => ...`), and
   `for (const { id } of users)`; array patterns may hold object patterns,
   defaults (`const [k = "", v = ""] = part.split("=")`) and a rest
-  (`const [first, ...others] = xs`, a new array).
+  (`const [first, ...others] = xs`, a new array). `const { tenant, user }
+  = ctx.value` reads `ctx.value.tenant`, so a check before it
+  (`if (!ctx.value.tenant) return`) leaves `tenant` not null.
   `let a = 1, b = 2` declares both. `a ||= b`, `a &&= b` and `a ??= b` are
   `a = a || b` and so on, `a` being read again. `Object.keys(obj)` lists
   an object's properties, optional ones when set.

@@ -39,12 +39,19 @@ func (c *converter) destructure(pattern *tree_sitter.Node, value Expr, isConst b
 	pos := c.pos(pattern)
 	var out []Stmt
 	src := value
-	if _, ok := value.(*Ident); !ok {
+	_, member := value.(*MemberExpr)
+	path := pattern.Kind() == "object_pattern" && member && isPathExpr(value) && !hasRestPattern(pattern)
+	if _, ok := value.(*Ident); !ok && !path {
 		name := c.temp("d")
 		out = append(out, &VarStmt{Pos: pos, Const: true, Name: name, Value: value})
 		src = &Ident{Pos: pos, Name: name}
 	}
 	read := func(key string) Expr {
+		if path {
+			// const { tenant } = ctx.value: ctx.value.tenant, read as
+			// the path it is, so what narrows it narrows the name.
+			return &MemberExpr{Pos: pos, X: clonePath(value), Name: key}
+		}
 		return &MemberExpr{Pos: pos, X: &Ident{Pos: pos, Name: src.(*Ident).Name}, Name: key}
 	}
 	switch pattern.Kind() {
@@ -367,4 +374,27 @@ func (c *converter) literalDecls(pos Pos, names []string, arr *tree_sitter.Node,
 		out.Stmts = append(out.Stmts, &VarStmt{Pos: c.pos(v), Const: isConst, Name: names[i], Value: c.expr(v)})
 	}
 	return out
+}
+
+// clonePath copies the property path e, an isPathExpr, for one more
+// read.
+func clonePath(e Expr) Expr {
+	switch x := e.(type) {
+	case *Ident:
+		return &Ident{Pos: x.Pos, Name: x.Name}
+	case *MemberExpr:
+		return &MemberExpr{Pos: x.Pos, X: clonePath(x.X), Name: x.Name}
+	}
+	return e
+}
+
+// hasRestPattern reports an object pattern with ...rest, which copies
+// the object the others are read from.
+func hasRestPattern(pattern *tree_sitter.Node) bool {
+	for _, p := range namedChildren(pattern) {
+		if p.Kind() == "rest_pattern" {
+			return true
+		}
+	}
+	return false
 }

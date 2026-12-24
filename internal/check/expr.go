@@ -664,9 +664,9 @@ func (c *Checker) binary(e *syntax.BinaryExpr, expected *Type) *Type {
 		if x.Kind == KBool && y.Kind == KBool {
 			return Bool
 		}
-		if c.condCtx[e] && (!Identical(NonNull(x), NonNull(y)) || e.Op == "&&" || x.Kind == KNullable && y.Kind == KNullable) && x.Kind != KInvalid && y.Kind != KInvalid {
-			// if (cur && cur.length > 2), row.bucket && row.key ? ... :
-			// tested, not kept.
+		if c.condCtx[e] && (!Identical(NonNull(x), NonNull(y)) || e.Op == "&&" || x.Kind == KNullable || y.Kind == KNullable) && x.Kind != KInvalid && y.Kind != KInvalid {
+			// if (cur && cur.length > 2), row.bucket && row.key ? ... :,
+			// if (failed || signal?.aborted): tested, not kept.
 			c.Info.CondLogic[e] = true
 			return Bool
 		}
