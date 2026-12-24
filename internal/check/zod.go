@@ -1452,6 +1452,49 @@ func (c *Checker) declarePureConst(name string) bool {
 	return c.module.syms[name] != nil
 }
 
+// declareOnDemand declares now the module's function or variable name,
+// read by a function body checked before the module's declarations, as
+// ReturnType<typeof createInbox<Sql>> in a class's field infers
+// createInbox's result from its body, which reads const SETTLED = new
+// Set([...]) and passes toError. False if it is neither, or the module's
+// variables are being declared in order already.
+func (c *Checker) declareOnDemand(name string) bool {
+	if c.declsOrdered {
+		return false
+	}
+	for s := c.scope; s != nil && s != c.module; s = s.parent {
+		if s.later[name] {
+			return false // a local of the same name, declared later
+		}
+	}
+	if _, ok := c.topFuncs[name]; ok {
+		return c.declareEarly(name) && c.module.syms[name] != nil
+	}
+	top := c.topVars[name]
+	if top == nil || c.module.syms[name] != nil || top.done || top.busy || top.stmt.Value == nil {
+		return false
+	}
+	top.busy = true
+	savedPath, savedScope, savedFn := c.path, c.scope, c.fn
+	c.path, c.scope, c.fn = top.path, c.module, nil
+	c.moduleVar(top.stmt)
+	c.path, c.scope, c.fn = savedPath, savedScope, savedFn
+	top.busy, top.done = false, true
+	return c.module.syms[name] != nil
+}
+
+// lookupDeclaring is the symbol name names here, declared on demand if it
+// is a module's function or variable not declared yet.
+func (c *Checker) lookupDeclaring(name string) *Symbol {
+	if sym := c.scope.lookup(name); sym != nil {
+		return sym
+	}
+	if c.declareOnDemand(name) {
+		return c.scope.lookup(name)
+	}
+	return nil
+}
+
 // literalConst is the literal a module const of one holds, as
 // z.literal(TOKEN_TYPE) of const TOKEN_TYPE = "mobile" as const reads it;
 // e itself if it is not one.

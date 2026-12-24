@@ -810,7 +810,11 @@ Generated Go keeps TypeScript semantics where the languages differ:
   values. Such a const of literals is there for a schema or a function
   read before the module's other variables (`z.infer<typeof schema>`,
   `ReturnType<typeof f>`), and `z.literal(TOKEN_TYPE)` reads the literal
-  of `const TOKEN_TYPE = "mobile" as const`. `typeof Registry.format` is
+  of `const TOKEN_TYPE = "mobile" as const`. A function read before them,
+  as a class's field typed `ReturnType<typeof createInbox<Sql>>` reads
+  `createInbox` to infer its result, finds there too the module's other
+  functions and variables it reads (`const SETTLED = new Set([...])`,
+  `toError` passed as a value), each declared when it is first read. `typeof Registry.format` is
   the declared type of a class's static method (or of a static field
   with a type annotation; one without is an error), of the program or
   of another package, and the method may be used as a value of it

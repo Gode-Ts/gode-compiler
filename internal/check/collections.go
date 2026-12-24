@@ -214,7 +214,7 @@ func (c *Checker) collectionCall(e *syntax.CallExpr, recv *Type, method string) 
 			return Void
 		}
 		if id, ok := e.Args[0].(*syntax.Ident); ok {
-			if sym := c.scope.lookup(id.Name); sym != nil && sym.Kind == SymFunc && sym.Func != nil {
+			if sym := c.lookupDeclaring(id.Name); sym != nil && sym.Kind == SymFunc && sym.Func != nil {
 				e.Args[0] = &syntax.ArrowFunc{Pos: id.Pos, Ref: id}
 			}
 		}

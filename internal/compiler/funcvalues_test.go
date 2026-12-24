@@ -194,6 +194,33 @@ func TestGenericClassOfLaterError(t *testing.T) {
 	}
 }
 
+// TestOnDemandDeclarations: a class's field typed ReturnType<typeof
+// createInbox<Sql>> infers createInbox's result from its body before the
+// module's declarations, and the body reads consts of its module and
+// passes a function of another file as a value: they are declared when it
+// reads them. The output is Node's.
+func TestOnDemandDeclarations(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a Go program")
+	}
+	files := map[string]string{}
+	for _, name := range []string{"main.ts", "adapter.ts", "errors.ts", "inbox.ts"} {
+		src, err := os.ReadFile(filepath.Join("testdata", "ondemanddecls", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[name] = string(src)
+	}
+	want, _ := os.ReadFile(filepath.Join("testdata", "ondemanddecls", "main.out"))
+	result := compileFiles(t, files)
+	if result.Diagnostics.HasErrors() {
+		t.Fatal(result.Diagnostics.String())
+	}
+	if got := buildAndRun(t, t.TempDir(), result); !bytes.Equal(got, want) {
+		t.Errorf("output differs\n--- node\n%s--- go\n%s", want, got)
+	}
+}
+
 // TestProcessSignal: a listener of process.once("SIGTERM") is called when
 // the process gets the signal, which then does not end it, as in Node.
 func TestProcessSignal(t *testing.T) {

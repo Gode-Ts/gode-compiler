@@ -290,7 +290,7 @@ func (c *Checker) jsxComponent(e *syntax.JSXElement) *Type {
 		}
 		client := false
 		if id, ok := fn.(*syntax.Ident); ok {
-			if sym := c.scope.lookup(id.Name); sym != nil && sym.Kind == SymFunc && sym.Func != nil {
+			if sym := c.lookupDeclaring(id.Name); sym != nil && sym.Kind == SymFunc && sym.Func != nil {
 				client = sym.Func.Client > 0
 			}
 		}

@@ -190,7 +190,7 @@ func (c *Checker) arrayCall(e *syntax.CallExpr, recv *Type, method string) *Type
 		if id, ok := e.Args[i].(*syntax.Ident); ok {
 			// xs.map(double): the function, called with the arguments it
 			// takes.
-			if sym := c.scope.lookup(id.Name); sym != nil && sym.Kind == SymFunc && sym.Func != nil {
+			if sym := c.lookupDeclaring(id.Name); sym != nil && sym.Kind == SymFunc && sym.Func != nil {
 				e.Args[i] = &syntax.ArrowFunc{Pos: id.Pos, Ref: id}
 			}
 		}
@@ -435,7 +435,7 @@ func (c *Checker) arrayCall(e *syntax.CallExpr, recv *Type, method string) *Type
 			return recv
 		}
 		if id, ok := e.Args[0].(*syntax.Ident); ok {
-			if sym := c.scope.lookup(id.Name); sym != nil && sym.Kind == SymFunc && sym.Func != nil {
+			if sym := c.lookupDeclaring(id.Name); sym != nil && sym.Kind == SymFunc && sym.Func != nil {
 				e.Args[0] = &syntax.ArrowFunc{Pos: id.Pos, Ref: id}
 			}
 		}

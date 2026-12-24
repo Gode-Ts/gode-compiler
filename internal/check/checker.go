@@ -710,6 +710,9 @@ type Checker struct {
 	// varsPhase is set while the module variables are checked: a function
 	// one of them reads has the variables it reads checked first.
 	varsPhase bool
+	// declsOrdered is set once the module's variables are declared in
+	// order: from then on none is declared on demand.
+	declsOrdered bool
 	// varsBusy are the module variables being checked, in the variables
 	// phase.
 	varsBusy   map[*syntax.VarStmt]bool
@@ -1073,6 +1076,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 	c.wrapFuncValues(files)
 	// Module variables first: function bodies may use them wherever they are
 	// declared. The static fields of classes come before them.
+	c.declsOrdered = true
 	for _, f := range files {
 		c.path = f.Path
 		c.staticFields(f)
