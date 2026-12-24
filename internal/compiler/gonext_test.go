@@ -1048,3 +1048,57 @@ func TestGonextIntlIsland(t *testing.T) {
 		t.Errorf("page:\n%s\nwant %q", b, want)
 	}
 }
+
+// The page's client components are of one tree with providers a layout
+// renders nested, through a function of its own, and with a group
+// layout's: they read both contexts, on the server and in the browser.
+func TestGonextNestedProviders(t *testing.T) {
+	result := compiler.CompileDir("testdata/gonext-nested-providers/src", config.Default().WithPackage("main").WithFramework("gonext"))
+	if result.Diagnostics.HasErrors() {
+		t.Fatalf("diagnostics:\n%s", result.Diagnostics.String())
+	}
+	root, _ := filepath.Abs("testdata/gonext-nested-providers")
+	ssr, browser, err := npm.ClientBundles(result.Client, result.ClientActions, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := serveGonext(t, result, map[string][]byte{gen.ClientSSR: ssr, gen.ClientJS: browser}, t.TempDir())
+	resp, err := http.Get(base + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	page := string(b)
+	if resp.StatusCode != 200 || !strings.Contains(page, `<p class="needs">home: listo dark</p>`) {
+		t.Errorf("%d:\n%s", resp.StatusCode, page)
+	}
+	if strings.Contains(page, "data-gode-err") {
+		t.Errorf("an error mark is left:\n%s", page)
+	}
+	if strings.Contains(page, `data-k="p:`) {
+		t.Errorf("the page's component is an island of its own, outside the providers' tree:\n%s", page)
+	}
+	// A page that streams after the layouts were sent: the browser asks
+	// for it whole, which holds it in the providers' tree.
+	resp, err = http.Get(base + "/slow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if page := string(b); !strings.Contains(page, `<p class="loading">Cargando</p>`) || !strings.Contains(page, "__godeRefresh()") {
+		t.Errorf("streamed:\n%s", page)
+	}
+	req, _ := http.NewRequest("GET", base+"/slow", nil)
+	req.Header.Set("X-Gonext-Refresh", "1")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if page := string(b); !strings.Contains(page, `<p class="needs">slow: listo dark</p>`) || strings.Contains(page, "data-gode-err") {
+		t.Errorf("refreshed:\n%s", page)
+	}
+}

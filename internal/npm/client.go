@@ -665,9 +665,20 @@ globalThis.__godeRender = function (i, json, slots, url, params) {
 };
 `
 	browserEntry := imports(comps) + `import { hydrateRoot } from "react-dom/client";
+// served are the nodes of the body the server's HTML gave: refresh and
+// navigation leave the others, as a portal React put there (a tooltip, a
+// modal) or a map's, to whoever put them.
+const served = new WeakSet();
+let servedSeen = false;
 function hydrate() {
+  if (!servedSeen) {
+    servedSeen = true;
+    for (const n of document.body.childNodes) served.add(n);
+  }
   for (const el of document.querySelectorAll("gode-island")) {
-    if (el.__gode) continue;
+    // One that threw rendered alone on the server, reading a layout's
+    // provider, comes in the page refreshed (gonext's streamRefresh).
+    if (el.__gode || el.hasAttribute("data-gode-err")) continue;
     el.__gode = hydrateRoot(el, createElement(comps[+el.dataset.c], props(el.dataset.p, el.dataset.s)));
     if (el.dataset.r && !globalThis.__godeParams) globalThis.__godeParams = JSON.parse(el.dataset.r);
   }
@@ -694,6 +705,7 @@ async function refresh(html) {
   render(html, false);
 }
 globalThis.__godeRefresh = refresh;
+if (globalThis.__godeRefreshSoon) { globalThis.__godeRefreshSoon = 0; setTimeout(function () { refresh(); }, 0); }
 
 // Navigation, as Next.js's router: a click on a Link (an <a> with
 // data-gode-link), router.push and router.replace, and the browser's back
@@ -925,7 +937,8 @@ function morph(old, nu) {
   morphChildren(old, nu);
 }
 function morphChildren(old, nu) {
-  const was = Array.from(old.childNodes), used = new Set();
+  // At the body, only what the server gave is the page's.
+  const was = Array.from(old.childNodes).filter((o) => old !== document.body || served.has(o)), used = new Set();
   let j = 0;
   const out = [];
   for (const n of Array.from(nu.childNodes)) {
@@ -942,7 +955,9 @@ function morphChildren(old, nu) {
       morph(match, n);
       out.push(match);
     } else {
-      out.push(document.importNode(n, true));
+      const fresh = document.importNode(n, true);
+      if (old === document.body) served.add(fresh);
+      out.push(fresh);
     }
   }
   for (const o of was) {
