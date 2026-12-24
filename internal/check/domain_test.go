@@ -43,10 +43,12 @@ type Unwrap<T> = T extends Promise<infer U> ? U : T
 export const a: Scores = {}
 export const b: Unwrap<Promise<string>> = "s"
 `)
-	for _, want := range []string{"mapped types are not supported yet", "conditional types are not supported yet"} {
-		if !strings.Contains(diags, want) {
-			t.Errorf("missing %q in:\n%s", want, diags)
-		}
+	if !strings.Contains(diags, "mapped types are not supported yet") {
+		t.Errorf("missing the mapped type's error in:\n%s", diags)
+	}
+	// Unwrap<Promise<string>>, a conditional type with infer, is string.
+	if strings.Contains(diags, "conditional") || strings.Contains(diags, "in.ts:5") {
+		t.Errorf("the conditional type is not read as string:\n%s", diags)
 	}
 }
 

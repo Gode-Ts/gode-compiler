@@ -1728,6 +1728,11 @@ func (c *Checker) resolveType(te *syntax.TypeExpr) *Type {
 		if c.typeModule != "" && len(te.Args) == 1 && len(te.Members) == 2 {
 			return c.conditionalType(te)
 		}
+		if c.typeModule == "" && len(te.Args) == 1 && len(te.Members) == 2 {
+			// T extends ResultAsync<infer V, unknown> ? V : never, of a
+			// type the program declares: as one of a declaration file.
+			return c.conditionalType(programConditional(te))
+		}
 		if c.typeModule == "" {
 			c.errorf(te.Pos, "GODE_SUBSET_001", "conditional types are not supported yet")
 			return Invalid
@@ -5273,6 +5278,64 @@ func (c *Checker) conditionalType(te *syntax.TypeExpr) *Type {
 	return c.resolveBranch(te, branch, bind, t)
 }
 
+// programConditional is the conditional type te of the program as the
+// checker reads one of a declaration file: each infer X in its extends
+// type a variable X of it.
+func programConditional(te *syntax.TypeExpr) *syntax.TypeExpr {
+	out := *te
+	var names []string
+	var lower func(t *syntax.TypeExpr) *syntax.TypeExpr
+	lower = func(t *syntax.TypeExpr) *syntax.TypeExpr {
+		if t == nil {
+			return nil
+		}
+		if t.Kind == syntax.TypeName && t.Name == "infer" && len(t.Args) == 1 {
+			names = append(names, t.Args[0].Name)
+			return &syntax.TypeExpr{Pos: t.Pos, Kind: syntax.TypeName, Name: t.Args[0].Name, TypeVar: true}
+		}
+		cp := *t
+		cp.Elem, cp.Result = lower(t.Elem), lower(t.Result)
+		cp.Args = lowerList(t.Args, lower)
+		cp.Members = lowerList(t.Members, lower)
+		if len(t.Params) > 0 {
+			cp.Params = make([]*syntax.Param, len(t.Params))
+			for i, p := range t.Params {
+				pc := *p
+				pc.Type = lower(p.Type)
+				cp.Params[i] = &pc
+			}
+		}
+		if len(t.Fields) > 0 {
+			cp.Fields = make([]*syntax.Field, len(t.Fields))
+			for i, f := range t.Fields {
+				fc := *f
+				fc.Type = lower(f.Type)
+				cp.Fields[i] = &fc
+			}
+		}
+		return &cp
+	}
+	out.Args = []*syntax.TypeExpr{lower(te.Args[0])}
+	if len(names) > 0 && len(te.TypeParams) == 0 {
+		out.TypeParams = make([]*syntax.TypeParam, len(names))
+		for i, n := range names {
+			out.TypeParams[i] = &syntax.TypeParam{Name: n}
+		}
+	}
+	return &out
+}
+
+func lowerList(ts []*syntax.TypeExpr, lower func(*syntax.TypeExpr) *syntax.TypeExpr) []*syntax.TypeExpr {
+	if len(ts) == 0 {
+		return ts
+	}
+	out := make([]*syntax.TypeExpr, len(ts))
+	for i, t := range ts {
+		out[i] = lower(t)
+	}
+	return out
+}
+
 // pickBranch returns the branch of a conditional type that t takes, and
 // what its infer variables bind.
 func (c *Checker) pickBranch(te *syntax.TypeExpr, t *Type) (*syntax.TypeExpr, map[string]*Type) {
@@ -5423,6 +5486,17 @@ func (c *Checker) match(t *Type, p *syntax.TypeExpr, vars map[string]bool, bind 
 			return t.Kind == KArray && c.match(t.Elem, p.Args[0], vars, bind)
 		case p.Name == "Record" && len(p.Args) == 2:
 			return t.Kind == KRecord && c.match(t.Elem, p.Args[1], vars, bind)
+		case c.typeModule == "" && p.Name == "Promise" && len(p.Args) == 1:
+			// Promise<infer U> of a promise's type, which gode reads as
+			// what it resolves to.
+			return c.match(t, p.Args[0], vars, bind)
+		case c.typeModule == "" && c.resultTypes[p.Name] != "" && len(p.Args) == 2:
+			// ResultAsync<infer V, E> of a ResultAsync, Result<V, E> of a
+			// Result.
+			if !IsResultLike(t) || IsResultAsync(t) != (c.resultTypes[p.Name] == "ResultAsync") {
+				return false
+			}
+			return c.match(t.Members[0], p.Args[0], vars, bind) && c.match(t.Members[1], p.Args[1], vars, bind)
 		}
 		// Box<infer U> against an instance of Box.
 		nt := c.named[npmTypeKey(c.typeModule, p.Name)]

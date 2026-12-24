@@ -2,6 +2,7 @@ import { describe } from "./errors"
 
 const SETTLED = new Set(["processed", "stale"])
 const PREFIX = ["inbox", "v2"].join("/")
+const settled = (status: string) => status + "!"
 
 interface Dialect<TSql> {
   readonly sql: (text: string) => TSql
@@ -9,7 +10,7 @@ interface Dialect<TSql> {
 
 export function createInbox<TSql>(dialect: Dialect<TSql>) {
   function resolve(status: string): string {
-    if (SETTLED.has(status)) return "settled"
+    if (SETTLED.has(status)) return settled("settled")
     return status
   }
 

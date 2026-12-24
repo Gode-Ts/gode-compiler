@@ -2502,8 +2502,7 @@ directories are the config's. Such a package is one of another checkout,
 as a linked one.
 
 A linked package was written for Node, not for gode, and may use what gode
-does not compile yet (conditional types the program uses, as its own
-types, or mapped types but over the keys of an object type). Then it runs
+does not compile yet (mapped types but over the keys of an object type). Then it runs
 in goja, as it did before, and a warning (`GODE_BIND_006`) names the
 package and its first error; the program is compiled again without it,
 and the packages only it imported are not compiled either. Zentra's
@@ -2871,7 +2870,12 @@ filter(users, { age: 31, active: false })
 `T extends { data: infer D } ? D : T` a property's type, and
 `T extends Box<infer U>` a generic interface's argument. As in TypeScript,
 a conditional type over `T = X | null` is taken for `X` and for `null`, so
-`T extends null | undefined ? never : T` is `X`.
+`T extends null | undefined ? never : T` is `X`. The program's own
+conditional types are read so too, of the types they are given:
+`type OkValueOf<T> = T extends ResultAsync<infer V, unknown> ? V : never`
+is the value of a `ResultAsync`, `T extends Promise<infer U> ? U : T`
+what a promise resolves to, and `T extends string ? "text" : "other"`
+one of its branches.
 
 A package's type guards (lodash's `isString(value): value is string`,
 `isNil`) narrow as the program's do, and a callback typed
