@@ -533,8 +533,14 @@ func (g *gen) dataCopy(from, to *check.Type) string {
 		disc := check.Discriminant(to)
 		g.line("switch x := v.(type) {")
 		for _, m := range from.Members {
-			d := check.MemberNamed(to, disc, check.FieldLiteral(m.Struct, disc))
-			g.line("case %s:\nreturn %s", g.goType(m), g.convert("x", m, d))
+			var d *check.Type
+			if disc != "" {
+				d = check.MemberNamed(to, disc, check.FieldLiteral(m.Struct, disc))
+			} else {
+				// A union of no discriminant: the member it is copied as.
+				d = check.CopyMember(m, to, g.narrow)
+			}
+			g.line("case %s:\nreturn %s", g.goType(m), g.toAny(g.convert("x", m, d), d))
 		}
 		g.line("}")
 		g.line("return nil")

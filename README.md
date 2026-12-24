@@ -1097,6 +1097,18 @@ first: the function gets what it resolves to.
   the array is of unknowns, each of its own type. The branches of `cond ? { at: null } : { at: "x" }` are
   of one such type too, and so are those of a chain, as `a ? {} : b ? {
   driverId } : { passengerId }`, whose properties are optional.
+- An array literal of no type of other objects of different shapes, a
+  module's providers (`{ provide, useClass: Clock }`, `{ provide,
+  useFactory: (ids: unknown) => ... }`, `{ provide, useValue }`), and the
+  spreads of such lists (`...(ok ? [{ ... }] : [])`, a function's that
+  returns one), is of the union of their shapes, as TypeScript reads it:
+  each literal widened (`"clock"` a `string`), an arrow of the types its
+  parameters are written with, of an `unknown` result unless it is
+  written, and shapes that differ only in a class (`useClass: Clock`,
+  `useClass: Ids`) one of a class type of them. Such a list passes as an
+  array of a union of no discriminant (a container's registrations, a
+  class or `{ provide, useClass }` or `{ provide, useFactory }`): each
+  object is copied as the first member it reads as.
 - A property `null` of an object literal without a type, `const where = {
   tenantId, publishedAt: null }`, is of the type `null`, as TypeScript
   reads it: the object passes where a `{ publishedAt?: Date | null }` is

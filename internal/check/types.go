@@ -864,6 +864,14 @@ func dataCovariant(src, dst *Type, depth int, narrow bool) bool {
 			// class as the other class type.
 			return true
 		}
+		if s.Kind == KClassRef && d.Kind == KCtor && ctorAssignable(s, d) {
+			// useClass: Clock read as a provider's class type.
+			return true
+		}
+		if s.Kind == KFunc && d.Kind == KFunc && !Identical(s, d) && Assignable(s, d) {
+			// useFactory: () => true read as (...deps: unknown[]) => T.
+			return true
+		}
 		return Identical(s, d) || dataCovariant(s, d, depth+1, narrow) || d.Kind == KUnknown && len(d.Members) == 0 && s.Kind != KVoid ||
 			s.Kind == KFunc && d.Kind == KFunc && resultFuncFits(s.Func, d.Func) ||
 			s.Kind == KStruct && d.Kind == KRecord && RecordFields(s.Struct, d.Elem)
@@ -915,6 +923,16 @@ func dataCovariant(src, dst *Type, depth int, narrow bool) bool {
 		return true
 	case src.Kind == KStruct && dst.Kind == KRecord:
 		return RecordFields(src.Struct, dst.Elem)
+	case IsObjectUnion(src) && (IsObjectUnion(dst) && Discriminant(dst) == "" || IsMixedUnion(dst)):
+		// Objects of different shapes, a module's providers, read as the
+		// union of a container's registrations: each member as the first
+		// member of dst it is copied as.
+		for _, m := range src.Members {
+			if copyMember(m, dst, depth+1, narrow) == nil {
+				return false
+			}
+		}
+		return true
 	case IsObjectUnion(src) && IsObjectUnion(dst):
 		disc := Discriminant(dst)
 		if disc == "" || Discriminant(src) != disc {
@@ -970,6 +988,25 @@ func dataCovariant(src, dst *Type, depth int, narrow bool) bool {
 		return true
 	}
 	return false
+}
+
+// CopyMember is the member of the union dst a member m of a union of
+// objects of no discriminant is copied as: the first one it is, or that
+// its data reads as; nil of none.
+func CopyMember(m, dst *Type, narrow bool) *Type { return copyMember(m, dst, 0, narrow) }
+
+func copyMember(m, dst *Type, depth int, narrow bool) *Type {
+	for _, d := range dst.Members {
+		if Identical(m, d) {
+			return d
+		}
+	}
+	for _, d := range dst.Members {
+		if d.Kind == KStruct && dataCovariant(m, d, depth, narrow) {
+			return d
+		}
+	}
+	return nil
 }
 
 // optionalCore is the type of an optional property: payload?: T |

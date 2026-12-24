@@ -2410,6 +2410,16 @@ func (c *Checker) array(e *syntax.ArrayLit, expected *Type) *Type {
 			return ArrayOf(m)
 		}
 	}
+	if expected == nil && elemHint == nil && len(e.Elems) > 1 {
+		if u := c.shapeUnion(e.Elems); u != nil {
+			// Objects of different shapes, as a module's providers: of
+			// the union of their shapes, each object its own.
+			for _, x := range e.Elems {
+				c.want(x, c.expr(x, u), u)
+			}
+			return ArrayOf(u)
+		}
+	}
 	if expected == nil && elemHint == nil && c.classList(e.Elems) {
 		// [AcceptApi, RejectApi], classes a module lists: an array of
 		// classes, each read as its class type, which passes as a class
@@ -2505,6 +2515,11 @@ func (c *Checker) spreadArray(e *syntax.ArrayLit, expected *Type) *Type {
 			c.errorf(e.Pos, "GODE_SUBSET_001", "spread (...) into a tuple is not supported; build the tuple element by element")
 			return Invalid
 		}
+	}
+	if elem == nil {
+		// [{ provide, useClass }, ...(ok ? [{ provide, useFactory }] :
+		// [])]: of the union of the objects' shapes, when they differ.
+		elem = c.shapeUnion(e.Elems)
 	}
 	for _, x := range e.Elems {
 		t := c.elemOf(x, elem)
