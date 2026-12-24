@@ -222,7 +222,8 @@ Generated Go keeps TypeScript semantics where the languages differ:
   its own, holding the module lock as a function that touches module
   state does (an `async` `f` lets go of it while it awaits), and give an
   id, a number, which `clearTimeout(id)` and `clearInterval(id)` cancel
-  it by; `ReturnType<typeof setTimeout>` is that number. A program's
+  it by (`globalThis.setTimeout`, `globalThis.clearTimeout` and the
+  others are these); `ReturnType<typeof setTimeout>` is that number. A program's
   `main` returns once the timers still set have fired, as Node runs until
   then. `NodeJS.Timeout` is that number too, of which `timeout.unref()`
   lets the program end without waiting for the timer (it still fires if
@@ -2269,7 +2270,9 @@ branch, `return n === 1 ? 1 : compare(id)` in an async function, or
 the branch it takes. `return r.orElse(() =>
 okAsync([]))` of a function returning a `ResultAsync<string[], E>`: the
 callback returns a Result of the value expected, so `[]` is a
-`string[]`.
+`string[]`. So is `okAsync([])` in a branch of a ternary whose other
+branch is a Result of an array (`ids.length === 0 ? okAsync([]) :
+repo.list(ids)`): an empty array of that one's elements.
 
 A `ResultAsync<T, E>` is a promise of a `Result`. gode runs async code in
 order, so it holds the `Result` it settles to: `okAsync(v)` and

@@ -233,6 +233,26 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 			}
 			return c.expr(x, expected)
 		}
+		if expected == nil && emptyResultValue(e.Then) != emptyResultValue(e.Else) {
+			// cond ? okAsync([]) : repo.list(ids): the empty array is
+			// the other branch's Result's.
+			other, first := e.Else, false
+			if emptyResultValue(e.Else) {
+				other, first = e.Then, true
+			}
+			ot := branch(other, first)
+			if IsResultLike(ot) && len(ot.Members) == 2 && ot.Members[0].Kind == KArray {
+				expected = ot
+				if first {
+					return c.unify(e.Pos, ot, branch(e.Else, false), ot)
+				}
+				return c.unify(e.Pos, branch(e.Then, true), ot, ot)
+			}
+			if first {
+				return c.unify(e.Pos, ot, branch(e.Else, false), nil)
+			}
+			return c.unify(e.Pos, branch(e.Then, true), ot, nil)
+		}
 		if expected == nil && emptyArrayValue(e.Else) && !emptyArrayValue(e.Then) {
 			// cond ? [x] : []: the empty array is the other's, also as
 			// await Promise.resolve([]) of a promise of one.
@@ -4026,6 +4046,16 @@ func (c *Checker) getterProp(p *syntax.Prop, target *Type, field *Field, ft *Typ
 
 // emptyArrayValue reports [], or Promise.resolve([]) and its await: what
 // takes its type from the other branch of a conditional.
+// emptyResultValue reports ok([]) or okAsync([]), of no type arguments.
+func emptyResultValue(e syntax.Expr) bool {
+	call, ok := e.(*syntax.CallExpr)
+	if !ok || len(call.Args) != 1 || len(call.TypeArgs) > 0 || !isEmptyArray(call.Args[0]) {
+		return false
+	}
+	id, ok := call.Fn.(*syntax.Ident)
+	return ok && (id.Name == "ok" || id.Name == "okAsync")
+}
+
 func emptyArrayValue(e syntax.Expr) bool {
 	if aw, ok := e.(*syntax.AwaitExpr); ok {
 		e = aw.X

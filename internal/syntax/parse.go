@@ -1979,6 +1979,11 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 		return &CondExpr{Pos: pos, Cond: c.expr(n.ChildByFieldName("condition")), Then: c.expr(n.ChildByFieldName("consequence")), Else: c.expr(n.ChildByFieldName("alternative"))}
 	case "member_expression":
 		property := n.ChildByFieldName("property")
+		if obj := n.ChildByFieldName("object"); obj != nil && obj.Kind() == "identifier" && c.text(obj) == "globalThis" &&
+			n.ChildByFieldName("optional_chain") == nil && globalFuncs[c.text(property)] {
+			// globalThis.setTimeout(...): the global function.
+			return &Ident{Pos: pos, Name: c.text(property)}
+		}
 		return c.postfix(c.expr(n.ChildByFieldName("object")), func(x Expr) Expr {
 			return &MemberExpr{Pos: x.ExprPos(), X: x, Name: c.text(property), Optional: n.ChildByFieldName("optional_chain") != nil}
 		})
@@ -3065,4 +3070,10 @@ func importedAs(f *File, name, source string) string {
 		}
 	}
 	return ""
+}
+
+// globalFuncs are the global functions globalThis.f names as f.
+var globalFuncs = map[string]bool{
+	"setTimeout": true, "clearTimeout": true, "setInterval": true, "clearInterval": true,
+	"queueMicrotask": true, "structuredClone": true,
 }
