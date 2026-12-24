@@ -2511,7 +2511,10 @@ and `findUnique`, an array of `findMany`, `{ count }` of the `*Many`
 writes, the keys asked of `aggregate`, `groupBy` and `count`), and
 `Prisma.<Model>GetPayload<{ include: ... }>` names the same type, also of
 a select or include written as a variable of the file (`{ select: typeof
-rowSelect }`, of `const rowSelect = { ... } as const`). The objects match Prisma's, key for key: `DateTime` is a `Date`, `Decimal` a
+rowSelect }`, of `const rowSelect = { ... } as const`), and
+`Awaited<ReturnType<Db["order"]["upsert"]>>` is what the method gives
+with no `select`: the row, `| null` of `findUnique`, an array of
+`findMany`, a number of `count`, `{ count }` of the `*Many` writes. The objects match Prisma's, key for key: `DateTime` is a `Date`, `Decimal` a
 `Prisma.Decimal` (`toString`, `toNumber`, `toFixed`, `toJSON`), `Json`
 `unknown`, enums their string unions, which the client also exports as
 objects (`Role.ADMIN`).

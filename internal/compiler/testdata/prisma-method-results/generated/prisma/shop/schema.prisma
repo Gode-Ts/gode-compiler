@@ -1,0 +1,62 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../.generated/prisma/shop"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("SHOP_DATABASE_URL")
+}
+
+enum OrderStatus {
+  PENDING
+  PAID
+  CANCELLED
+}
+
+/// A tenant's customer.
+model Customer {
+  id        String   @id @default(cuid())
+  tenantId  String
+  email     String
+  name      String?
+  tags      String[] @default([])
+  profile   Json?
+  active    Boolean  @default(true)
+  score     Float    @default(0)
+  visits    Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  orders    Order[]
+
+  @@unique([tenantId, email])
+  @@index([tenantId, createdAt])
+}
+
+model Order {
+  id         String      @id @default(uuid())
+  tenantId   String
+  number     Int         @default(autoincrement())
+  customerId String
+  status     OrderStatus @default(PENDING)
+  total      Decimal     @db.Decimal(12, 2)
+  note       String?
+  placedAt   DateTime    @default(now()) @db.Timestamptz(3)
+  dueOn      DateTime?   @db.Date
+  updatedAt  DateTime    @updatedAt
+  customer   Customer    @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  lines      OrderLine[]
+
+  @@unique([tenantId, number])
+}
+
+model OrderLine {
+  id       Int    @id @default(autoincrement())
+  orderId  String
+  sku      String
+  quantity Int
+  price    Float
+  order    Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@unique([orderId, sku])
+}

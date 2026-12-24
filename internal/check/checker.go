@@ -5424,7 +5424,17 @@ func (c *Checker) indexType(te *syntax.TypeExpr) *Type {
 				if args := c.prismaMethodArgs(x.Struct.Class); args != nil && slices.Contains(prisma.Actions, key) {
 					// Parameters<Client["ride"]["count"]>[0]: the
 					// arguments, whose where and data are the model's.
-					ft = &Type{Kind: KFunc, Func: &Func{Params: []*Type{UndefOf(args)}, Result: Unknown, Async: true}}
+					// ReturnType<Client["ride"]["upsert"]>: the row it
+					// gives, of no select, as Prisma's own types read it.
+					result := Unknown
+					if ps, model, suffix := prismaDelegate(x.Struct.Class); ps != nil && key != "aggregate" && key != "groupBy" {
+						if te := parseTypeText(ps.Payload(model, key, nil, suffix)); te != nil {
+							if rt := c.resolveType(te); rt.Kind != KInvalid {
+								result = rt
+							}
+						}
+					}
+					ft = &Type{Kind: KFunc, Func: &Func{Params: []*Type{UndefOf(args)}, Result: result, Async: true}}
 				} else if fi := x.Struct.Class.Method(key); fi != nil && fi.Type != nil {
 					ft = &Type{Kind: KFunc, Func: fi.Type}
 				} else {

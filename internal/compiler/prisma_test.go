@@ -451,6 +451,13 @@ func TestPrismaPayloadTypeof(t *testing.T) {
 	runPrismaFixture(t, "prisma-payload-typeof")
 }
 
+// TestPrismaMethodResults: Awaited<ReturnType<Db["customer"]["upsert"]>>
+// is the model's row; of findUnique, findMany, count and updateMany,
+// what each gives.
+func TestPrismaMethodResults(t *testing.T) {
+	runPrismaFixture(t, "prisma-method-results")
+}
+
 // runPrismaFixture compiles testdata/name, a program of a client that
 // needs no database, runs it and compares its output with main.out.
 func runPrismaFixture(t *testing.T, name string) {
