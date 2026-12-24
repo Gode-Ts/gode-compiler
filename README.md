@@ -395,7 +395,10 @@ Generated Go keeps TypeScript semantics where the languages differ:
 - `ResultAsync<Summary, Error>` passes as `ResultAsync<RuntimeResult,
   Error>` of objects of the same properties (a class's `run()` whose
   result it infers, implementing a port's): its value, or its error, is
-  copied as the other's.
+  copied as the other's. So does a `Result` held in a variable of the
+  other, and a function returning one (`find: findInTransaction` as a
+  port's `find`, of two modules' records), or an `async` one of such
+  records, where the other function is expected.
 - `f?.(x)`, `obj.onDone?.(x)` and `context.logger?.info?.(x)` call a
   function that may be undefined, of an object that may be too, giving
   `undefined` when either is; `console.log` writes a function kept in

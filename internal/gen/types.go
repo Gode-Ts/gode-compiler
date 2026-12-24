@@ -475,6 +475,12 @@ func (g *gen) dataCopy(from, to *check.Type) string {
 	case from.Kind == check.KFunc:
 		// A function whose result is copied as the other's.
 		tf := check.NonNull(to).Func
+		if tf.Async {
+			// async (id) => row as one of a Promise of the other record:
+			// what it resolves to, copied.
+			g.line("return %s", g.callbackAdapt("v", from.Func, tf))
+			break
+		}
 		g.line("if v == nil {\nreturn nil\n}")
 		params := make([]string, len(tf.Params))
 		args := make([]string, len(tf.Params))
@@ -485,6 +491,17 @@ func (g *gen) dataCopy(from, to *check.Type) string {
 		g.line("return func(%s) %s {", strings.Join(params, ", "), g.goType(tf.Result))
 		g.line("return %s", g.convert("v("+strings.Join(args, ", ")+")", from.Func.Result, tf.Result))
 		g.line("}")
+	case check.IsResultLike(from):
+		// A Result whose value, or error, is copied as the other's.
+		side := func(v string, a, b *check.Type) string {
+			if check.Identical(a, b) {
+				return v
+			}
+			return g.toAny(g.convert(g.fromAny(v, a), a, b), b)
+		}
+		g.line("if v == nil {\nreturn nil\n}")
+		g.line("if v.ok {\nreturn &godeResult{ok: true, v: %s}\n}", side("v.v", check.ResultValue(from), check.ResultValue(to)))
+		g.line("return &godeResult{e: %s}", side("v.e", check.ResultError(from), check.ResultError(to)))
 	case from.Kind == check.KNullable:
 		if !from.Elem.IsReference() {
 			g.line("if v == nil {\nreturn nil\n}")

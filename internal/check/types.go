@@ -680,7 +680,8 @@ func Assignable(src, dst *Type) bool {
 	if IsResultLike(src) && IsResultLike(dst) {
 		// A Result does not pass as a ResultAsync, nor one as the other,
 		// but either passes as Result | ResultAsync.
-		return (src.Lib == dst.Lib || dst.Either) && (!src.Either || dst.Either) && resultAssignable(src, dst)
+		return (src.Lib == dst.Lib || dst.Either) && (!src.Either || dst.Either) && resultAssignable(src, dst) ||
+			dataCovariant(src, dst, 0, false)
 	}
 	if src.Kind == KLib && dst.Kind == KLib && src.Zod != nil && dst.Zod != nil && src.Lib == dst.Lib {
 		// A schema passes as a ZodType of what it reads, or ZodTypeAny;
@@ -864,7 +865,7 @@ func dataCovariant(src, dst *Type, depth int, narrow bool) bool {
 		// function of the same parameters whose result Go copies as the
 		// other's.
 		s, d := src.Func, NonNull(dst).Func
-		if len(s.Params) != len(d.Params) || s.Rest || d.Rest || s.Async || d.Async || s.Throws || d.Throws || s.NPMCallback || d.NPMCallback || s.Generic != nil || d.Generic != nil {
+		if len(s.Params) != len(d.Params) || s.Rest || d.Rest || s.Async != d.Async || s.Throws || d.Throws || s.NPMCallback || d.NPMCallback || s.Generic != nil || d.Generic != nil {
 			return false
 		}
 		for i := range s.Params {
@@ -878,6 +879,15 @@ func dataCovariant(src, dst *Type, depth int, narrow bool) bool {
 		return dataCovariant(s.Result, d.Result, depth+1, narrow) || d.Result.Kind == KNullable && (Identical(s.Result, d.Result.Elem) || dataCovariant(s.Result, d.Result.Elem, depth+1, narrow))
 	case src.Kind == KNullable && dst.Kind == KNullable:
 		return elem(src.Elem, dst.Elem)
+	case IsResultLike(src) && IsResultLike(dst) && src.Lib == dst.Lib && src.Either == dst.Either:
+		// ResultAsync<InvitationRecord, Error> as ResultAsync<
+		// PortInvitationRecord, Error>, records of the same properties of
+		// two modules: its value, or its error, copied as the other's.
+		sv, dv, se, de := ResultValue(src), ResultValue(dst), ResultError(src), ResultError(dst)
+		if Identical(sv, dv) && Identical(se, de) {
+			return false
+		}
+		return (Identical(sv, dv) || dataCovariant(sv, dv, depth+1, narrow)) && (Identical(se, de) || dataCovariant(se, de, depth+1, narrow))
 	case src.Kind == KArray && dst.Kind == KArray:
 		return elem(src.Elem, dst.Elem)
 	case src.Kind == KRecord && dst.Kind == KRecord:

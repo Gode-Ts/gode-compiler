@@ -281,6 +281,11 @@ func (g *gen) toJSBody(x string, t *check.Type) {
 // convKey spells t for caching converters: its Go type, except that a
 // KOneOf, which Go holds as any, is told apart by its members.
 func (g *gen) convKey(t *check.Type) string {
+	if check.IsResultLike(t) {
+		// Go holds every Result as a *godeResult: its value's and error's
+		// types tell the copies of one from another's.
+		return fmt.Sprintf("result %s %v<%s,%s>", t.Lib, t.Either, g.convKey(check.ResultValue(t)), g.convKey(check.ResultError(t)))
+	}
 	switch t.Kind {
 	case check.KOneOf:
 		parts := make([]string, len(t.Members))
@@ -291,6 +296,14 @@ func (g *gen) convKey(t *check.Type) string {
 	case check.KFunc:
 		if t.Func.NilUndefined {
 			return g.goType(t) + " undefined"
+		}
+		if t.Func.Result != nil && check.IsResultLike(t.Func.Result) {
+			// A function that gives a Result: of which.
+			parts := make([]string, len(t.Func.Params))
+			for i, p := range t.Func.Params {
+				parts[i] = g.convKey(p)
+			}
+			return fmt.Sprintf("func(%s)%v %s", strings.Join(parts, ","), t.Func.Async, g.convKey(t.Func.Result))
 		}
 	case check.KNullable:
 		return "?" + g.convKey(t.Elem)

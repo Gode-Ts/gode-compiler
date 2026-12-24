@@ -1,0 +1,8 @@
+t-abc/u1
+error: missing token
+4
+{"id":"abc","total":30}
+{"id":"xy","total":20}
+empty
+{"id":"z","total":1}
+{"id":"q!","total":7}
