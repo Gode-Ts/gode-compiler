@@ -710,6 +710,11 @@ type Checker struct {
 	// varsPhase is set while the module variables are checked: a function
 	// one of them reads has the variables it reads checked first.
 	varsPhase bool
+	// growing are the variables of an empty array that a later push
+	// fills, const acc = []; acc.push(x), and pending the array types of
+	// them whose element push has not given yet.
+	growing map[*syntax.VarStmt]bool
+	pending map[*Type]bool
 	// heldVars are the variables of an async call a block awaits later:
 	// const p = f(); ...; await p.
 	heldVars map[*syntax.VarStmt]bool
@@ -2948,6 +2953,13 @@ func (c *Checker) block(b *syntax.Block, newScope bool) {
 			for _, name := range declNames(v) {
 				own.later[name] = true
 			}
+			if v.Names == nil && v.Type == nil && isEmptyArray(v.Value) && pushedAfter(b.Stmts, v) {
+				// const acc = [] that acc.push(x) fills: of x's type.
+				if c.growing == nil {
+					c.growing = map[*syntax.VarStmt]bool{}
+				}
+				c.growing[v] = true
+			}
 			if v.Names == nil && v.Type == nil && v.Value != nil && awaitedAfter(b.Stmts, v) {
 				// const p = f(), awaited later: a promise the block holds.
 				if c.heldVars == nil {
@@ -3422,7 +3434,18 @@ func (c *Checker) localVar(v *syntax.VarStmt) {
 		c.want(v.Value, c.varType(v), self)
 		return
 	}
-	typ := c.varType(v)
+	var typ *Type
+	if c.growing[v] {
+		// const acc = [], of the type of what acc.push gives it first.
+		typ = &Type{Kind: KArray, Elem: Unknown}
+		if c.pending == nil {
+			c.pending = map[*Type]bool{}
+		}
+		c.pending[typ] = true
+		c.Info.Types[v.Value] = typ
+	} else {
+		typ = c.varType(v)
+	}
 	sym := &Symbol{Name: v.Name, GoName: goLocal(v.Name), Kind: SymLocal, Type: typ, Const: v.Const}
 	if lit, ok := v.Value.(*syntax.StringLit); ok && v.Const && v.Type == nil {
 		sym.Key = lit.Value
@@ -3594,6 +3617,35 @@ func isPromiseAllSettled(fn syntax.Expr) bool {
 }
 
 // isPromiseResolve reports whether fn is Promise.resolve.
+// pushedAfter reports whether a statement of stmts after v pushes one
+// value to the variable v declares, v.push(x).
+func pushedAfter(stmts []syntax.Stmt, v *syntax.VarStmt) bool {
+	after, found := false, false
+	for _, s := range stmts {
+		if s == syntax.Stmt(v) {
+			after = true
+			continue
+		}
+		if !after {
+			continue
+		}
+		syntax.Walk(s, func(n any) bool {
+			if call, ok := n.(*syntax.CallExpr); ok && len(call.Args) == 1 && !isSpread(call.Args[0]) {
+				if m, ok := call.Fn.(*syntax.MemberExpr); ok && m.Name == "push" && !m.Optional {
+					if id, ok := m.X.(*syntax.Ident); ok && id.Name == v.Name {
+						found = true
+					}
+				}
+			}
+			return !found
+		})
+		if found {
+			return true
+		}
+	}
+	return false
+}
+
 // awaitedAfter reports whether a statement of stmts after v awaits the
 // variable v declares, as await p or in Promise.all([p, q]).
 func awaitedAfter(stmts []syntax.Stmt, v *syntax.VarStmt) bool {

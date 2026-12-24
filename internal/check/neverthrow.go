@@ -313,6 +313,16 @@ func (c *Checker) resultMethod(e *syntax.CallExpr, recv *Type, method string) *T
 				want.Func.Result = r
 			}
 		}
+		if exp := c.resultExpected[e]; method == "orElse" && exp != nil && IsResultLike(exp) {
+			// return r.orElse(() => okAsync([])) of a function returning a
+			// ResultAsync<string[], E>: the callback returns a Result of
+			// the value expected, the empty list of its type.
+			if v, x := ResultValue(exp), ResultError(exp); v != nil && v.Kind != KInvalid && v.Kind != KUnknown && !isNeverT(v) && v.Kind != KVoid && x != nil && x.Kind != KInvalid {
+				r := resultLike(async, v, x)
+				r.Either = true
+				want.Func.Result = r
+			}
+		}
 		ft := c.expr(arg, want)
 		if ft.Kind == KFunc && ft.Func.Result != nil && ft.Func.Result.Kind == KNull && ft.Func.Result.Undef && !ft.Func.Result.Null && method == "map" {
 			// map(() => { push(v); return undefined }): a Result of

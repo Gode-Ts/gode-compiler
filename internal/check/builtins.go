@@ -175,6 +175,16 @@ func (c *Checker) stringCall(e *syntax.CallExpr, method string) *Type {
 }
 
 func (c *Checker) arrayCall(e *syntax.CallExpr, recv *Type, method string) *Type {
+	if c.pending[recv] && method == "push" && len(e.Args) == 1 && !isSpread(e.Args[0]) && !hasFunc(e.Args[0]) {
+		// acc.push(x) of const acc = []: the array is of x's type.
+		mark := len(c.diags)
+		t := c.expr(e.Args[0], nil)
+		c.diags = c.diags[:mark]
+		if t.Kind != KInvalid && t.Kind != KNull && t.Kind != KVoid {
+			recv.Elem = widenLiteral(t)
+			delete(c.pending, recv)
+		}
+	}
 	elem := recv.Elem
 	c.Info.Calls[e] = &CallInfo{Kind: CallBuiltin, Builtin: "array." + method, Recv: recv}
 	callback := func(result *Type, withIndex bool) *Type {

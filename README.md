@@ -254,6 +254,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
 - `ok ? n : "none"`, of two primitive types, is a union of them.
 - `if (!session?.user?.id) return` leaves `session`, `session.user` and
   `session.user.id` not null, each part of the chain read as there.
+- `const acc = []` of no type that a later `acc.push(x)` fills, as a
+  loop does, is an array of the type of what the first push gives it, as
+  TypeScript reads an array that grows.
 - `[]` as a property of an object literal of no type (`Response.json({
   ok: true, suggestions: [] })`) is an empty array of unknowns, which
   infers no type parameter, as TypeScript's `never[]`. `[] as const`
@@ -2236,7 +2239,10 @@ of either, the union of the two objects (or `unknown`); `ok(undefined)` is a
 `andThen` callback), `Result<void, never>` there. A `Result<never, E>`,
 of a helper that only fails (`invalidInput(m): Result<never,
 AppError>`), passes as a `Result<T, Error>` of any `T`, and a
-`Result<T, never>` as one of any error.
+`Result<T, never>` as one of any error. `return r.orElse(() =>
+okAsync([]))` of a function returning a `ResultAsync<string[], E>`: the
+callback returns a Result of the value expected, so `[]` is a
+`string[]`.
 
 A `ResultAsync<T, E>` is a promise of a `Result`. gode runs async code in
 order, so it holds the `Result` it settles to: `okAsync(v)` and
