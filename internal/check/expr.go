@@ -500,6 +500,9 @@ func (c *Checker) useSymbol(id *syntax.Ident, sym *Symbol) {
 
 func (c *Checker) want(e syntax.Expr, got, want *Type) {
 	if !Identical(got, want) {
+		c.settleResults(got)
+	}
+	if !Identical(got, want) {
 		c.erasePorted(e.ExprPos(), got, want)
 	}
 	if !Assignable(got, want) && !(got.Kind != KNullable && AdaptsTo(got, NonNull(want))) {
@@ -1249,6 +1252,9 @@ func (c *Checker) call0(e *syntax.CallExpr, awaited bool) *Type {
 				want = &Type{Kind: KFunc, Func: &Func{Result: x, Async: a.Async}}
 			}
 		}
+		if a, ok := e.Fn.(*syntax.ArrowFunc); ok && want == nil {
+			want = c.iifeParams(a, e.Args)
+		}
 		t := c.expr(e.Fn, want)
 		switch {
 		case t.Kind == KFunc:
@@ -1265,6 +1271,55 @@ func (c *Checker) call0(e *syntax.CallExpr, awaited bool) *Type {
 	c.errorf(e.Pos, "GODE_SUBSET_001", "only named functions and methods can be called")
 	c.args(e.Args)
 	return Invalid
+}
+
+// iifeParams is the function type an arrow called where it is written,
+// ((o) => o.name)(state()), takes its parameters without a type from:
+// each its argument's, as TypeScript reads them, a literal widened (a
+// number of 3). nil when every parameter has a type, or an argument that
+// stands for one is a function or an object, which the arrow's
+// parameter would type in turn.
+func (c *Checker) iifeParams(a *syntax.ArrowFunc, args []syntax.Expr) *Type {
+	untyped := false
+	for _, p := range a.Params {
+		if p.Rest || len(args) > 32 {
+			return nil
+		}
+		untyped = untyped || p.Type == nil
+	}
+	if !untyped || len(args) > len(a.Params) {
+		return nil
+	}
+	params := make([]*Type, len(a.Params))
+	for i, p := range a.Params {
+		if p.Type != nil {
+			params[i] = c.resolveType(p.Type)
+			continue
+		}
+		if i >= len(args) {
+			params[i] = Undefined
+			continue
+		}
+		switch args[i].(type) {
+		case *syntax.ArrowFunc, *syntax.ObjectLit, *syntax.ArrayLit, *syntax.SpreadExpr:
+			return nil
+		}
+		// The argument is checked again, against the parameter, as the
+		// call's: what this reading reports is dropped.
+		n := len(c.diags)
+		t := c.expr(args[i], nil)
+		c.diags = c.diags[:n]
+		if t.Kind == KInvalid {
+			return nil
+		}
+		if t.Kind == KNumber && t.NumLit != "" {
+			t = Number
+		}
+		params[i] = widen(t)
+	}
+	// The result is the arrow's own: Invalid, which arrow reads as none
+	// expected.
+	return &Type{Kind: KFunc, Func: &Func{Params: params, Result: Invalid, Async: a.Async}}
 }
 
 // indexOf types x[i] on an x that is not null.

@@ -17,3 +17,5 @@ export type { AuditContext, AuditEventEntry, AuditEventPublisher, RunZentraHandl
 export { createProviderToken } from "./tokens"
 export type { ZentraProviderRegistration, ZentraProviderToken } from "./types"
 export { defineZentraPermissions } from "./permissions"
+export type { TransactionalOptions } from "./interfaces"
+export { getTransactionalMethods, Transactional } from "./transactional"

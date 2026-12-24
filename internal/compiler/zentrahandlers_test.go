@@ -62,6 +62,32 @@ func TestZentraRuntime(t *testing.T) {
 	}
 }
 
+// TestZentraTransactional runs a repository's @Transactional methods:
+// the body in this.prisma.$transaction with the options, its models read
+// from the transaction, the client's $ members and a plain method's
+// models from the client, a commit and a rollback. Its output is Node's,
+// with Zentra's own packages.
+func TestZentraTransactional(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a Go program")
+	}
+	app, _ := filepath.Abs(filepath.Join("testdata", "zentra-handlers", "apps", "transactional"))
+	cfg := config.Default().WithPackage("main")
+	cfg.NPMRoot = app
+	result := compiler.CompileDir(filepath.Join(app, "src"), cfg)
+	if result.Diagnostics.HasErrors() {
+		t.Fatal(result.Diagnostics.String())
+	}
+	if len(result.NPMModules) != 0 {
+		t.Fatalf("npm modules = %q, want none: the decorators compile as Go", result.NPMModules)
+	}
+	got := buildAndRun(t, app, result)
+	want, _ := os.ReadFile(filepath.Join(app, "main.out"))
+	if !bytes.Equal(got, want) {
+		t.Errorf("output differs\n--- node\n%s--- go\n%s", want, got)
+	}
+}
+
 // TestZentraProviderLists runs a handler with a module's providers as
 // Zentra apps write them: one list without a type of classes, provider
 // objects of factories of different parameters and of values, and

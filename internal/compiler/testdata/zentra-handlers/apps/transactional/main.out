@@ -1,0 +1,17 @@
+begin 5000 15000
+queryRaw select 1
+findFirst n1 on tx
+commit
+{"id":"n1:1","via":"tx"}
+begin 5000 15000
+queryRaw select 1
+findFirst missing on tx
+commit
+null
+begin - -
+findFirst n2 on tx
+rollback
+caught note n2 is locked
+findFirst n3 on client
+{"id":"n3","via":"client"}
+transactions 3

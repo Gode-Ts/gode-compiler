@@ -107,6 +107,29 @@ func (ci *ClassInfo) Method(name string) *FuncInfo {
 	return nil
 }
 
+// settleResults infers the results of the methods of t's class, and its
+// parents', that declare none and are not checked yet: an instance passed
+// as a port is read method by method, as new Repository(db) where its
+// getFacts(input) { return ResultAsync.fromPromise(...) } is a port's.
+func (c *Checker) settleResults(t *Type) {
+	t = NonNull(t)
+	if t.Kind != KStruct || t.Struct == nil || t.Struct.Class == nil {
+		return
+	}
+	for k := t.Struct.Class; k != nil; k = k.Parent {
+		names := make([]string, 0, len(k.Methods))
+		for name := range k.Methods {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			if fi := k.Methods[name]; fi.Type != nil && fi.Type.Result == nil && !fi.checking {
+				c.funcResult(fi)
+			}
+		}
+	}
+}
+
 // A getter and a setter come from the nearest class that declares
 // either: declaring only the getter again hides the setter.
 func (ci *ClassInfo) accessors(name string) *ClassInfo {

@@ -779,6 +779,7 @@ func nativeWorkspace(files []*syntax.File, cfg config.Config, srcDir string, npm
 		f := queue[0]
 		queue = queue[1:]
 		w.diags = append(w.diags, zentraFields(f)...)
+		w.diags = append(w.diags, zentraTransactional(f)...)
 		prismaTxArrays(f)
 		runs = append(runs, zentraHandlers(f, handlers, w.usesZentra(f.Path))...)
 		queue = append(queue, w.moduleObjects(f)...)

@@ -53,6 +53,8 @@ var zentraProvided = map[string][]byte{
 	// The registries ZentraRuntime runs a module's handlers with.
 	"src/handler-registry.ts":        zentraHandlerRegistrySource,
 	"src/module-registry-factory.ts": zentraModuleRegistrySource,
+	// @Transactional, whose methods gode writes as Zentra runs them.
+	"src/transactional.ts": zentraTransactionalSource,
 }
 
 // zentraRunCall is a ZentraHandlerRuntime.run(Handler, ...) of the

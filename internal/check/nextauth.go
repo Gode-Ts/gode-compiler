@@ -29,7 +29,9 @@ var AuthExports = map[string]map[string]string{
 		"CredentialsSignin": "GodeCredentialsSignin",
 	},
 	"next-auth/jwt": {
-		"JWT": "GodeAuthJWT",
+		"JWT":            "GodeAuthJWT",
+		"getToken":       "godeGetToken",
+		"GetTokenParams": "GodeAuthGetTokenParams",
 	},
 	"next-auth/providers/credentials": {
 		"default":           "godeCredentials",
@@ -775,6 +777,61 @@ class GodeAuth {
       redirect(target)
     }
   }
+}
+
+// GodeAuthGetTokenParams are getToken's of next-auth/jwt: the request,
+// and the secret (or secrets, the first one that opens the token), the
+// cookie and the salt Auth.js wrote the session token with.
+export interface GodeAuthGetTokenParams {
+  req: Request
+  secret?: string | string[]
+  secureCookie?: boolean
+  cookieName?: string
+  salt?: string
+}
+
+// godeAuthChunkIndex orders a session token's chunk cookies as Auth.js's
+// session store does: by the number after the name's last dot, 0 if none.
+function godeAuthChunkIndex(name: string): number {
+  const parts = name.split(".")
+  const n = Number.parseInt(parts[parts.length - 1] ?? "0")
+  return Number.isNaN(n) ? 0 : n
+}
+
+// godeGetToken is next-auth/jwt's getToken: the claims of the request's
+// session token, from its cookie (its chunks joined) or else an
+// Authorization: Bearer header; null when there is none, or it does not
+// open with the secret and salt or has expired.
+export async function godeGetToken(params: GodeAuthGetTokenParams): Promise<GodeAuthJWT | null> {
+  const cookieName = params.cookieName ?? ((params.secureCookie ?? false) ? "__Secure-" : "") + "authjs.session-token"
+  const salt = params.salt ?? cookieName
+  const jar = godeAuthParseCookies(params.req.headers.get("cookie") ?? "")
+  const keys = Object.keys(jar).filter((k) => k === cookieName || k.startsWith(cookieName + "."))
+  keys.sort((a, b) => godeAuthChunkIndex(a) - godeAuthChunkIndex(b))
+  let token = keys.map((k) => jar[k]).join("")
+  const authorization = params.req.headers.get("authorization")
+  if (token === "" && authorization !== null && authorization.split(" ")[0] === "Bearer") {
+    try {
+      token = decodeURIComponent(authorization.split(" ")[1] ?? "undefined")
+    } catch {
+      return null
+    }
+  }
+  if (token === "") {
+    return null
+  }
+  const secret = params.secret
+  if (secret === undefined || secret === "" || Array.isArray(secret) && secret.length === 0) {
+    throw new GodeAuthError("MissingSecret", "Must pass ` + "`secret`" + ` if not set to JWT getToken()")
+  }
+  const secrets = Array.isArray(secret) ? secret : [secret]
+  for (const s of secrets) {
+    const payload = __godeAuthDecode(token, s, salt)
+    if (payload !== null) {
+      return JSON.parse(payload) as GodeAuthJWT
+    }
+  }
+  return null
 }
 
 export default function godeNextAuth(config: GodeNextAuthConfig): GodeNextAuthResult {

@@ -109,6 +109,8 @@ Generated Go keeps TypeScript semantics where the languages differ:
 - Unions told apart by a boolean, `type Result<T> = { ok: true; value: T }
   | { ok: false; error: string }`: `if (r.ok)`, `!r.ok`, `r.ok ===
   false` and `r.ok ? ... : ...` narrow `r`.
+- Number literal types, negative ones too: `compare(a, b): -1 | 0 | 1`
+  and a `direction: -1 | 1` parameter.
 - Unions told apart by a number literal type, as versions of a contract
   (`{ contractVersion: 2; tenantId: string } | { sub: string;
   contractVersion?: 1 }`, also of `z.literal(2)`): `x.contractVersion ===
@@ -397,7 +399,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
 - `f?.(x)`, `obj.onDone?.(x)` and `context.logger?.info?.(x)` call a
   function that may be undefined, of an object that may be too, giving
   `undefined` when either is; `console.log` writes a function kept in
-  a property as `[Function: name]`.
+  a property as `[Function: name]`. So does a property of what an
+  expression gives, `state().resolveRouteById?.(id)`, the object read
+  once.
 - A function passes where one of the same parameters returning
   `unknown` is read (`() => Fields` as `() => unknown`), and one of no
   parameters, or of `unknown` ones, returning nothing where a listener
@@ -539,7 +543,8 @@ Generated Go keeps TypeScript semantics where the languages differ:
   TransactionClient>`), decorated or used as a value (in a list of
   providers), is its instance of the defaults, as TypeScript, erasing
   them, has one class.
-  Decorators of members (but Zentra's validation decorators, below) and
+  Decorators of members (but Zentra's validation decorators and
+  `@Transactional`, below) and
   parameters, and one that returns a class, are not supported yet. Node
   does not run decorators: the tests compare with `tsx`.
 - Iterable classes: a generator method `*[Symbol.iterator]()` makes
@@ -640,7 +645,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
   `r.check(v)`, or returned by an expression, `handlers.get(k)!(x)` or
   `(custom ?? fallback)(x)`, are supported, as is an arrow called where it
   is written, `(async () => { ... })()`, as `ResultAsync.fromPromise`
-  takes it. Where a type is expected of its call (a `return` of a
+  takes it. Its parameters without a type take its arguments' types, as
+  TypeScript reads them: `((o) => o.name)(state())`, and a number of
+  `((a, b) => a * b)(3, 4)`. Where a type is expected of its call (a `return` of a
   function's result, or the promise of a `fromPromise` a function returns
   as its `ResultAsync<T, E>`), its returns are read as that type, as a
   typed callback's are: `{ activeRide: ride, drivers: [] }` beside
@@ -1973,6 +1980,13 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   session (`null` without one); `signIn("credentials",
   formData)` or `{ email, password, redirectTo }` and `signOut({ redirectTo
   })` in a server action set and clear the cookie and redirect.
+- `getToken({ req, secret })` of `next-auth/jwt` gives the claims of the
+  request's session token, as Auth.js's does: of its cookie
+  (`cookieName`, or `authjs.session-token`, `__Secure-` with
+  `secureCookie`), its chunks joined, or else of an `Authorization:
+  Bearer` header; `null` when there is none or it does not open with the
+  secret (the first of a list that does) and `salt` (the cookie's name)
+  or has expired. `raw` and a `decode` of its own are not supported.
 - `declare module "next-auth" { interface Session { ... } interface User {
   ... } }` and `declare module "next-auth/jwt" { interface JWT { ... } }`, in
   any `.d.ts` of the app, add their properties to those types, read
@@ -2591,8 +2605,19 @@ the handlers of a module and of the modules it imports, among its
 with the module's DI (a provider of the runtime's `providers` first) and
 runs them by id (`runtime.command.execute("notes.create-note", input)`),
 with Zentra's errors for a missing handler, one registered twice and a
-class with no `@ZentraModule`. `define-cqrs` and `transactional`, which
-no Zentra app uses, are not compiled yet.
+class with no `@ZentraModule`. `define-cqrs`, which no Zentra app uses,
+is not compiled yet.
+
+A repository method of `@Transactional(options)` runs as Zentra runs it:
+its body in `this.prisma.$transaction(async (tx) => ..., options)`, with
+the transaction's options (`maxWait`, `timeout`), a commit when it
+returns and a rollback when it throws. In the body, `this.prisma`'s
+models (`this.prisma.resident.findFirst(...)`) are the transaction's,
+and its `$` members (`$queryRaw`) the client's. Zentra routes them with a
+`Proxy` of `this.prisma` and `AsyncLocalStorage`, which reach the methods
+the body calls too; gode writes the method's own body with the
+transaction's models, so another method it calls reads the client's.
+`getTransactionalMethods` gives no names.
 
 An exported const of a package file that the rest of it does not read,
 made of names and literals (an index's `export const all = { a, b } as

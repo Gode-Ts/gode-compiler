@@ -122,9 +122,24 @@ func TestGonextAuth(t *testing.T) {
 	if _, session := do("GET", "/api/auth/session", nil); !strings.HasPrefix(session, `{"user":{"id":"u1","email":"ana@example.com","name":"Ana","role":"owner"},"expires":"`) {
 		t.Errorf("the session of Auth.js's cookie: %s", session)
 	}
+	// getToken of next-auth/jwt reads the claims of Auth.js's token, of
+	// the cookie or a Bearer header, with the second of two secrets.
+	const claims = `{"sub":"u1","email":"ana@example.com","role":"owner"}`
+	if _, token := do("GET", "/api/token", nil); token != claims {
+		t.Errorf("getToken of Auth.js's cookie: %s", token)
+	}
 	jar["demo.session-token"] = authJSToken[:len(authJSToken)-2] + "xx"
+	if _, token := do("GET", "/api/token", nil); token != "null" {
+		t.Errorf("getToken of a cookie that is not one: %s", token)
+	}
 	if _, session := do("GET", "/api/auth/session", nil); session != "null" || jar["demo.session-token"] != "" {
 		t.Errorf("a cookie that is not one: %s %v", session, jar)
+	}
+	if _, token := do("GET", "/api/token", nil, "Authorization", "Bearer "+url.QueryEscape(authJSToken)); token != claims {
+		t.Errorf("getToken of a Bearer header: %s", token)
+	}
+	if _, token := do("GET", "/api/token", nil); token != "null" {
+		t.Errorf("getToken with no token: %s", token)
 	}
 }
 

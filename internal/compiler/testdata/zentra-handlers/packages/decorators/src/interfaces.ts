@@ -134,3 +134,10 @@ export interface ZentraEventSubscriberInstance {
 export type ZentraEventSubscriberClass = ZentraProviderClass<ZentraEventSubscriberInstance> & {
   readonly [zentraEventSubscriberMetadataKey]?: ZentraEventSubscriberMetadata
 }
+
+export interface TransactionalOptions {
+  /** Max time (ms) to wait for the transaction to start (Prisma `maxWait`). */
+  readonly maxWait?: number;
+  /** Max time (ms) for the transaction to complete (Prisma `timeout`). */
+  readonly timeout?: number;
+}

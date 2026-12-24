@@ -1276,6 +1276,11 @@ func (c *converter) typeExpr(n *tree_sitter.Node) *TypeExpr {
 				return &TypeExpr{Pos: pos, Kind: TypeLiteral, Name: strconv.Quote(c.stringValue(inner[0]))}
 			case "number", "true", "false":
 				return &TypeExpr{Pos: pos, Kind: TypeLiteral, Name: c.text(inner[0])}
+			case "unary_expression":
+				// -1, as compare's -1 | 0 | 1.
+				if arg := inner[0].ChildByFieldName("argument"); arg != nil && arg.Kind() == "number" && strings.HasPrefix(strings.TrimSpace(c.text(inner[0])), "-") {
+					return &TypeExpr{Pos: pos, Kind: TypeLiteral, Name: "-" + c.text(arg)}
+				}
 			}
 		}
 	case "parenthesized_type":
@@ -2761,6 +2766,24 @@ func (c *converter) optionalCall(n *tree_sitter.Node) Expr {
 	fn := n.ChildByFieldName("function")
 	args := n.ChildByFieldName("arguments")
 	callee := c.expr(fn)
+	if m, ok := callee.(*MemberExpr); ok && args != nil && args.Kind() == "arguments" && !isOptionalPath(callee) && len(optionalLinks(callee)) == 0 && !hasAwait(args) {
+		// state().resolve?.(id): the object read once, by an arrow
+		// called with it, ((o) => o.resolve != null ? o.resolve(id) :
+		// undefined)(state()).
+		c.temps++
+		o := &Ident{Pos: pos, Name: fmt.Sprintf("__godeOpt%d", c.temps)}
+		method := func() Expr { return &MemberExpr{Pos: m.Pos, X: &Ident{Pos: pos, Name: o.Name}, Name: m.Name} }
+		call := &CallExpr{Pos: pos, Fn: method()}
+		for _, arg := range namedChildren(args) {
+			if arg.Kind() == "spread_element" {
+				call.Args = append(call.Args, &SpreadExpr{Pos: c.pos(arg), X: c.expr(namedChildren(arg)[0])})
+				continue
+			}
+			call.Args = append(call.Args, c.expr(arg))
+		}
+		body := &CondExpr{Pos: pos, Cond: &BinaryExpr{Pos: pos, Op: "!=", X: method(), Y: &NullLit{Pos: pos}}, Then: call, Else: &NullLit{Pos: pos, Undefined: true}}
+		return &CallExpr{Pos: pos, Fn: &ArrowFunc{Pos: pos, Params: []*Param{{Pos: pos, Name: o.Name}}, Expr: body}, Args: []Expr{m.X}}
+	}
 	if args == nil || args.Kind() != "arguments" || !isOptionalPath(callee) {
 		c.unsupported(n, "optional call of something other than a name or a property, as f?.(x) or obj.onDone?.()")
 		return &NullLit{Pos: pos, Undefined: true}
@@ -2797,6 +2820,23 @@ func (c *converter) optionalCall(n *tree_sitter.Node) Expr {
 
 // isOptionalPath reports whether e is a name or a chain of properties of
 // one, some read with ?., as context.logger?.info.
+// hasAwait reports whether n holds an await outside a function of its
+// own.
+func hasAwait(n *tree_sitter.Node) bool {
+	switch n.Kind() {
+	case "await_expression", "yield_expression":
+		return true
+	case "arrow_function", "function_expression", "function_declaration", "method_definition":
+		return false
+	}
+	for i := uint(0); i < n.NamedChildCount(); i++ {
+		if hasAwait(n.NamedChild(i)) {
+			return true
+		}
+	}
+	return false
+}
+
 func isOptionalPath(e Expr) bool {
 	switch e := e.(type) {
 	case *Ident:
