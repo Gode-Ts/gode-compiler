@@ -78,6 +78,11 @@ func (c *Checker) promiseAll(call *syntax.CallExpr) *Type {
 	return c.promiseAllAs(call, false)
 }
 
+func isSpreadElem(e syntax.Expr) bool {
+	_, ok := e.(*syntax.SpreadExpr)
+	return ok
+}
+
 // promiseAllAs is promiseAll; with tuple, Promise.all([f(), g()]) is a
 // tuple of their results also when they are of one type, as TypeScript
 // reads it.
@@ -98,8 +103,17 @@ func (c *Checker) promiseAllAs(call *syntax.CallExpr, tuple bool) *Type {
 		}
 		var results []*Type
 		differ := false
-		for _, el := range a.Elems {
+		for i, el := range a.Elems {
 			ec, ok := el.(*syntax.CallExpr)
+			if !ok && !isSpreadElem(el) {
+				// params, searchParams ?? {} or ok ? load() :
+				// Promise.resolve(null): what Promise.all resolves of
+				// it, as await reads it, an async arrow called where
+				// it is written.
+				pos := el.ExprPos()
+				ec = &syntax.CallExpr{Pos: pos, Fn: &syntax.ArrowFunc{Pos: pos, Async: true, Expr: syntax.AwaitOf(pos, el)}}
+				a.Elems[i], ok = ec, true
+			}
 			if !ok {
 				c.expr(el, nil)
 				c.errorf(el.ExprPos(), "GODE_SUBSET_001", "Promise.all elements must be calls to async functions")

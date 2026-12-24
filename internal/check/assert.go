@@ -21,8 +21,14 @@ func (c *Checker) assertExpr(e *syntax.AssertExpr, expected *Type) *Type {
 		// Promise.reject(e) as never: a value there never is, which
 		// passes as any type.
 		x := c.expr(e.X, nil)
+		if !isNeverT(x) && x.Kind != KInvalid && expected != nil && expected.Kind != KVoid && (Assignable(x, expected) || x.Kind != KNullable && AdaptsTo(x, NonNull(expected))) {
+			// redirect(href as never), as a typed route is passed: the
+			// value, of a type the place takes.
+			c.Info.Asserts[e] = "same"
+			return x
+		}
 		if !isNeverT(x) && x.Kind != KInvalid {
-			c.errorf(e.Pos, "GODE_SUBSET_001", "x as never is supported of Promise.reject(...), which gives no value")
+			c.errorf(e.Pos, "GODE_SUBSET_001", "x as never is supported of Promise.reject(...), and of a value where a type it passes as is expected")
 		}
 		c.Info.Asserts[e] = "same"
 		return Never

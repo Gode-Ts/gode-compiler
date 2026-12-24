@@ -1644,6 +1644,9 @@ func (c *Checker) notAwaitable(e *syntax.CallExpr, msg string) {
 func (c *Checker) awaitCall(call *syntax.CallExpr) *Type {
 	outer := c.awaitTarget
 	c.awaitTarget = call
+	// No type is expected of the call here: not that of the call checked
+	// before it.
+	c.callExpected = nil
 	t := c.call(call, true)
 	c.awaitTarget = outer
 	msg, pending := c.awaitPending[call]

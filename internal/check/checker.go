@@ -3530,6 +3530,13 @@ func (c *Checker) parallelVar(v *syntax.VarStmt) {
 	syms := make([]*Symbol, len(v.Names))
 	for i, elem := range arr.Elems {
 		elemCall, ok := elem.(*syntax.CallExpr)
+		if !ok && !isSpreadElem(elem) {
+			// params or ok ? load() : Promise.resolve(null): an async
+			// arrow, called where it is written, that awaits it.
+			pos := elem.ExprPos()
+			elemCall = &syntax.CallExpr{Pos: pos, Fn: &syntax.ArrowFunc{Pos: pos, Async: true, Expr: syntax.AwaitOf(pos, elem)}}
+			arr.Elems[i], ok = elemCall, true
+		}
 		var t *Type = Invalid
 		if !ok {
 			c.errorf(elem.ExprPos(), "GODE_SUBSET_001", "Promise.all elements must be calls to async functions")

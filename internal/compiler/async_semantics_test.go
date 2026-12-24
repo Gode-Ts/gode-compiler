@@ -168,8 +168,9 @@ export async function run(id: string): Promise<string> {
 
 func TestPromiseAllRejectsInvalidShapes(t *testing.T) {
 	for name, body := range map[string]string{
+		// An element that is no call, Promise.all([id]), resolves to its
+		// value, as JavaScript's does (testdata/run/promiseallvalues.ts).
 		"count mismatch": `const [a, b] = await Promise.all([fetchUser(id)])`,
-		"sync element":   `const [a] = await Promise.all([id])`,
 		"no promise all": `const [a, b] = await fetchUser(id)`,
 	} {
 		t.Run(name, func(t *testing.T) {

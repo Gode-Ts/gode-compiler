@@ -1036,7 +1036,9 @@ first: the function gets what it resolves to.
   and throws a TypeError on an empty array.
 - `console.log` evaluates all its arguments before it writes any, so an
   object a later argument changes is written as it is then.
-- Type assertions: `x!` strips `null` and `undefined`; `x as T` is a
+- Type assertions: `x!` strips `null` and `undefined`; `x as never`
+  where a type `x` passes as is taken, as a typed route is passed
+  (`redirect(href as never)`), is `x`; `x as T` is a
   conversion when `x` is a `T` (`[] as string[]`, `JSON.parse(text) as
   Conf`, which decodes a `Conf`), drops `null` from a `T | null`, and
   reads an `unknown` as `T` (the value itself when it is one, else its
@@ -1107,7 +1109,11 @@ first: the function gets what it resolves to.
   too, its value the tuple of their results and its error the first one.
   A call that gives a `ResultAsync`, as `bus.execute<T>(...)`, is one of
   them too, read as `await` reads it, as its `Result`; such calls run one
-  after another, as they hold their `Result` already.
+  after another, as they hold their `Result` already. An element that is
+  no call, a page's `params`, `searchParams ?? {}` or `canView ?
+  load(id) : Promise.resolve(null)`, is what `await` makes of it, as
+  `Promise.all` resolves it: those run in order, before or after the
+  others as the array lists them.
   `await Promise.allSettled(xs.map(...))` and of `[f(a), f(b)]` of one
   type run the calls one after another, each giving its
   `{ status: "fulfilled", value }` or `{ status: "rejected", reason }`,
@@ -1177,7 +1183,8 @@ first: the function gets what it resolves to.
 - A promise is a value where it is consumed. gode runs async code in
   order, so a promise is what it resolves to, or the error it raises where
   it is made: `Promise.reject(e)` raises `e` (`Promise.reject(e) as never`
-  passes as any value), `p.then(f)` is `f` of `p`'s value (and of what `f`'s
+  passes as any value), `await (ok ? f() : Promise.resolve(null))` awaits
+  the branch it takes, `p.then(f)` is `f` of `p`'s value (and of what `f`'s
   promise resolves to), `p.catch(f)` is `f` of `p`'s error, if any (a
   `Promise<void>`'s may give `undefined`: `audit().catch(() => undefined)`), and
   `p.finally(f)` runs `f` after `p`. A call of an async function needs no

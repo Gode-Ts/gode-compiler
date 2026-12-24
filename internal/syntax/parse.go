@@ -2076,7 +2076,7 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 		}
 		return e
 	case "await_expression":
-		return &AwaitExpr{Pos: pos, X: c.expr(namedChildren(n)[0])}
+		return awaitOf(pos, c.expr(namedChildren(n)[0]))
 	case "yield_expression":
 		y := &YieldExpr{Pos: pos, Delegate: hasToken(n, "*")}
 		if args := namedChildren(n); len(args) > 0 {
@@ -2820,6 +2820,20 @@ func (c *converter) optionalCall(n *tree_sitter.Node) Expr {
 
 // isOptionalPath reports whether e is a name or a chain of properties of
 // one, some read with ?., as context.logger?.info.
+// AwaitOf is awaitOf, for the checker's own awaits.
+func AwaitOf(pos Pos, x Expr) Expr { return awaitOf(pos, x) }
+
+// awaitOf is await x. Of a conditional, await (ok ? f() :
+// Promise.resolve(null)), it is the conditional of each branch awaited,
+// which JavaScript runs alike: the condition, then the branch it picks,
+// awaited.
+func awaitOf(pos Pos, x Expr) Expr {
+	if cond, ok := x.(*CondExpr); ok {
+		return &CondExpr{Pos: cond.Pos, Cond: cond.Cond, Then: awaitOf(pos, cond.Then), Else: awaitOf(pos, cond.Else)}
+	}
+	return &AwaitExpr{Pos: pos, X: x}
+}
+
 // hasAwait reports whether n holds an await outside a function of its
 // own.
 func hasAwait(n *tree_sitter.Node) bool {
