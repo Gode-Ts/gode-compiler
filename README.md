@@ -1000,7 +1000,11 @@ Generated Go keeps TypeScript semantics where the languages differ:
   as `f(...args)`, is `f`'s parameters, each of its type. A function or
   method that only returns a call of an async function, as `static
   render(...args: Parameters<typeof View>) { return View(...args) }`,
-  returns its promise, so it is async: its callers await it.
+  returns its promise, so it is async: its callers await it. So does a
+  method that only returns an async method's call of `this`, or of a
+  property holding an instance of a class (`summary() { return
+  this.rest.summary() }`, of `private readonly rest = new
+  RestAdapter()` or a `rest: RestAdapter` parameter property).
 - `Awaited<T>` is what `T` settles to: `Awaited<ReturnType<typeof f>>` of
   an async `f` is the type it resolves to, of a `ResultAsync<T, E>` the
   `Result<T, E>`. An async function or method may return

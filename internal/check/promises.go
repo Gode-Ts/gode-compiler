@@ -850,6 +850,51 @@ func asyncForwarders(files []*syntax.File, topFuncs map[string]topFunc) {
 			async[name] = true
 		}
 	}
+	// The classes of the program by name, one of each name, and the
+	// class a property holds: of its type, or of the new C() it is.
+	classes := map[string]*syntax.ClassDecl{}
+	twice := map[string]bool{}
+	for _, f := range files {
+		for _, cd := range f.Classes {
+			if classes[cd.Name] != nil {
+				twice[cd.Name] = true
+			}
+			classes[cd.Name] = cd
+		}
+	}
+	for name := range twice {
+		delete(classes, name)
+	}
+	fieldClass := func(cd *syntax.ClassDecl, name string) *syntax.ClassDecl {
+		for _, fd := range cd.Fields {
+			if fd.Name != name {
+				continue
+			}
+			if t := fd.Type; t != nil && t.Kind == syntax.TypeName && len(t.Args) == 0 {
+				return classes[t.Name]
+			}
+			if n, ok := fd.Value.(*syntax.NewExpr); ok && fd.Type == nil {
+				return classes[n.Name]
+			}
+		}
+		return nil
+	}
+	asyncMethod := func(cd *syntax.ClassDecl, name string) bool {
+		for cd != nil {
+			for _, m := range cd.Methods {
+				if m.Name == name && m.Kind == "method" {
+					return m.Async
+				}
+			}
+			if cd.Extends == "" {
+				return false
+			}
+			cd = classes[cd.Extends]
+		}
+		return false
+	}
+	// owner is the class of the method being read, for this.p.m().
+	var owner *syntax.ClassDecl
 	forwards := func(isAsync bool, result *syntax.TypeExpr, body *syntax.Block) (*syntax.ReturnStmt, bool) {
 		if isAsync || body == nil || len(body.Stmts) != 1 {
 			return nil, false
@@ -863,6 +908,21 @@ func asyncForwarders(files []*syntax.File, topFuncs map[string]topFunc) {
 		}
 		call, ok := ret.Value.(*syntax.CallExpr)
 		if !ok {
+			return nil, false
+		}
+		if m, ok := call.Fn.(*syntax.MemberExpr); ok && owner != nil && !m.Optional {
+			// return this.rest.summary(), of a property holding an
+			// instance of a class whose summary is async; or of this.
+			switch x := m.X.(type) {
+			case *syntax.Ident:
+				if x.Name == "this" {
+					return ret, asyncMethod(owner, m.Name)
+				}
+			case *syntax.MemberExpr:
+				if id, ok := x.X.(*syntax.Ident); ok && id.Name == "this" && !x.Optional {
+					return ret, asyncMethod(fieldClass(owner, x.Name), m.Name)
+				}
+			}
 			return nil, false
 		}
 		id, ok := call.Fn.(*syntax.Ident)
@@ -885,6 +945,7 @@ func asyncForwarders(files []*syntax.File, topFuncs map[string]topFunc) {
 	for changed := true; changed; {
 		changed = false
 		for _, f := range files {
+			owner = nil
 			for _, fd := range f.Funcs {
 				if fd.Generator {
 					continue
@@ -899,6 +960,7 @@ func asyncForwarders(files []*syntax.File, topFuncs map[string]topFunc) {
 				}
 			}
 			for _, cd := range f.Classes {
+				owner = cd
 				for _, m := range cd.Methods {
 					if m.Kind != "method" || m.Generator || m.Abstract {
 						continue
