@@ -1393,7 +1393,11 @@ func (c *Checker) typeQuery(te *syntax.TypeExpr) *Type {
 				keys = append(keys, lit.Value)
 			}
 			if keys != nil {
-				return ArrayOf(KeysOf(keys...))
+				// The program's own values: a string passes as one, as
+				// the array's elements are typed (assert.go).
+				k := KeysOf(keys...)
+				k.Enum = true
+				return ArrayOf(k)
 			}
 		}
 	}

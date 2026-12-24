@@ -266,7 +266,12 @@ Generated Go keeps TypeScript semantics where the languages differ:
   ok: true, suggestions: [] })`) is an empty array of unknowns, which
   infers no type parameter, as TypeScript's `never[]`. `[] as const`
   (`export const redirects = [] as const`, TypeScript's `readonly []`) is
-  such an array too, which passes as an array of any type.
+  such an array too, which passes as an array of any type. `["web",
+  "mobile"] as const` is an array of those values: `ids.filter(isEnabled)`
+  and `for (const id of ids)` pass each where `(typeof ids)[number]` is
+  read, and so does a string of the program's own unions of literals,
+  which gode reads as strings (a Prisma client's enum field, `status:
+  row.status`).
 - `xs.filter(isClient)` of an `unknown[]`, `isClient` a guard to an object
   type, a Record or an array, reads each element kept as that type; an
   object of methods, as `{ $disconnect(): Promise<void> }`, of an instance

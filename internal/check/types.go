@@ -83,8 +83,9 @@ type Type struct {
 	// Keys are the strings a KString may be, for a literal ("name") or
 	// keyof X in the declarations of a package; nil for any string.
 	Keys []string
-	// Enum marks Keys of a schema's z.enum([...]): a string passes as one,
-	// as the program's own unions of literals are strings.
+	// Enum marks Keys of the program's own values, a schema's z.enum([...])
+	// or an array of strings as const: a string passes as one, as the
+	// program's own unions of literals are strings.
 	Enum bool
 	// NumLit is the number a KNumber of a literal type is, as written
 	// (contractVersion: 2, z.literal(2)): a test of it narrows a union.

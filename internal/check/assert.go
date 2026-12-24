@@ -41,6 +41,15 @@ func (c *Checker) assertExpr(e *syntax.AssertExpr, expected *Type) *Type {
 			return c.expr(e.X, emptyElem)
 		}
 		if lit, ok := e.X.(*syntax.ArrayLit); ok && expected == nil {
+			if keys := stringLits(lit.Elems); keys != nil {
+				// ["web", "mobile"] as const: an array of those values,
+				// which a parameter of (typeof ids)[number] takes.
+				// A string of the program's own unions of literals (a
+				// Prisma client's enum field) passes as one, as Enum.
+				k := KeysOf(keys...)
+				k.Enum = true
+				return c.expr(e.X, ArrayOf(k))
+			}
 			if row := c.constRows(lit); row != nil {
 				// [["globex-cliente", a], ["acme-cliente", b]] as const:
 				// an array of tuples, which for (const [id, tenant] of ...)
@@ -483,4 +492,20 @@ func completes(x, t *Type) bool {
 		}
 	}
 	return some
+}
+
+// stringLits is the values of elements that are all string literals; nil
+// if there are none or another.
+func stringLits(elems []syntax.Expr) []string {
+	var out []string
+	for _, el := range elems {
+		lit, ok := el.(*syntax.StringLit)
+		if !ok {
+			return nil
+		}
+		if !slices.Contains(out, lit.Value) {
+			out = append(out, lit.Value)
+		}
+	}
+	return out
 }
