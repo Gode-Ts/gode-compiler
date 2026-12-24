@@ -263,7 +263,7 @@ func (c *Checker) prismaNodeOfType(t *Type, depth int) *prisma.Node {
 func (c *Checker) prismaPayloadType(te *syntax.TypeExpr, s *prisma.Schema, model, suffix string) *Type {
 	var args *prisma.Node
 	if len(te.Args) > 0 {
-		args = typeExprNode(te.Args[0])
+		args = c.typeExprNode(te.Args[0])
 	}
 	text := s.Payload(model, "findUniqueOrThrow", args, suffix)
 	if t := parseTypeText(text); t != nil {
@@ -273,8 +273,9 @@ func (c *Checker) prismaPayloadType(te *syntax.TypeExpr, s *prisma.Schema, model
 }
 
 // typeExprNode reads an object type of true and object types, as
-// { include: { orders: true } }.
-func typeExprNode(t *syntax.TypeExpr) *prisma.Node {
+// { include: { orders: true } }, and typeof of a variable of its file, as
+// { select: typeof rowSelect }: the object it is set to.
+func (c *Checker) typeExprNode(t *syntax.TypeExpr) *prisma.Node {
 	if t == nil {
 		return nil
 	}
@@ -282,7 +283,7 @@ func typeExprNode(t *syntax.TypeExpr) *prisma.Node {
 	case syntax.TypeObject:
 		n := &prisma.Node{Vals: map[string]*prisma.Node{}}
 		for _, f := range t.Fields {
-			sub := typeExprNode(f.Type)
+			sub := c.typeExprNode(f.Type)
 			if sub == nil {
 				continue
 			}
@@ -295,8 +296,28 @@ func typeExprNode(t *syntax.TypeExpr) *prisma.Node {
 			return nil
 		}
 		return &prisma.Node{True: true, Str: strings.Trim(t.Name, `"'`)}
+	case syntax.TypeQuery:
+		if top := c.topVars[t.Name]; top != nil && top.path == c.path && top.stmt.Value != nil && len(t.Args) == 0 {
+			if isConstObject(top.stmt.Value) {
+				return c.prismaNode(top.stmt.Value)
+			}
+		}
 	}
 	return &prisma.Node{True: true}
+}
+
+// isConstObject reports an object literal as const or satisfies a type,
+// as a Prisma select is written.
+func isConstObject(e syntax.Expr) bool {
+	for {
+		a, ok := e.(*syntax.AssertExpr)
+		if !ok || a.Op != "const" && a.Op != "satisfies" {
+			break
+		}
+		e = a.X
+	}
+	_, ok := e.(*syntax.ObjectLit)
+	return ok
 }
 
 // parseTypeText reads the TypeScript of a type.

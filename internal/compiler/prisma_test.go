@@ -445,6 +445,12 @@ func TestPrismaWhereParams(t *testing.T) {
 	runPrismaFixture(t, "prisma-where-params")
 }
 
+// TestPrismaPayloadTypeof: GetPayload<{ select: typeof rowSelect }>, of a
+// select written as a variable of the file, has the relations it selects.
+func TestPrismaPayloadTypeof(t *testing.T) {
+	runPrismaFixture(t, "prisma-payload-typeof")
+}
+
 // runPrismaFixture compiles testdata/name, a program of a client that
 // needs no database, runs it and compares its output with main.out.
 func runPrismaFixture(t *testing.T, name string) {

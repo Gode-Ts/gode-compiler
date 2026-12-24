@@ -253,6 +253,28 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 			}
 			return c.unify(e.Pos, branch(e.Then, true), ot, nil)
 		}
+		if expected == nil && nullResultValue(e.Then) != nullResultValue(e.Else) {
+			// row ? toRecord(row) : ok(null): the Result of the other
+			// branch's, of a value that may be null, as TypeScript joins
+			// Result<T, E> and Ok<null, never>.
+			other, first := e.Else, false
+			if nullResultValue(e.Else) {
+				other, first = e.Then, true
+			}
+			ot := branch(other, first)
+			if IsResultLike(ot) && len(ot.Members) == 2 && ResultValue(ot).Kind != KVoid && !isNeverT(ResultValue(ot)) && ResultValue(ot).Kind != KUnknown {
+				nt := resultLike(IsResultAsync(ot), NullableOf(ResultValue(ot)), ResultError(ot))
+				expected = nt
+				if first {
+					return c.unify(e.Pos, ot, branch(e.Else, false), nt)
+				}
+				return c.unify(e.Pos, branch(e.Then, true), ot, nt)
+			}
+			if first {
+				return c.unify(e.Pos, ot, branch(e.Else, false), nil)
+			}
+			return c.unify(e.Pos, branch(e.Then, true), ot, nil)
+		}
 		if expected == nil && emptyArrayValue(e.Else) && !emptyArrayValue(e.Then) {
 			// cond ? [x] : []: the empty array is the other's, also as
 			// await Promise.resolve([]) of a promise of one.
@@ -4113,6 +4135,20 @@ func joinedTuples(rs []*Type) *Type {
 func emptyResultValue(e syntax.Expr) bool {
 	call, ok := e.(*syntax.CallExpr)
 	if !ok || len(call.Args) != 1 || len(call.TypeArgs) > 0 || !isEmptyArray(call.Args[0]) {
+		return false
+	}
+	id, ok := call.Fn.(*syntax.Ident)
+	return ok && (id.Name == "ok" || id.Name == "okAsync")
+}
+
+// nullResultValue reports ok(null) or okAsync(null), also of undefined,
+// of no type arguments.
+func nullResultValue(e syntax.Expr) bool {
+	call, ok := e.(*syntax.CallExpr)
+	if !ok || len(call.Args) != 1 || len(call.TypeArgs) > 0 {
+		return false
+	}
+	if _, isNull := call.Args[0].(*syntax.NullLit); !isNull {
 		return false
 	}
 	id, ok := call.Fn.(*syntax.Ident)

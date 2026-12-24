@@ -2288,7 +2288,10 @@ okAsync([]))` of a function returning a `ResultAsync<string[], E>`: the
 callback returns a Result of the value expected, so `[]` is a
 `string[]`. So is `okAsync([])` in a branch of a ternary whose other
 branch is a Result of an array (`ids.length === 0 ? okAsync([]) :
-repo.list(ids)`): an empty array of that one's elements.
+repo.list(ids)`): an empty array of that one's elements. `ok(null)` or
+`okAsync(null)` in a branch whose other branch is a Result of a value
+(`row ? toRecord(row) : ok(null)`) makes both a Result of that value or
+`null`, as TypeScript joins them.
 
 A `ResultAsync<T, E>` is a promise of a `Result`. gode runs async code in
 order, so it holds the `Result` it settles to: `okAsync(v)` and
@@ -2498,8 +2501,9 @@ Each call's result has the type Prisma gives it, from its `select`,
 `toRecord(event: AuditEvent)` maps what `findMany()` gives, `| null` of `findFirst`
 and `findUnique`, an array of `findMany`, `{ count }` of the `*Many`
 writes, the keys asked of `aggregate`, `groupBy` and `count`), and
-`Prisma.<Model>GetPayload<{ include: ... }>` names the same type. The
-objects match Prisma's, key for key: `DateTime` is a `Date`, `Decimal` a
+`Prisma.<Model>GetPayload<{ include: ... }>` names the same type, also of
+a select or include written as a variable of the file (`{ select: typeof
+rowSelect }`, of `const rowSelect = { ... } as const`). The objects match Prisma's, key for key: `DateTime` is a `Date`, `Decimal` a
 `Prisma.Decimal` (`toString`, `toNumber`, `toFixed`, `toJSON`), `Json`
 `unknown`, enums their string unions, which the client also exports as
 objects (`Role.ADMIN`).
