@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -294,6 +295,19 @@ func clientDecl(f *syntax.File, srcDir string, byPath map[string]*syntax.File, s
 // file of a workspace package, its components numbered from first: the
 // program renders them as it renders its own, and the browser's bundle
 // has the file.
+// clientStubs are the components f exports, a "use client" file of the
+// package pkg in a program that is not a Next.js app: functions that throw
+// when they render, as the program renders no page.
+func clientStubs(f *syntax.File, pkg string) (*syntax.File, diagnostics.List) {
+	decl, _, diags := looseClientDecl(f, 0, false)
+	for _, fd := range decl.Funcs {
+		fd.Declare, fd.Client = false, 0
+		msg := fmt.Sprintf("%s is a client component of %s: it renders only in a Next.js app", fd.Name, pkg)
+		fd.Body = &syntax.Block{Pos: fd.Pos, Stmts: []syntax.Stmt{&syntax.ThrowStmt{Pos: fd.Pos, Value: &syntax.NewExpr{Pos: fd.Pos, Name: "Error", Args: []syntax.Expr{&syntax.StringLit{Pos: fd.Pos, Value: msg}}}}}}
+	}
+	return decl, diags
+}
+
 func packageClientDecl(f *syntax.File, first int) (*syntax.File, []npm.Component, diagnostics.List) {
 	location := false
 	for _, imp := range f.Imports {

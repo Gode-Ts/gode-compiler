@@ -3,6 +3,7 @@ package syntax
 import (
 	"fmt"
 	"math/big"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -68,6 +69,7 @@ func Parse(path string, src []byte) (*File, diagnostics.List) {
 	c.dynamicImports(file)
 	c.globalVars(file)
 	ResolveNamespaceImports(file)
+	file.ImportMeta = c.importMeta
 	return file, c.diags
 }
 
@@ -305,6 +307,8 @@ type converter struct {
 	path        string
 	src         []byte
 	diags       diagnostics.List
+	// importMeta is set when the file reads import.meta.
+	importMeta bool
 	// decl is set when reading an npm package's declaration files, which
 	// use more of TypeScript than programs may.
 	decl bool
@@ -2190,6 +2194,15 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 			// whose name (new.target.name) is what programs read.
 			return &MemberExpr{Pos: pos, X: &Ident{Pos: pos, Name: "this"}, Name: "constructor"}
 		}
+		if c.text(n) == "import.meta" && !c.decl {
+			// Of the module's file: its url, filename and dirname.
+			c.importMeta = true
+			file := c.path
+			if abs, err := filepath.Abs(file); err == nil {
+				file = abs
+			}
+			return &CallExpr{Pos: pos, Fn: &Ident{Pos: pos, Name: "__godeImportMeta"}, Args: []Expr{&StringLit{Pos: pos, Value: filepath.ToSlash(file)}}}
+		}
 		c.unsupported(n, c.text(n))
 		return &NullLit{Pos: pos}
 	case "function_expression":
@@ -2748,7 +2761,7 @@ func (c *converter) optionalCall(n *tree_sitter.Node) Expr {
 	fn := n.ChildByFieldName("function")
 	args := n.ChildByFieldName("arguments")
 	callee := c.expr(fn)
-	if args == nil || args.Kind() != "arguments" || !isPathExpr(callee) {
+	if args == nil || args.Kind() != "arguments" || !isOptionalPath(callee) {
 		c.unsupported(n, "optional call of something other than a name or a property, as f?.(x) or obj.onDone?.()")
 		return &NullLit{Pos: pos, Undefined: true}
 	}
@@ -2760,8 +2773,66 @@ func (c *converter) optionalCall(n *tree_sitter.Node) Expr {
 		}
 		call.Args = append(call.Args, c.expr(arg))
 	}
-	again := c.expr(fn)
-	return &CondExpr{Pos: pos, Cond: &BinaryExpr{Pos: pos, Op: "!=", X: again, Y: &NullLit{Pos: pos}}, Then: call, Else: &NullLit{Pos: pos, Undefined: true}}
+	// a?.b?.(x): a != null && a.b != null ? a.b(x) : undefined, each
+	// part read anew.
+	optionals := len(optionalLinks(callee))
+	plainPath(callee)
+	var cond Expr
+	for j := optionals - 1; j >= -1; j-- {
+		fresh := c.expr(fn)
+		links := optionalLinks(fresh)
+		plainPath(fresh)
+		part := fresh
+		if j >= 0 {
+			part = links[j].X
+		}
+		test := Expr(&BinaryExpr{Pos: pos, Op: "!=", X: part, Y: &NullLit{Pos: pos}})
+		if cond != nil {
+			test = &BinaryExpr{Pos: pos, Op: "&&", X: cond, Y: test}
+		}
+		cond = test
+	}
+	return &CondExpr{Pos: pos, Cond: cond, Then: call, Else: &NullLit{Pos: pos, Undefined: true}}
+}
+
+// isOptionalPath reports whether e is a name or a chain of properties of
+// one, some read with ?., as context.logger?.info.
+func isOptionalPath(e Expr) bool {
+	switch e := e.(type) {
+	case *Ident:
+		return true
+	case *MemberExpr:
+		return isOptionalPath(e.X)
+	}
+	return false
+}
+
+// optionalLinks are the properties of path e read with ?., the outer
+// first.
+func optionalLinks(e Expr) []*MemberExpr {
+	var out []*MemberExpr
+	for {
+		m, ok := e.(*MemberExpr)
+		if !ok {
+			return out
+		}
+		if m.Optional {
+			out = append(out, m)
+		}
+		e = m.X
+	}
+}
+
+// plainPath reads the properties of path e with a plain ".".
+func plainPath(e Expr) {
+	for {
+		m, ok := e.(*MemberExpr)
+		if !ok {
+			return
+		}
+		m.Optional = false
+		e = m.X
+	}
 }
 
 // isPathExpr reports whether e is a name or a chain of properties of

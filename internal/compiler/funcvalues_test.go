@@ -138,3 +138,52 @@ func TestAsyncLocalStorage(t *testing.T) {
 		})
 	}
 }
+
+// TestNodeURL: node:url's pathToFileURL and fileURLToPath, and
+// import.meta, whose TypeScript the compiler adds. The output is Node's.
+func TestNodeURL(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a Go program")
+	}
+	files := map[string]string{}
+	for _, name := range []string{"main.ts", "other.ts"} {
+		src, err := os.ReadFile(filepath.Join("testdata", "nodeurl", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[name] = string(src)
+	}
+	want, _ := os.ReadFile(filepath.Join("testdata", "nodeurl", "main.out"))
+	result := compileFiles(t, files)
+	if result.Diagnostics.HasErrors() {
+		t.Fatal(result.Diagnostics.String())
+	}
+	if got := buildAndRun(t, t.TempDir(), result); !bytes.Equal(got, want) {
+		t.Errorf("output differs\n--- node\n%s--- go\n%s", want, got)
+	}
+}
+
+// TestGenericClassOfLaterError: a class extends an instance of a generic
+// class that extends a class of a file read after it, which extends
+// Error. The output is Node's.
+func TestGenericClassOfLaterError(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a Go program")
+	}
+	files := map[string]string{}
+	for _, name := range []string{"main.ts", "holder.ts", "zbase.ts"} {
+		src, err := os.ReadFile(filepath.Join("testdata", "genericerrorbase", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[name] = string(src)
+	}
+	want, _ := os.ReadFile(filepath.Join("testdata", "genericerrorbase", "main.out"))
+	result := compileFiles(t, files)
+	if result.Diagnostics.HasErrors() {
+		t.Fatal(result.Diagnostics.String())
+	}
+	if got := buildAndRun(t, t.TempDir(), result); !bytes.Equal(got, want) {
+		t.Errorf("output differs\n--- node\n%s--- go\n%s", want, got)
+	}
+}

@@ -929,7 +929,7 @@ func bareImport(source string) bool {
 	switch {
 	case source == "", strings.HasPrefix(source, "."), strings.HasPrefix(source, "/"), strings.HasPrefix(source, "@/"),
 		strings.HasSuffix(source, ".css"), check.IsGoImport(source), check.IsNextModule(source), check.IsReactModule(source),
-		strings.HasPrefix(source, "gode:"), source == "gopress", source == "gonext", source == "zod", source == "zod/v3", source == "neverthrow", source == "node:crypto", source == "node:util", source == "uuid", source == check.PinoModule, source == check.AsyncHooksModule, source == "async_hooks":
+		strings.HasPrefix(source, "gode:"), source == "gopress", source == "gonext", source == "zod", source == "zod/v3", source == "neverthrow", source == "node:crypto", source == "node:util", source == check.NodeURLModule, source == "url", source == "uuid", source == check.PinoModule, source == check.AsyncHooksModule, source == "async_hooks":
 		return false
 	}
 	return true
@@ -963,6 +963,13 @@ func (w *workspace) packageFor(from string, imp *syntax.Import) (pkg *workspaceP
 				w.client = append(w.client, comps...)
 				keepActionImports(f, decl)
 				return decl, ds
+			}
+		} else {
+			// In a program that is not a Next.js app (a job that imports
+			// a module that registers its pages), a client component is
+			// a function that throws when it renders.
+			pkg.client = func(f *syntax.File) (*syntax.File, diagnostics.List) {
+				return clientStubs(f, name)
 			}
 		}
 		if w.root == "" {
@@ -1270,7 +1277,7 @@ func (w *workspace) load(pkg *workspacePkg, entries ...string) diagnostics.List 
 		if f == nil {
 			continue
 		}
-		if f.Client {
+		if f.Client && pkg.client == nil {
 			diags = append(diags, diagnostics.Errorf(path, diagnostics.Position{Line: 1, Column: 1}, "GODE_SUBSET_001", "a \"use client\" file in the workspace package %s, which only a Next.js app renders", pkg.name))
 		}
 		pkg.byPath[path] = f

@@ -367,6 +367,31 @@ func TestWorkspaceModules(t *testing.T) {
 	}
 }
 
+// TestWorkspaceClientStubs: a program that is not a Next.js app (a job)
+// imports a module of a workspace package with a "use client" file: its
+// components are functions that throw when they render. main.out is what
+// the program writes in Node.
+func TestWorkspaceClientStubs(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a Go program")
+	}
+	app, _ := filepath.Abs(filepath.Join("testdata", "workspace-client-stub", "apps", "app"))
+	cfg := config.Default().WithPackage("main")
+	cfg.NPMRoot = app
+	result := compiler.CompileDir(filepath.Join(app, "src"), cfg)
+	if result.Diagnostics.HasErrors() {
+		t.Fatal(result.Diagnostics.String())
+	}
+	if !strings.Contains(result.Go, "Badge is a client component of @pz/ui: it renders only in a Next.js app") {
+		t.Errorf("the component does not throw when it renders:\n%s", result.Go)
+	}
+	got := buildAndRun(t, t.TempDir(), result)
+	want, _ := os.ReadFile(filepath.Join(app, "main.out"))
+	if string(got) != string(want) {
+		t.Errorf("output differs\n--- node\n%s--- go\n%s", want, got)
+	}
+}
+
 // buildPrismaProgram builds a program of a Prisma client, with the
 // PostgreSQL driver of the module's go.sum, and gives its binary.
 func buildPrismaProgram(t *testing.T, result compiler.Result) string {

@@ -281,6 +281,15 @@ func compileOnce(sources []sourceFile, cfg config.Config, srcDir string, npmDirs
 			files = append(files, bound)
 		}
 	}
+	if readsImportMeta(files) || importsModule(files, check.NodeURLModule) || importsModule(files, "url") {
+		// node:url and import.meta are TypeScript of their own, which
+		// uses the Web API's URL.
+		file, diags := syntax.Parse(filepath.Join(srcDir, check.NodeURLFile), []byte(check.NodeURLSource(entryModule(sources, srcDir))))
+		if diags.HasErrors() {
+			panic(fmt.Sprintf("node:url does not parse: %v", diags))
+		}
+		files = append(files, file)
+	}
 	localWeb := app == "" && !usesNext(files) && usesWeb(files)
 	if app != "" || usesNext(files) || localWeb {
 		// The next modules and the Web API are TypeScript of their own;
@@ -438,7 +447,7 @@ func compileOnce(sources []sourceFile, cfg config.Config, srcDir string, npmDirs
 // packageTypings reads the declarations of imported npm packages that the
 // program does not declare itself.
 func packageTypings(files []*syntax.File, cfg config.Config, srcDir string, more []string) ([]*syntax.File, diagnostics.List) {
-	declared := map[string]bool{"gopress": true, "gonext": true, check.SQLiteModule: true, "zod": true, "zod/v3": true, "neverthrow": true, "node:crypto": true, "node:util": true, "uuid": true, check.PinoModule: true, check.AsyncHooksModule: true, "async_hooks": true}
+	declared := map[string]bool{"gopress": true, "gonext": true, check.SQLiteModule: true, "zod": true, "zod/v3": true, "neverthrow": true, "node:crypto": true, "node:util": true, check.NodeURLModule: true, "url": true, "uuid": true, check.PinoModule: true, check.AsyncHooksModule: true, "async_hooks": true}
 	for _, f := range files {
 		for _, m := range f.Modules {
 			declared[m.Name] = true
@@ -572,6 +581,40 @@ func goImports(files []*syntax.File) map[string]string {
 }
 
 // importsModule reports whether a file imports the module name.
+// readsImportMeta reports whether a file reads import.meta.
+func readsImportMeta(files []*syntax.File) bool {
+	for _, f := range files {
+		if f.ImportMeta {
+			return true
+		}
+	}
+	return false
+}
+
+// entryModule is the path of the program's entry module, as import.meta
+// has it: the file compiled, or the index.ts (or main.ts) of the
+// directory.
+func entryModule(sources []sourceFile, srcDir string) string {
+	abs := func(p string) string {
+		if a, err := filepath.Abs(p); err == nil {
+			p = a
+		}
+		return filepath.ToSlash(p)
+	}
+	if len(sources) == 1 {
+		return abs(sources[0].path)
+	}
+	for _, name := range []string{"index.ts", "main.ts", "index.tsx", "main.tsx"} {
+		want := abs(filepath.Join(srcDir, name))
+		for _, s := range sources {
+			if abs(s.path) == want {
+				return want
+			}
+		}
+	}
+	return ""
+}
+
 func importsModule(files []*syntax.File, name string) bool {
 	for _, f := range files {
 		for _, imp := range f.Imports {

@@ -256,7 +256,19 @@ func (c *Checker) declareClasses(files []*syntax.File) {
 			syntax.Rewrite(cd, rewrite)
 		}
 	}
-	for _, ci := range c.Info.Classes {
+	// The classes that extend a class (or Error) first, then those that
+	// extend an instance of a generic class: making the instance types
+	// the members of the classes it extends, which have their parents
+	// then.
+	ordered := make([]*ClassInfo, 0, len(c.Info.Classes))
+	for _, generic := range []bool{false, true} {
+		for _, ci := range c.Info.Classes {
+			if (c.genericClasses[ci.Decl.Extends] != nil) == generic {
+				ordered = append(ordered, ci)
+			}
+		}
+	}
+	for _, ci := range ordered {
 		cd := ci.Decl
 		if cd.Extends == "" {
 			continue

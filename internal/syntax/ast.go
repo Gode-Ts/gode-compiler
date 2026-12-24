@@ -29,6 +29,9 @@ type File struct {
 	Enums   []*EnumDecl
 	// Client marks a "use client" file of Next.js.
 	Client bool
+	// ImportMeta marks a file that reads import.meta, a call of
+	// __godeImportMeta with the file's path (see check.NodeURLSource).
+	ImportMeta bool
 	// ReExports are export { a, b as c } from "source", export * from
 	// "source" and export { a, b } of names the file declares (Source "").
 	ReExports []*ReExport

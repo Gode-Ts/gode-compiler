@@ -361,8 +361,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
   OutboxClient` makes the port's value too, of a client whose class does
   not name the port; a port that extends another (`interface Client
   extends Tx`) holds the other's methods too.
-- `f?.(x)` and `obj.onDone?.(x)` call a function that may be undefined,
-  giving `undefined` when it is; `console.log` writes a function kept in
+- `f?.(x)`, `obj.onDone?.(x)` and `context.logger?.info?.(x)` call a
+  function that may be undefined, of an object that may be too, giving
+  `undefined` when either is; `console.log` writes a function kept in
   a property as `[Function: name]`.
 - Rest parameters (`...xs: T[]`) in functions, methods, constructors,
   generic functions (inferring `T` from the arguments) and arrows kept as
@@ -1673,6 +1674,9 @@ client code imports go to the browser only. A `"use client"` file of a
 workspace package (a module's components) is the app's as well: the
 package's server code and the app's pages render its components, and
 the browser's bundle has the file, its imports found from the package.
+In a program that is not a Next.js app (a job that imports a module
+that registers its pages), the components of such a file are functions
+that throw when they render: the program renders no page.
 
 - React and react-dom come from the app's `node_modules` (`npm install
   react react-dom`); godec bundles the components twice with esbuild,
@@ -2187,6 +2191,16 @@ Code that uses one takes the lock for writing, so the store read is that
 of the code that runs: chains that interleave each read their own. Not
 supported: `run` of a function that is not async, `enterWith`, `exit`,
 `disable`, `AsyncResource` and the rest of node:async_hooks.
+
+`import { pathToFileURL, fileURLToPath } from "node:url"` gives the
+`file:` URL of a path, escaped as Node's, and the path of one; and
+`import.meta.url`, `import.meta.filename` and `import.meta.dirname` are
+of the module's file. A compiled program is one file, the executable,
+which `process.argv[1]` names as Node's names the script it runs: of the
+entry module (the file compiled, or the `index.ts` or `main.ts` of the
+directory), `import.meta` is of the executable, so that
+`import.meta.url === pathToFileURL(process.argv[1]).href` holds there,
+as a job's "run if it is the entry point" reads.
 
 ## uuid
 
