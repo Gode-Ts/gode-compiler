@@ -213,7 +213,12 @@ func (c *Checker) arrayCall(e *syntax.CallExpr, recv *Type, method string) *Type
 			c.expr(e.Args[i], nil)
 			return Invalid
 		}
-		t := c.inlineArrow(arrow, callback(result, true))
+		want := callback(result, true)
+		if len(arrow.Params) == 3 && withArray[method] && !arrow.Params[2].Rest {
+			// (value, index, array): the array the method is called on.
+			want.Func.Params = append(want.Func.Params, recv)
+		}
+		t := c.inlineArrow(arrow, want)
 		c.Info.Types[arrow] = t
 		if result != nil && result.Kind != KInvalid && result != pairHint {
 			c.want(arrow, t.Func.Result, result)
@@ -627,6 +632,15 @@ func (c *Checker) globalCall(e *syntax.CallExpr, name string) *Type {
 		if t.Kind == KUnknown {
 			// Number(body.vehicleYear) of a JSON body: of what it holds.
 			return Number
+		}
+		if ci := classOf(t); ci != nil && len(e.Args) == 1 {
+			if m := ci.Method("valueOf"); m != nil && m.Type != nil && len(m.Type.Params) == 0 && !m.Type.Async {
+				// Number(row.quantity) of a Decimal: of what its valueOf
+				// gives, as JavaScript reads it.
+				pos := e.Args[0].ExprPos()
+				e.Args[0] = &syntax.CallExpr{Pos: pos, Fn: &syntax.MemberExpr{Pos: pos, X: e.Args[0], Name: "valueOf"}}
+				t = c.expr(e.Args[0], nil)
+			}
 		}
 		if t.Kind != KString && t.Kind != KNumber && t.Kind != KBool && t.Kind != KInvalid {
 			c.errorf(e.Pos, "GODE_TYPE_002", "Number() needs a string, number or boolean, got %s", t)
@@ -1264,6 +1278,13 @@ func (c *Checker) numberFormatArgs(args []syntax.Expr) {
 // wrapCallback makes a function value given to a built-in method, as
 // xs.map(fmt.format) or xs.map(f) of a variable f, the arrow calling it
 // with as many of the method's arguments as it takes (at most most).
+// withArray are the methods of an array whose callback may take the
+// array as a third parameter, as dedup's xs.filter((x, i, all) => ...).
+var withArray = map[string]bool{
+	"map": true, "flatMap": true, "filter": true, "find": true, "findLast": true, "findIndex": true,
+	"findLastIndex": true, "some": true, "every": true, "forEach": true,
+}
+
 func (c *Checker) wrapCallback(e *syntax.CallExpr, i, most int) {
 	switch x := e.Args[i].(type) {
 	case *syntax.Ident:

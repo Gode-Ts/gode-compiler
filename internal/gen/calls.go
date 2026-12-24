@@ -1135,6 +1135,21 @@ func (g *gen) arrayMethod(e *syntax.CallExpr, recvType *check.Type, method strin
 	callback := func(i int, params ...*check.Type) string {
 		arrow := e.Args[i].(*syntax.ArrowFunc)
 		info := g.info.Arrows[arrow]
+		if len(params) == 2 && len(info.Type.Params) == 3 {
+			// (value, index, array): a function of the two the helper
+			// passes, calling the arrow with the array too.
+			if !isSimple(recv) {
+				xs := g.temp()
+				g.line("%s := %s", xs, recv)
+				recv = xs
+			}
+			inner := g.arrow(arrow, &check.Func{Params: append(params, recvType), Result: info.Type.Result})
+			res, ret := "", ""
+			if r := info.Type.Result; r != nil && r.Kind != check.KVoid {
+				res, ret = " "+g.goType(r), "return "
+			}
+			return fmt.Sprintf("func(v %s, i float64)%s {\n%s(%s)(v, i, %s)\n}", g.goType(params[0]), res, ret, inner, recv)
+		}
 		return g.arrow(arrow, &check.Func{Params: params, Result: info.Type.Result})
 	}
 	helper := func(fn string, args ...string) string {

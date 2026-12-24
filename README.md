@@ -1043,7 +1043,9 @@ first: the function gets what it resolves to.
   (`Number(body.vehicleYear)` of a JSON body) converts what it holds as
   JavaScript does: a string's number, `0` of `null` and `""`, `1` of
   `true`, an array of one element that element's, `NaN` of `undefined`
-  and of objects. `Number.isFinite`, `Number.isInteger`, `Number.isSafeInteger`
+  and of objects. `Number(x)` of an instance of a class with a
+  `valueOf()`, as a Prisma `Decimal`, is the number of what `valueOf`
+  gives. `Number.isFinite`, `Number.isInteger`, `Number.isSafeInteger`
   and `Number.isNaN` of an `unknown`, or of a number that may be
   missing, are `false` of what is not a number.
 - A static field may read a module constant of a literal value
@@ -1397,7 +1399,10 @@ with a written locale other than tr, az and lt, whose rules differ (zod's
 methods, and the common array methods (`map`, `filter`, `find`, `reduce`, ...)
 with inline arrow callbacks or functions passed by name (`xs.map(double)`,
 called with the arguments they take; `xs.filter(Boolean)`, `xs.map(Number)` and
-`xs.map(String)` convert each element). Where an array of an object type is
+`xs.map(String)` convert each element; a callback of `map`, `filter`,
+`find`, `findIndex`, `some`, `every` or `forEach` may take the array as a
+third parameter, as `values.filter((v, i, all) => all.indexOf(v) === i)`).
+Where an array of an object type is
 expected (a return type, an annotation, a parameter), the objects a `map`
 callback returns are of that type. `reduce<T>(f, init)` takes `T` as
 the accumulator's type, as does `reduce` where a `T` is expected of it
