@@ -2052,6 +2052,14 @@ func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 		// object: any value that is not a primitive, which gode holds
 		// as it holds unknown.
 		return Unknown
+	case "NodeJS.Timeout", "NodeJS.Timer", "NodeJS.Immediate":
+		// What setTimeout gives in Node: gode's timers give a number,
+		// the id clearTimeout takes, of which unref() and the others
+		// are read.
+		return Number
+	case "NodeJS.Signals":
+		// The names of the signals, "SIGTERM" and the others.
+		return String
 	case "Error", "TypeError", "RangeError", "SyntaxError":
 		// TypeError and the others are Errors, which gode holds as one.
 		return ErrorT

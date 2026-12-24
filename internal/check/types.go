@@ -790,6 +790,9 @@ func Assignable(src, dst *Type) bool {
 	if src.Kind == KFunc && dst.Kind == KFunc && FewerParams(src.Func, dst.Func) {
 		return true
 	}
+	if src.Kind == KFunc && dst.Kind == KFunc && ResultWidens(src.Func, dst.Func) {
+		return true
+	}
 	if src.Kind == KFunc && dst.Kind == KFunc && SyncAsAsync(src.Func, dst.Func) {
 		return true
 	}
@@ -1065,7 +1068,27 @@ func RestFits(src, dst *Func) bool {
 	if Identical(src.Result, dst.Result) && src.Rest {
 		return false // the same function type
 	}
-	return Identical(src.Result, dst.Result) || dst.Result.Kind == KUnknown && src.Result.Kind != KVoid
+	// A listener of no result where one of unknown is read: undefined.
+	return Identical(src.Result, dst.Result) || dst.Result.Kind == KUnknown && len(dst.Result.Members) == 0
+}
+
+// ResultWidens reports a function whose result passes as unknown, of the
+// same parameters: () => Fields where () => unknown is read (a release
+// info's getter), also () => void, whose result is undefined.
+func ResultWidens(src, dst *Func) bool {
+	if src.Rest || dst.Rest || src.Async != dst.Async || src.Throws != dst.Throws || src.NPMCallback || dst.NPMCallback ||
+		src.Guard != nil || src.Generic != nil || dst.Generic != nil || len(src.Params) != len(dst.Params) {
+		return false
+	}
+	if src.Result == nil || dst.Result == nil || dst.Result.Kind != KUnknown || len(dst.Result.Members) > 0 || src.Result.Kind == KUnknown {
+		return false
+	}
+	for i, p := range src.Params {
+		if !Identical(p, dst.Params[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 func FewerParams(src, dst *Func) bool {

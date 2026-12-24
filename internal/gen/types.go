@@ -312,6 +312,9 @@ func (g *gen) convert(expr string, from, to *check.Type) string {
 	if f, t := check.NonNull(from), check.NonNull(to); f.Kind == check.KFunc && t.Kind == check.KFunc && !check.Identical(f, t) && check.FewerParams(f.Func, t.Func) {
 		return g.fewerParams(expr, f.Func, t)
 	}
+	if f, t := check.NonNull(from), check.NonNull(to); f.Kind == check.KFunc && t.Kind == check.KFunc && !check.Identical(f, t) && check.ResultWidens(f.Func, t.Func) {
+		return g.resultWidens(expr, f.Func, t)
+	}
 	if f, t := check.NonNull(from), check.NonNull(to); f.Kind == check.KFunc && t.Kind == check.KFunc && check.SyncAsAsync(f.Func, t.Func) {
 		return g.syncAsAsync(expr, f.Func, t)
 	}
@@ -948,7 +951,14 @@ func (g *gen) restParams(expr string, from *check.Func, to *check.Type) string {
 	}
 	call := "f(" + strings.Join(args, ", ") + ")"
 	body := "return " + call
-	if r := to.Func.Result; r.Kind == check.KUnknown && from.Result.Kind != check.KUnknown {
+	if r := to.Func.Result; r.Kind == check.KUnknown && from.Result.Kind == check.KVoid {
+		// Of no result: undefined.
+		if from.Throws || from.Async {
+			body = fmt.Sprintf("err := %s\nreturn nil, err", call)
+		} else {
+			body = call + "\nreturn nil"
+		}
+	} else if r.Kind == check.KUnknown && from.Result.Kind != check.KUnknown {
 		if from.Throws || from.Async {
 			v := "v"
 			body = fmt.Sprintf("%s, err := %s\nreturn %s, err", v, call, g.convert(v, from.Result, r))
@@ -956,8 +966,43 @@ func (g *gen) restParams(expr string, from *check.Func, to *check.Type) string {
 			body = "return " + g.convert(call, from.Result, r)
 		}
 	}
+	// Made once for each function: removeListener(event, f) finds the
+	// one on(event, f) added.
+	g.helper("godeAdapt")
 	gt := g.goType(to)
-	return fmt.Sprintf("func(f %s) %s {\nif f == nil {\nreturn nil\n}\nreturn func(%s)%s {\n%s\n}\n}(%s)", g.goType(&check.Type{Kind: check.KFunc, Func: from}), gt, strings.Join(params, ", "), g.funcValueResult(to.Func), body, expr)
+	return fmt.Sprintf("godeAdapt(%s, %q, func(f %s) %s {\nreturn func(%s)%s {\n%s\n}\n})", expr, gt, g.goType(&check.Type{Kind: check.KFunc, Func: from}), gt, strings.Join(params, ", "), g.funcValueResult(to.Func), body)
+}
+
+// resultWidens writes a function as one of type to, of the same
+// parameters and a result of unknown: a closure that gives its result as
+// unknown, undefined of one of no result.
+func (g *gen) resultWidens(expr string, from *check.Func, to *check.Type) string {
+	var params, args []string
+	if to.Func.Async {
+		params, args = append(params, "ctx context.Context"), append(args, "ctx")
+	}
+	for i, p := range to.Func.Params {
+		params = append(params, fmt.Sprintf("p%d %s", i, g.goType(p)))
+		args = append(args, fmt.Sprintf("p%d", i))
+	}
+	call := "f(" + strings.Join(args, ", ") + ")"
+	fails := from.Throws || from.Async
+	var body string
+	switch {
+	case from.Result.Kind == check.KVoid && fails:
+		body = fmt.Sprintf("err := %s\nreturn nil, err", call)
+	case from.Result.Kind == check.KVoid:
+		body = call + "\nreturn nil"
+	case fails:
+		body = fmt.Sprintf("v, err := %s\nreturn %s, err", call, g.convert("v", from.Result, to.Func.Result))
+	default:
+		body = "return " + g.convert(call, from.Result, to.Func.Result)
+	}
+	// Made once for each function: removeListener(event, f) finds the
+	// one on(event, f) added.
+	g.helper("godeAdapt")
+	gt := g.goType(to)
+	return fmt.Sprintf("godeAdapt(%s, %q, func(f %s) %s {\nreturn func(%s)%s {\n%s\n}\n})", expr, gt, g.goType(&check.Type{Kind: check.KFunc, Func: from}), gt, strings.Join(params, ", "), g.funcValueResult(to.Func), body)
 }
 
 // paramTypes writes the Go parameter types of a function type.

@@ -1922,6 +1922,14 @@ func (g *gen) arrow(e *syntax.ArrowFunc, want *check.Func) string {
 		g.stmts(e.Body.Stmts)
 		if g.fn.hasErr && fn.Result.Kind == check.KVoid && !endsInExit(e.Body.Stmts) {
 			g.line("return nil")
+		} else if fn.Result.Kind == check.KUnknown && len(fn.Result.Members) == 0 && !endsInExit(e.Body.Stmts) {
+			// A block read as a function of a result of unknown (a
+			// listener's): falling off its end gives undefined.
+			if g.fn.hasErr {
+				g.line("return nil, nil")
+			} else {
+				g.line("return nil")
+			}
 		}
 	})
 	g.fn = saved

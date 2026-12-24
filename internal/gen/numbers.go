@@ -342,6 +342,9 @@ func (g *gen) numberMethod(e *syntax.CallExpr, method string) string {
 	all := append([]syntax.Expr{e.Fn.(*syntax.MemberExpr).X}, e.Args...)
 	v := g.seq(len(all), func(i int) string { return g.expr(all[i]) })
 	switch method {
+	case "unref", "ref", "refresh", "hasRef":
+		g.helper("godeTimers")
+		return "godeTimer" + strings.ToUpper(method[:1]) + method[1:] + "(" + v[0] + ")"
 	case "toFixed":
 		g.helper("godeToFixed")
 		if len(v) == 1 {

@@ -1,0 +1,8 @@
+2
+true true false
+0 false
+a:1,b,a:2
+{"ok":true,"n":3}
+to stderr
+1 1
+0 0

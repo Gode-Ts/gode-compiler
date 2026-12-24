@@ -1,10 +1,15 @@
 package compiler_test
 
 import (
+	"bufio"
 	"bytes"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -121,7 +126,7 @@ func TestAsyncLocalStorage(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds a Go program")
 	}
-	for _, dir := range []string{"asynclocalrun", "asynclocalchains"} {
+	for _, dir := range []string{"asynclocalrun", "asynclocalchains", "processlisteners"} {
 		t.Run(dir, func(t *testing.T) {
 			src, err := os.ReadFile(filepath.Join("testdata", dir, "main.ts"))
 			if err != nil {
@@ -185,5 +190,49 @@ func TestGenericClassOfLaterError(t *testing.T) {
 	}
 	if got := buildAndRun(t, t.TempDir(), result); !bytes.Equal(got, want) {
 		t.Errorf("output differs\n--- node\n%s--- go\n%s", want, got)
+	}
+}
+
+// TestProcessSignal: a listener of process.once("SIGTERM") is called when
+// the process gets the signal, which then does not end it, as in Node.
+func TestProcessSignal(t *testing.T) {
+	if testing.Short() || runtime.GOOS == "windows" {
+		t.Skip("builds a Go program and signals it")
+	}
+	result := compileFiles(t, map[string]string{"main.ts": `export async function main(): Promise<void> {
+  let stop = false
+  process.once("SIGTERM", (...args: unknown[]) => {
+    console.log("got", String(args[0]))
+    stop = true
+  })
+  console.log("ready")
+  for (let i = 0; i < 200 && !stop; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 25))
+  }
+  console.log(stop ? "stopped" : "timeout", process.listenerCount("SIGTERM"))
+}
+`})
+	if result.Diagnostics.HasErrors() {
+		t.Fatal(result.Diagnostics.String())
+	}
+	cmd := exec.Command(buildProgram(t, t.TempDir(), result))
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	lines := bufio.NewReader(out)
+	if first, _ := lines.ReadString('\n'); first != "ready\n" {
+		t.Fatalf("first line %q", first)
+	}
+	cmd.Process.Signal(syscall.SIGTERM)
+	rest, _ := io.ReadAll(lines)
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("the program ended of the signal: %v\n%s", err, rest)
+	}
+	if got := string(rest); got != "got SIGTERM\nstopped 0\n" {
+		t.Errorf("output %q", got)
 	}
 }

@@ -219,9 +219,12 @@ Generated Go keeps TypeScript semantics where the languages differ:
   id, a number, which `clearTimeout(id)` and `clearInterval(id)` cancel
   it by; `ReturnType<typeof setTimeout>` is that number. A program's
   `main` returns once the timers still set have fired, as Node runs until
-  then. Arguments for `f` after `ms` are not supported, nor are Node's
-  `unref()` and `refresh()` of a timer; an error an `async` `f` rejects
-  with ends the program, as Node's unhandled rejection does.
+  then. `NodeJS.Timeout` is that number too, of which `timeout.unref()`
+  lets the program end without waiting for the timer (it still fires if
+  the program runs then), `ref()` undoes it, `hasRef()` tells, and
+  `refresh()` starts it again. Arguments for `f` after `ms` are not
+  supported; an error an `async` `f` rejects with ends the program, as
+  Node's unhandled rejection does.
 - `m.get(k) ?? []` of a Set or Map is an empty one of its kind, which
   iterates as `[]` does (TypeScript lets the program only iterate it).
 - Iterators driven by hand: `it.next()` on a generator or an iterator
@@ -365,6 +368,12 @@ Generated Go keeps TypeScript semantics where the languages differ:
   function that may be undefined, of an object that may be too, giving
   `undefined` when either is; `console.log` writes a function kept in
   a property as `[Function: name]`.
+- A function passes where one of the same parameters returning
+  `unknown` is read (`() => Fields` as `() => unknown`), and one of no
+  parameters, or of `unknown` ones, returning nothing where a listener
+  `(...args: unknown[]) => unknown` is (it gives `undefined`); Go wraps
+  it, once for each function, so `removeListener(event, f)` finds the
+  listener `on(event, f)` added.
 - Rest parameters (`...xs: T[]`) in functions, methods, constructors,
   generic functions (inferring `T` from the arguments) and arrows kept as
   values, written as Go variadic parameters. Calls pass arguments one by
@@ -775,8 +784,16 @@ Generated Go keeps TypeScript semantics where the languages differ:
   the environment, read when the program starts), `process.argv`,
   `process.cwd()`, `process.exit(code)`, `process.exitCode`,
   `process.uptime()`, `platform`, `arch`, `pid`, and the listener budget
-  packages set (`getMaxListeners`/`setMaxListeners`). `process.on(...)`
-  keeps no listener: signals and events are not delivered.
+  packages set (`getMaxListeners`/`setMaxListeners`).
+  `process.stdout.write(text)` and `process.stderr.write(text)` write the
+  text as it is. `process.on`, `addListener`, `once`, `off`,
+  `removeListener`, `removeAllListeners`, `listenerCount` and
+  `emit(event, ...args)` keep and call listeners, in the order they were
+  added; those of `SIGTERM`, `SIGINT`, `SIGHUP` and `SIGQUIT` are called
+  (with the signal's name) when the process gets it, holding the module
+  lock, and the process then does not end of it, as in Node: a job that
+  stops cleanly on Cloud Run's `SIGTERM`. `NodeJS.Signals` is a string.
+  Node's other events (`exit`, `uncaughtException`) are not emitted.
 - A union of an object type and `Error`, as `PrismaClient | Error`:
   `x instanceof Error` (or `instanceof` its class) tells them apart, and
   the other branch reads what is left. `return reject(error)` of a

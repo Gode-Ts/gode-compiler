@@ -15,8 +15,11 @@ var godeTimers = struct {
 
 type godeTimer struct {
 	t       *time.Timer
+	wait    time.Duration
 	repeat  bool
 	stopped bool
+	// unref: the program does not wait for it (timeout.unref()).
+	unref bool
 }
 
 func godeSetTimer(cb func(), ms *float64, repeat bool) float64 {
@@ -67,7 +70,7 @@ func godeStartTimer(run func(), ms *float64, repeat bool) float64 {
 	defer godeTimers.Unlock()
 	godeTimers.next++
 	id := godeTimers.next
-	tm := &godeTimer{repeat: repeat}
+	tm := &godeTimer{repeat: repeat, wait: wait}
 	godeTimers.on[id] = tm
 	godeTimers.wg.Add(1)
 	var fire func()
@@ -77,6 +80,7 @@ func godeStartTimer(run func(), ms *float64, repeat bool) float64 {
 			godeTimers.Unlock()
 			return
 		}
+		unref := tm.unref
 		if !repeat {
 			tm.stopped = true
 			delete(godeTimers.on, id)
@@ -84,7 +88,9 @@ func godeStartTimer(run func(), ms *float64, repeat bool) float64 {
 		godeTimers.Unlock()
 		run()
 		if !repeat {
-			godeTimers.wg.Done()
+			if !unref {
+				godeTimers.wg.Done()
+			}
 			return
 		}
 		godeTimers.Lock()
@@ -110,7 +116,50 @@ func godeClearTimer(id *float64) {
 	tm.stopped = true
 	delete(godeTimers.on, *id)
 	tm.t.Stop()
-	godeTimers.wg.Done()
+	if !tm.unref {
+		godeTimers.wg.Done()
+	}
+}
+
+// godeTimerUnref is timeout.unref(): the program ends without waiting for
+// the timer, which still fires if it is running then.
+func godeTimerUnref(id float64) float64 {
+	godeTimers.Lock()
+	defer godeTimers.Unlock()
+	if tm := godeTimers.on[id]; tm != nil && !tm.stopped && !tm.unref {
+		tm.unref = true
+		godeTimers.wg.Done()
+	}
+	return id
+}
+
+// godeTimerRef is timeout.ref(): the program waits for it again.
+func godeTimerRef(id float64) float64 {
+	godeTimers.Lock()
+	defer godeTimers.Unlock()
+	if tm := godeTimers.on[id]; tm != nil && !tm.stopped && tm.unref {
+		tm.unref = false
+		godeTimers.wg.Add(1)
+	}
+	return id
+}
+
+// godeTimerHasRef is timeout.hasRef().
+func godeTimerHasRef(id float64) bool {
+	godeTimers.Lock()
+	defer godeTimers.Unlock()
+	tm := godeTimers.on[id]
+	return tm != nil && !tm.unref
+}
+
+// godeTimerRefresh is timeout.refresh(): it fires its time from now.
+func godeTimerRefresh(id float64) float64 {
+	godeTimers.Lock()
+	defer godeTimers.Unlock()
+	if tm := godeTimers.on[id]; tm != nil && !tm.stopped {
+		tm.t.Reset(tm.wait)
+	}
+	return id
 }
 
 // godeDetach starts f, an async function called and not awaited (void

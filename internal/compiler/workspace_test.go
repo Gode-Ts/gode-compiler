@@ -73,6 +73,17 @@ func runBesideNode(t *testing.T, node, app string, result compiler.Result) (got,
 // src/main.ts, with its npm packages bundled: its output.
 func buildAndRun(t *testing.T, app string, result compiler.Result) []byte {
 	t.Helper()
+	got, err := exec.Command(buildProgram(t, app, result)).CombinedOutput()
+	if err != nil {
+		t.Fatalf("go program: %v\n%s", err, got)
+	}
+	return got
+}
+
+// buildProgram builds the program result compiled from app's sources and
+// gives its binary.
+func buildProgram(t *testing.T, app string, result compiler.Result) string {
+	t.Helper()
 	bundle, err := npm.Bundle(result.NPMModules, app, gen.NPMGlobal, result.NPMPaths...)
 	if err != nil {
 		t.Fatal(err)
@@ -100,11 +111,7 @@ func buildAndRun(t *testing.T, app string, result compiler.Result) []byte {
 		}
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
-	got, err := exec.Command(filepath.Join(root, "prog")).CombinedOutput()
-	if err != nil {
-		t.Fatalf("go program: %v\n%s", err, got)
-	}
-	return got
+	return filepath.Join(root, "prog")
 }
 
 // TestWorkspaceDiagnostics: errors in a workspace package are reported in

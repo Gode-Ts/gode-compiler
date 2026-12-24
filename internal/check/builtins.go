@@ -21,7 +21,7 @@ func universe() *scope {
 		"__godeSqliteOpen", "__godeSqliteExec", "__godeSqliteRun", "__godeSqliteRows",
 		"__godePinoBase", "__godePinoBindings", "__godePinoWrite", "__godePinoRedaction",
 		"__godePrismaOpen", "__godePrismaQuery", "__godePrismaRaw", "__godePrismaBegin", "__godePrismaEnd", "__godePrismaHook", "__godePrismaAs", "__godePrismaArgs",
-		"__godeProcessEnviron", "__godeProcessArgv", "__godeProcessInfo", "__godeProcessExit", "__godeProcessUptime",
+		"__godeProcessEnviron", "__godeProcessArgv", "__godeProcessInfo", "__godeProcessExit", "__godeProcessUptime", "__godeProcessWrite", "__godeProcessSignal",
 		"__godeAlsNew", "__godeAlsEnter", "__godeAlsExit", "__godeAlsGet"} {
 		s.syms[fn] = &Symbol{Name: fn, Kind: SymGlobalFunc, Type: Invalid, Const: true}
 	}
@@ -549,7 +549,7 @@ func (c *Checker) globalCall(e *syntax.CallExpr, name string) *Type {
 		return c.pinoCall(e, name)
 	case "__godePrismaOpen", "__godePrismaQuery", "__godePrismaRaw", "__godePrismaBegin", "__godePrismaEnd", "__godePrismaHook", "__godePrismaAs", "__godePrismaArgs":
 		return c.prismaCall(e, name)
-	case "__godeProcessEnviron", "__godeProcessArgv", "__godeProcessInfo", "__godeProcessExit", "__godeProcessUptime":
+	case "__godeProcessEnviron", "__godeProcessArgv", "__godeProcessInfo", "__godeProcessExit", "__godeProcessUptime", "__godeProcessWrite", "__godeProcessSignal":
 		return c.processCall(e, name)
 	case "__godeAlsNew", "__godeAlsEnter", "__godeAlsExit", "__godeAlsGet":
 		return c.asyncHooksCall(e, name)
@@ -1101,6 +1101,15 @@ func (c *Checker) numberCall(e *syntax.CallExpr, method string) *Type {
 	case "toFixed", "toString", "toPrecision", "toExponential":
 		c.Info.Calls[e] = &CallInfo{Kind: CallBuiltin, Builtin: "number." + method, Recv: Number}
 		return c.fixedArgs(e, method, methodSig{[]*Type{Number}, 0, String})
+	case "unref", "ref", "refresh", "hasRef":
+		// Of a timer's id, a NodeJS.Timeout: TypeScript has them of no
+		// other number. unref lets the program end before the timer
+		// fires, as Node's; ref undoes it; refresh starts it again.
+		c.Info.Calls[e] = &CallInfo{Kind: CallBuiltin, Builtin: "number." + method, Recv: Number}
+		if method == "hasRef" {
+			return c.fixedArgs(e, method, methodSig{nil, 0, Bool})
+		}
+		return c.fixedArgs(e, method, methodSig{nil, 0, Number})
 	case "toLocaleString":
 		c.Info.Calls[e] = &CallInfo{Kind: CallBuiltin, Builtin: "number." + method, Recv: Number}
 		if len(e.Args) > 2 {
