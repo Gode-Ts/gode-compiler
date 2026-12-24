@@ -686,6 +686,26 @@ func (g *gen) strOf(x string, t *check.Type) string {
 
 // cond returns e as a Go bool, following JavaScript truthiness.
 func (g *gen) cond(e syntax.Expr) string {
+	if ix, ok := e.(*syntax.IndexExpr); ok && check.IsArrayLookup(g.info, e) {
+		// rows[0] ? ... : ...: false where 0 is not an index of rows,
+		// as JavaScript reads undefined there. In a function, so that
+		// it is read only where the condition is.
+		g.helper("godeIndexIn")
+		var body strings.Builder
+		saved := g.out
+		g.out = &body
+		xs := g.expr(ix.X)
+		if !isSimple(xs) {
+			tx := g.temp()
+			g.line("%s := %s", tx, xs)
+			xs = tx
+		}
+		g.line("i, ok := godeIndexIn(%s, len(%s))", g.expr(ix.Index), xs)
+		g.line("if !ok {\nreturn false\n}")
+		g.line("return %s", g.truthy(xs+"[i]", g.typeOf(e)))
+		g.out = saved
+		return "func() bool {\n" + body.String() + "}()"
+	}
 	return g.truthy(g.expr(e), g.typeOf(e))
 }
 

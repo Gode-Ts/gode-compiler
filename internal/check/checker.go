@@ -910,6 +910,12 @@ type callbackCall struct {
 	fn   *FuncInfo
 }
 
+// typeKeywords are the types a program cannot declare a type of.
+var typeKeywords = map[string]bool{
+	"number": true, "string": true, "boolean": true, "symbol": true, "bigint": true, "object": true,
+	"unknown": true, "any": true, "never": true, "void": true, "undefined": true, "null": true, "this": true,
+}
+
 type namedType struct {
 	decl     *syntax.TypeDecl
 	path     string
@@ -2063,6 +2069,11 @@ func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 		}
 		c.errorf(te.Pos, "GODE_TYPE_001", "the type this is only supported in the methods of a class")
 		return Invalid
+	}
+	if nt, ok := c.named[te.Name]; ok && c.typeModule == "" && nt.module == "" && !typeKeywords[te.Name] && len(nt.decl.TypeParams) == len(te.Args) {
+		// interface Record { ... } of the program: its own, as a name
+		// the program declares hides the standard library's.
+		return c.namedRef(te.Name, te)
 	}
 	arity := func(n int) bool {
 		if len(te.Args) != n {

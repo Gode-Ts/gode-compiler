@@ -308,7 +308,13 @@ Generated Go keeps TypeScript semantics where the languages differ:
   after `x = 1`, `x += 1`, or `if (!x) x = new Cache()` (also
   `if (x === undefined) { ...; x = v; ... }`), `x`, a name or a property
   path, is not null. `xs[i]` read as `T | undefined` is
-  `undefined` past the end, as in JavaScript.
+  `undefined` past the end, as in JavaScript, and so is `xs[i]` read as a
+  condition (`rows[0] ? rows[0].id : "none"`, `while (queue[i])`): false
+  where `i` is not an index of `xs`.
+- A type the program declares with the name of one of the standard
+  library's, as `interface Record { ... }` or `interface Event`, is the
+  program's where it is written with the program's type parameters, as
+  TypeScript reads it.
 - Classes: fields (typed, or inferred from a literal initializer),
   parameter properties (`constructor(public x: number)`), `#private`
   fields, methods, getters and setters, static fields, methods and
