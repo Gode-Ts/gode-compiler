@@ -1156,6 +1156,13 @@ first: the function gets what it resolves to.
   waits for it, letting go of the module lock, and gives the value or
   raises the error, as many times as it is awaited; `return new
   Promise(...)` of a function of `Promise<T>` returns what it resolves to.
+  `const p = f()` of an async `f` that the block awaits later (`await p`,
+  or `Promise.all([p, q])`), also `ok ? f() : Promise.resolve([])`, is
+  such a promise: gode runs async code in order, so `f` runs there, to
+  its end, and its result settles `p`; an error it raises is raised by
+  `await p`, as JavaScript raises it. Code after `const p` that a
+  JavaScript `f` would run while it waits runs after it here. A `const
+  p = f()` that is never awaited stays an error: an `await` is missing.
   `await Promise.race([f(), p])`, of calls of async functions and of such
   promises, starts the calls as `void f()` does and gives what the first
   of them to settle gives (the first already settled, if one is): the

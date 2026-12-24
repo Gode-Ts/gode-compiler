@@ -11,6 +11,11 @@ var timerFuncs = []string{"setTimeout", "setInterval", "clearTimeout", "clearInt
 // and goes on once f first waits, as a timer's callback, f runs on its own.
 const DetachFunc = "__godeDetach"
 
+// StartFunc is what const p = f() of an async f, awaited later, is
+// written as: f runs there, as gode runs async code in order, and p is
+// the promise its result or error settles, which await p gives.
+const StartFunc = "__godeStart"
+
 // IsTimerFunc reports whether name is one of timerFuncs.
 func IsTimerFunc(name string) bool {
 	for _, f := range timerFuncs {

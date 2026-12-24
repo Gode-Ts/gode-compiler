@@ -710,6 +710,9 @@ type Checker struct {
 	// varsPhase is set while the module variables are checked: a function
 	// one of them reads has the variables it reads checked first.
 	varsPhase bool
+	// heldVars are the variables of an async call a block awaits later:
+	// const p = f(); ...; await p.
+	heldVars map[*syntax.VarStmt]bool
 	// tupleAll marks the Promise.all calls read as a tuple of their
 	// results also when they are of one type.
 	tupleAll map[*syntax.CallExpr]bool
@@ -2945,6 +2948,13 @@ func (c *Checker) block(b *syntax.Block, newScope bool) {
 			for _, name := range declNames(v) {
 				own.later[name] = true
 			}
+			if v.Names == nil && v.Type == nil && v.Value != nil && awaitedAfter(b.Stmts, v) {
+				// const p = f(), awaited later: a promise the block holds.
+				if c.heldVars == nil {
+					c.heldVars = map[*syntax.VarStmt]bool{}
+				}
+				c.heldVars[v] = true
+			}
 			if a, ok := v.Value.(*syntax.ArrowFunc); ok && v.Const && v.Names == nil && v.Type == nil && syntaxTyped(a) {
 				if own.arrows == nil {
 					own.arrows = map[string]*syntax.VarStmt{}
@@ -3379,6 +3389,13 @@ func (c *Checker) loop(body *syntax.Block) {
 }
 
 func (c *Checker) localVar(v *syntax.VarStmt) {
+	if c.heldVars[v] && c.fn != nil && c.fn.async && c.startsPromise(v.Value) {
+		// const p = f(), or ok ? f() : Promise.resolve([]), awaited
+		// later: f runs there, and p is the promise it settles.
+		pos := v.Value.ExprPos()
+		arrow := &syntax.ArrowFunc{Pos: pos, Async: true, Expr: syntax.AwaitOf(pos, v.Value)}
+		v.Value = &syntax.CallExpr{Pos: pos, Fn: &syntax.Ident{Pos: pos, Name: StartFunc}, Args: []syntax.Expr{arrow}}
+	}
 	if v.Names != nil {
 		if aw, ok := v.Value.(*syntax.AwaitExpr); ok {
 			if call, ok := aw.X.(*syntax.CallExpr); ok && isPromiseAll(call.Fn) {
@@ -3577,6 +3594,63 @@ func isPromiseAllSettled(fn syntax.Expr) bool {
 }
 
 // isPromiseResolve reports whether fn is Promise.resolve.
+// awaitedAfter reports whether a statement of stmts after v awaits the
+// variable v declares, as await p or in Promise.all([p, q]).
+func awaitedAfter(stmts []syntax.Stmt, v *syntax.VarStmt) bool {
+	after := false
+	found := false
+	for _, s := range stmts {
+		if s == syntax.Stmt(v) {
+			after = true
+			continue
+		}
+		if !after {
+			continue
+		}
+		syntax.Walk(s, func(n any) bool {
+			switch x := n.(type) {
+			case *syntax.AwaitExpr:
+				if id, ok := x.X.(*syntax.Ident); ok && id.Name == v.Name {
+					found = true
+				}
+			case *syntax.CallExpr:
+				if isPromiseAll(x.Fn) && len(x.Args) == 1 {
+					if arr, ok := x.Args[0].(*syntax.ArrayLit); ok {
+						for _, el := range arr.Elems {
+							if id, ok := el.(*syntax.Ident); ok && id.Name == v.Name {
+								found = true
+							}
+						}
+					}
+				}
+			}
+			return !found
+		})
+		if found {
+			return true
+		}
+	}
+	return false
+}
+
+// startsPromise reports a value that is an async call, not awaited, or a
+// conditional of one and of another or Promise.resolve(...): a promise a
+// variable holds.
+func (c *Checker) startsPromise(e syntax.Expr) bool {
+	switch x := e.(type) {
+	case *syntax.CallExpr:
+		return c.asyncCallee(x) && !c.maybeSyncCallee(x) && !c.promiseOK[x]
+	case *syntax.CondExpr:
+		then, els := c.startsPromise(x.Then), c.startsPromise(x.Else)
+		resolved := func(b syntax.Expr) bool {
+			call, ok := b.(*syntax.CallExpr)
+			return ok && isPromiseResolve(call.Fn)
+		}
+		return then && (els || resolved(x.Else)) || els && resolved(x.Then)
+	}
+	return false
+}
+
 func isPromiseResolve(fn syntax.Expr) bool {
 	m, ok := fn.(*syntax.MemberExpr)
 	if !ok || m.Name != "resolve" {

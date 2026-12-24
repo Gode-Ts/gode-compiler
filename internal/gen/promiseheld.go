@@ -89,6 +89,23 @@ func godeStartPromise0(ctx context.Context, f func(context.Context) error) *gode
 	return godeStartPromise(ctx, func(c context.Context) (struct{}, error) { return struct{}{}, f(c) })
 }
 
+// godeRunPromise is const p = f() of an async f awaited later: gode runs
+// async code in order, so f runs where p is made, and its result, or the
+// error it raises, settles p; await p gives it.
+func godeRunPromise[T any](ctx context.Context, f func(context.Context) (T, error)) *godePromise[T] {
+	p := godePending[T]()
+	if v, err := f(ctx); err != nil {
+		p.reject(err)
+	} else {
+		p.resolve(v)
+	}
+	return p
+}
+
+func godeRunPromise0(ctx context.Context, f func(context.Context) error) *godePromise[struct{}] {
+	return godeRunPromise(ctx, func(c context.Context) (struct{}, error) { return struct{}{}, f(c) })
+}
+
 type godeSettler interface {
 	settled() <-chan struct{}
 	result() (any, error)

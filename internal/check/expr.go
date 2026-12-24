@@ -214,15 +214,16 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 			}
 			return c.expr(x, expected)
 		}
-		if expected == nil && isEmptyArray(e.Else) && !isEmptyArray(e.Then) {
-			// cond ? [x] : []: the empty array is the other's.
+		if expected == nil && emptyArrayValue(e.Else) && !emptyArrayValue(e.Then) {
+			// cond ? [x] : []: the empty array is the other's, also as
+			// await Promise.resolve([]) of a promise of one.
 			then := branch(e.Then, true)
 			if then.Kind == KArray {
 				expected = then
 			}
 			return c.unify(e.Pos, then, branch(e.Else, false), expected)
 		}
-		if expected == nil && isEmptyArray(e.Then) && !isEmptyArray(e.Else) {
+		if expected == nil && emptyArrayValue(e.Then) && !emptyArrayValue(e.Else) {
 			otherwise := branch(e.Else, false)
 			if otherwise.Kind == KArray {
 				expected = otherwise
@@ -1105,6 +1106,13 @@ func (c *Checker) call0(e *syntax.CallExpr, awaited bool) *Type {
 	case *syntax.Ident:
 		if fn.Name == "super" {
 			return c.superCall(e)
+		}
+		if fn.Name == StartFunc && len(e.Args) == 1 {
+			ft := c.expr(e.Args[0], nil)
+			if ft.Kind != KFunc {
+				return Invalid
+			}
+			return PromiseOf(ft.Func.Result)
 		}
 		if c.tdz(fn.Pos, fn.Name) {
 			c.args(e.Args)
@@ -3972,4 +3980,16 @@ func (c *Checker) getterProp(p *syntax.Prop, target *Type, field *Field, ft *Typ
 		st.Getters = map[string]bool{}
 	}
 	st.Getters[field.Name] = true
+}
+
+// emptyArrayValue reports [], or Promise.resolve([]) and its await: what
+// takes its type from the other branch of a conditional.
+func emptyArrayValue(e syntax.Expr) bool {
+	if aw, ok := e.(*syntax.AwaitExpr); ok {
+		e = aw.X
+	}
+	if call, ok := e.(*syntax.CallExpr); ok && isPromiseResolve(call.Fn) && len(call.Args) == 1 && len(call.TypeArgs) == 0 {
+		e = call.Args[0]
+	}
+	return isEmptyArray(e)
 }

@@ -55,6 +55,14 @@ func (g *gen) call(e *syntax.CallExpr) string {
 		args := g.argsOf(e.Args, p.Type)
 		return g.checkErr("this.godeInit"+p.Recv.GoName+"("+strings.Join(args, ", ")+")", &check.Func{Result: check.Void, Throws: p.Type.Throws})
 	}
+	if id, ok := e.Fn.(*syntax.Ident); ok && id.Name == check.StartFunc && len(e.Args) == 1 {
+		// const p = f(), awaited later: f run, and the promise it settles.
+		g.helper("godePromise")
+		if ft := g.typeOf(e.Args[0]); ft.Kind == check.KFunc && promiseVoid(ft.Func.Result) {
+			return fmt.Sprintf("godeRunPromise0(%s, %s)", g.ctx(), g.expr(e.Args[0]))
+		}
+		return fmt.Sprintf("godeRunPromise(%s, %s)", g.ctx(), g.expr(e.Args[0]))
+	}
 	ci := g.info.Calls[e]
 	if ci == nil {
 		panic(fmt.Sprintf("gen: unresolved call at %v", e.Pos))

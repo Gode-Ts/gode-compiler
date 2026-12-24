@@ -938,10 +938,22 @@ func (c *Checker) namespaceCall(e *syntax.CallExpr, ns, method string) *Type {
 			if call, ok := e.Args[0].(*syntax.CallExpr); ok {
 				c.promiseOK[call] = true
 			}
-			t := c.expr(e.Args[0], nil)
+			// Promise.resolve<Row[]>([]), or Promise.resolve([]) where a
+			// Row[] is expected: the value read as that type.
+			var want *Type
+			if len(e.TypeArgs) == 1 {
+				want = c.resolveType(e.TypeArgs[0])
+			} else if x := c.resultExpected[e]; x != nil && x.Kind != KUnknown && x.Kind != KInvalid && !IsPromiseValue(x) && isEmptyArray(e.Args[0]) {
+				want = x
+			}
+			t := c.expr(e.Args[0], want)
 			if IsResultAsync(t) {
 				// A ResultAsync is a promise of its Result.
 				return ResultOf(ResultValue(t), ResultError(t))
+			}
+			if want != nil && want.Kind != KInvalid && len(e.TypeArgs) == 1 {
+				c.want(e.Args[0], t, want)
+				return want
 			}
 			return t
 		}
