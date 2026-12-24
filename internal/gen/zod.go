@@ -455,7 +455,7 @@ func (g *gen) zodMethod(e *syntax.CallExpr, method string, recv func() string, a
 	switch kind {
 	case "string":
 		switch method {
-		case "email", "url", "uuid", "guid", "ipv4", "lowercase", "uppercase":
+		case "email", "url", "uuid", "guid", "ipv4", "lowercase", "uppercase", "date":
 			return call("Format", strconv.Quote(method), g.zodMsg(e, 0))
 		case "regex":
 			rx := g.temp()

@@ -1,0 +1,9 @@
+2026-02-28 true 2026-02-28
+2028-02-29 true 2028-02-29
+2026-02-29 false invalid_format:Invalid ISO date
+2026-13-01 false invalid_format:Invalid ISO date
+26-01-01 false invalid_format:Invalid ISO date
+2026-01-01T00:00:00Z false invalid_format:Invalid ISO date
+true
+false Período de la línea inválido
+invalid_format:Invalid ISO datetime

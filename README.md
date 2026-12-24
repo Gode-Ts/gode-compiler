@@ -206,7 +206,8 @@ Generated Go keeps TypeScript semantics where the languages differ:
   result, is `false`: a promise the program holds is its settled value
   (`Promise<T>` is `T`).
 - A property whose name is not a Go name, as `"~standard"`, keeps it in
-  JSON and is a Go field of its letters and digits.
+  JSON and is a Go field of its letters and digits; one that starts with
+  a digit, as `{ "2fa": true }` or `{ 0: x }`, is a field `X_2fa`.
 - `new Map(xs.map((x) => [k, v]))` and `Object.fromEntries(...)`: the
   `[k, v]` a callback returns there is a pair, `[K, V]`.
 - A `const` arrow with its parameter and result types written may call
@@ -2147,7 +2148,8 @@ the first one's place), `unknown`, `any`, `null`,
 input as `new Date(input)` does). Strings take `min`, `max`,
 `length`, `nonempty`, `regex`, `includes`, `startsWith`, `endsWith`,
 `lowercase`, `uppercase`, `trim`, `toLowerCase`, `toUpperCase`, and
-`datetime` (with `offset`); numbers
+`datetime` (with `offset`), and `date` (an ISO date, `YYYY-MM-DD`, of
+a day there is); numbers
 `min`/`gte`, `max`/`lte`, `gt`, `lt`, `int`, `positive`, `negative`,
 `nonnegative`, `nonpositive`, `multipleOf`; arrays `min`, `max`, `length`,
 `nonempty`; objects `strict`, `passthrough`, `strip`, `extend`, `pick`,

@@ -531,6 +531,8 @@ var godeZFormats = map[string][2]string{
 	"ipv4":      {`^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])$`, ""},
 	"lowercase": {`^[^A-Z]*$`, ""},
 	"uppercase": {`^[^a-z]*$`, ""},
+	// date(): YYYY-MM-DD of a day there is.
+	"date": {`^((\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-((0[13578]|1[02])-(0[1-9]|[12]\d|3[01])|(0[469]|11)-(0[1-9]|[12]\d|30)|(02)-(0[1-9]|1\d|2[0-8])))$`, ""},
 	// zod 3's datetime(), and datetime({ offset: true })
 	"datetime":        {`^((\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-((0[13578]|1[02])-(0[1-9]|[12]\d|3[01])|(0[469]|11)-(0[1-9]|[12]\d|30)|(02)-(0[1-9]|1\d|2[0-8])))T([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d+)?)?(Z)$`, ""},
 	"datetime_offset": {`^((\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-((0[13578]|1[02])-(0[1-9]|[12]\d|3[01])|(0[469]|11)-(0[1-9]|[12]\d|30)|(02)-(0[1-9]|1\d|2[0-8])))T([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d+)?)?(Z|([+-]\d{2}:?\d{2}))$`, ""},
@@ -1313,7 +1315,8 @@ func (ch *godeZCheck) run(v any, iss *[]*godeZIss) any {
 	return v
 }
 
-var godeZFormatNames = map[string]string{"email": "email address", "url": "URL", "uuid": "UUID", "guid": "GUID", "ipv4": "IPv4 address"}
+var godeZFormatNames = map[string]string{"email": "email address", "url": "URL", "uuid": "UUID", "guid": "GUID", "ipv4": "IPv4 address",
+	"date": "ISO date", "datetime": "ISO datetime", "datetime_offset": "ISO datetime"}
 
 // godeZFormatCode is the code of an issue of a string's format.
 func (ch *godeZCheck) formatCode() string {

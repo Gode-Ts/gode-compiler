@@ -987,7 +987,7 @@ var zodChecks = map[string]map[string]int{
 	// the methods of each kind, and the plain arguments before a message;
 	// -1 takes none and no message.
 	"string": {"min": 1, "max": 1, "length": 1, "nonempty": 0, "email": 0, "url": 0, "uuid": 0, "guid": 0, "ipv4": 0,
-		"lowercase": 0, "uppercase": 0, "regex": 1, "includes": 1, "startsWith": 1, "endsWith": 1,
+		"lowercase": 0, "uppercase": 0, "date": 0, "regex": 1, "includes": 1, "startsWith": 1, "endsWith": 1,
 		"trim": -1, "toLowerCase": -1, "toUpperCase": -1},
 	"number": {"min": 1, "max": 1, "gte": 1, "lte": 1, "gt": 1, "lt": 1, "int": 0, "positive": 0, "negative": 0,
 		"nonnegative": 0, "nonpositive": 0, "finite": 0, "safe": 0, "multipleOf": 1, "step": 1},

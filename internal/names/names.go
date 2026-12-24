@@ -25,7 +25,13 @@ func Exported(name string) string {
 		}
 		parts[i] = strings.ToUpper(part[:1]) + part[1:]
 	}
-	return strings.Join(parts, "")
+	out := strings.Join(parts, "")
+	if out != "" && out[0] >= '0' && out[0] <= '9' {
+		// { 0: x }, { "2fa": x }: a Go name starts with a letter, and
+		// X_ is what no other key becomes.
+		out = "X_" + out
+	}
+	return out
 }
 
 func Local(name string) string {
