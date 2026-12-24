@@ -23,7 +23,11 @@ func adaptsTo(src, dst *Type, depth int) bool {
 		return true
 	}
 	ci := classOf(src)
-	if depth > 4 || ci == nil || src.Kind != KStruct || dst.Kind != KStruct || dst.Struct.Class != nil || dst.Struct.External || dst.Struct.Implemented || len(dst.Struct.Fields) == 0 || Assignable(src, dst) {
+	if depth > 4 || ci == nil || src.Kind != KStruct || dst.Kind != KStruct || dst.Struct.Class != nil || dst.Struct.External || len(dst.Struct.Fields) == 0 || Assignable(src, dst) {
+		return false
+	}
+	if dst.Struct.Implemented && ci.Implements(dst.Struct) {
+		// A port the class names in implements: its own value of it.
 		return false
 	}
 	for _, f := range dst.Struct.Fields {
@@ -93,21 +97,27 @@ func (c *Checker) eraseMethodsAt(pos syntax.Pos, t *Type, seen map[*ClassInfo]bo
 		sort.Strings(names)
 		for _, name := range names {
 			m := k.Methods[name]
-			if m.progGeneric == nil || m.Erased != nil || m.progGeneric.outer != nil {
+			if m.progGeneric == nil || m.Erased != nil {
 				continue
 			}
 			bind := map[string]*Type{}
+			for name, t := range m.progGeneric.outer {
+				// Of an instance of a generic class, its type arguments.
+				bind[name] = t
+			}
 			for _, tp := range m.progGeneric.decl.TypeParams {
 				bind[tp.Name] = Unknown
 			}
-			mark := len(c.diags)
+			mark, funcs := len(c.diags), len(c.Info.Funcs)
 			inst := c.progInstance(pos, m, bind)
 			if inst != nil {
 				c.funcResult(inst)
 			}
 			if len(c.diags) > mark {
-				// Its body does not check at unknown types.
+				// Its body does not check at unknown types: none of the
+				// instances it made is written.
 				c.diags = c.diags[:mark]
+				c.dropInstances(funcs)
 				continue
 			}
 			m.Erased = inst
@@ -208,6 +218,10 @@ func shapeConverts(a, b *Type, depth int) bool {
 	switch {
 	case a.Kind == KArray && b.Kind == KArray:
 		return shapeConverts(a.Elem, b.Elem, depth+1)
+	case IsResultLike(a) && IsResultLike(b) && a.Lib == b.Lib && a.Either == b.Either:
+		// ResultAsync<Summary, Error> as ResultAsync<RuntimeResult, Error>,
+		// of objects of the same properties: each side read as the other.
+		return shapeConverts(a.Members[0], b.Members[0], depth+1) && shapeConverts(a.Members[1], b.Members[1], depth+1)
 	case a.Kind == KRecord && plain(b):
 		// update: Record<string, never> read as { payloadJson?: string }:
 		// the entries it has, of the properties' types.

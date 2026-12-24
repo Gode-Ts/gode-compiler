@@ -202,12 +202,40 @@ func openResults(te *syntax.TypeExpr, vars map[string]bool, bind map[string]*Typ
 	return &cp
 }
 
+// namedObject is te, Deps<T> of a generic interface or object alias of
+// the program, as the object type it stands for, its type parameters
+// replaced by te's arguments; or nil.
+func (c *Checker) namedObject(te *syntax.TypeExpr) *syntax.TypeExpr {
+	if te.Kind != syntax.TypeName || len(te.Args) == 0 || c.inferIn != "" {
+		return nil
+	}
+	nt := c.named[te.Name]
+	if nt == nil || nt.decl.Handle || nt.decl.Type == nil || nt.decl.Type.Kind != syntax.TypeObject || len(nt.decl.TypeParams) == 0 {
+		return nil
+	}
+	sub := map[string]*syntax.TypeExpr{}
+	for i, tp := range nt.decl.TypeParams {
+		switch {
+		case i < len(te.Args):
+			sub[tp.Name] = te.Args[i]
+		case tp.Default != nil:
+			sub[tp.Name] = tp.Default
+		}
+	}
+	return substTypeExpr(nt.decl.Type, sub)
+}
+
 // inferFrom infers from e, typed t against te: an object literal from its
 // properties, and an arrow from the result its body gives, which the
 // type of the literal, the one it was checked against, does not have.
 func (c *Checker) inferFrom(te *syntax.TypeExpr, e syntax.Expr, t *Type, bind map[string]*Type, vars map[string]bool) {
 	switch x := e.(type) {
 	case *syntax.ObjectLit:
+		if obj := c.namedObject(te); obj != nil {
+			// { unitOfWork } of Deps<T>, an interface of the program: as
+			// the object type it stands for, property by property.
+			te = obj
+		}
 		if te.Kind == syntax.TypeObject {
 			for _, prop := range x.Props {
 				for _, f := range te.Fields {

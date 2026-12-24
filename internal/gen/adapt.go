@@ -17,6 +17,9 @@ func (g *gen) adaptClass(from, to *check.Type) string {
 		return g.adaptPort(from, to)
 	}
 	key := "adapt " + g.convKey(from) + " as " + g.convKey(to)
+	if g.loose > 0 {
+		key = "loose " + g.convKey(from) + " as " + g.convKey(to)
+	}
 	if name, ok := g.encoders[key]; ok {
 		return name
 	}
@@ -46,11 +49,21 @@ func (g *gen) adaptClass(from, to *check.Type) string {
 		if f.Optional {
 			dt = check.NullableOf(dt)
 		}
-		set[f.GoName] = g.convert("v."+sf.GoName, sf.Type, dt)
+		if g.loose > 0 {
+			set[f.GoName] = g.shapeConvert("v."+sf.GoName, sf.Type, dt)
+		} else {
+			set[f.GoName] = g.convert("v."+sf.GoName, sf.Type, dt)
+		}
 	}
 	// Of a port that extends another, the other's inside the struct it
 	// embeds.
-	g.line("return &%s{%s}", strings.TrimPrefix(g.goType(to), "*"), keyedFields(to.Struct, set))
+	if to.Struct.Implemented {
+		// A port read back from an unknown keeps the instance it was
+		// made of, as console.log and instanceof read it.
+		g.line("o := &%s{%s}\no.godeSrc = v\nreturn o", strings.TrimPrefix(g.goType(to), "*"), keyedFields(to.Struct, set))
+	} else {
+		g.line("return &%s{%s}", strings.TrimPrefix(g.goType(to), "*"), keyedFields(to.Struct, set))
+	}
 	g.line("}")
 	g.out = saved
 	g.encoderSrc.WriteString("\n" + body.String())
@@ -59,6 +72,15 @@ func (g *gen) adaptClass(from, to *check.Type) string {
 
 // adaptMethod is a function of the port's type ft that calls the method m
 // of the instance v.
+// adaptLoose is the function that makes the value of the port to of an
+// instance of the class of from, check.LooseAdaptsTo's: as adaptClass's,
+// each value whose types differ read through its data.
+func (g *gen) adaptLoose(from, to *check.Type) string {
+	g.loose++
+	defer func() { g.loose-- }()
+	return g.adaptClass(from, to)
+}
+
 func (g *gen) adaptMethod(recv string, m *check.FuncInfo, ft *check.Type) string {
 	var b strings.Builder
 	var params, args []string
@@ -75,7 +97,10 @@ func (g *gen) adaptMethod(recv string, m *check.FuncInfo, ft *check.Type) string
 			args = append(args, g.shapeConvert(fmt.Sprintf("p%d", i), p, m.Type.Params[i]))
 		}
 	}
-	for _, extra := range m.Type.Params[min(len(ft.Func.Params), len(m.Type.Params)):] {
+	for i, extra := range m.Type.Params[min(len(ft.Func.Params), len(m.Type.Params)):] {
+		if m.Type.Rest && min(len(ft.Func.Params), len(m.Type.Params))+i == len(m.Type.Params)-1 {
+			break // values ...unknown, of which the port passes none
+		}
 		// An optional parameter the port does not pass: undefined.
 		args = append(args, g.zero(extra))
 	}
@@ -143,6 +168,20 @@ func (g *gen) shapeConvert(x string, from, to *check.Type) string {
 	if check.Assignable(from, to) {
 		return g.convert(x, from, to)
 	}
+	if check.IsResultLike(from) && check.IsResultLike(to) {
+		// ResultAsync<Summary, Error> as ResultAsync<RuntimeResult, Error>,
+		// of objects of the same properties: its value, or its error,
+		// copied as the other's.
+		g.helper("godeResult")
+		side := func(v string, a, b *check.Type) string {
+			if check.Identical(a, b) {
+				return v
+			}
+			return g.shapeConvert(g.fromAny(v, a), a, b)
+		}
+		return fmt.Sprintf("func(r *godeResult) *godeResult {\nif r == nil {\nreturn nil\n}\nif r.ok {\nreturn &godeResult{ok: true, v: %s}\n}\nreturn &godeResult{e: %s}\n}(%s)",
+			side("r.v", check.ResultValue(from), check.ResultValue(to)), side("r.e", check.ResultError(from), check.ResultError(to)), x)
+	}
 	if check.CallbackAdapts(from, to) {
 		return g.callbackAdapt(x, from.Func, to.Func)
 	}
@@ -158,7 +197,25 @@ func (g *gen) shapeConvert(x string, from, to *check.Type) string {
 		}
 		return g.convert(inner, to.Elem, to)
 	}
+	if g.loose > 0 && !check.ShapeConverts(from, to) {
+		return g.looseConvert(x, from, to)
+	}
 	return g.shapeCopy(from, to) + "(" + x + ")"
+}
+
+// looseConvert is x of the type from read as to, as check.LooseAdaptsTo
+// lets it: a function as one of the other's parameters and result, an
+// instance as the port's value of it, other data through its JSON.
+func (g *gen) looseConvert(x string, from, to *check.Type) string {
+	nf, nt := check.NonNull(from), check.NonNull(to)
+	switch {
+	case nf.Kind == check.KFunc && nt.Kind == check.KFunc:
+		return g.callbackAdapt(x, nf.Func, nt.Func)
+	case check.ClassOf(nf) != nil:
+		return g.adaptClass(nf, nt) + "(" + x + ")"
+	}
+	g.helper("godeAs")
+	return "godeAs[" + g.goType(to) + "](" + x + ")"
 }
 
 func (g *gen) shapeCopy(from, to *check.Type) string {

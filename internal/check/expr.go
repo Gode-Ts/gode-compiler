@@ -727,6 +727,17 @@ func (c *Checker) binary(e *syntax.BinaryExpr, expected *Type) *Type {
 			return Invalid
 		}
 		if y.Kind == KNullable || y.Kind == KNull {
+			// iso(d) ?? null, of a string | undefined: a string | null,
+			// whose missing value the default's is, as String() writes it.
+			undef, null := y.Undef, y.Null
+			if y.Kind == KNull {
+				null = !y.Undef
+			}
+			if x.Undef != undef || x.Null != null {
+				cp := *x
+				cp.Undef, cp.Null = undef, null
+				return &cp
+			}
 			return x
 		}
 		return x.Elem
@@ -1766,12 +1777,18 @@ func oneOfExpected(e syntax.Expr, t *Type) *Type {
 		}
 		if disc := Discriminant(NonNull(t)); disc != "" {
 			for _, p := range e.Props {
-				if lit, ok := p.Value.(*syntax.StringLit); ok && p.Key == disc && !p.Spread {
+				v := p.Value
+				if a, ok := v.(*syntax.AssertExpr); ok {
+					// kind: "driver-lifecycle" as const, also after a
+					// spread ({ ...value, kind: "x" as const }).
+					v = a.X
+				}
+				if lit, ok := v.(*syntax.StringLit); ok && p.Key == disc && !p.Spread {
 					if m := unionMembers(NonNull(t), []string{lit.Value}, false); m != nil {
 						return m
 					}
 				}
-				if b, ok := p.Value.(*syntax.BoolLit); ok && p.Key == disc && !p.Spread {
+				if b, ok := v.(*syntax.BoolLit); ok && p.Key == disc && !p.Spread {
 					if m := unionMembers(NonNull(t), []string{strconv.FormatBool(b.Value)}, false); m != nil {
 						return m
 					}

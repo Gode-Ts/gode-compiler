@@ -226,6 +226,9 @@ func (g *gen) expr(e syntax.Expr) string {
 			// client as unknown as Port: the port's value of the instance.
 			inner := e.X.(*syntax.AssertExpr).X
 			return g.adaptClass(g.typeOf(inner), t) + "(" + g.expr(inner) + ")"
+		case "adaptLoose":
+			inner := e.X.(*syntax.AssertExpr).X
+			return g.adaptLoose(g.typeOf(inner), t) + "(" + g.expr(inner) + ")"
 		case "members":
 			return g.resultUnionAs(g.expr(e.X), g.typeOf(e.X), t)
 		case "globalThis":

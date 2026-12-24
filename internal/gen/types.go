@@ -852,6 +852,26 @@ func (g *gen) interfaceFromAny(st *check.Struct) string {
 	for i, ci := range impls {
 		cases[i] = fmt.Sprintf("case *%s:\nreturn %s(x)", ci.GoName, g.adapter(ci, st))
 	}
+	port := &check.Type{Kind: check.KStruct, Struct: st}
+	if check.PortLike(port) {
+		for _, ci := range g.info.Classes {
+			if ci.Struct == nil || ci.Implements(st) || slices.Contains(impls, ci) {
+				continue
+			}
+			// client as unknown as MovitaxiOutboxClient, of a class no
+			// implements names that has the port's methods: the port's
+			// value Go makes of the instance.
+			from := &check.Type{Kind: check.KStruct, Struct: ci.Struct}
+			switch {
+			case check.AdaptsTo(from, port):
+				cases = append(cases, fmt.Sprintf("case *%s:\nreturn %s(x)", ci.GoName, g.adaptClass(from, port)))
+			case check.LooseAdaptsTo(from, port):
+				// input.transaction as MovitaxiProjectionTransaction, of a
+				// Prisma client: its looser types read through their data.
+				cases = append(cases, fmt.Sprintf("case *%s:\nreturn %s(x)", ci.GoName, g.adaptLoose(from, port)))
+			}
+		}
+	}
 	fallback := fmt.Sprintf("return godeObjectAs[%s](v)", st.GoName)
 	if st.Implemented {
 		// Another object, of the members st names: it keeps v, as

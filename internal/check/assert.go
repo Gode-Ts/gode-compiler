@@ -179,6 +179,13 @@ func (c *Checker) assertExpr(e *syntax.AssertExpr, expected *Type) *Type {
 				c.Info.Asserts[e] = "adapt"
 				return t
 			}
+			if LooseAdaptsTo(s, t) {
+				// Of a port of looser types, as Record<string, unknown>
+				// arguments of a Prisma delegate's: each value read
+				// through its data.
+				c.Info.Asserts[e] = "adaptLoose"
+				return t
+			}
 		}
 	}
 	switch {
@@ -243,6 +250,9 @@ func (c *Checker) assertExpr(e *syntax.AssertExpr, expected *Type) *Type {
 		// read back `as unknown as PrismaClient` is the client.
 		if x.Kind == KUnknown && HasMethods(NonNull(t)) {
 			implementedView(NonNull(t))
+		}
+		if x.Kind == KUnknown && PortLike(NonNull(t)) {
+			c.eraseFitting(e.Pos, NonNull(t))
 		}
 		c.Info.Asserts[e] = "dynamic"
 	case (x.Kind == KUnknown || x.Kind == KClassRef || x.Kind == KCtor) && IsSymbolRecord(t):

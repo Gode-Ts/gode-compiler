@@ -84,7 +84,8 @@ Generated Go keeps TypeScript semantics where the languages differ:
   ? tracking.ride.shareToken : null` reads `tracking` there too. `m.groups` of a match
   narrows as a property does (`if (!m || !m.groups) continue`).
   `x?.kind === event.type`, of a value that is never undefined, narrows
-  `x` where it holds. So does a call: `phone?.trim() ? phone.trim() :
+  `x` where it holds, and so does `x?.status === "active"` (or `!==`
+  where it fails), of a literal. So does a call: `phone?.trim() ? phone.trim() :
   null`. `cond ? x : null` keeps its null, which JSON writes, where
   `cond ? x : undefined` is left out.
 - `K extends keyof T` and `T[K]` in the program's generic functions and
@@ -284,7 +285,8 @@ Generated Go keeps TypeScript semantics where the languages differ:
 - `xs[i] ?? fallback` on an array gives the fallback when `i` is not an
   index of `xs` (past its end, negative or fractional), as JavaScript
   reads such an element as undefined; `??` on a value that is never null,
-  allowed as in TypeScript, is that value.
+  allowed as in TypeScript, is that value. `d?.toISOString() ?? null` is a
+  `string | null`, which `String()` and a template write as `null`.
 - Optional fields and `T | null` are pointers (or nil-able Go types), with
   `json:",omitempty"` on optional fields. `x?: T | undefined` is `x?: T`,
   and an object of one passes where the other is read. A property both
@@ -364,6 +366,34 @@ Generated Go keeps TypeScript semantics where the languages differ:
   OutboxClient` makes the port's value too, of a client whose class does
   not name the port; a port that extends another (`interface Client
   extends Tx`) holds the other's methods too.
+- `client as unknown as Port`, which TypeScript does not check, also
+  makes the port's value of a port of looser types than the class's, as
+  Movitaxi's adapters declare Prisma's (`create(input: { data:
+  Record<string, unknown> }): Promise<OutboxRow>` of a delegate whose
+  `create` takes `{ data: IntegrationEventOutboxCreateInput }`): each
+  argument and result whose types differ is read through its data (its
+  JSON, as `as` reads one), an instance as the port's value in turn (the
+  transaction client a `$transaction` passes), a function as one of the
+  other's parameters and result, and a rest parameter the port does not
+  pass gets none (`$queryRaw(query, ...values)` of a port's
+  `$queryRaw(query)`). So does `transaction as Port` of an `unknown` that
+  holds such an instance (`input.transaction as
+  MovitaxiProjectionTransaction`), a port of methods or of properties
+  holding them, and of one whose class does not name a port read back
+  from an `unknown`, the value keeps the instance. As with `as`, the
+  copies hold the properties the types name, and a property both optional
+  and nullable is written without its `null`.
+- An object of instances, `{ apex: new Consumer(...), movitaxi: new
+  Consumer(...) } as const`, passes as a `Record<string, Port>` of a port
+  their class implements, or one they pass as by their shape: each the
+  port's value of its instance.
+- `({ ...value, kind: "driver-lifecycle" as const })`, of a union of
+  objects tagged by `kind`, is the member of that tag, also with `as
+  const` on the tag.
+- `ResultAsync<Summary, Error>` passes as `ResultAsync<RuntimeResult,
+  Error>` of objects of the same properties (a class's `run()` whose
+  result it infers, implementing a port's): its value, or its error, is
+  copied as the other's.
 - `f?.(x)`, `obj.onDone?.(x)` and `context.logger?.info?.(x)` call a
   function that may be undefined, of an object that may be too, giving
   `undefined` when either is; `console.log` writes a function kept in
@@ -551,7 +581,9 @@ Generated Go keeps TypeScript semantics where the languages differ:
 - Generic classes, `class Stack<T>`, `class Cache<K, V = number>`: each
   use with type arguments (`Stack<number>`, `new Stack<string>()`, or
   `new Box(5)` and `const s: Stack<Point> = new Stack()`, which tell
-  them) is a Go class of its own, `Stack_1`, as for generic functions;
+  them, also through a parameter of a generic type, `new
+  Consumer(new Adapter())` of `constructor(port: Port<T>)` where `Adapter
+  implements Port<Item>`) is a Go class of its own, `Stack_1`, as for generic functions;
   console.log shows it as `Stack`. They may refer to themselves
   (`next: ListNode<T> | null`). A class of the program may extend an
   instance of one (`class Products extends Store<Product>`), and a generic
@@ -2036,7 +2068,8 @@ Supported: `string`, `number`, `int`, `boolean`, `date`, `literal`,
 `object` (`strictObject`, `looseObject`), `record` (`z.record(z.string(),
 value)`, a `Record<string, T>`, its keys read by the key schema; zod 3's
 `z.record(value)` too), `union` (also of `z.string()`
-and `z.date()`, a `string | Date`, of a literal and an array, `"*" |
+and `z.date()` (also of a property, `z.object({ now: z.date() })`
+parsing `{ now: new Date() }`), a `string | Date`, of a literal and an array, `"*" |
 string[]`, of objects with a literal key, read and narrowed by it, and
 with `z.null()` or `z.undefined()` among its options, `z.union([z.string(),
 z.null(), z.undefined()])`, a `T | null` of the others),

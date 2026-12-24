@@ -2,6 +2,7 @@ package check
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/Gode-Ts/gode-compiler/internal/syntax"
@@ -421,6 +422,7 @@ func (c *Checker) progInstance(pos syntax.Pos, tmpl *FuncInfo, bind map[string]*
 		c.params(fi, decl.Params)
 	})
 	c.path = saved
+	fi.instOf, fi.instKey = g, k
 	g.insts[k] = fi
 	g.order = append(g.order, fi)
 	c.Info.Funcs = append(c.Info.Funcs, fi)
@@ -789,4 +791,23 @@ func (c *Checker) constraintOptional(x *Type, name string) *Field {
 		}
 	}
 	return nil
+}
+
+// dropInstances takes back the instances of generic functions made since
+// c.Info.Funcs held mark of them, of a body that did not check (an
+// erased method's, eraseMethods): Go writes none of them, and another
+// call of the same type arguments makes its own.
+func (c *Checker) dropInstances(mark int) {
+	kept := c.Info.Funcs[:mark]
+	for _, fi := range c.Info.Funcs[mark:] {
+		if g := fi.instOf; g != nil {
+			if g.insts[fi.instKey] == fi {
+				delete(g.insts, fi.instKey)
+			}
+			g.order = slices.DeleteFunc(g.order, func(o *FuncInfo) bool { return o == fi })
+			continue
+		}
+		kept = append(kept, fi)
+	}
+	c.Info.Funcs = kept
 }

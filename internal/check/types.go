@@ -999,7 +999,12 @@ func RecordFields(st *Struct, elem *Type) bool {
 		return false
 	}
 	for _, f := range st.Fields {
-		if f.Optional || f.Private || !Assignable(f.Type, elem) {
+		if f.Optional || f.Private {
+			return false
+		}
+		if !Assignable(f.Type, elem) && !(classOf(f.Type) != nil && AdaptsTo(f.Type, NonNull(elem))) {
+			// { apex: new Consumer(...) } as a Record of a port: each
+			// instance passes as the port by its shape.
 			return false
 		}
 	}

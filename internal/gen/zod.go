@@ -50,8 +50,63 @@ func godeZMsg(s string) *string { return &s }
 	helperDefs["godeZNullHook"] = helperDef{deps: []string{"godeZod", "godeNull"}, code: `
 var godeZNullSet = func() bool { godeZNull = godeNull; return true }()
 `}
-	helperDefs["godeZDateHook"] = helperDef{imports: []string{"math"}, deps: []string{"godeZod", "godeDate"}, code: `
+	helperDefs["godeZDateHook"] = helperDef{imports: []string{"math", "reflect", "strings"}, deps: []string{"godeZod", "godeDate", "godeRecord"}, code: `
+// godeZKeepDates is x, the JSON of v the runtime reads, with each Date of
+// v put back: JSON writes one as its text, which z.date() rejects.
+func godeZKeepDates(rv reflect.Value, x any) any {
+	for rv.IsValid() && rv.Kind() == reflect.Interface {
+		if rv.IsNil() {
+			return x
+		}
+		rv = rv.Elem()
+	}
+	if !rv.IsValid() {
+		return x
+	}
+	if d, ok := rv.Interface().(*godeDate); ok {
+		if d == nil {
+			return x
+		}
+		return d
+	}
+	if rv.Kind() == reflect.Pointer {
+		if rv.IsNil() {
+			return x
+		}
+		rv = rv.Elem()
+	}
+	switch rv.Kind() {
+	case reflect.Struct:
+		r, ok := x.(*godeRecord[any])
+		if !ok {
+			return x
+		}
+		t := rv.Type()
+		for i := 0; i < t.NumField(); i++ {
+			f := t.Field(i)
+			name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+			if !f.IsExported() || name == "" || name == "-" {
+				continue
+			}
+			if cur, ok := r.Lookup(name); ok {
+				r.Set(name, godeZKeepDates(rv.Field(i), cur))
+			}
+		}
+	case reflect.Slice, reflect.Array:
+		a, ok := x.([]any)
+		if !ok || len(a) != rv.Len() {
+			return x
+		}
+		for i := range a {
+			a[i] = godeZKeepDates(rv.Index(i), a[i])
+		}
+	}
+	return x
+}
+
 var godeZDateSet = func() bool {
+	plain := godeZNormalize
+	godeZNormalize = func(v any) any { return godeZKeepDates(reflect.ValueOf(v), plain(v)) }
 	godeZDateMS = func(v any) (float64, bool) {
 		if d, ok := v.(*godeDate); ok && d != nil {
 			return d.ms, true

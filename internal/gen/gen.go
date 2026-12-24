@@ -30,6 +30,9 @@ type Options struct {
 }
 
 type gen struct {
+	// loose counts the adaptLoose being written: an adapter of a port of
+	// looser types reads each value whose types differ through its data.
+	loose int
 	// narrow is set while x as T of an object with more properties is
 	// copied: its copies drop what T has not, at every depth.
 	narrow bool

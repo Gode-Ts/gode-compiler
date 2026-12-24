@@ -165,6 +165,11 @@ func (c *Checker) classInstance(pos syntax.Pos, gc *genericClass, args []*Type) 
 		}
 	}
 	c.pendingClasses = append(c.pendingClasses, ci)
+	if c.implementsDone {
+		// Made in a function's body, after the classes' implements
+		// clauses were read: its own, with its type arguments.
+		c.classInterfaces(ci)
+	}
 	return ci
 }
 
@@ -225,6 +230,37 @@ func (c *Checker) inferInstance(e *syntax.NewExpr, gc *genericClass) *ClassInfo 
 				continue
 			}
 			bind[te.Name] = widen(t)
+		}
+	}
+	if ctor := gc.decl.Ctor; ctor != nil {
+		// new Consumer({ unitOfWork }) of a parameter of Deps<T>: each
+		// argument typed with what is not inferred yet left open, then
+		// inferred from, as of a generic function; T of a property that
+		// holds an instance of a class implementing Port<X> is X.
+		vars := map[string]bool{}
+		for _, tp := range gc.decl.TypeParams {
+			vars[tp.Name] = true
+		}
+		for i, p := range ctor.Params {
+			if i >= len(e.Args) || p.Type == nil || p.Rest || !unbound(p.Type, vars, bind) {
+				continue
+			}
+			if p.Type.Kind == syntax.TypeName && len(p.Type.Args) == 0 || p.Type.Kind == syntax.TypeArray {
+				continue
+			}
+			open := map[string]*Type{}
+			for name := range vars {
+				open[name] = Invalid
+				if t := bind[name]; t != nil {
+					open[name] = t
+				}
+			}
+			var expected *Type
+			mark := len(c.diags)
+			c.withTypeArgs(open, func() { expected = c.resolveType(p.Type) })
+			t := c.expr(e.Args[i], expected)
+			c.diags = c.diags[:mark]
+			c.inferFrom(p.Type, e.Args[i], t, bind, vars)
 		}
 	}
 	args := make([]*Type, 0, len(gc.decl.TypeParams))

@@ -53,6 +53,7 @@ type ClassInfo struct {
 	// instance's own.
 	below           map[string]bool
 	membersDone     bool
+	interfacesDone  bool
 	membersChecking bool
 	path            string
 }
@@ -1051,34 +1052,45 @@ func (ci *ClassInfo) ImplMembers(st *Struct) []ImplMember {
 // type (one with async methods) is left to TypeScript.
 func (c *Checker) classImplements() {
 	for _, ci := range c.Info.Classes {
-		if ci.Decl == nil || !ci.membersDone {
+		c.classInterfaces(ci)
+	}
+	c.implementsDone = true
+}
+
+// classInterfaces resolves ci's implements clauses: of an instance of a
+// generic class, made after classImplements ran (new Box<Tx>(...) in a
+// function), with its type arguments.
+func (c *Checker) classInterfaces(ci *ClassInfo) {
+	if ci.Decl == nil || !ci.membersDone || ci.interfacesDone {
+		return
+	}
+	ci.interfacesDone = true
+	saved := c.path
+	defer func() { c.path = saved }()
+	c.path = ci.path
+	params := ci.Decl.TypeParams
+	if ci.generic != nil {
+		params = ci.generic.decl.TypeParams
+	}
+	if len(params) != len(ci.TypeArgs) {
+		return // a generic class, checked by its instances
+	}
+	bind := map[string]*Type{}
+	for i, tp := range params {
+		bind[tp.Name] = ci.TypeArgs[i]
+	}
+	for _, te := range ci.Decl.Implements {
+		if !c.holdableInterface(te, map[string]bool{}) {
 			continue
 		}
-		c.path = ci.path
-		params := ci.Decl.TypeParams
-		if ci.generic != nil {
-			params = ci.generic.decl.TypeParams
+		var t *Type
+		c.withTypeArgs(bind, func() { t = c.resolveType(te) })
+		if t.Kind != KStruct || t.Struct.External || t.Struct.Class != nil {
+			continue
 		}
-		if len(params) != len(ci.TypeArgs) {
-			continue // a generic class, checked by its instances
-		}
-		bind := map[string]*Type{}
-		for i, tp := range params {
-			bind[tp.Name] = ci.TypeArgs[i]
-		}
-		for _, te := range ci.Decl.Implements {
-			if !c.holdableInterface(te, map[string]bool{}) {
-				continue
-			}
-			var t *Type
-			c.withTypeArgs(bind, func() { t = c.resolveType(te) })
-			if t.Kind != KStruct || t.Struct.External || t.Struct.Class != nil {
-				continue
-			}
-			ci.Interfaces = append(ci.Interfaces, t.Struct)
-			ci.implPos = append(ci.implPos, te.Pos)
-			t.Struct.Implemented = true
-		}
+		ci.Interfaces = append(ci.Interfaces, t.Struct)
+		ci.implPos = append(ci.implPos, te.Pos)
+		t.Struct.Implemented = true
 	}
 }
 

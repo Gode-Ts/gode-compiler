@@ -97,6 +97,10 @@ type FuncInfo struct {
 	// function of the program.
 	TypeArgs    map[string]*Type
 	progGeneric *progGeneric
+	// instOf is the generic function this is an instance of, for the
+	// type arguments instKey: dropInstances takes it back.
+	instOf  *progGeneric
+	instKey string
 	// typeParams are, of an instance, its generic function's, with
 	// their constraints.
 	typeParams []*syntax.TypeParam
@@ -759,6 +763,8 @@ type Checker struct {
 	// componentHook lets a library check the components it gives.
 	componentHook func(*Checker, *syntax.JSXElement) *Type
 	condCtx       map[*syntax.BinaryExpr]bool
+	// chainEq marks x?.y === lit while narrowing reads it as a comparison.
+	chainEq map[*syntax.BinaryExpr]bool
 	// nullChecked are the names the program compares with null or
 	// undefined: a const set to rec[k] may then be undefined.
 	nullChecked map[string]bool
@@ -774,6 +780,9 @@ type Checker struct {
 	// thisClass is the class whose members are being typed.
 	thisClass      *ClassInfo
 	pendingClasses []*ClassInfo
+	// implementsDone is set once classImplements has read the implements
+	// clauses of the classes declared.
+	implementsDone bool
 	// callExpected is the type expected of the call being checked.
 	callExpected *Type
 	// resultExpected keeps it for each call, for the type parameters of a
@@ -4018,6 +4027,18 @@ func (c *Checker) narrowing(cond syntax.Expr, want bool) []*Symbol {
 		}
 		return c.narrowGuard(e, want)
 	case *syntax.BinaryExpr:
+		if eq := e.Op == "===" || e.Op == "=="; (eq && want || (e.Op == "!==" || e.Op == "!=") && !want) && chainOperand(e) != nil && !c.chainEq[e] {
+			// data.data?.status === "error": the chain holds, so data.data
+			// is there, as TypeScript reads it; and the comparison narrows
+			// as it does of a path.
+			if c.chainEq == nil {
+				c.chainEq = map[*syntax.BinaryExpr]bool{}
+			}
+			c.chainEq[e] = true
+			rest := c.narrowing(e, want)
+			delete(c.chainEq, e)
+			return append(c.narrowing(chainOperand(e), true), rest...)
+		}
 		if lit, ok := e.X.(*syntax.StringLit); ok && e.Op == "in" {
 			// "isErr" in value, of a union: the members with it, or not.
 			if id, ok := e.Y.(*syntax.Ident); ok {
@@ -4823,6 +4844,26 @@ func chainKey(e syntax.Expr) string {
 		return ""
 	}
 	return PathKey(e)
+}
+
+// chainOperand is the optional chain x?.y of x?.y === lit, compared
+// with a literal that is not null, a string, a number or a boolean, on
+// either side; or nil.
+func chainOperand(e *syntax.BinaryExpr) syntax.Expr {
+	lit := func(x syntax.Expr) bool {
+		switch x.(type) {
+		case *syntax.StringLit, *syntax.NumberLit, *syntax.BoolLit:
+			return true
+		}
+		return false
+	}
+	switch {
+	case inChain(e.X) && lit(e.Y):
+		return e.X
+	case inChain(e.Y) && lit(e.X):
+		return e.Y
+	}
+	return nil
 }
 
 // inChain reports a member read of an optional chain: a?.b, or a?.b.c.
