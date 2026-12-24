@@ -210,7 +210,10 @@ Generated Go keeps TypeScript semantics where the languages differ:
   JSON and is a Go field of its letters and digits; one that starts with
   a digit, as `{ "2fa": true }` or `{ 0: x }`, is a field `X_2fa`.
 - `new Map(xs.map((x) => [k, v]))` and `Object.fromEntries(...)`: the
-  `[k, v]` a callback returns there is a pair, `[K, V]`.
+  `[k, v]` a callback returns there is a pair, `[K, V]`. Returns of
+  pairs that differ in an element that one of them has as `unknown`
+  (`return [key, entry.toUpperCase()]` beside `return [key, entry]`) are
+  pairs of an `unknown` there.
 - A `const` arrow with its parameter and result types written may call
   itself: `const visit = (n: string): string[] => ... visit(d) ...`. A
   function may use a `const` arrow of its block declared after it, as

@@ -2903,6 +2903,14 @@ func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type
 				// return errAsync(e) beside return r.map(...): the
 				// Result of both, as neverthrow's types join them.
 				result = joined
+			} else if tj := joinedTuples(c.fn.inferred); tj != nil {
+				// return [key, entry.toUpperCase()] beside return [key,
+				// entry] of an unknown entry: pairs whose differing
+				// elements are unknown, as Object.fromEntries reads them.
+				result = tj
+				for i := range c.fn.inferred {
+					c.fn.inferred[i] = tj
+				}
 			} else if orNull := nullOrOne(c.fn.inferred); orNull != nil {
 				// return null beside return record: record | null.
 				result = orNull
@@ -4047,6 +4055,50 @@ func (c *Checker) getterProp(p *syntax.Prop, target *Type, field *Field, ft *Typ
 // emptyArrayValue reports [], or Promise.resolve([]) and its await: what
 // takes its type from the other branch of a conditional.
 // emptyResultValue reports ok([]) or okAsync([]), of no type arguments.
+// joinedTuples is, of returns that are tuples of one length that differ
+// in some elements, one of which is unknown there, the tuple of those
+// elements unknown; nil for others.
+func joinedTuples(rs []*Type) *Type {
+	var n int
+	var tuples []*Type
+	for _, r := range rs {
+		if r.Kind == KInvalid || isNeverT(r) {
+			continue
+		}
+		if r.Kind != KTuple || len(tuples) > 0 && len(r.Members) != n {
+			return nil
+		}
+		n = len(r.Members)
+		tuples = append(tuples, r)
+	}
+	if len(tuples) < 2 {
+		return nil
+	}
+	members := make([]*Type, n)
+	differ := false
+	for i := range n {
+		first := tuples[0].Members[i]
+		same, unknown := true, false
+		for _, t := range tuples {
+			m := t.Members[i]
+			same = same && Identical(m, first)
+			unknown = unknown || m.Kind == KUnknown && len(m.Members) == 0
+		}
+		switch {
+		case same:
+			members[i] = first
+		case unknown:
+			members[i], differ = Unknown, true
+		default:
+			return nil
+		}
+	}
+	if !differ {
+		return nil
+	}
+	return &Type{Kind: KTuple, Members: members}
+}
+
 func emptyResultValue(e syntax.Expr) bool {
 	call, ok := e.(*syntax.CallExpr)
 	if !ok || len(call.Args) != 1 || len(call.TypeArgs) > 0 || !isEmptyArray(call.Args[0]) {
