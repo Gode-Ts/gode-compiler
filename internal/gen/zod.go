@@ -186,9 +186,14 @@ func (g *gen) zodMember(x string, info *check.MemberInfo) string {
 	if code, ok := strings.CutPrefix(info.Lib, "zod.code."); ok {
 		return strconv.Quote(code)
 	}
+	if key, ok := strings.CutPrefix(info.Lib, "zod.field."); ok {
+		return x + ".Field(" + strconv.Quote(key) + ")"
+	}
 	switch info.Lib {
 	case "zod.NEVER":
 		return "nil"
+	case "zod.shape":
+		return x
 	case "zod.issues":
 		return x + ".Issues"
 	case "zod.message":

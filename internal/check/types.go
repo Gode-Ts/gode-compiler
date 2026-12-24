@@ -948,7 +948,12 @@ func dataCovariant(src, dst *Type, depth int, narrow bool) bool {
 	case src.Kind == KStruct && dst.Kind == KStruct:
 		s, d := src.Struct, dst.Struct
 		if !plainData(s) && !(narrow && copyable(s)) || !plainData(d) && !(narrow && copyable(d)) {
-			return false
+			// A Snapshot as the State that extends it with optional
+			// properties: copied into one, as of an interface that
+			// embeds the other. The other way is the one embedded.
+			if !copyable(s) || !copyable(d) || EmbedsStruct(s, d) || d.Embeds == nil || !EmbedsStruct(d, s) {
+				return false
+			}
 		}
 		// Properties d has not: s is copied as a d, keeping its own,
 		// as TypeScript lets an object with more be passed where fewer

@@ -24,6 +24,7 @@ const (
 	LibZodErrorID   = "zod.ZodError" // z.ZodError, on the right of instanceof
 	LibZodCtx       = "zod.ctx"      // the ctx of transform((v, ctx) => ...)
 	LibZodIssueCode = "zod.ZodIssueCode"
+	LibZodShape     = "zod.shape" // schema.shape, of an object schema
 )
 
 // ZodInfo is what a schema reads.
@@ -259,6 +260,22 @@ func (Zod) Member(c *Checker, e *syntax.MemberExpr, recv *Type) (*Type, bool) {
 			// return z.NEVER, after ctx.addIssue: no value.
 			return info(Never)
 		}
+	case LibZodSchema:
+		if e.Name == "shape" && recv.Zod != nil && recv.Zod.Kind == "object" && !recv.Zod.Dynamic {
+			// schema.shape.assignmentId.nullable(): the schemas of its
+			// properties, by name.
+			c.Info.Members[e] = &MemberInfo{Lib: "zod.shape"}
+			return &Type{Kind: KLib, Lib: LibZodShape, Zod: recv.Zod}, true
+		}
+	case LibZodShape:
+		for _, f := range recv.Zod.Shape {
+			if f.Name == e.Name {
+				c.Info.Members[e] = &MemberInfo{Lib: "zod.field." + e.Name}
+				return f.Schema, true
+			}
+		}
+		c.errorf(e.Pos, "GODE_TYPE_002", "the zod object has no property %q", e.Name)
+		return Invalid, true
 	case LibZodIssueCode:
 		// z.ZodIssueCode.custom: the code, "custom".
 		c.Info.Members[e] = &MemberInfo{Lib: "zod.code." + e.Name}

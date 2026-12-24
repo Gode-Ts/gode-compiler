@@ -616,6 +616,16 @@ func (s *godeZod) Extend(fields ...any) *godeZod {
 }
 
 // Pick and Omit keep or leave out properties.
+// Field is s.shape[key], the schema of a property of an object schema.
+func (s *godeZod) Field(key string) *godeZod {
+	for _, f := range s.shape {
+		if f.key == key {
+			return f.s
+		}
+	}
+	panic("zod: no property " + key)
+}
+
 func (s *godeZod) Pick(keys ...string) *godeZod {
 	c := s.clone()
 	c.checks = nil

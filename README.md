@@ -312,6 +312,10 @@ Generated Go keeps TypeScript semantics where the languages differ:
   `undefined` past the end, as in JavaScript, and so is `xs[i]` read as a
   condition (`rows[0] ? rows[0].id : "none"`, `while (queue[i])`): false
   where `i` is not an index of `xs`.
+- An interface that extends another with optional properties,
+  `interface State extends Snapshot { pendingEvents?: ... }`, takes a
+  value of the one it extends (`new Aggregate(snapshot)`): a copy, with
+  the optional properties missing.
 - A type the program declares with the name of one of the standard
   library's, as `interface Record { ... }` or `interface Event`, is the
   program's where it is written with the program's type parameters, as
@@ -2172,7 +2176,9 @@ its annotation's), an object of keys known only as the program runs
 ...config.envSchema.shape })`, of `envSchema: z.ZodObject<z.ZodRawShape>`,
 which any object schema passes as, and `z.AnyZodObject`; its values a
 `Record<string, unknown>` in the shape's order, a key given again taking
-the first one's place), `unknown`, `any`, `null`,
+the first one's place; `schema.shape.assignmentId` of an object schema is
+the schema of that property, as in `schema.extend({ assignmentId:
+schema.shape.assignmentId.nullable() })`), `unknown`, `any`, `null`,
 `undefined`, `preprocess`, the formats `email`, `url`, `uuid`, `guid` and
 `ipv4`, and `z.coerce.string/number/boolean/date` (`date` reads its
 input as `new Date(input)` does). Strings take `min`, `max`,
