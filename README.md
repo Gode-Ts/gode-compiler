@@ -2167,7 +2167,10 @@ email: z.string() })`: gode writes a copy of each property in place, a
 property written after the spread replacing the one of its name.
 
 Supported: `string`, `number`, `int`, `boolean`, `date`, `literal`,
-`enum` (of strings written in place, or of a `string[]`), `array`,
+`enum` (of strings written in place, or of a `string[]`; a value of the
+program's own union of literals, `type Sort = "a" | "b"`, which gode reads
+as a string, passes where its values are read, as
+`z.enum(["a", "b"]).default(defaults.sort)`), `array`,
 `object` (`strictObject`, `looseObject`), `record` (`z.record(z.string(),
 value)`, a `Record<string, T>`, its keys read by the key schema; zod 3's
 `z.record(value)` too), `union` (also of `z.string()`

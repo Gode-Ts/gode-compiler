@@ -83,6 +83,9 @@ type Type struct {
 	// Keys are the strings a KString may be, for a literal ("name") or
 	// keyof X in the declarations of a package; nil for any string.
 	Keys []string
+	// Enum marks Keys of a schema's z.enum([...]): a string passes as one,
+	// as the program's own unions of literals are strings.
+	Enum bool
 	// NumLit is the number a KNumber of a literal type is, as written
 	// (contractVersion: 2, z.literal(2)): a test of it narrows a union.
 	// It is a number all the same, of any other.
@@ -679,6 +682,13 @@ func Assignable(src, dst *Type) bool {
 		return true
 	}
 	if EmptyArray(src) && NonNull(dst).Kind == KArray {
+		return true
+	}
+	if src.Kind == KString && src.Keys == nil && dst.Kind == KString && dst.Enum {
+		// A string where a union of literals of a schema is read
+		// (z.enum([...]).default(defaults.sort), status: row.status):
+		// the program's own unions of literals are strings, so a value
+		// of one passes, as TypeScript lets it.
 		return true
 	}
 	if IsResultLike(src) && IsResultLike(dst) {

@@ -526,7 +526,9 @@ func (c *Checker) zodFactory(e *syntax.CallExpr, method string) *Type {
 		if len(e.Args) == 2 {
 			c.zodMessage(e.Args[1], false)
 		}
-		return zodSchema(&ZodInfo{Kind: "enum", Out: KeysOf(keys...)})
+		out := KeysOf(keys...)
+		out.Enum = true
+		return zodSchema(&ZodInfo{Kind: "enum", Out: out})
 	case "array":
 		if len(e.Args) < 1 || len(e.Args) > 2 {
 			c.errorf(e.Pos, "GODE_TYPE_002", "z.array takes a schema and a message")
