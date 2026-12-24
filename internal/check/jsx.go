@@ -21,7 +21,12 @@ func IsHTML(t *Type) bool { return t != nil && t.Kind == KString && t.HTML }
 // reactExports are what the program may import of react and
 // react-dom/server.
 var reactExports = map[string]map[string]bool{
-	"react":            {"ReactNode": true, "ReactElement": true, "JSX": true, "Suspense": true, "CSSProperties": true, "HTMLAttributes": true, "ComponentType": true, "ElementType": true},
+	"react": {"ReactNode": true, "ReactElement": true, "JSX": true, "Suspense": true, "CSSProperties": true, "HTMLAttributes": true, "ComponentType": true, "ElementType": true,
+		"FC": true, "FunctionComponent": true, "ComponentClass": true, "ForwardRefExoticComponent": true, "ExoticComponent": true, "Key": true, "Ref": true, "RefObject": true,
+		"DetailedHTMLProps": true, "ComponentProps": true, "ComponentPropsWithRef": true, "ComponentPropsWithoutRef": true, "MouseEventHandler": true,
+		"AllHTMLAttributes": true, "AnchorHTMLAttributes": true, "ButtonHTMLAttributes": true, "TdHTMLAttributes": true, "ThHTMLAttributes": true,
+		"InputHTMLAttributes": true, "ImgHTMLAttributes": true, "LabelHTMLAttributes": true, "FormHTMLAttributes": true, "SelectHTMLAttributes": true,
+		"TextareaHTMLAttributes": true, "TableHTMLAttributes": true, "LiHTMLAttributes": true, "SVGProps": true, "SVGAttributes": true},
 	"react-dom/server": {"renderToStaticMarkup": true},
 }
 
@@ -487,6 +492,39 @@ func SpreadAttrs(t *Type) bool {
 		}
 	}
 	return true
+}
+
+// elementAttributes are React's attribute types of elements and of SVG,
+// ButtonHTMLAttributes<T> and the others, which gode reads as one:
+// elementAttributesType.
+var elementAttributes = map[string]bool{
+	"AllHTMLAttributes": true, "AnchorHTMLAttributes": true, "ButtonHTMLAttributes": true, "TdHTMLAttributes": true, "ThHTMLAttributes": true,
+	"InputHTMLAttributes": true, "ImgHTMLAttributes": true, "LabelHTMLAttributes": true, "FormHTMLAttributes": true, "SelectHTMLAttributes": true,
+	"TextareaHTMLAttributes": true, "TableHTMLAttributes": true, "LiHTMLAttributes": true, "SVGProps": true, "SVGAttributes": true,
+}
+
+// elementAttributesType is the attributes of React's types of elements,
+// ButtonHTMLAttributes<T>, AnchorHTMLAttributes<T> and the others: those
+// of HTMLAttributes, and the ones of links, buttons, inputs, images and
+// cells, which <button {...props}> writes.
+func (c *Checker) elementAttributesType() *Type {
+	if c.elementAttributes == nil {
+		str := func(name string) *Field {
+			return &Field{Name: name, GoName: names.Exported(name), Type: String, Optional: true}
+		}
+		fields := append([]*Field(nil), c.htmlAttributesType().Struct.Fields...)
+		fields = append(fields,
+			str("href"), str("target"), str("rel"), str("download"), str("type"), str("name"), str("value"),
+			str("placeholder"), str("src"), str("alt"), str("htmlFor"), str("form"),
+			&Field{Name: "disabled", GoName: "Disabled", Type: Bool, Optional: true},
+			&Field{Name: "colSpan", GoName: "ColSpan", Type: Number, Optional: true},
+			&Field{Name: "rowSpan", GoName: "RowSpan", Type: Number, Optional: true},
+		)
+		st := &Struct{Name: "AllHTMLAttributes", GoName: "GodeAllHTMLAttributes", Fields: fields}
+		c.elementAttributes = &Type{Kind: KStruct, Struct: st}
+		c.Info.Structs = append(c.Info.Structs, st)
+	}
+	return c.elementAttributes
 }
 
 // htmlAttributesType is React's HTMLAttributes<T>: the attributes any

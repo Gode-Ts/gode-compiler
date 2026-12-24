@@ -957,7 +957,16 @@ Generated Go keeps TypeScript semantics where the languages differ:
   `hidden`, `tabIndex`, `style` and the `aria-label`, `aria-labelledby`,
   `aria-describedby` and `aria-hidden` of it), those that are there, in
   the order the type declares them (React's is the order they were
-  passed in); an attribute is either written or spread, not both. A component is a function of its props, called
+  passed in); an attribute is either written or spread, not both.
+  `ButtonHTMLAttributes<T>`, `AnchorHTMLAttributes<T>`,
+  `TdHTMLAttributes<T>`, `SVGProps<T>` and React's other types of
+  elements' attributes are those and `href`, `target`, `rel`, `download`,
+  `type`, `name`, `value`, `placeholder`, `src`, `alt`, `htmlFor`,
+  `form`, `disabled`, `colSpan` and `rowSpan`; `DetailedHTMLProps<A, E>`
+  is `A`, `ComponentProps<"button">` those, `ComponentProps<typeof
+  Card>` the props `Card` takes. `FC<P>` is a component of props `P`,
+  `Key` a string or a number; `Ref<T>`, `ComponentClass` and
+  `ForwardRefExoticComponent` are the browser's, of no type gode reads. A component is a function of its props, called
   where its element is (awaited when async); `c ? a : b`, `a && b`,
   `a || b`, `a ?? b` and arrays are children. Event handlers (`onClick`)
   run in the browser: in a gonext app they go in client components (see

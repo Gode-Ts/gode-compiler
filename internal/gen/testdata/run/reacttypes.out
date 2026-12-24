@@ -1,0 +1,5 @@
+<button type="submit" disabled="">Guardar</button>
+<button class="btn" name="go">Ir</button>
+<a href="/a" target="_blank" rel="noopener">A</a>
+<table><tbody><tr><td class="c" colSpan="2">x</td></tr></tbody></table>
+<span class="badge">nuevo</span> k-3 k-a

@@ -862,8 +862,10 @@ type Checker struct {
 	// errorOptions is ErrorOptions, made when first used.
 	errorOptions   *Type
 	htmlAttributes *Type
-	globalShapes   map[*Struct]*Type
-	settledTypes   map[string]*Type
+	// elementAttributes is ButtonHTMLAttributes<T> and the others.
+	elementAttributes *Type
+	globalShapes      map[*Struct]*Type
+	settledTypes      map[string]*Type
 	// npmBound are the npm exports bound as module names, by name: module
 	// and export.
 	npmBound map[string]string
@@ -2142,6 +2144,44 @@ func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 		// The attributes of any HTML element, its type argument the
 		// element's; <div {...props}> writes them.
 		return c.htmlAttributesType()
+	case "AllHTMLAttributes", "React.AllHTMLAttributes", "AnchorHTMLAttributes", "React.AnchorHTMLAttributes", "ButtonHTMLAttributes", "React.ButtonHTMLAttributes", "TdHTMLAttributes", "React.TdHTMLAttributes", "ThHTMLAttributes", "React.ThHTMLAttributes", "InputHTMLAttributes", "React.InputHTMLAttributes", "ImgHTMLAttributes", "React.ImgHTMLAttributes", "LabelHTMLAttributes", "React.LabelHTMLAttributes", "FormHTMLAttributes", "React.FormHTMLAttributes", "SelectHTMLAttributes", "React.SelectHTMLAttributes", "TextareaHTMLAttributes", "React.TextareaHTMLAttributes", "TableHTMLAttributes", "React.TableHTMLAttributes", "LiHTMLAttributes", "React.LiHTMLAttributes", "SVGProps", "React.SVGProps", "SVGAttributes", "React.SVGAttributes":
+		// ButtonHTMLAttributes<HTMLButtonElement> and the others: the
+		// attributes of elements, as gode reads them.
+		return c.elementAttributesType()
+	case "React.FC", "FC", "React.FunctionComponent", "FunctionComponent":
+		// FC<Props>: a component, a function of its props that gives a
+		// node; of no props, a component gode reads no type of.
+		if len(te.Args) == 1 {
+			return &Type{Kind: KFunc, Func: &Func{Params: []*Type{c.resolveType(te.Args[0])}, Names: []string{"props"}, Result: HTML}}
+		}
+		return Unknown
+	case "React.Key", "Key":
+		// A key: a string or a number.
+		return primUnion([]*Type{String, Number}, false)
+	case "React.DetailedHTMLProps", "DetailedHTMLProps":
+		// DetailedHTMLProps<AnchorHTMLAttributes<E>, E>: the attributes.
+		if len(te.Args) == 2 {
+			return c.resolveType(te.Args[0])
+		}
+	case "React.ComponentProps", "ComponentProps", "React.ComponentPropsWithRef", "ComponentPropsWithRef", "React.ComponentPropsWithoutRef", "ComponentPropsWithoutRef":
+		// ComponentProps<"button">: the element's attributes; of typeof
+		// Card, the props Card takes.
+		if len(te.Args) == 1 {
+			if a := te.Args[0]; a.Kind == syntax.TypeLiteral && strings.HasPrefix(a.Name, `"`) {
+				return c.elementAttributesType()
+			}
+			if t := c.resolveType(te.Args[0]); t.Kind == KFunc && len(t.Func.Params) == 1 {
+				return t.Func.Params[0]
+			}
+			return Unknown
+		}
+	case "React.MouseEventHandler", "MouseEventHandler":
+		// A handler of clicks, of an event gode reads no type of.
+		return &Type{Kind: KFunc, Func: &Func{Params: []*Type{Unknown}, Names: []string{"event"}, Result: Void}}
+	case "React.Ref", "Ref", "React.RefObject", "RefObject", "React.ComponentClass", "ComponentClass", "React.ForwardRefExoticComponent", "ForwardRefExoticComponent", "React.ExoticComponent", "ExoticComponent":
+		// A ref, or a component of a class or of forwardRef: the
+		// browser's, of no type gode reads.
+		return Unknown
 	case "React.ComponentType", "ComponentType", "React.ElementType", "ElementType":
 		// A component given as a value (icon={Star}): the browser's, of
 		// no type gode reads; <Icon /> of one renders it.
