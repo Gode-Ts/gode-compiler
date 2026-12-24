@@ -716,6 +716,9 @@ type Checker struct {
 	// varsPhase is set while the module variables are checked: a function
 	// one of them reads has the variables it reads checked first.
 	varsPhase bool
+	// staticsDone marks the static fields of classes declared, after which
+	// a Class.x not found is none.
+	staticsDone bool
 	// growing are the variables of an empty array that a later push
 	// fills, const acc = []; acc.push(x), and pending the array types of
 	// them whose element push has not given yet.

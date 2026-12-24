@@ -794,6 +794,44 @@ func (c *Checker) instanceOf(e *syntax.BinaryExpr) *Type {
 	return Bool
 }
 
+// earlyStatic declares, of Class.member read in code checked before the
+// classes' members and their static fields (a function another file's
+// type reads first), that class's methods, or that static field; nil if
+// it is no such member.
+func (c *Checker) earlyStatic(name string) *Symbol {
+	class, member, ok := strings.Cut(name, ".")
+	if !ok || c.varsPhase && c.staticsDone {
+		return nil
+	}
+	ci := c.classes[class]
+	if ci == nil || ci.Decl == nil {
+		return nil
+	}
+	saved := c.path
+	defer func() { c.path = saved }()
+	c.path = ci.path
+	if ci.Ctor == nil {
+		// Envelope.create(input): the class's methods, statics among
+		// them, now, as classMethodCall reads its methods.
+		c.programClassMembers(ci, ci.Decl)
+		if sym := c.scope.lookup(name); sym != nil {
+			return sym
+		}
+	}
+	for _, fd := range ci.Decl.Fields {
+		if fd.Static && fd.Name == member && c.module.syms[name] == nil {
+			// Envelope.instance: the static field, as staticFields
+			// declares it, which then leaves it.
+			savedScope, savedFn := c.scope, c.fn
+			c.scope, c.fn = c.module, nil
+			c.staticField(ci.Decl, ci.GoName, fd)
+			c.scope, c.fn = savedScope, savedFn
+			return c.module.syms[name]
+		}
+	}
+	return nil
+}
+
 // staticFields declares the static fields of the classes of f as module
 // variables named C.x, in order.
 func (c *Checker) staticFields(f *syntax.File) {
@@ -807,18 +845,27 @@ func (c *Checker) staticFields(f *syntax.File) {
 			continue
 		}
 		for _, fd := range cd.Fields {
-			if !fd.Static {
+			if !fd.Static || c.module.syms[cd.Name+"."+fd.Name] != nil {
+				// Not static, or declared already, by a function read
+				// first (earlyStatic).
 				continue
 			}
-			name := cd.Name + "." + fd.Name
-			if fd.Value != nil {
-				c.declareLiteralConsts(fd.Value)
-			}
-			c.moduleVar(&syntax.VarStmt{Pos: fd.Pos, Name: name, Type: fd.Type, Value: fd.Value, Const: fd.Readonly})
-			if sym := c.module.syms[name]; sym != nil {
-				sym.GoName = "mod" + goName + "_" + names.Exported(goLocal(fd.Name))
-			}
+			c.staticField(cd, goName, fd)
 		}
+	}
+	c.staticsDone = true
+}
+
+// staticField declares a static field of a class as the module variable
+// C.x.
+func (c *Checker) staticField(cd *syntax.ClassDecl, goName string, fd *syntax.ClassField) {
+	name := cd.Name + "." + fd.Name
+	if fd.Value != nil {
+		c.declareLiteralConsts(fd.Value)
+	}
+	c.moduleVar(&syntax.VarStmt{Pos: fd.Pos, Name: name, Type: fd.Type, Value: fd.Value, Const: fd.Readonly})
+	if sym := c.module.syms[name]; sym != nil {
+		sym.GoName = "mod" + goName + "_" + names.Exported(goLocal(fd.Name))
 	}
 }
 

@@ -972,6 +972,10 @@ Generated Go keeps TypeScript semantics where the languages differ:
   of the call. Qualified type names, as `React.ReactNode`, are allowed.
 - A function returning `never`, as `notFound()`, ends the code after its
   call: `if (!task) notFound()` narrows `task` as a throw would.
+- A function whose result type another file reads first may call a
+  static method of a class declared after it, which may read a static
+  field (`return Envelope.create(input)`, of `static create(...) { return
+  Envelope.instance.create(input) }`): they are declared when read.
 - A static method and an instance method can share a name
   (`Response.json()` and `response.json()`).
 - Generic methods can be abstract and overridden (the visitor pattern's

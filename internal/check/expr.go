@@ -46,6 +46,9 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 			sym = c.earlyArrow(e.Name)
 		}
 		if sym == nil {
+			sym = c.earlyStatic(e.Name)
+		}
+		if sym == nil {
 			c.unknownName(e.Pos, "name", e.Name)
 			return Invalid
 		}
@@ -1192,6 +1195,9 @@ func (c *Checker) call0(e *syntax.CallExpr, awaited bool) *Type {
 		}
 		if sym == nil {
 			sym = c.earlyArrow(fn.Name)
+		}
+		if sym == nil {
+			sym = c.earlyStatic(fn.Name)
 		}
 		if sym == nil {
 			c.unknownName(fn.Pos, "function", fn.Name)

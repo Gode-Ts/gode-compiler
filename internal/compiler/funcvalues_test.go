@@ -120,6 +120,63 @@ export function messageOf(cause: unknown, fallbackMessage = DEFAULT_MESSAGE) {
 	}
 }
 
+// TestStaticReadFirst: a function of a file whose result type another
+// file reads first calls a static method of a class declared after it,
+// which reads a static field: both are declared when read. The output is
+// Node's.
+func TestStaticReadFirst(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a Go program")
+	}
+	result := compileFiles(t, map[string]string{
+		"main.ts": `// A function of another file whose result type is read first, through
+// ReturnType, calls a static method of a class declared after it there.
+import { createEnvelope, type Envelope } from "./envelope"
+
+type Created = ReturnType<typeof createEnvelope>
+
+const first: Created = createEnvelope({ id: "e0" })
+
+export function main(): void {
+  const e: Envelope = createEnvelope({ id: "e1" })
+  console.log(first.id, e.id, e.kind)
+}
+`,
+		"envelope.ts": `export interface EnvelopeInput {
+  readonly id: string
+}
+
+export interface Envelope {
+  readonly id: string
+  readonly kind: string
+}
+
+export function createEnvelope(input: EnvelopeInput) {
+  return EnvelopeFactory.create(input)
+}
+
+export class EnvelopeFactory {
+  static readonly instance = new EnvelopeFactory()
+
+  static create(input: EnvelopeInput) {
+    return EnvelopeFactory.instance.create(input)
+  }
+
+  create(input: EnvelopeInput): Envelope {
+    return { id: input.id, kind: "integration" }
+  }
+}
+`,
+	})
+	if result.Diagnostics.HasErrors() {
+		t.Fatal(result.Diagnostics.String())
+	}
+	want := "e0 e1 integration\n"
+	if got := string(buildAndRun(t, t.TempDir(), result)); got != want {
+		t.Errorf("output = %q, want %q", got, want)
+	}
+}
+
 // TestAsyncLocalStorage: node:async_hooks' AsyncLocalStorage, whose
 // TypeScript the compiler adds: asynclocalrun, run nested and in
 // Promise.all, read by a function that is not async; asynclocalchains,
