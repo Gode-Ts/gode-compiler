@@ -2398,13 +2398,18 @@ Results in unions, as TypeScript holds them:
   holds as `any`: `typeof x === "object"`, `"isErr" in x` (whether the
   member it holds has the property, which narrows the union) and
   `x as T` read it. `T | void` is `T | undefined`, and `T | never` is
-  `T`.
+  `T`. Such a union passes as the same union written of other names,
+  `TenantContext | Result<Ok, Error>` of `{ ok: false; message: string }`
+  where an `AnyContext<Ok>` of a `type Fail = { ok: false; message:
+  string }` is read (also as an async function's result): Go copies each
+  member as the member it is of the other.
 - A generic function's `T` is inferred through unions as TypeScript
   infers it: each member of the argument against the member of the
   parameter that takes it (a `Result` a `Result`, an object the object
   type with its properties), the rest a bare `T`; through a `Promise`
   of a union and a generic alias of a union (`ResultLike<T>`); and from
-  a zod schema passed as a `ZodType<T>`.
+  a zod schema passed as a `ZodType<T>`. A type argument written,
+  `create<OkContext>(...)`, is not inferred again from the arguments.
 
 `import { randomUUID } from "node:crypto"` is Go's `crypto/rand`: a
 random UUID of version 4, also passed as a `() => string` (`deps.createId

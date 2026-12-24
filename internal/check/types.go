@@ -944,6 +944,17 @@ func dataCovariant(src, dst *Type, depth int, narrow bool) bool {
 			}
 		}
 		return true
+	case IsMixedUnion(src) && IsMixedUnion(dst) && !Identical(src, dst):
+		// A context, a failure or a Result of the context, read as the
+		// same union written of other names (a type Fail = { ok: false;
+		// message: string }): each member as the member of dst it is, or
+		// whose data it is copied as.
+		for _, m := range src.Members {
+			if copyMember(m, dst, depth+1, narrow) == nil {
+				return false
+			}
+		}
+		return true
 	case IsObjectUnion(src) && IsObjectUnion(dst):
 		disc := Discriminant(dst)
 		if disc == "" || Discriminant(src) != disc {

@@ -110,6 +110,10 @@ func (c *Checker) progGenericCall(e *syntax.CallExpr, tmpl *FuncInfo, awaited bo
 		for i, te := range e.TypeArgs {
 			if i < len(fd.TypeParams) {
 				bind[fd.TypeParams[i].Name] = c.resolveType(te)
+				// Written, it is not inferred: create<OkContext>(...) of
+				// a DiscriminatedOk<T> = T & { ok: true } parameter keeps
+				// the T written, as TypeScript does.
+				delete(vars, fd.TypeParams[i].Name)
 			}
 		}
 	}
