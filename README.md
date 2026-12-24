@@ -964,7 +964,11 @@ Generated Go keeps TypeScript semantics where the languages differ:
   alias of a function, an object or an intersection type
   (`ContextResolver<TCtx>`) infers its arguments from what is passed, as
   does an alias of another generic type (`type DeadLetterSqlDialect<TSql>
-  = ZentraSqlDialect<TSql>`).
+  = ZentraSqlDialect<TSql>`). A type parameter that is an object literal
+  argument's type, `freeze({ ...base(id), type })` of `freeze<T extends
+  DocEvent>(event: T): T` where an `ArchivedEvent` is returned, is the
+  type expected of the call, which the literal is checked as, its literal
+  types kept.
 - `typeof o.v === "number"` narrows a property or a Record key of a union
   of primitives, and its negation narrows to the one other member, until
   the path is assigned. `typeof` of a value that may be missing is
@@ -1115,7 +1119,10 @@ first: the function gets what it resolves to.
   no call, a page's `params`, `searchParams ?? {}` or `canView ?
   load(id) : Promise.resolve(null)`, is what `await` makes of it, as
   `Promise.all` resolves it: those run in order, before or after the
-  others as the array lists them.
+  others as the array lists them. A function that returns the promise,
+  `read(() => Promise.all([a(), b()]))` of `read<T>(work: () =>
+  Promise<T>)`, is `async () => await Promise.all([a(), b()])`, as its
+  caller awaits it.
   `await Promise.allSettled(xs.map(...))` and of `[f(a), f(b)]` of one
   type run the calls one after another, each giving its
   `{ status: "fulfilled", value }` or `{ status: "rejected", reason }`,

@@ -155,6 +155,22 @@ func (c *Checker) progGenericCall(e *syntax.CallExpr, tmpl *FuncInfo, awaited bo
 		return 0
 	}
 	for step := 0; step < 3; step++ {
+		if step == 1 {
+			// freeze({ ...base(id), type }) where an ArchivedEvent is
+			// returned, of freeze<T extends DocEvent>(event: T): T: T is
+			// the type expected of the call, which the literal is checked
+			// as, its literals kept.
+			literal := map[string]bool{}
+			for i := range e.Args {
+				p, a := paramOf(i)
+				if _, obj := a.(*syntax.ObjectLit); obj && p.Type != nil && p.Type.Kind == syntax.TypeName && len(p.Type.Args) == 0 && vars[p.Type.Name] && bind[p.Type.Name] == nil {
+					literal[p.Type.Name] = true
+				}
+			}
+			if len(literal) > 0 {
+				c.hintLiteralsFromResult(e, fd, bind, literal)
+			}
+		}
 		if step == 2 {
 			c.hintFromResult(e, fd, bind, vars)
 		}
@@ -609,6 +625,25 @@ func (c *Checker) hintFromResult(e *syntax.CallExpr, fd *syntax.FuncDecl, bind m
 	c.diags = c.diags[:mark]
 	for name, t := range hint {
 		if t != nil && t.Kind != KInvalid && t.Kind != KUnknown && contextual(t) {
+			bind[name] = t
+		}
+	}
+}
+
+// hintLiteralsFromResult binds each of vars, a type parameter that is the
+// type of an object literal argument, to what the type expected of the
+// call makes of it, when that is an object type or a union of them.
+func (c *Checker) hintLiteralsFromResult(e *syntax.CallExpr, fd *syntax.FuncDecl, bind map[string]*Type, vars map[string]bool) {
+	exp := c.resultExpected[e]
+	if exp == nil || exp.Kind == KInvalid || fd.Result == nil || fd.Async {
+		return
+	}
+	hint := map[string]*Type{}
+	mark := len(c.diags)
+	c.infer(e.Pos, fd.Result, exp, hint, vars)
+	c.diags = c.diags[:mark]
+	for name, t := range hint {
+		if t != nil && (t.Kind == KStruct && t.Struct.Class == nil || IsObjectUnion(t)) {
 			bind[name] = t
 		}
 	}

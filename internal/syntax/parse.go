@@ -2160,6 +2160,13 @@ func (c *converter) expr(n *tree_sitter.Node) Expr {
 			fn.Body = c.block(body)
 		} else {
 			fn.Expr = c.expr(body)
+			if call, ok := fn.Expr.(*CallExpr); ok && !fn.Async && fn.Result == nil && isPromiseAllCall(call) {
+				// () => Promise.all([a(), b()]): a function returning the
+				// promise is, to whoever awaits it, async () => await
+				// Promise.all([a(), b()]).
+				fn.Async = true
+				fn.Expr = &AwaitExpr{Pos: call.Pos, X: call}
+			}
 		}
 		return fn
 	case "as_expression", "satisfies_expression":
@@ -2822,6 +2829,16 @@ func (c *converter) optionalCall(n *tree_sitter.Node) Expr {
 // one, some read with ?., as context.logger?.info.
 // AwaitOf is awaitOf, for the checker's own awaits.
 func AwaitOf(pos Pos, x Expr) Expr { return awaitOf(pos, x) }
+
+// isPromiseAllCall reports a call of Promise.all.
+func isPromiseAllCall(call *CallExpr) bool {
+	m, ok := call.Fn.(*MemberExpr)
+	if !ok || m.Name != "all" || m.Optional {
+		return false
+	}
+	id, ok := m.X.(*Ident)
+	return ok && id.Name == "Promise"
+}
 
 // awaitOf is await x. Of a conditional, await (ok ? f() :
 // Promise.resolve(null)), it is the conditional of each branch awaited,
