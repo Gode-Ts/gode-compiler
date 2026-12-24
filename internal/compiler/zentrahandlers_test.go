@@ -62,6 +62,28 @@ func TestZentraRuntime(t *testing.T) {
 	}
 }
 
+// TestZentraHandlerLists runs a module whose list of handlers, as const
+// and exported, is spread both into its providers and into another
+// module's commandHandlers: each reads it as its own. Its output is
+// Node's, with Zentra's own packages.
+func TestZentraHandlerLists(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a Go program")
+	}
+	app, _ := filepath.Abs(filepath.Join("testdata", "zentra-handlers", "apps", "handlerlists"))
+	cfg := config.Default().WithPackage("main")
+	cfg.NPMRoot = app
+	result := compiler.CompileDir(filepath.Join(app, "src"), cfg)
+	if result.Diagnostics.HasErrors() {
+		t.Fatal(result.Diagnostics.String())
+	}
+	got := buildAndRun(t, app, result)
+	want, _ := os.ReadFile(filepath.Join(app, "main.out"))
+	if !bytes.Equal(got, want) {
+		t.Errorf("output differs\n--- node\n%s--- go\n%s", want, got)
+	}
+}
+
 // TestZentraTransactional runs a repository's @Transactional methods:
 // the body in this.prisma.$transaction with the options, its models read
 // from the transaction, the client's $ members and a plain method's

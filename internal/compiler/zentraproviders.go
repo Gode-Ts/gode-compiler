@@ -105,6 +105,35 @@ func zentraProviderLists(f *syntax.File, zentra bool) bool {
 			}
 		}
 	}
+	// A list read elsewhere too, exported or read as other than a spread
+	// of a list or a providers property, keeps its own type, unless it
+	// holds provider objects or is a ...Providers: a list of handlers
+	// that a module's commandHandlers spreads as well.
+	refs, listUses := map[string]int{}, map[string]int{}
+	syntax.Walk(f, func(x any) bool {
+		switch e := x.(type) {
+		case *syntax.Ident:
+			if lists[e.Name] != nil {
+				refs[e.Name]++
+			}
+		case *syntax.ObjectLit:
+			for _, p := range e.Props {
+				if id, ok := p.Value.(*syntax.Ident); ok && p.Key == "providers" && lists[id.Name] != nil {
+					listUses[id.Name]++
+				}
+			}
+		}
+		return true
+	})
+	for _, l := range order {
+		for _, s := range l.spreads {
+			listUses[s]++
+		}
+	}
+	shared := func(name string) bool {
+		l := lists[name]
+		return !l.objects && !providersName(name) && (l.v.Exported || refs[name] > listUses[name])
+	}
 	// What a typed list spreads is a list too.
 	for changed := true; changed; {
 		changed = false
@@ -113,7 +142,7 @@ func zentraProviderLists(f *syntax.File, zentra bool) bool {
 				continue
 			}
 			for _, s := range l.spreads {
-				if lists[s] != nil && !typed[s] && !open[s] {
+				if lists[s] != nil && !typed[s] && !open[s] && !shared(s) {
 					typed[s], changed = true, true
 				}
 			}

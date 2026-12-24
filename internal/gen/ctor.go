@@ -24,6 +24,17 @@ func (g *gen) toCtor(expr string, from, to *check.Type) string {
 	if from.Kind == check.KClassRef {
 		return fmt.Sprintf("godeCtorFor(%s, %q, %s)", expr, key, g.classNew(from.Ref, to))
 	}
+	if len(from.Classes) > 0 && !check.Identical(from, to) {
+		// A class of a list as another class type: the class it is, as
+		// that type.
+		var b strings.Builder
+		b.WriteString("func(c *godeCtor) *godeCtor {\nif c == nil {\nreturn nil\n}\nswitch c.class {\n")
+		for _, r := range from.Classes {
+			fmt.Fprintf(&b, "case %s:\nreturn %s\n", r.GoName, g.toCtor(r.GoName, &check.Type{Kind: check.KClassRef, Ref: r}, to))
+		}
+		fmt.Fprintf(&b, "}\nreturn c\n}(%s)", expr)
+		return b.String()
+	}
 	if to.Func == nil || from.Func == nil || check.Identical(from.Func.Result, to.Func.Result) {
 		return expr
 	}

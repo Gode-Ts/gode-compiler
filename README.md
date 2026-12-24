@@ -1061,7 +1061,10 @@ first: the function gets what it resolves to.
   its handlers (`const driverApis = [AcceptApi, RejectApi] as const`), is
   an array of classes: spread where a class type is expected
   (`apis: [...driverApis, ...fleetApis]`), each is that class, and `.name`
-  reads its name. Their statics are read on the class itself.
+  reads its name. Their statics are read on the class itself. The array,
+  or its spread, passes where an array of a class type each of them
+  passes as is expected (`readonly HandlerClass[]`, of `new () =>
+  Handler`): `new H()` makes the class it holds.
 - An array literal of objects of data (literals, names, and arrays and
   objects of them) whose properties differ, as a catalog's fields, is of
   one type of them all, as TypeScript reads it: each property of any of
@@ -2569,7 +2572,12 @@ providers, consts of an array literal of classes, provider objects
 other lists, are lists of `ZentraProviderRegistration` when they hold a
 provider object, are set as `providers`, are spread into such a list, or
 are named `...providers` (or `...Providers`) in a file that imports
-Zentra or of a package that depends on `@zentra-os/decorators`; and
+Zentra or of a package that depends on `@zentra-os/decorators`. A list of
+classes only that is exported, or read other than as spread into a list
+or as `providers` (`export const leaveCommandHandlers = [...] as
+const`, spread into the module's providers and into its
+`commandHandlers` both), keeps its own type, an array of its classes,
+which each of them reads as its own; and
 `ZentraHandlerRuntime.run(Handler,
 ...)` returns `ResultAsync<R, Error>` of the handler's own `R` (from
 `ZentraCommandHandlerBase<C, R>`, `ZentraQueryHandlerBase<Q, R>` or the

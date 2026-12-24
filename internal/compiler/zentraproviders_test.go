@@ -18,6 +18,11 @@ export const mixedProviders = [TaskRepositoryAdapter, ...helpers()]
 const config = { providers: moduleList }
 const moduleList = [Adapter]
 const plain = [{ provide: "a", label: "x" }]
+export const sharedHandlers = [CreateNoteCommandHandler, ClearNotesCommandHandler] as const
+export const notesProviders = [NoteRepositoryAdapter, ...sharedHandlers] as const
+const readHandlers = [GetNoteQueryHandler, ListNoteQueryHandler] as const
+export const readProviders = [...readHandlers] as const
+const handlerNames = readHandlers.map((h) => h.name)
 `
 	typedIn := func(zentra bool) map[string]bool {
 		f, d := syntax.Parse("p.ts", []byte(src))
@@ -37,7 +42,9 @@ const plain = [{ provide: "a", label: "x" }]
 		zentra bool
 		want   []string
 	}{
-		{true, []string{"handlers", "tasksProviders", "objectProviders", "moduleList"}},
+		// A list of handlers exported, or read other than as spread, keeps
+		// its own type: commandHandlers spreads it too.
+		{true, []string{"handlers", "tasksProviders", "objectProviders", "moduleList", "notesProviders", "readProviders"}},
 		// Not of a Zentra package: only what holds a provider object, or
 		// is set as providers, and what such a list spreads.
 		{false, []string{"objectProviders", "moduleList"}},

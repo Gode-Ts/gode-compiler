@@ -201,6 +201,12 @@ func ClassNew(ci *ClassInfo) *Func {
 
 // ctorAssignable reports whether src, a class or a class type, passes as
 // the class type dst.
+// IsClassList reports a KCtor of a list of classes, whose classes Go
+// makes each other class type of as it is read as one.
+func IsClassList(t *Type) bool {
+	return t != nil && t.Kind == KCtor && len(t.Classes) > 0
+}
+
 func ctorAssignable(src, dst *Type) bool {
 	switch src.Kind {
 	case KClassRef:
@@ -230,6 +236,15 @@ func ctorAssignable(src, dst *Type) bool {
 		}
 		return true
 	case KCtor:
+		if len(src.Classes) > 0 && !Identical(src, dst) {
+			// A class of a list: each class it may be passes as dst.
+			for _, r := range src.Classes {
+				if !ctorAssignable(&Type{Kind: KClassRef, Ref: r}, dst) {
+					return false
+				}
+			}
+			return true
+		}
 		if dst.Func != nil {
 			if src.Func == nil || src.Abstract && !dst.Abstract || !newAssignable(src.Func, dst.Func) {
 				return false

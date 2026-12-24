@@ -2401,11 +2401,18 @@ func (c *Checker) array(e *syntax.ArrayLit, expected *Type) *Type {
 	}
 	if expected == nil && elemHint == nil && c.classList(e.Elems) {
 		// [AcceptApi, RejectApi], classes a module lists: an array of
-		// classes, each read as its class type.
+		// classes, each read as its class type, which passes as a class
+		// type each of them passes as.
+		elem := &Type{Kind: KCtor, Struct: &Struct{}}
 		for _, x := range e.Elems {
-			c.want(x, c.expr(x, AnyClass), AnyClass)
+			if t := c.expr(x, nil); t.Kind == KClassRef && !slices.Contains(elem.Classes, t.Ref) {
+				elem.Classes = append(elem.Classes, t.Ref)
+			}
 		}
-		return ArrayOf(AnyClass)
+		for _, x := range e.Elems {
+			c.want(x, c.expr(x, elem), elem)
+		}
+		return ArrayOf(elem)
 	}
 	if expected == nil && elemHint == nil && len(e.Elems) > 1 {
 		if j := c.joinedElems(e.Elems); j != nil {

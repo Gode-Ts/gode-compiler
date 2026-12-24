@@ -38,7 +38,7 @@ func (g *gen) elemList(elems []syntax.Expr, elem *check.Type) string {
 			return g.collectionElems(g.expr(sp.X), from)
 		}
 		xs := g.expr(sp.X)
-		if g.goType(from) == typ {
+		if g.goType(from) == typ && (from.Elem == nil || check.Identical(from.Elem, elem) || !check.IsClassList(from.Elem)) {
 			return xs
 		}
 		// number[] spread into (number | null)[]: each element converted.

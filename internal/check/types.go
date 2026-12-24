@@ -111,6 +111,10 @@ type Type struct {
 	Zod *ZodInfo
 	// Ref is the class of a KClassRef.
 	Ref *ClassRef
+	// Classes are the classes a KCtor of a list of classes holds,
+	// [CreateNoteHandler, ClearNotesHandler]: it passes as a class type
+	// each of them passes as.
+	Classes []*ClassRef
 	// Either marks a ResultAsync that stands for Result<T, E> |
 	// ResultAsync<T, E> (| a Promise of them), which Go holds alike: a
 	// Result passes as one, and it is read as a ResultAsync.
@@ -609,7 +613,7 @@ func Identical(a, b *Type) bool {
 	case KClassRef:
 		return a.Ref == b.Ref
 	case KCtor:
-		return a.Abstract == b.Abstract && (a.Func == nil) == (b.Func == nil) && (a.Func == nil || identicalFuncs(a.Func, b.Func)) && identicalProps(a.Struct, b.Struct)
+		return a.Abstract == b.Abstract && (a.Func == nil) == (b.Func == nil) && (a.Func == nil || identicalFuncs(a.Func, b.Func)) && identicalProps(a.Struct, b.Struct) && slices.Equal(a.Classes, b.Classes)
 	case KUnknown:
 		return Assignable(a, b) && Assignable(b, a) && len(a.Members) == len(b.Members)
 	case KArray, KRecord, KNullable, KSet, KIter:
@@ -853,6 +857,11 @@ func dataCovariant(src, dst *Type, depth int, narrow bool) bool {
 		}
 		if IsMixedUnion(d) && slices.ContainsFunc(d.Members, func(m *Type) bool { return Identical(s, m) }) {
 			// weight: ["400"] read as a string | string[]: that member.
+			return true
+		}
+		if s.Kind == KCtor && len(s.Classes) > 0 && d.Kind == KCtor && ctorAssignable(s, d) {
+			// [...handlers] of a list of classes as Handler classes: each
+			// class as the other class type.
 			return true
 		}
 		return Identical(s, d) || dataCovariant(s, d, depth+1, narrow) || d.Kind == KUnknown && len(d.Members) == 0 && s.Kind != KVoid ||
