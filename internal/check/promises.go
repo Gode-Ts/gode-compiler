@@ -402,6 +402,16 @@ func (c *Checker) pathType(x syntax.Expr) *Type {
 				return f.Type
 			}
 		}
+		if IsResultLike(t) {
+			// client.value.order.count(...) of a Result of a client:
+			// what the Result holds.
+			switch x.Name {
+			case "value":
+				return ResultValue(t)
+			case "error":
+				return ResultError(t)
+			}
+		}
 	}
 	return nil
 }

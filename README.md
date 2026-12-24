@@ -1140,8 +1140,9 @@ first: the function gets what it resolves to.
   another instead, in order, where Node interleaves them at each await.
   `return f()` of an async `f` returns what it resolves to, and so does
   an arrow `(id) => this.render(id)` or `this.pages.render(id)` (an async
-  method, or a property holding an async function) where a function returning a `Promise` is
-  expected.
+  method, or a property holding an async function, also through a
+  Result's `value`, as `client.value.store.count()`) where a function
+  returning a `Promise` is expected.
   `await new Promise((resolve) => setTimeout(resolve, ms))`, and a `sleep`
   helper written as a function or a top-level arrow returning it, waits as
   setTimeout, unless the context ends first. A helper returning
