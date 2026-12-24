@@ -1930,15 +1930,27 @@ that throw when they render: the program renders no page.
   `useRouter()` has `push`, `replace`, `back`, `forward` and `refresh`
   (in place, as after an action). `useParams()` gives the route's dynamic params
   (`[...slug]` as an array); `usePathname()` and `useSearchParams()` read the URL the
-  browser shows (before a middleware's rewrite), on the server too: the
-  components of a file that imports them, or imports a file that does,
-  render with the request, and the server components around them wait
-  for them as for async components.
+  browser shows (before a middleware's rewrite), on the server too: client
+  components render with the request, and the server components around
+  them wait for them as for async components.
 - A client component's render on the server is kept and given again for
   the same props and URL (up to 4096 renders), as React renders are pure;
   a render that reads `Date`, `Math.random`, `performance.now` or
   `crypto` is not kept. A component that changes module state while it
-  renders, which React forbids, sees the kept render instead.
+  renders, which React forbids, sees the kept render instead. So is one
+  that throws rendered alone, as one reading a layout's provider, and
+  the page its layouts' client components render again holding it (up
+  to 64 MB of pages, by the hash of the page as composed): a page of the
+  same data costs no render.
+- React renders a client component after the server component that gave
+  it, as in Next.js: the render lets go of the lock of the code that
+  changes module state, so that the renders of requests at once run in
+  parallel, in as many runtimes as they need (a render takes one that is
+  free first). The server's bundle of React spreads objects natively and
+  React's `renderToString` joins its chunks once: goja, unlike V8, copies
+  a string each time it adds to it. `GODE_JS_PROFILE=FILE` writes, for
+  ten seconds from the first render, a profile of the JavaScript of the
+  renders (`go tool pprof FILE`).
 - A file's default export is imported by its name
   (`import Counter from "./Counter"` for `export default function
   Counter`), as the files of a program share their names.

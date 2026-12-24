@@ -587,12 +587,12 @@ func TestGonextClient(t *testing.T) {
 		t.Errorf("client components: %s", got)
 	}
 	for _, want := range []string{
-		"func Counter(props *Props) (string, error) {", "return godeIsland(0, ",
+		// A client component renders with the request: with its URL, and
+		// letting go of the lock of the code giving it.
+		"func Counter(ctx context.Context, props *Props) (string, error) {", "return godeIslandIn(ctx, 0, ",
 		// React's runtimes, as many as CPUs up to 8, or GODE_ISLAND_RUNTIMES.
-		`os.Getenv("GODE_ISLAND_RUNTIMES")`, "return min(runtime.GOMAXPROCS(0), 8)", `"children", "", "")`, "app.Client(godeClientJS)",
-		// It reads the URL: it renders with the request, and the layout
-		// waits for it.
-		"func Here(ctx context.Context) (string, error) {", `return godeIsland(3, "null", "", gonext.URLOf(ctx), gonext.ParamsOf(ctx))`,
+		`os.Getenv("GODE_ISLAND_RUNTIMES")`, "return min(runtime.GOMAXPROCS(0), 8)", `"children", gonext.URLOf(ctx), gonext.ParamsOf(ctx))`, "app.Client(godeClientJS)",
+		"func Here(ctx context.Context) (string, error) {", `return godeIslandIn(ctx, 3, "null", "", gonext.URLOf(ctx), gonext.ParamsOf(ctx))`,
 	} {
 		if !strings.Contains(result.Go, want) {
 			t.Errorf("missing %s", want)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/evanw/esbuild/pkg/api"
@@ -640,6 +641,7 @@ function attrsOf(a) {
 globalThis.__godeRecompose = function (body, url, params) {
   globalThis.__godeURL = url || null;
   globalThis.__godeParams = params ? JSON.parse(params) : null;
+  globalThis.__godeImpure = false;
   return recomposeIn(body, false);
 };
 globalThis.__godeRender = function (i, json, slots, url, params) {
@@ -996,6 +998,11 @@ function morphChildren(old, nu) {
 			opts.MinifySyntax, opts.MinifyWhitespace, opts.MinifyIdentifiers = true, true, true
 		} else {
 			opts.Target = api.ES2017
+			// goja spreads and rests objects itself ({...a}, {a, ...rest}),
+			// as Node does, and much faster than the functions esbuild
+			// writes for them for ES2017, which a page's render of React
+			// components spent a fifth of its time in.
+			opts.Supported = map[string]bool{"object-rest-spread": true}
 			// Drop esbuild source labels containing the temporary worker directory.
 			opts.MinifySyntax, opts.MinifyWhitespace = true, true
 			opts.Banner = map[string]string{"js": ssrShims}
@@ -1013,10 +1020,42 @@ function morphChildren(old, nu) {
 	if ssr, err = build(ssrEntry, false); err != nil {
 		return nil, nil, err
 	}
+	ssr = joinedRenderToString(ssr)
 	if browser, err = build(browserEntry, true); err != nil {
 		return nil, nil, err
 	}
 	return ssr, browser, nil
+}
+
+// stringPush is React's renderToString writing its HTML: each chunk
+// added to the result, result += chunk.
+var stringPush = regexp.MustCompile(`startFlowing\((\w+),\{push:function\((\w+)\)\{return (\w+)!==null&&\((\w+)\+=(\w+)\),!0\}`)
+
+// joinedRenderToString makes React's renderToString, in the bundle the
+// server renders client components with, keep its chunks in an array it
+// joins at the end, rather than add each to the string: V8 adds strings
+// in constant time, but goja copies the string each time, so that the
+// HTML of a page of a few dozen kilobytes, of thousands of chunks, made
+// hundreds of megabytes to collect. A bundle of a React that writes it
+// otherwise is left as it is.
+func joinedRenderToString(ssr []byte) []byte {
+	src := string(ssr)
+	m := stringPush.FindStringSubmatchIndex(src)
+	if m == nil {
+		return ssr
+	}
+	request, chunk, nonNull, result, added := src[m[2]:m[3]], src[m[4]:m[5]], src[m[6]:m[7]], src[m[8]:m[9]], src[m[10]:m[11]]
+	if chunk != nonNull || chunk != added {
+		return ssr
+	}
+	ret := "return " + result + "}"
+	at := strings.Index(src[m[1]:], ret)
+	if at < 0 || at > 400 {
+		return ssr
+	}
+	at += m[1]
+	push := "(" + result + "=[]),startFlowing(" + request + ",{push:function(" + chunk + "){return " + chunk + "!==null&&" + result + ".push(" + chunk + "),!0}"
+	return []byte(src[:m[0]] + push + src[m[1]:at] + "return " + result + ".join(\"\")}" + src[at+len(ret):])
 }
 
 func explainClient(e api.Message) string {

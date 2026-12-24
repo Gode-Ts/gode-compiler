@@ -65,7 +65,14 @@ func (g *gen) clientComponent(fi *check.FuncInfo) {
 	if slotsExpr == "" {
 		slotsExpr = strconv.Quote(slots)
 	}
-	g.line("return godeIsland(%d, %s, %s, %s, %s)", fi.Client-1, props, slotsExpr, url, params)
+	if fi.Type.Async {
+		// React renders it after the function that gave it, as Next.js
+		// does: with the lock that function holds let go, so that the
+		// renders of requests at once run in parallel.
+		g.line("return godeIslandIn(ctx, %d, %s, %s, %s, %s)", fi.Client-1, props, slotsExpr, url, params)
+	} else {
+		g.line("return godeIsland(%d, %s, %s, %s, %s)", fi.Client-1, props, slotsExpr, url, params)
+	}
 	g.line("}")
 }
 
@@ -100,7 +107,7 @@ func godeIslandRef(c any, props string) string {
 	return out
 }
 `}
-	helperDefs["godeIsland"] = helperDef{deps: []string{"godeJSURL"}, imports: []string{"context", "embed", "errors", "fmt", "html", "os", "runtime", "strconv", "sync", "sync/atomic", "github.com/dop251/goja", GonextPkg}, code: godeIslandSrc}
+	helperDefs["godeIsland"] = helperDef{deps: []string{"godeJSURL", "godeHeld"}, imports: []string{"context", "embed", "errors", "fmt", "html", "os", "runtime", "strconv", "sync", "sync/atomic", "time", "crypto/sha256", "github.com/dop251/goja", GonextPkg}, code: godeIslandSrc}
 }
 
 const godeIslandSrc = "//go:embed " + ClientSSR + " " + ClientJS + `
@@ -140,6 +147,12 @@ var godeIslandRuntimes = func() int {
 // url and params, the JSON of the route's dynamic params, are those of the
 // request for a component reading them; else "".
 func godeIsland(i int, props, slots, url, params string) (string, error) {
+	return godeIslandIn(nil, i, props, slots, url, params)
+}
+
+// godeIslandIn is godeIsland for code of ctx, which holds the lock of
+// the program's state: a render lets go of it while React renders.
+func godeIslandIn(ctx context.Context, i int, props, slots, url, params string) (string, error) {
 	if url == "" {
 		// A component rendered where the request is not at hand, as a
 		// package's page function: the URL of the page or layout this
@@ -155,7 +168,13 @@ func godeIsland(i int, props, slots, url, params string) (string, error) {
 			return out.(string), nil
 		}
 	}
+	if ctx != nil {
+		godeWait(ctx)
+	}
 	out, pure, err := godeIslandRender(i, props, slots, url, params)
+	if ctx != nil {
+		godeResume(ctx)
+	}
 	var threw godeIslandThrew
 	if errors.As(err, &threw) {
 		// It threw rendered alone, as a component reading the context of
@@ -169,7 +188,8 @@ func godeIsland(i int, props, slots, url, params string) (string, error) {
 		if params != "" && params != "{}" {
 			tag += " data-r=\"" + html.EscapeString(params) + "\""
 		}
-		return tag + " data-gode-err=\"" + html.EscapeString(threw.msg) + "\"></gode-island>", nil
+		// Of the same props it throws again: kept as a render is.
+		out, err = tag+" data-gode-err=\""+html.EscapeString(threw.msg)+"\"></gode-island>", nil
 	}
 	if err == nil && pure && key != "" {
 		c := godeIslandCache.Load()
@@ -194,16 +214,34 @@ var (
 	godeIslandCached atomic.Int64
 )
 
+// godeJSProfile profiles, when GODE_JS_PROFILE names a file, the
+// JavaScript of the renders of client components for ten seconds from
+// the first one, as pprof's profile: go tool pprof FILE.
+var godeJSProfile = sync.OnceFunc(func() {
+	path := os.Getenv("GODE_JS_PROFILE")
+	if path == "" {
+		return
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		return
+	}
+	if err := goja.StartProfile(f); err != nil {
+		f.Close()
+		return
+	}
+	go func() {
+		time.Sleep(10 * time.Second)
+		goja.StopProfile()
+		f.Close()
+	}()
+})
+
 func godeIslandRender(i int, props, slots, url, params string) (string, bool, error) {
-	var vm *goja.Runtime
-	select {
-	case vm = <-godeIslands:
-	case godeIslandsMade <- struct{}{}:
-		var err error
-		if vm, err = godeIslandStart(); err != nil {
-			<-godeIslandsMade
-			return "", false, err
-		}
+	godeJSProfile()
+	vm, err := godeIslandTake()
+	if err != nil {
+		return "", false, err
 	}
 	defer func() { godeIslands <- vm }()
 	render, _ := goja.AssertFunction(vm.Get("__godeRender"))
@@ -211,7 +249,7 @@ func godeIslandRender(i int, props, slots, url, params string) (string, bool, er
 	if err != nil {
 		var ex *goja.Exception
 		if errors.As(err, &ex) {
-			return "", false, godeIslandThrew{ex.Value().String()}
+			return "", !vm.Get("__godeImpure").ToBoolean(), godeIslandThrew{ex.Value().String()}
 		}
 		return "", false, err
 	}
@@ -237,15 +275,40 @@ func godeIslandRender(i int, props, slots, url, params string) (string, bool, er
 // with those children: one tree, as a provider of a layout gives its
 // context to the page's components.
 func godeIslandRecompose(body, url, params string) (string, error) {
-	var vm *goja.Runtime
-	select {
-	case vm = <-godeIslands:
-	case godeIslandsMade <- struct{}{}:
-		var err error
-		if vm, err = godeIslandStart(); err != nil {
-			<-godeIslandsMade
-			return "", err
+	// The same page, of the same data, recomposes as it did: a render
+	// that read neither the time nor random numbers is kept, by the hash
+	// of what it was given.
+	key := sha256.Sum256([]byte(body + "\x00" + url + "\x00" + params))
+	if out, ok := godeRecomposeCache.Load().Load(key); ok {
+		return out.(string), nil
+	}
+	out, pure, err := godeIslandRecomposed(body, url, params)
+	if err == nil && pure {
+		c := godeRecomposeCache.Load()
+		if godeRecomposeCached.Add(int64(len(out))) > godeRecomposeCacheMax {
+			// Full: start again, rather than track the least used.
+			c = new(sync.Map)
+			godeRecomposeCache.Store(c)
+			godeRecomposeCached.Store(int64(len(out)))
 		}
+		c.Store(key, out)
+	}
+	return out, err
+}
+
+// godeRecomposeCacheMax is how many bytes of recomposed pages are kept.
+const godeRecomposeCacheMax = 64 << 20
+
+var (
+	godeRecomposeCache  = func() *atomic.Pointer[sync.Map] { p := new(atomic.Pointer[sync.Map]); p.Store(new(sync.Map)); return p }()
+	godeRecomposeCached atomic.Int64
+)
+
+func godeIslandRecomposed(body, url, params string) (string, bool, error) {
+	godeJSProfile()
+	vm, err := godeIslandTake()
+	if err != nil {
+		return "", false, err
 	}
 	defer func() { godeIslands <- vm }()
 	recompose, _ := goja.AssertFunction(vm.Get("__godeRecompose"))
@@ -253,11 +316,11 @@ func godeIslandRecompose(body, url, params string) (string, error) {
 	if err != nil {
 		var ex *goja.Exception
 		if errors.As(err, &ex) {
-			return "", errors.New(ex.Value().String())
+			return "", false, errors.New(ex.Value().String())
 		}
-		return "", err
+		return "", false, err
 	}
-	return out.String(), nil
+	return out.String(), !vm.Get("__godeImpure").ToBoolean(), nil
 }
 
 var godeIslandHooked = func() bool {
@@ -307,10 +370,44 @@ func godeIslandGoroutine() int64 {
 	return id
 }
 
-func godeIslandStart() (*goja.Runtime, error) {
+// godeIslandTake is a runtime to render with: one that is free, or a
+// new one while there are fewer than godeIslandRuntimes, or else the
+// first to be freed. A free one is taken first, so that renders one at a
+// time keep to one runtime, and the memory the collector scans, of the
+// runtimes there are, to what renders at once need.
+func godeIslandTake() (*goja.Runtime, error) {
+	select {
+	case vm := <-godeIslands:
+		return vm, nil
+	default:
+	}
+	select {
+	case vm := <-godeIslands:
+		return vm, nil
+	case godeIslandsMade <- struct{}{}:
+		vm, err := godeIslandStart()
+		if err != nil {
+			<-godeIslandsMade
+			return nil, err
+		}
+		return vm, nil
+	}
+}
+
+// godeIslandProgram is the client components' script, compiled once:
+// each runtime runs it, sharing its code.
+var godeIslandProgram = sync.OnceValues(func() (*goja.Program, error) {
 	src, err := godeClientFiles.ReadFile("` + ClientSSR + `")
 	if err != nil {
 		return nil, err
+	}
+	return goja.Compile("` + ClientSSR + `", string(src), false)
+})
+
+func godeIslandStart() (*goja.Runtime, error) {
+	prog, err := godeIslandProgram()
+	if err != nil {
+		return nil, fmt.Errorf("loading the client components: %w", err)
 	}
 	vm := goja.New()
 	console := vm.NewObject()
@@ -332,7 +429,7 @@ func godeIslandStart() (*goja.Runtime, error) {
 	if err := godeJSURLInstall(vm); err != nil {
 		return nil, err
 	}
-	if _, err := vm.RunScript("` + ClientSSR + `", string(src)); err != nil {
+	if _, err := vm.RunProgram(prog); err != nil {
 		return nil, fmt.Errorf("loading the client components: %w", err)
 	}
 	return vm, nil

@@ -71,45 +71,14 @@ func splitClient(files []*syntax.File, srcDir string) ([]*syntax.File, []npm.Com
 	var kept []*syntax.File
 	var comps []npm.Component
 	var diags diagnostics.List
-	// Client files that read the URL, through any file they import: their
-	// components render on the server with the request's.
-	location := map[*syntax.File]bool{}
-	var reads func(f *syntax.File, seen map[*syntax.File]bool) bool
-	reads = func(f *syntax.File, seen map[*syntax.File]bool) bool {
-		if seen[f] {
-			return false
-		}
-		seen[f] = true
-		for _, imp := range f.Imports {
-			if imp.Source == "next/navigation" && !imp.TypeOnly {
-				for _, n := range imp.Names {
-					if locationHooks[n] {
-						return true
-					}
-				}
-			}
-			if !imp.TypeOnly && packageMayReadURL(imp.Source) {
-				// A package's components, which gonext does not read: one
-				// may read the URL, as a workspace package's navigation.
-				return true
-			}
-		}
-		for _, t := range imports(f) {
-			if reads(t, seen) {
-				return true
-			}
-		}
-		return false
-	}
-	for _, f := range files {
-		if f.Client {
-			location[f] = reads(f, map[*syntax.File]bool{})
-		}
-	}
 	for _, f := range files {
 		switch {
 		case f.Client:
-			decl, found, ds := clientDecl(f, srcDir, byPath, serverReach, len(comps), location[f])
+			// Its components render with the request's context: one
+			// reading the URL renders with the request's, and a render lets
+			// go of the lock the code giving it holds (godeIslandIn), as
+			// React renders it after that code in Next.js.
+			decl, found, ds := clientDecl(f, srcDir, byPath, serverReach, len(comps), true)
 			comps = append(comps, found...)
 			diags = append(diags, ds...)
 			kept = append(kept, decl)
@@ -534,20 +503,6 @@ func looseClientDecl(f *syntax.File, first int, location bool) (*syntax.File, []
 		}
 	}
 	return decl, comps, nil
-}
-
-// packageMayReadURL reports whether a client file's import of source, a
-// package, may bring a component that reads the URL: any package but
-// React's and the next modules that do not.
-func packageMayReadURL(source string) bool {
-	if relativeSource(source) || strings.HasPrefix(source, "@/") {
-		return false
-	}
-	switch source {
-	case "react", "react-dom", "react/jsx-runtime", "next/link", "next/image", "next/navigation", "next/font/google", "next/dynamic", "next/script", "next/head":
-		return false
-	}
-	return true
 }
 
 // locationHooks are the hooks of next/navigation that read the URL.
