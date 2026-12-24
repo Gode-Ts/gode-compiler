@@ -397,7 +397,7 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 			if c.fn == nil || !c.fn.async {
 				c.errorf(e.Pos, "GODE_SUBSET_001", "await is only valid inside async functions")
 			}
-			return c.promiseAll(call)
+			return c.promiseAllAs(call, c.tupleAll[call])
 		}
 		if ok && isPromiseAllSettled(call.Fn) {
 			if c.fn == nil || !c.fn.async {
@@ -2590,6 +2590,17 @@ func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type
 	var want *Func
 	if expected != nil && NonNull(expected).Kind == KFunc {
 		want = NonNull(expected).Func
+	}
+	if aw, ok := e.Expr.(*syntax.AwaitExpr); ok && e.Async && e.Result == nil && (want == nil || want.Result == nil || want.Result.Kind == KUnknown || want.Result.Kind == KInvalid) {
+		if call, ok := aw.X.(*syntax.CallExpr); ok && isPromiseAll(call.Fn) {
+			// read(() => Promise.all([a(), b()])) of read<T>(work: () =>
+			// Promise<T>): T is the tuple of their results, as
+			// TypeScript reads it, also when they are of one type.
+			if c.tupleAll == nil {
+				c.tupleAll = map[*syntax.CallExpr]bool{}
+			}
+			c.tupleAll[call] = true
+		}
 	}
 	if e.Ref != nil {
 		own, ok := c.refArrow(e, want)

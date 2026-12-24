@@ -710,6 +710,9 @@ type Checker struct {
 	// varsPhase is set while the module variables are checked: a function
 	// one of them reads has the variables it reads checked first.
 	varsPhase bool
+	// tupleAll marks the Promise.all calls read as a tuple of their
+	// results also when they are of one type.
+	tupleAll map[*syntax.CallExpr]bool
 	// declsOrdered is set once the module's variables are declared in
 	// order: from then on none is declared on demand.
 	declsOrdered bool
