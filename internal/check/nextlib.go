@@ -199,8 +199,8 @@ export class AbortController {
 // ---- bytes and streams ----
 
 // Uint8Array is bytes, which gode holds as a Go string holds them: made of
-// numbers, by TextEncoder, or read from a stream. Its length, subarray and
-// slice are supported; indexing is not yet.
+// numbers, by TextEncoder, or read from a stream. Its length, subarray,
+// slice and the reading of a byte, bytes[i], are supported.
 export class Uint8Array {
   gonextData: string
 
@@ -232,6 +232,10 @@ export class Uint8Array {
 
   slice(start?: number, end?: number): Uint8Array {
     return this.subarray(start, end)
+  }
+
+  gonextAt(i: number): number | undefined {
+    return __gonextByteAt(this.gonextData, i)
   }
 }
 

@@ -709,6 +709,11 @@ func (c *Checker) binary(e *syntax.BinaryExpr, expected *Type) *Type {
 			c.Info.CondLogic[e] = true
 			return Bool
 		}
+		if e.Op == "||" && x.Kind == KNullable && y.Kind == KNullable && Identical(NonNull(x), NonNull(y)) && !NonNull(x).IsReference() {
+			// user.name?.trim() || user.email?.trim(): the right one
+			// where the left is missing or empty, so of its type.
+			return y
+		}
 		if e.Op == "||" && Assignable(y, NonNull(x)) && y.Kind != KNull {
 			// name || "anonymous": the result has the right operand's type.
 			if y.Kind == KNullable {
@@ -1404,6 +1409,12 @@ func (c *Checker) indexOf(e *syntax.IndexExpr, x *Type) *Type {
 		c.expr(e.Index, nil)
 		return Invalid
 	case KStruct:
+		if ci := x.Struct.Class; ci != nil && ci.Name == "Uint8Array" && ci.Method("gonextAt") != nil {
+			// bytes[i] of a Uint8Array: the byte, undefined past the end.
+			call := &syntax.CallExpr{Pos: e.Pos, Fn: &syntax.MemberExpr{Pos: e.Pos, X: e.X, Name: "gonextAt"}, Args: []syntax.Expr{e.Index}}
+			c.Info.IndexCalls[e] = call
+			return c.expr(call, nil)
+		}
 		// obj[key] with key a property's name, as K extends keyof T
 		// bound to "size": that property.
 		if id, ok := e.Index.(*syntax.Ident); ok && c.symbolConst(id.Name) && c.scope.lookup(id.Name) == c.module.syms[id.Name] && fieldOf(x.Struct, SymbolKey(id.Name)) != nil {

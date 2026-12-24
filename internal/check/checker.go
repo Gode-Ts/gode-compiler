@@ -372,6 +372,9 @@ type Info struct {
 	Labels map[*syntax.LabeledStmt]LabelUse
 	// IndexMembers are obj[key] read as obj.name: key names one property.
 	IndexMembers map[*syntax.IndexExpr]*syntax.MemberExpr
+	// IndexCalls are obj[i] read as a method's call: bytes[i] of a
+	// Uint8Array.
+	IndexCalls map[*syntax.IndexExpr]*syntax.CallExpr
 	// IndexKeys are obj[key] with key one of several property names,
 	// as "sm" | "md" | "lg" of an object with those: the names.
 	IndexKeys map[*syntax.IndexExpr][]string
@@ -989,6 +992,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 			SelfRefs:          map[*syntax.VarStmt]bool{},
 			EarlyArrows:       map[*syntax.VarStmt]bool{},
 			IndexMembers:      map[*syntax.IndexExpr]*syntax.MemberExpr{},
+			IndexCalls:        map[*syntax.IndexExpr]*syntax.CallExpr{},
 			IndexKeys:         map[*syntax.IndexExpr][]string{},
 			News:              map[*syntax.NewExpr]*FuncInfo{},
 			ClientRefs:        map[*syntax.Ident]int{},

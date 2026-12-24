@@ -278,7 +278,10 @@ Generated Go keeps TypeScript semantics where the languages differ:
   "remote"`), makes it that string where it holds, and `||` of such
   comparisons one of them: `"local" | "remote"`.
 - `a || b` of two values that may be null, in a condition (`if (q.from ||
-  q.to)`, `q.from || q.to ? ... : ...`), tests whether either is there.
+  q.to)`, `q.from || q.to ? ... : ...`), tests whether either is there;
+  as a value of two strings or numbers that may be missing
+  (`user.name?.trim() || user.email?.trim() || "Usuario"`) it is the right
+  one where the left is missing or empty, of the right one's type.
 - `<`, `<=`, `>` and `>=` on unions of primitives (`number | string`)
   compare as JavaScript does: two strings by their characters, anything
   else as numbers (`Number(s)`), false with NaN.
@@ -1771,8 +1774,10 @@ as a script that starts the server under tsx.
   its UTF-8, `new TextDecoder().decode(bytes, { stream: true })` reads it
   back (invalid bytes as U+FFFD, a character cut at the end kept for the
   next call); a `Uint8Array` (`new Uint8Array([104, 105])`, or of a
-  length) has `length`, `byteLength`, `subarray` and `slice`, but no
-  indexing yet. `new ReadableStream<Uint8Array>({ async start(controller)
+  length) has `length`, `byteLength`, `subarray` and `slice`, and
+  `bytes[i]` reads a byte, `undefined` past the end (a file signature's
+  `b[0] === 0x89 && b[1] === 0x50`); a byte is not written by index yet.
+  `new ReadableStream<Uint8Array>({ async start(controller)
   { ... }, cancel() { ... } })` is chunks its source enqueues
   (`controller.enqueue`, `close`, `error`); `stream.pipeThrough(new
   TransformStream({ start, transform(chunk, controller), flush }))` gives

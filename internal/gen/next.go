@@ -237,12 +237,21 @@ func (g *gen) localWebCall(e *syntax.CallExpr, name string) string {
 
 // bytesIntrinsics are the Web API's functions of bytes, which need no
 // request.
-var bytesIntrinsics = map[string]bool{"__gonextByteLen": true, "__gonextByteSlice": true, "__gonextBytesOf": true, "__gonextUTF8Decode": true}
+var bytesIntrinsics = map[string]bool{"__gonextByteAt": true, "__gonextByteLen": true, "__gonextByteSlice": true, "__gonextBytesOf": true, "__gonextUTF8Decode": true}
 
 func init() {
 	helperDefs["godeBytes"] = helperDef{imports: []string{"math", "strings", "unicode/utf8"}, code: `
 // The bytes of a Uint8Array, held as a Go string holds them.
 func godeBytesByteLen(b string) float64 { return float64(len(b)) }
+
+// godeBytesByteAt is bytes[i]: the byte, nil where i is not an index.
+func godeBytesByteAt(b string, i float64) *float64 {
+	if i != math.Trunc(i) || i < 0 || i >= float64(len(b)) {
+		return nil
+	}
+	v := float64(b[int(i)])
+	return &v
+}
 
 // godeBytesByteSlice is subarray(start, end): from the end where negative,
 // within the bytes.

@@ -47,6 +47,7 @@ var nextIntrinsics = map[string]struct {
 	// of numbers, and read as UTF-8 (the text, and of stream the bytes of
 	// a character they end inside of).
 	"__gonextByteLen":    {[]*Type{String}, Number},
+	"__gonextByteAt":     {[]*Type{String, Number}, UndefOf(Number)},
 	"__gonextByteSlice":  {[]*Type{String, Number, Number}, String},
 	"__gonextBytesOf":    {[]*Type{ArrayOf(Number)}, String},
 	"__gonextUTF8Decode": {[]*Type{String, Bool}, ArrayOf(String)},

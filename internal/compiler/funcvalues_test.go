@@ -64,8 +64,9 @@ func TestWebAPIOutsideGonext(t *testing.T) {
 	// webstreams: TextEncoder, TextDecoder and streams; webheaders:
 	// Object.fromEntries(headers); webjson: request.json().catch(...) as T;
 	// webearly: URL methods in a function a type reads first; webspread: a
-	// spread whose property a later key replaces.
-	for _, dir := range []string{"webapi", "webfiles", "webstrings", "webtypeof", "webabort", "webempty", "webstreams", "webheaders", "webjson", "webearly", "webspread"} {
+	// spread whose property a later key replaces; webbytes: bytes[i] of
+	// a Uint8Array.
+	for _, dir := range []string{"webapi", "webfiles", "webstrings", "webtypeof", "webabort", "webempty", "webstreams", "webheaders", "webjson", "webearly", "webspread", "webbytes"} {
 		t.Run(dir, func(t *testing.T) {
 			src, err := os.ReadFile(filepath.Join("testdata", dir, "main.ts"))
 			if err != nil {

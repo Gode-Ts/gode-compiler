@@ -2038,6 +2038,9 @@ func (g *gen) index(e *syntax.IndexExpr) string {
 	if m := g.info.IndexMembers[e]; m != nil {
 		return g.expr(m)
 	}
+	if call := g.info.IndexCalls[e]; call != nil {
+		return g.expr(call)
+	}
 	if keys := g.info.IndexKeys[e]; keys != nil {
 		return g.keyedIndex(e, keys)
 	}
