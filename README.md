@@ -1041,7 +1041,9 @@ first: the function gets what it resolves to.
   it has every key; a key whose value is an object of other properties
   than that property's (`{ ...settings, qrImage: { ...settings.qrImage,
   url } }`) makes a new type, the property of the value's; the spread's
-  property a later key replaces need not fit it.
+  property a later key replaces need not fit it. So does a value where
+  the spread's property is `null` (`{ ...tab, content: message(label) }`
+  of a tab whose `content` is `null`): the property is of its type.
 - An object written without a type may spread a choice of two object
   literals (`{ id, ...(meta.source ? { source: meta.source } : {}) }`):
   the properties of a branch are optional, and set only when it is
@@ -2231,7 +2233,10 @@ branches of `c ? ok(a) : err(b)` make one `Result`, as do those of
 `live ? parseMap(x) : parseRequests(x)`, Results of different values: one
 of either, the union of the two objects (or `unknown`); `ok(undefined)` is a
 `Result<void, E>`, also where no `Result` is expected (as the result of an
-`andThen` callback), `Result<void, never>` there.
+`andThen` callback), `Result<void, never>` there. A `Result<never, E>`,
+of a helper that only fails (`invalidInput(m): Result<never,
+AppError>`), passes as a `Result<T, Error>` of any `T`, and a
+`Result<T, never>` as one of any error.
 
 A `ResultAsync<T, E>` is a promise of a `Result`. gode runs async code in
 order, so it holds the `Result` it settles to: `okAsync(v)` and

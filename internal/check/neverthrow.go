@@ -127,7 +127,15 @@ func (c *Checker) resultTypeRef(te *syntax.TypeExpr) (*Type, bool) {
 		c.errorf(te.Pos, "GODE_TYPE_001", "%s needs the type of its value and of its error, as %s<User, Error>", kind, kind)
 		return Invalid, true
 	}
-	return resultLike(kind == "ResultAsync", c.resolveType(te.Args[0]), c.resolveType(te.Args[1])), true
+	arg := func(a *syntax.TypeExpr) *Type {
+		if a.Kind == syntax.TypeName && a.Name == "never" && len(a.Args) == 0 {
+			// Result<never, E> of a helper that only fails: of no value,
+			// which passes as a Result of any, as err(e) does.
+			return Never
+		}
+		return c.resolveType(a)
+	}
+	return resultLike(kind == "ResultAsync", arg(te.Args[0]), arg(te.Args[1])), true
 }
 
 func (Neverthrow) Member(c *Checker, e *syntax.MemberExpr, recv *Type) (*Type, bool) {

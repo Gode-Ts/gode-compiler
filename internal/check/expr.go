@@ -3251,7 +3251,15 @@ func (c *Checker) condSpreadType(e *syntax.ObjectLit) *Type {
 // url } of a qrImage with no url: the literal is of a new type then.
 func (c *Checker) overrides(x syntax.Expr, field *Type) bool {
 	if !hasObjectLit(x) {
-		return false
+		if field.Kind != KNull || hasFunc(x) {
+			return false
+		}
+		// { ...tab, content: message(label) } of a tab whose content is
+		// null: the property of the value's type, as TypeScript reads it.
+		mark := len(c.diags)
+		defer func() { c.diags = c.diags[:mark] }()
+		t := c.expr(x, nil)
+		return len(c.diags) == mark && t.Kind != KInvalid && t.Kind != KNull && t.Kind != KVoid
 	}
 	mark := len(c.diags)
 	defer func() { c.diags = c.diags[:mark] }()
