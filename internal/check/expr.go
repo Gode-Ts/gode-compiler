@@ -2735,7 +2735,10 @@ func (c *Checker) arrow(e *syntax.ArrowFunc, expected *Type, handler bool) *Type
 			c.scope.syms[p.Name] = &Symbol{Name: p.Name, GoName: goLocal(p.Name), Kind: SymParam, Type: pt}
 		}
 	}
-	c.awaitBody(e, c.awaitsBody || want != nil && want.Async || !inline && c.fn != nil && c.fn.async)
+	// const read = (db: Tx) => db.row.findUnique(...), of no type
+	// expected, in any function: it returns the promise, as an async
+	// arrow does.
+	c.awaitBody(e, c.awaitsBody || want != nil && want.Async || !inline && c.fn != nil && (c.fn.async || want == nil))
 	c.scope = outer
 	c.awaitsBody = false
 	fn := &Func{Async: e.Async}

@@ -1187,7 +1187,9 @@ first: the function gets what it resolves to.
   others as the array lists them. A function that returns the promise,
   `read(() => Promise.all([a(), b()]))` of `read<T>(work: () =>
   Promise<T>)`, is `async () => await Promise.all([a(), b()])`, as its
-  caller awaits it; where nothing says what it returns, `T` there is the
+  caller awaits it. So is an arrow of no type expected whose body is an
+  async call (`const read = (db: Tx) => db.row.findUnique(...)`), also in
+  a function that is not async; where nothing says what it returns, `T` there is the
   tuple of the results also when they are of one type, as TypeScript
   reads it, so `.map(([grants, denied]) => ...)` takes each one.
   `await Promise.allSettled(xs.map(...))` and of `[f(a), f(b)]` of one
