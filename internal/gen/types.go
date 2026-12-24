@@ -1143,7 +1143,8 @@ func (g *gen) unionDecoder(u *check.Type) string {
 		}
 		fmt.Fprintf(&b, "case %s:\nreturn godeAs[*%s](v)\n", val, m.Struct.GoName)
 	}
-	fmt.Fprintf(&b, "}\nreturn nil\n}\n\nfunc init() {\ngodeUnionDecoders[%q] = %s\n}\n", key, fn)
+	fmt.Fprintf(&b, "}\nreturn nil\n}\n")
+	g.unionDecoders = append(g.unionDecoders, [2]string{key, fn})
 	g.encoderSrc.WriteString(b.String())
 	return fn
 }
@@ -1194,6 +1195,7 @@ func (g *gen) unionFitDecoder(u *check.Type, fn string, names []string, key stri
 		}
 		fmt.Fprintf(&b, "if godeUnionFits(v, keys, exact, []string{%s}, []string{%s}, []any{%s}) {\nreturn godeAs[*%s](v)\n}\n", strings.Join(fields, ", "), strings.Join(req, ", "), strings.Join(lits, ", "), m.Struct.GoName)
 	}
-	fmt.Fprintf(&b, "}\nreturn nil\n}\n\nfunc init() {\ngodeUnionDecoders[%q] = %s\n}\n", key, fn)
+	fmt.Fprintf(&b, "}\nreturn nil\n}\n")
+	g.unionDecoders = append(g.unionDecoders, [2]string{key, fn})
 	return b.String()
 }

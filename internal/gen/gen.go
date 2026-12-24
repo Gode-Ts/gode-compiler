@@ -101,6 +101,9 @@ type gen struct {
 	// adapters are the functions written for an instance of a class
 	// passed as an interface it implements, by name.
 	adapters map[string]bool
+	// unionDecoders are the decoders of unions read from unknown values,
+	// by key: godeUnionTable, which godeSetAnyOf reads.
+	unionDecoders [][2]string
 }
 
 // fnState describes the function being written.
@@ -275,8 +278,17 @@ func Generate(files []*syntax.File, info *check.Info, opts Options) (string, err
 		}
 		g.line(")")
 	}
-	encoderSrc := g.encoderSrc.String()
 	helperSrc := g.helperSource()
+	if strings.Contains(helperSrc, "godeUnionTable()") {
+		// The decoders, read the first time one is wanted: a package
+		// variable may decode one before init functions run.
+		g.encoderSrc.WriteString("\n// godeUnionTable is the decoders of the unions values are read as.\nfunc godeUnionTable() map[string]func(any) any {\nreturn map[string]func(any) any{\n")
+		for _, d := range g.unionDecoders {
+			fmt.Fprintf(&g.encoderSrc, "%q: %s,\n", d[0], d[1])
+		}
+		g.encoderSrc.WriteString("}\n}\n")
+	}
+	encoderSrc := g.encoderSrc.String()
 	if len(g.imports) > 0 {
 		paths := make([]string, 0, len(g.imports))
 		for p := range g.imports {

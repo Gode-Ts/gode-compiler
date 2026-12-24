@@ -2607,8 +2607,18 @@ func godeHoldsAny(t reflect.Type) bool {
 func godeSetAny(v reflect.Value, tree any) { godeSetAnyOf(v, tree, "") }
 
 // godeUnionDecoders read an unknown value as a union of object types,
-// by the members' Go names: the member its tag property names.
-var godeUnionDecoders = map[string]func(any) any{}
+// by the members' Go names: the member its tag property names. They are
+// read the first time one is wanted, as a package variable may decode a
+// value before init functions run.
+var (
+	godeUnionDecoders    map[string]func(any) any
+	godeUnionDecodersSet sync.Once
+)
+
+func godeUnionDecoder(union string) func(any) any {
+	godeUnionDecodersSet.Do(func() { godeUnionDecoders = godeUnionTable() })
+	return godeUnionDecoders[union]
+}
 
 func godeSetAnyOf(v reflect.Value, tree any, union string) {
 	if tree == nil || !godeHoldsAny(v.Type()) {
@@ -2617,7 +2627,7 @@ func godeSetAnyOf(v reflect.Value, tree any, union string) {
 	switch v.Kind() {
 	case reflect.Interface:
 		if v.CanSet() {
-			if dec := godeUnionDecoders[union]; dec != nil {
+			if dec := godeUnionDecoder(union); union != "" && dec != nil {
 				if u := dec(tree); u != nil {
 					v.Set(reflect.ValueOf(u))
 					return
