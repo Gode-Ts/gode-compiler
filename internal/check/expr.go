@@ -162,6 +162,25 @@ func (c *Checker) expr0(e syntax.Expr, expected *Type) *Type {
 				return String
 			}
 		}
+		if m, ok := e.X.(*syntax.MemberExpr); ok && e.Op == "typeof" {
+			if rt := c.pathType(m.X); rt != nil {
+				if ci := classOf(NonNull(rt)); ci != nil && ci.Method(m.Name) != nil && fieldOf(NonNull(rt).Struct, m.Name) == nil {
+					// typeof native?.$queryRaw of an instance's method:
+					// "function" where the instance is, "undefined" where
+					// it may be missing and is.
+					if rt.Kind != KNullable {
+						c.expr(m.X, nil)
+						c.Info.Types[e.X] = &Type{Kind: KFunc, Func: &Func{Result: Unknown}}
+						c.Info.TypeofFuncs[e] = true
+						return String
+					}
+					pos := m.Pos
+					e.X = &syntax.CondExpr{Pos: pos, Cond: m.X,
+						Then: &syntax.ArrowFunc{Pos: pos, Body: &syntax.Block{Pos: pos}},
+						Else: &syntax.NullLit{Pos: pos, Undefined: true}}
+				}
+			}
+		}
 		x := c.expr(e.X, nil)
 		if e.Op == "delete" {
 			// delete r[k] of a Record, or delete o.p of an optional

@@ -804,7 +804,11 @@ Generated Go keeps TypeScript semantics where the languages differ:
   index's; of an index of `unknown` (`{ [key: string]: unknown; audience:
   Audience }`), it is the object of its properties, which keep their
   types, and other keys are not read (where a `Record<string, unknown>`
-  or one `| null` is read, it is the `Record` of its properties); a
+  or one `| null` is read, it is the `Record` of its properties), and so
+  is an interface that extends `Record<string, unknown>`.
+  `Partial<Pick<PrismaClient, "$queryRaw">>` of a class is an instance of
+  it, and `typeof native?.$queryRaw === "function"` of a method of one is
+  `"function"` where the instance is and `"undefined"` where it is not; a
   template literal type, `` `${N}.list` ``, is a `string`.
 - An instantiation expression, `rows.map(toStored<TSnapshot>)`, is the
   instance of a generic function of those type arguments, as a value. A

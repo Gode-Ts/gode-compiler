@@ -2258,6 +2258,12 @@ func (c *Checker) namedTypeRef(te *syntax.TypeExpr) *Type {
 				return Invalid
 			}
 			t := c.resolveType(te.Args[0])
+			if a := te.Args[0]; t.Kind == KStruct && t.Struct.Class != nil && a.Kind == syntax.TypeName && a.Name == "Pick" && len(a.Args) == 2 {
+				// Partial<Pick<PrismaClient, "$queryRaw">> of a class: an
+				// instance of it, whose methods a check reads (typeof
+				// native?.$queryRaw === "function") before it is used.
+				return t
+			}
 			if t.Kind != KStruct || te.Name == "Readonly" {
 				if t.Kind != KInvalid && te.Name != "Readonly" && t.Kind != KRecord {
 					// Partial<Record<K, V>> is the record: a key may be
@@ -6044,6 +6050,12 @@ func (c *Checker) extendFields(st *Struct, td *syntax.TypeDecl, own []*Field) []
 			first = t.Struct
 		}
 		if t.Kind == KInvalid {
+			continue
+		}
+		if t.Kind == KRecord && t.Elem.Kind == KUnknown && len(t.Elem.Members) == 0 {
+			// interface Payload extends Record<string, unknown> { ... }:
+			// the object of its properties, as an index signature of
+			// unknown beside them is.
 			continue
 		}
 		if t.Kind != KStruct || t.Struct.External || t.Struct.Class != nil && t.Struct.Class.Hierarchy() {
