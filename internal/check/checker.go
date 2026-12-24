@@ -437,6 +437,9 @@ type Info struct {
 type ModuleVar struct {
 	Stmt *syntax.VarStmt
 	Sym  *Symbol
+	// SelfRef marks an object whose functions name it: declared, then
+	// set, as Go does not let a value name itself.
+	SelfRef bool
 }
 
 // Library binds an imported module, such as gopress, to the checker.
@@ -2824,7 +2827,29 @@ func (c *Checker) moduleVar(v *syntax.VarStmt) {
 		early = &Symbol{Name: v.Name, GoName: goModuleVar(v.Name), Kind: SymModuleVar, Type: c.resolveType(v.Type), Const: v.Const}
 		c.module.syms[v.Name] = early
 	}
-	typ := c.varType(v)
+	var typ *Type
+	selfRef := false
+	if early == nil && v.Type != nil && v.Const && v.Value != nil && namedInFunc(v.Value, v.Name) {
+		// const providers: Registration[] = [{ useFactory: () => run(h,
+		// { providers }) }]: a value whose functions name it, there for
+		// them as its type tells.
+		selfRef = true
+		early = &Symbol{Name: v.Name, GoName: goModuleVar(v.Name), Kind: SymModuleVar, Type: c.resolveType(v.Type), Const: true}
+		c.module.syms[v.Name] = early
+		typ = c.varType(v)
+	} else if shape := c.selfMethodsShape(v); early == nil && shape != nil {
+		selfRef = true
+		// const Rules = { key(s: S): string {...}, closing(...): T[] {
+		// ... Rules.key(s) ... } }: an object of functions that call each
+		// other through its name, there for them as their types tell.
+		early = &Symbol{Name: v.Name, GoName: goModuleVar(v.Name), Kind: SymModuleVar, Type: shape, Const: true}
+		c.module.syms[v.Name] = early
+		got := c.expr(v.Value, shape)
+		c.assign(v.Value.ExprPos(), got, shape)
+		typ = shape
+	} else if typ == nil {
+		typ = c.varType(v)
+	}
 	mutable := !v.Const || typ.Kind == KArray || typ.Kind == KRecord || typ.Kind == KMap || typ.Kind == KSet || (typ.Kind == KStruct && !typ.Struct.External)
 	if v.Const && typ.Kind == KStruct && typ.Struct.Class != nil && c.immutableInstance(typ.Struct.Class, v.Name) {
 		// const db = new Database(path): an object whose fields never
@@ -2853,7 +2878,82 @@ func (c *Checker) moduleVar(v *syntax.VarStmt) {
 	}
 	c.module.syms[v.Name] = sym
 	c.Info.Defs[v] = []*Symbol{sym}
-	c.Info.ModuleVars = append(c.Info.ModuleVars, &ModuleVar{Stmt: v, Sym: sym})
+	c.Info.ModuleVars = append(c.Info.ModuleVars, &ModuleVar{Stmt: v, Sym: sym, SelfRef: selfRef})
+}
+
+// namedInFunc reports whether a function within e names name.
+func namedInFunc(e syntax.Expr, name string) bool {
+	found := false
+	syntax.Walk(e, func(n any) bool {
+		if a, ok := n.(*syntax.ArrowFunc); ok {
+			syntax.Walk(a, func(m any) bool {
+				if id, ok := m.(*syntax.Ident); ok && id.Name == name {
+					found = true
+				}
+				return !found
+			})
+			return false
+		}
+		return !found
+	})
+	return found
+}
+
+// selfMethodsShape is, of a const object literal of no type whose
+// properties are all methods of parameter and result types written, one of
+// which names the const, the object type those methods make; nil for
+// others.
+func (c *Checker) selfMethodsShape(v *syntax.VarStmt) *Type {
+	if v.Type != nil || !v.Const || v.Value == nil {
+		return nil
+	}
+	lit, ok := v.Value.(*syntax.ObjectLit)
+	if !ok || len(lit.Props) == 0 {
+		return nil
+	}
+	var fields []*Field
+	for _, p := range lit.Props {
+		a, ok := p.Value.(*syntax.ArrowFunc)
+		if !ok || p.Spread || p.KeyExpr != nil || p.Getter || p.Key == "" || a.Result == nil || len(a.TypeParams) > 0 || a.Ref != nil {
+			return nil
+		}
+		fn := &Func{Async: a.Async}
+		r := a.Result
+		if a.Async {
+			if r.Kind != syntax.TypeName || r.Name != "Promise" || len(r.Args) != 1 {
+				return nil
+			}
+			r = r.Args[0]
+		}
+		for _, prm := range a.Params {
+			if prm.Type == nil || prm.Default != nil {
+				return nil
+			}
+			pt := c.resolveType(prm.Type)
+			if prm.Optional {
+				pt = UndefOf(pt)
+			}
+			fn.Params = append(fn.Params, pt)
+			fn.Names = append(fn.Names, prm.Name)
+			fn.Rest = prm.Rest
+		}
+		fn.Result = c.resolveType(r)
+		if fn.Result.Kind == KInvalid || slices.ContainsFunc(fn.Params, func(t *Type) bool { return t.Kind == KInvalid }) {
+			return nil
+		}
+		fields = append(fields, &Field{Name: p.Key, GoName: names.Exported(p.Key), Readonly: true, Type: &Type{Kind: KFunc, Func: fn}})
+	}
+	self := false
+	syntax.Walk(lit, func(n any) bool {
+		if id, ok := n.(*syntax.Ident); ok && id.Name == v.Name {
+			self = true
+		}
+		return !self
+	})
+	if !self {
+		return nil
+	}
+	return &Type{Kind: KStruct, Struct: &Struct{Fields: fields}}
 }
 
 // libModuleVar lets the library claim `const app = gopress()`.

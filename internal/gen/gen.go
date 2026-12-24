@@ -375,6 +375,12 @@ func (g *gen) moduleVar(mv *check.ModuleVar) {
 	}
 	var val string
 	pre := g.capture(func() { val = g.valueAs(mv.Stmt.Value, sym.Type) })
+	if mv.SelfRef {
+		// const Rules = { a() {...}, b() { ... Rules.a() ... } }: set
+		// after it is declared, before what reads it later.
+		g.line("var %s %s\n\nvar _ = func() bool {\n%s%s = %s\nreturn true\n}()", sym.GoName, t, pre, sym.GoName, val)
+		return
+	}
 	if ne, ok := mv.Stmt.Value.(*syntax.NewExpr); ok && sym.Type.Kind == check.KHandle && sym.Const && allLiteral(ne.Args) {
 		if fi := g.info.News[ne]; fi != nil && fi.NPM != nil {
 			// const md = new Marked({ gfm: true }): made again in each

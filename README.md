@@ -214,6 +214,12 @@ Generated Go keeps TypeScript semantics where the languages differ:
   pairs that differ in an element that one of them has as `unknown`
   (`return [key, entry.toUpperCase()]` beside `return [key, entry]`) are
   pairs of an `unknown` there.
+- A top-level `const` object of methods with their parameter and result
+  types written may call them through its own name (`const Rules = {
+  key(s: Scope): string {...}, closing(...): Scope[] { ... Rules.key(s)
+  ... } }`), and a top-level `const` of a type written may be named by its
+  own functions (`const providers: Registration[] = [{ useFactory: () =>
+  run(h, { providers }) }]`).
 - A `const` arrow with its parameter and result types written may call
   itself: `const visit = (n: string): string[] => ... visit(d) ...`. A
   function may use a `const` arrow of its block declared after it, as
