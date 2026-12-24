@@ -1844,7 +1844,11 @@ that throw when they render: the program renders no page.
   `<Table.Cell>` and `<TableCard.Root>`. Their props are typed by React's
   and other libraries' types, which gode does not read: they take any
   attribute, given to the component as JSON, and JSX given as a prop
-  (`children`, `icon={<i/>}`) is shown as server HTML.
+  (`children`, `icon={<i/>}`) is shown as server HTML. The types such a
+  file declares are the server's too, as a server file imports them with
+  the component (`import { Console, type ConsoleProps }`, read as
+  `ConsoleProps["messages"][number]`); each is resolved where it is used,
+  so one of a UI library's types gode does not read is no error.
 - The React components of npm packages, as the icons of
   `@untitledui/icons` or `lucide-react` (exports typed `FC<P>`,
   `ForwardRefExoticComponent<P>` and React's other types of components,

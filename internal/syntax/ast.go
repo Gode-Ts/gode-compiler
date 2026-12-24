@@ -141,6 +141,9 @@ type TypeDecl struct {
 	// interface with methods. Skipped gives why members were left out.
 	Handle  bool
 	Skipped map[string]string
+	// Lazy is set for a type of the declaration standing for a package's
+	// "use client" file: it is resolved where it is used, not before.
+	Lazy bool
 	// Origin identifies, for a data type the declaration reader lowered,
 	// the declaration it came from (its file and position). Two packages
 	// whose typings use the same declaration, as one importing the other's

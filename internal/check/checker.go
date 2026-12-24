@@ -1047,7 +1047,7 @@ func Check(files []*syntax.File, libs ...Library) (*Info, diagnostics.List) {
 	for _, f := range files {
 		c.path = f.Path
 		for _, td := range f.Types {
-			if nt := c.named[td.Name]; nt != nil && nt.decl == td && len(td.TypeParams) == 0 && !c.readsVarType(td.Type) {
+			if nt := c.named[td.Name]; nt != nil && nt.decl == td && len(td.TypeParams) == 0 && !td.Lazy && !c.readsVarType(td.Type) {
 				// A generic type is built for each set of arguments; one
 				// of typeof a variable typed from its value, when it is
 				// first read.

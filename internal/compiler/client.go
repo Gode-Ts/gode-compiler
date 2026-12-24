@@ -317,7 +317,83 @@ func packageClientDecl(f *syntax.File, first int) (*syntax.File, []npm.Component
 			}
 		}
 	}
-	return looseClientDecl(f, first, location)
+	decl, comps, diags := looseClientDecl(f, first, location)
+	clientTypes(decl, f)
+	return decl, comps, diags
+}
+
+// clientTypes adds to decl, the declaration standing for the "use client"
+// file f of a package, f's types, which a server file may import as it
+// imports the component (type ConsoleProps, read as
+// ConsoleProps["messages"]), and the imports of the names they use. They
+// are resolved where they are used: a type no one uses, of a UI
+// library's types gode does not read, is no error.
+func clientTypes(decl, f *syntax.File) {
+	if len(f.Types) == 0 {
+		return
+	}
+	used := map[string]bool{}
+	var collect func(t *syntax.TypeExpr)
+	collect = func(t *syntax.TypeExpr) {
+		if t == nil {
+			return
+		}
+		if t.Kind == syntax.TypeName || t.Kind == syntax.TypeQuery {
+			name, _, _ := strings.Cut(t.Name, ".")
+			used[name] = true
+		}
+		collect(t.Elem)
+		collect(t.Result)
+		for _, list := range [][]*syntax.TypeExpr{t.Args, t.Members} {
+			for _, x := range list {
+				collect(x)
+			}
+		}
+		for _, fl := range t.Fields {
+			collect(fl.Type)
+		}
+		for _, p := range t.Params {
+			collect(p.Type)
+		}
+	}
+	for _, td := range f.Types {
+		cp := *td
+		cp.Lazy = true
+		decl.Types = append(decl.Types, &cp)
+		collect(td.Type)
+		for _, x := range td.Extends {
+			collect(x)
+		}
+		for _, tp := range td.TypeParams {
+			collect(tp.Constraint)
+			collect(tp.Default)
+		}
+	}
+	for _, imp := range f.Imports {
+		if imp.Namespace != "" {
+			if used[imp.Namespace] {
+				decl.Imports = append(decl.Imports, imp)
+			}
+			continue
+		}
+		kept := &syntax.Import{Pos: imp.Pos, Source: imp.Source, TypeOnly: imp.TypeOnly}
+		if imp.Default != "" && used[imp.Default] {
+			kept.Default = imp.Default
+		}
+		for i, n := range imp.Names {
+			local := n
+			if i < len(imp.Locals) {
+				local = imp.Locals[i]
+			}
+			if used[local] {
+				kept.Names = append(kept.Names, n)
+				kept.Locals = append(kept.Locals, local)
+			}
+		}
+		if len(kept.Names) > 0 || kept.Default != "" {
+			decl.Imports = append(decl.Imports, kept)
+		}
+	}
 }
 
 // looseClientDecl declares the components f exports, a "use client" file of

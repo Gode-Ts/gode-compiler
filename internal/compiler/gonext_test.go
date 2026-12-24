@@ -367,6 +367,41 @@ func TestGonextWorkspaceClient(t *testing.T) {
 	}
 }
 
+// TestGonextClientTypes: the types a workspace package's "use client" file
+// exports (ConsoleProps, and ChatMessage and Reminder of another file
+// that it reads) are there for a server file of the package and the
+// app's page, which index them (ConsoleProps["messages"][number]["refs"])
+// as they import the component.
+func TestGonextClientTypes(t *testing.T) {
+	app, _ := filepath.Abs("testdata/gonext-client-types/apps/web")
+	cfg := config.Default().WithPackage("main").WithFramework("gonext")
+	cfg.NPMRoot = app
+	result := compiler.CompileDir(filepath.Join(app, "src"), cfg)
+	if result.Diagnostics.HasErrors() {
+		t.Fatalf("diagnostics:\n%s", result.Diagnostics.String())
+	}
+	ssr, browser, err := npm.ClientBundles(result.Client, result.ClientActions, app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := serveGonext(t, result, map[string][]byte{gen.ClientSSR: ssr, gen.ClientJS: browser}, t.TempDir())
+	resp, err := http.Get(base + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	page := string(b)
+	for _, want := range []string{
+		`<h1>Soporte</h1><p>a,b</p>`,
+		`<div class="console"><p>Soporte: 1</p><button>abrir</button></div>`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("missing %s in:\n%s", want, page)
+		}
+	}
+}
+
 // TestGonextTable: a package's "use client" file that exports its
 // components in a list, as an object of components (TableCard.Root) and as
 // members set on a component (Table.Row = TableRow), as UI libraries do,
