@@ -1521,6 +1521,9 @@ func (g *gen) memberOn(x string, e *syntax.MemberExpr) string {
 		// Date.now as a value: a function of the time now.
 		g.helper("godeNow")
 		return "func() float64 { return godeNow() }"
+	case "Object.prototype":
+		g.helper("godeProto")
+		return "any(godeObjectProto)"
 	case "Math.PI":
 		g.use("math")
 		return "math.Pi"

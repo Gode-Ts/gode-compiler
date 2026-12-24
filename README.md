@@ -465,7 +465,11 @@ Generated Go keeps TypeScript semantics where the languages differ:
   the call is expected to give, so `structuredClone({ ...r, token: null
   })` can be stored as a record); `delete r[k]` of a Record and `delete o.p` of an optional
   property; `Object.freeze(x)`, which gives `x` without stopping later
-  changes; `String.raw` templates; and `Object.assign(target, { a: x })`
+  changes; `Object.is(a, b)` (`===`, but `NaN` is `NaN` and `-0` is not
+  `0`); `Object.hasOwn(o, key)`; `Object.getPrototypeOf(x)`, to tell
+  values apart by kind: it is `Object.prototype` of an object of data,
+  and one of each class, of arrays, of dates and of an error's name, so
+  `prototype === Object.prototype` is a plain-record check; `String.raw` templates; and `Object.assign(target, { a: x })`
   as a statement, of a name or a property path, with object literals.
 - Tagged templates: ``tag`a${x}b` `` calls `tag(["a", "b"], x)`, the
   strings typed `TemplateStringsArray` (a `readonly string[]`), also with

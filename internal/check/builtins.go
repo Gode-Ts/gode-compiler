@@ -66,6 +66,8 @@ var namespaceProps = map[string]*Type{
 	"Number.NEGATIVE_INFINITY": Number, "Number.NaN": Number,
 	// Date.now taken as a value, as a clock a class defaults to.
 	"Date.now": {Kind: KFunc, Func: &Func{Result: Number}},
+	// Object.prototype, what Object.getPrototypeOf gives of a plain object.
+	"Object.prototype": Unknown,
 }
 
 type methodSig struct {
@@ -743,6 +745,36 @@ func (c *Checker) namespaceCall(e *syntax.CallExpr, ns, method string) *Type {
 		}
 		c.markThrow(e.Pos)
 		return Unknown
+	case "Object.is":
+		// Object.is(a, b): a === b, but NaN is NaN and -0 is not 0.
+		if len(e.Args) != 2 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "Object.is takes two values")
+			c.args(e.Args)
+			return Invalid
+		}
+		c.expr(e.Args[0], nil)
+		c.expr(e.Args[1], nil)
+		return Bool
+	case "Object.getPrototypeOf":
+		// What tells values apart by kind: Object.prototype of a plain
+		// object, and one of each class, of arrays, of dates, of errors.
+		if len(e.Args) != 1 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "Object.getPrototypeOf takes one value")
+			c.args(e.Args)
+			return Invalid
+		}
+		c.expr(e.Args[0], nil)
+		return Unknown
+	case "Object.hasOwn":
+		// Object.hasOwn(record, key): whether it has the key.
+		if len(e.Args) != 2 {
+			c.errorf(e.Pos, "GODE_TYPE_002", "Object.hasOwn takes an object and a key")
+			c.args(e.Args)
+			return Invalid
+		}
+		c.expr(e.Args[0], nil)
+		c.want(e.Args[1], c.expr(e.Args[1], String), String)
+		return Bool
 	case "Object.freeze":
 		// The object, as it is: gode does not stop later changes.
 		if len(e.Args) != 1 {

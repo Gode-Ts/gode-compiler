@@ -762,6 +762,15 @@ func (g *gen) builtin(e *syntax.CallExpr, ci *check.CallInfo) string {
 	case "structuredClone":
 		g.helper("godeClone")
 		return "godeClone(" + arg(0) + ")"
+	case "Object.is":
+		g.helper("godeObjectIs")
+		return "godeObjectIs(" + g.convert(g.expr(e.Args[0]), g.typeOf(e.Args[0]), check.Unknown) + ", " + g.convert(g.expr(e.Args[1]), g.typeOf(e.Args[1]), check.Unknown) + ")"
+	case "Object.getPrototypeOf":
+		g.helper("godeProto")
+		return "godePrototypeOf(" + g.convert(g.expr(e.Args[0]), g.typeOf(e.Args[0]), check.Unknown) + ")"
+	case "Object.hasOwn":
+		g.helper("godeHasOwn")
+		return "godeHasOwn(" + g.convert(g.expr(e.Args[0]), g.typeOf(e.Args[0]), check.Unknown) + ", " + g.expr(e.Args[1]) + ")"
 	case "Object.freeze":
 		return arg(0)
 	case "Object.defineProperty":

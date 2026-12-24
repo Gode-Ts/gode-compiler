@@ -1169,6 +1169,103 @@ func godeTypeof(v any) string {
 	return "object"
 }`},
 
+	"godeObjectIs": {imports: []string{"math", "reflect"}, code: `
+// godeObjectIs is Object.is: a === b, but NaN is NaN and -0 is not 0.
+func godeObjectIs(a, b any) bool {
+	if x, ok := a.(float64); ok {
+		y, ok := b.(float64)
+		if !ok {
+			return false
+		}
+		if math.IsNaN(x) || math.IsNaN(y) {
+			return math.IsNaN(x) && math.IsNaN(y)
+		}
+		return x == y && math.Signbit(x) == math.Signbit(y)
+	}
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	ta, tb := reflect.TypeOf(a), reflect.TypeOf(b)
+	if ta != tb {
+		return false
+	}
+	if ta.Comparable() {
+		return a == b
+	}
+	// An array or a map is the same one when it is held at one place.
+	va, vb := reflect.ValueOf(a), reflect.ValueOf(b)
+	switch va.Kind() {
+	case reflect.Slice:
+		return va.Pointer() == vb.Pointer() && va.Len() == vb.Len()
+	case reflect.Map:
+		return va.Pointer() == vb.Pointer()
+	}
+	return false
+}`},
+
+	"godeProto": {imports: []string{"reflect"}, deps: []string{"godeErrName"}, code: `
+// godeProto stands for a prototype Object.getPrototypeOf gives: one of
+// plain objects, Object.prototype, and one of each kind of value.
+type godeProto struct{ name string }
+
+var (
+	godeObjectProto   = &godeProto{"Object"}
+	godeArrayProto    = &godeProto{"Array"}
+	godeDateProto     = &godeProto{"Date"}
+	godeStringProto   = &godeProto{"String"}
+	godeNumberProto   = &godeProto{"Number"}
+	godeBooleanProto  = &godeProto{"Boolean"}
+	godeFunctionProto = &godeProto{"Function"}
+	godeErrorProtos   = map[string]*godeProto{}
+)
+
+// godePrototypeOf is Object.getPrototypeOf(v): a class's instances share
+// one, as arrays, dates and errors of one name do; an object of data is
+// Object.prototype.
+func godePrototypeOf(v any) any {
+	switch x := v.(type) {
+	case nil:
+		panic("TypeError: Cannot convert undefined or null to object")
+	case string:
+		return godeStringProto
+	case float64:
+		return godeNumberProto
+	case bool:
+		return godeBooleanProto
+	case *godeDate:
+		return godeDateProto
+	case interface{ GodeClass() string }:
+		return reflect.TypeOf(x)
+	case error:
+		name := godeErrName(x)
+		p := godeErrorProtos[name]
+		if p == nil {
+			p = &godeProto{name}
+			godeErrorProtos[name] = p
+		}
+		return p
+	}
+	switch reflect.ValueOf(v).Kind() {
+	case reflect.Slice, reflect.Array:
+		return godeArrayProto
+	case reflect.Func:
+		return godeFunctionProto
+	}
+	return godeObjectProto
+}`},
+
+	"godeHasOwn": {deps: []string{"godeEntriesOf"}, code: `
+// godeHasOwn is Object.hasOwn(v, key): whether v has the property.
+func godeHasOwn(v any, key string) bool {
+	found := false
+	godeEntriesOf(v, func(k string, _ any) {
+		if k == key {
+			found = true
+		}
+	})
+	return found
+}`},
+
 	"godeEqPtr": {code: `
 func godeEqPtr[T comparable](a *T, b T) bool { return a != nil && *a == b }`},
 
