@@ -323,6 +323,14 @@ func (c *Checker) resultMethod(e *syntax.CallExpr, recv *Type, method string) *T
 				want.Func.Result = r
 			}
 		}
+		if a, ok := arg.(*syntax.ArrowFunc); ok && method == "orElse" && want.Func.Result == nil && t != nil && t.Kind == KArray && a.Expr != nil && emptyResultValue(a.Expr) {
+			// r.orElse(() => okAsync([])) of a Result of a list, of no
+			// type expected: the empty list of its elements, as
+			// TypeScript joins the values.
+			r := resultLike(async, t, Never)
+			r.Either = true
+			want.Func.Result = r
+		}
 		ft := c.expr(arg, want)
 		if ft.Kind == KFunc && ft.Func.Result != nil && ft.Func.Result.Kind == KNull && ft.Func.Result.Undef && !ft.Func.Result.Null && method == "map" {
 			// map(() => { push(v); return undefined }): a Result of

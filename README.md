@@ -2307,7 +2307,8 @@ branch, `return n === 1 ? 1 : compare(id)` in an async function, or
 the branch it takes. `return r.orElse(() =>
 okAsync([]))` of a function returning a `ResultAsync<string[], E>`: the
 callback returns a Result of the value expected, so `[]` is a
-`string[]`. So is `okAsync([])` in a branch of a ternary whose other
+`string[]`; where no type is expected, `r.orElse(() => okAsync([]))` of
+a Result of a list makes `[]` of the list's elements. So is `okAsync([])` in a branch of a ternary whose other
 branch is a Result of an array (`ids.length === 0 ? okAsync([]) :
 repo.list(ids)`): an empty array of that one's elements. `ok(null)` or
 `okAsync(null)` in a branch whose other branch is a Result of a value
