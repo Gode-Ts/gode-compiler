@@ -105,3 +105,18 @@ func TestRuntimeSmoke(t *testing.T) {
 		t.Errorf("raw: %v %v", rows, err)
 	}
 }
+
+// TestCores: Prisma's pool counts physical CPUs, a core for each pair of
+// physical id and core id; a /proc/cpuinfo without them has none.
+func TestCores(t *testing.T) {
+	info := ""
+	for _, c := range []struct{ physical, core string }{{"0", "0"}, {"0", "1"}, {"0", "0"}, {"0", "1"}, {"1", "0"}, {"1", "0"}} {
+		info += "processor\t: x\nphysical id\t: " + c.physical + "\ncore id\t\t: " + c.core + "\n\n"
+	}
+	if got := godePCores(info); got != 3 {
+		t.Errorf("cores = %d, want 3", got)
+	}
+	if got := godePCores("processor\t: 0\nBogoMIPS\t: 50.00\n"); got != 0 {
+		t.Errorf("cores of an arm cpuinfo = %d, want 0", got)
+	}
+}

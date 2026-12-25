@@ -226,13 +226,45 @@ func (c *godePClient) open() (*sql.DB, error) {
 			return
 		}
 		if max <= 0 {
-			max = 2*runtime.NumCPU() + 1
+			// Prisma's pool: twice the physical CPUs, and one.
+			max = 2*godePPhysicalCPUs() + 1
 		}
 		db.SetMaxOpenConns(max)
 		db.SetMaxIdleConns(max)
 		c.db = db
 	})
 	return c.db, c.err
+}
+
+// godePPhysicalCPUs is the count of physical CPUs, as Prisma's pool
+// counts them: the cores /proc/cpuinfo names, or the logical CPUs where
+// it names none.
+func godePPhysicalCPUs() int {
+	b, _ := os.ReadFile("/proc/cpuinfo")
+	if n := godePCores(string(b)); n > 0 {
+		return n
+	}
+	return runtime.NumCPU()
+}
+
+// godePCores counts the cores of a /proc/cpuinfo: its pairs of physical
+// id and core id.
+func godePCores(cpuinfo string) int {
+	cores := map[string]bool{}
+	physical := ""
+	for _, line := range strings.Split(cpuinfo, "\n") {
+		k, v, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		switch strings.TrimSpace(k) {
+		case "physical id":
+			physical = strings.TrimSpace(v)
+		case "core id":
+			cores[physical+"/"+strings.TrimSpace(v)] = true
+		}
+	}
+	return len(cores)
 }
 
 // godePQuerier is a database or a transaction.
