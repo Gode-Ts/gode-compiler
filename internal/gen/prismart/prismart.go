@@ -261,6 +261,7 @@ func (conn *godePConn) q() (godePQuerier, func(), error) {
 // godePrismaBegin is $transaction's start: a handle of the client in a
 // transaction, with options' isolationLevel and timeout.
 func godePrismaBegin(ctx context.Context, h float64, options string) (float64, error) {
+	defer godePYield(ctx)()
 	conn := godePConnOf(h)
 	db, err := conn.c.open()
 	if err != nil {
@@ -300,7 +301,8 @@ func godePrismaBegin(ctx context.Context, h float64, options string) (float64, e
 }
 
 // godePrismaEnd commits or rolls back the transaction of the handle.
-func godePrismaEnd(h float64, commit bool) error {
+func godePrismaEnd(ctx context.Context, h float64, commit bool) error {
+	defer godePYield(ctx)()
 	conn := godePConnOf(h)
 	conn.mu.Lock()
 	defer conn.mu.Unlock()
@@ -635,6 +637,14 @@ func (r *godePRun) exec(m *godePModel, s *godePSQL) (int64, error) {
 	return n, nil
 }
 
+// godePYield lets go of the program's lock while a query waits on the
+// database, as Node runs other code at the query's await, and gives what
+// takes it again. The generator makes it the program's godeWait and
+// godeResume; here, for this package's tests, it does nothing.
+func godePYield(ctx context.Context) func() {
+	return func() {}
+}
+
 // godePrismaQuery runs action of model with args (JSON) and gives what it
 // returns, read into T.
 func godePrismaQuery[T any](ctx context.Context, h float64, model, action, args string) (T, error) {
@@ -655,6 +665,7 @@ func godePDecode[T any](data []byte) (T, error) {
 }
 
 func godePrismaRun(ctx context.Context, h float64, model, action, args string) ([]byte, error) {
+	defer godePYield(ctx)()
 	conn := godePConnOf(h)
 	q, unlock, err := conn.q()
 	if err != nil {
@@ -3333,7 +3344,18 @@ func (r *godePRun) updateMany(m *godePModel, a *godePObj) (int64, error) {
 // godePrismaRaw runs raw SQL with its values ($1, ...): the rows of a
 // query, read into T, or the count of an execute.
 func godePrismaRaw[T any](ctx context.Context, h float64, query, values string, exec bool) (T, error) {
-	var zero T
+	b, err := godePRawRun(ctx, h, query, values, exec)
+	if err != nil {
+		var zero T
+		return zero, err
+	}
+	return godePDecode[T](b)
+}
+
+// godePRawRun runs raw SQL and gives its rows, or count, as JSON.
+func godePRawRun(ctx context.Context, h float64, query, values string, exec bool) ([]byte, error) {
+	defer godePYield(ctx)()
+	var zero []byte
 	conn := godePConnOf(h)
 	q, unlock, err := conn.q()
 	if err != nil {
@@ -3352,7 +3374,7 @@ func godePrismaRaw[T any](ctx context.Context, h float64, query, values string, 
 			return zero, godePRawError(err)
 		}
 		n, _ := res.RowsAffected()
-		return godePDecode[T]([]byte(strconv.FormatInt(n, 10)))
+		return []byte(strconv.FormatInt(n, 10)), nil
 	}
 	rows, err := q.QueryContext(ctx, query, params...)
 	if err != nil {
@@ -3394,7 +3416,7 @@ func godePrismaRaw[T any](ctx context.Context, h float64, query, values string, 
 		return zero, godePRawError(err)
 	}
 	b = append(b, ']')
-	return godePDecode[T](b)
+	return b, nil
 }
 
 func godePRawError(err error) error {

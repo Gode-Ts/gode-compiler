@@ -113,6 +113,9 @@ func buildProgramMain(t *testing.T, app string, result compiler.Result, mainSrc 
 		write("main.go", result.Go+"\nfunc main() { Main() }\n")
 	}
 	write(gen.NPMBundle, string(bundle))
+	for name, src := range result.GoFiles {
+		write(name, src)
+	}
 	build := exec.Command("go", "build", "-mod=mod", "-o", "prog", ".")
 	build.Dir = root
 	if out, err := build.CombinedOutput(); err != nil {

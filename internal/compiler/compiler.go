@@ -47,6 +47,9 @@ type Result struct {
 	// Workspace are the TypeScript files of those packages, which a
 	// rebuild watches.
 	Workspace []string
+	// GoFiles are other files, by name, the Go builds with next to it
+	// (gen.GoroutineFiles).
+	GoFiles map[string]string
 }
 
 // SQLiteGoModule is the SQLite driver of gode:sqlite, pure Go; this version
@@ -422,6 +425,7 @@ func compileOnce(sources []sourceFile, cfg config.Config, srcDir string, npmDirs
 		return result, linked, asked
 	}
 	result.Go = goSrc
+	result.GoFiles = gen.GoroutineFiles(goSrc, cfg.Package)
 	result.Gonext = gonextRoutes != nil
 	result.NPMModules = info.NPMModules
 	if len(client) > 0 {

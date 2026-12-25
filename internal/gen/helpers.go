@@ -65,7 +65,7 @@ var helperDefs = map[string]helperDef{
 // never runs concurrently; those that only read a database run together.
 var godeMu sync.RWMutex`},
 
-	"godeHeld": {deps: []string{"godeMu"}, imports: []string{"context", "sync"}, code: `
+	"godeHeld": {deps: []string{"godeMu"}, imports: []string{"context", "sync", "sync/atomic"}, code: `
 // godeHeld is godeMu as an async function that touches module state holds
 // it. An await that waits (a timer, the branches of Promise.all) lets go of
 // it, as JavaScript runs other code while a function awaits, and takes it
@@ -80,9 +80,29 @@ type godeHeld struct {
 	// handoff is closed when a function godeDetach started first waits
 	// or returns: the lock it borrowed goes back to its caller, held.
 	handoff chan struct{}
+	// g is the goroutine that last took the lock for writing, or went on
+	// with it, when the program knows goroutines (godeCurG).
+	g uintptr
 }
 
 type godeHeldKey struct{}
+
+// godeCurG, set by gode_goroutine.go where the program has it, is
+// the running goroutine. A wait whose context does not carry the lock
+// (a synchronous function's call of an async one: Go gives it no
+// context) lets go of the lock the goroutine holds for writing.
+var godeCurG func() uintptr
+
+// godeWriter is the lock as code holding it for writing holds it.
+var godeWriter atomic.Pointer[godeHeld]
+
+// own records that h holds godeMu for writing, in this goroutine.
+func (h *godeHeld) own() {
+	if godeCurG != nil {
+		h.g = godeCurG()
+		godeWriter.Store(h)
+	}
+}
 
 // godeAlsSwitch, of a program with an AsyncLocalStorage, makes the frame
 // of ctx the current one as code takes godeMu for writing; nil lets go.
@@ -98,6 +118,7 @@ func godeTake(ctx context.Context, write bool) (context.Context, func()) {
 	h := &godeHeld{write: write, locked: true, active: 1}
 	if write {
 		godeMu.Lock()
+		h.own()
 		if godeAlsSwitch != nil {
 			godeAlsSwitch(ctx)
 		}
@@ -140,6 +161,10 @@ func (h *godeHeld) release() {
 
 func (h *godeHeld) unlock() {
 	if h.write {
+		if godeCurG != nil {
+			godeWriter.CompareAndSwap(h, nil)
+			h.g = 0
+		}
 		godeMu.Unlock()
 	} else {
 		godeMu.RUnlock()
@@ -187,6 +212,10 @@ func godeResume(ctx context.Context) {
 			}
 			h.locked = true
 		}
+		if h.write {
+			// This goroutine goes on with it.
+			h.own()
+		}
 		if h.write && godeAlsSwitch != nil {
 			godeAlsSwitch(ctx)
 		}
@@ -214,6 +243,32 @@ func godeAwait(ctx context.Context, f func() error) error {
 	godeWait(ctx)
 	defer godeResume(ctx)
 	return f()
+}`},
+
+	"godeYield": {deps: []string{"godeHeld"}, imports: []string{"context"}, code: `
+// godeYield lets go of the lock while code waits on something outside
+// the program (a database, a request), as an await does, and gives what
+// takes it again. Code whose context does not carry the lock, a
+// synchronous function's call of an async one, waits with the lock this
+// goroutine holds for writing, if it holds it: the current frame of an
+// AsyncLocalStorage goes on after the wait.
+func godeYield(ctx context.Context) func() {
+	if ctx.Value(godeHeldKey{}) == nil && godeCurG != nil {
+		if h := godeWriter.Load(); h != nil {
+			g := godeCurG()
+			h.mu.Lock()
+			mine := h.locked && !h.done && h.g == g
+			h.mu.Unlock()
+			if mine {
+				ctx = context.WithValue(ctx, godeHeldKey{}, h)
+				if godeAlsKeep != nil {
+					ctx = godeAlsKeep(ctx)
+				}
+			}
+		}
+	}
+	godeWait(ctx)
+	return func() { godeResume(ctx) }
 }`},
 
 	"godeLookup": {code: `

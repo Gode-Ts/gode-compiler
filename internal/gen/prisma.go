@@ -39,7 +39,14 @@ func init() {
 		panic("gode: the Prisma runtime's godePDecode changed")
 	}
 	src = strings.Replace(src, decode, "func godePDecode[T any](data []byte) (T, error) {\n\treturn godeJSONParse[T](string(data))\n}", 1)
-	helperDefs["godePrisma"] = helperDef{imports: imports, deps: []string{"godeJSONParse", "godeJSON"}, code: src}
+	// A query lets go of the program's lock while it waits on the
+	// database, as an await does.
+	const yield = "func godePYield(ctx context.Context) func() {\n\treturn func() {}\n}"
+	if !strings.Contains(src, yield) {
+		panic("gode: the Prisma runtime's godePYield changed")
+	}
+	src = strings.Replace(src, yield, "func godePYield(ctx context.Context) func() {\n\treturn godeYield(ctx)\n}", 1)
+	helperDefs["godePrisma"] = helperDef{imports: imports, deps: []string{"godeJSONParse", "godeJSON", "godeYield"}, code: src}
 	helperDefs["godePrismaHook"] = helperDef{imports: []string{"reflect", "strings"}, deps: []string{"godeGetProp", "godeJSONParse", "godeRecord"}, code: `
 // godePHook is the query extension of $extends(ext), ext.query.$allModels.
 // $allOperations, as a function of type F, nil when ext has none: it is
@@ -133,7 +140,7 @@ func (g *gen) prismaCall(e *syntax.CallExpr, name string) string {
 	case "__godePrismaBegin":
 		return throws("godePrismaBegin(ctx, "+arg(0)+", "+json(1)+")", check.Number)
 	case "__godePrismaEnd":
-		return throws("godePrismaEnd("+arg(0)+", "+arg(1)+")", check.Void)
+		return throws("godePrismaEnd(ctx, "+arg(0)+", "+arg(1)+")", check.Void)
 	case "__godePrismaHook":
 		g.helper("godePrismaHook")
 		return "godePHook[" + g.goType(check.NonNull(g.typeOf(e))) + "](" + g.convert(arg(0), g.typeOf(e.Args[0]), check.Unknown) + ")"

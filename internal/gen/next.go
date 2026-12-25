@@ -618,7 +618,7 @@ func godeWebQueryKeys(search string) []string {
 }
 
 func init() {
-	helperDefs["godeFetch"] = helperDef{deps: []string{"godeHeld", "godeNamedError"}, imports: []string{"context", "errors", "io", "net/http", "sort", "strconv", "strings", "time"}, code: `
+	helperDefs["godeFetch"] = helperDef{deps: []string{"godeYield", "godeNamedError"}, imports: []string{"context", "errors", "io", "net/http", "sort", "strconv", "strings", "time"}, code: `
 // godeFetch is fetch's request: sent with net/http while the function
 // waits without its lock. It gives the status, its text, the body and the
 // headers, a name and a value each; a TypeError, "fetch failed", when it
@@ -628,8 +628,7 @@ func godeFetch(ctx context.Context, method, url string, headers []string, body *
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	godeWait(ctx)
-	defer godeResume(ctx)
+	defer godeYield(ctx)()
 	if timeoutMs >= 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, time.Duration(timeoutMs*float64(time.Millisecond)))

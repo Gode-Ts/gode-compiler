@@ -257,6 +257,9 @@ func serveGonext(t *testing.T, result compiler.Result, files map[string][]byte, 
 		}
 	}
 	write("gode_gen.go", []byte(result.Go))
+	for name, src := range result.GoFiles {
+		write(name, []byte(src))
+	}
 	for name, b := range files {
 		write(name, b)
 	}

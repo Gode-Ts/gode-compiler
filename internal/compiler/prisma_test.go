@@ -414,6 +414,9 @@ func buildPrismaProgram(t *testing.T, result compiler.Result) string {
 	}
 	write("go.mod", "module run\n\ngo 1.22\n\nrequire github.com/lib/pq "+result.GoRequires["github.com/lib/pq"]+"\n")
 	write("go.sum", strings.Join(pqSum, "\n")+"\n")
+	for name, src := range result.GoFiles {
+		write(name, src)
+	}
 	switch {
 	case strings.Contains(result.Go, "func Main(ctx context.Context) error"):
 		write("main.go", result.Go+"\nfunc main() {\nif err := Main(context.Background()); err != nil {\npanic(err)\n}\n}\n")

@@ -94,7 +94,7 @@ func TestRuntimeSmoke(t *testing.T) {
 		t.Fatal(err)
 	}
 	run(t, tx, "Customer", "create", `{"data":{"tenantId":"t2","email":"b@x"}}`)
-	if err := godePrismaEnd(tx, false); err != nil {
+	if err := godePrismaEnd(ctx, tx, false); err != nil {
 		t.Fatal(err)
 	}
 	if got := run(t, h, "Customer", "count", `{}`); got != "1" {

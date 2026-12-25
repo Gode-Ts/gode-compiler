@@ -1404,7 +1404,17 @@ first: the function gets what it resolves to.
   `Promise.all`, and takes it again before going on: as in Node, other
   requests run meanwhile and see what it changed before the await. Branches
   of a `Promise.all` that run in parallel count together: the lock is let go
-  once all of them wait.
+  once all of them wait. So does a query of a Prisma client (`findMany`,
+  `$queryRaw`, a transaction's start and end) while it waits on the
+  database, and a `fetch` while it waits on the server: requests at once
+  of a handler that writes module state run their queries in parallel, as
+  Node runs other code at their awaits. An async call that a synchronous
+  function makes (a handler that gives a `ResultAsync`, a function value
+  called with no context) lets go of the lock its goroutine holds for
+  writing, too: the program knows the running goroutine from
+  `gode_goroutine.go` and its assembly (amd64, arm64), which `godec`
+  writes next to `gode_gen.go`. Built without them, or on another
+  architecture, such a call keeps the lock while it waits.
 
 Supported library surface: `String`, `Number`, `Boolean`, `parseInt`,
 `parseFloat`, `isNaN`, `isFinite`, `NaN`, `Infinity`, `Number.isInteger`,
