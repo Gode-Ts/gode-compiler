@@ -9,7 +9,7 @@ package gen
 // before Pub/Sub's message.
 
 func init() {
-	helperDefs["godePubSub"] = helperDef{imports: []string{"bytes", "context", "crypto", "crypto/rand", "crypto/rsa", "crypto/sha256", "crypto/x509", "encoding/base64", "encoding/json", "encoding/pem", "errors", "fmt", "io", "net/http", "net/url", "os", "path/filepath", "strings", "sync", "time"}, code: `
+	helperDefs["godePubSub"] = helperDef{deps: []string{"godeYield"}, imports: []string{"bytes", "context", "crypto", "crypto/rand", "crypto/rsa", "crypto/sha256", "crypto/x509", "encoding/base64", "encoding/json", "encoding/pem", "errors", "fmt", "io", "net/http", "net/url", "os", "path/filepath", "strings", "sync", "time"}, code: `
 // godeGCPAuth is the access token of the credentials, until it expires,
 // and the project they are of.
 var godeGCPAuth struct {
@@ -297,6 +297,8 @@ func godePubSubError(status int, b []byte) error {
 // godePubSubPublish publishes a message, its data in base64, with the
 // attributes of the JSON object, to the topic, and gives its id.
 func godePubSubPublish(ctx context.Context, project, apiEndpoint, topic, data, attributes, orderingKey string) (string, error) {
+	// It waits on Pub/Sub without the lock, as an await does.
+	defer godeYield(ctx)()
 	base, emulator := godePubSubEndpoint(apiEndpoint)
 	name := topic
 	if !strings.HasPrefix(name, "projects/") {

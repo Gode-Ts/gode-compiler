@@ -1408,7 +1408,8 @@ first: the function gets what it resolves to.
   `$queryRaw`, a transaction's start and end) while it waits on the
   database (each client opens, as Prisma does, up to the URL's
   `connection_limit` connections, twice the physical CPUs and one without
-  it), and a `fetch` while it waits on the server: requests at once
+  it), a `fetch` while it waits on the server, and a Pub/Sub
+  `publishMessage` while it waits on Pub/Sub: requests at once
   of a handler that writes module state run their queries in parallel, as
   Node runs other code at their awaits. An async call that a synchronous
   function makes (a handler that gives a `ResultAsync`, a function value
