@@ -2011,7 +2011,19 @@ that throw when they render: the program renders no page.
   `ZentraToastProvider`) gets it. A component is rendered alone first; if
   it throws there, its element is marked, and gonext has the layouts'
   components rendered again holding the page's (their props carry them),
-  failing the page with the error only if one is still marked.
+  failing the page with the error only if one is still marked. A
+  component that threw so is not rendered alone again, to throw again:
+  its element is marked at once, and the layouts' render holds it; one
+  that no layout's component holds is rendered alone then, with the URL
+  and params it had, and if it does not throw it is rendered alone first
+  again.
+- A page whose client components render in goja is slower than in
+  Node.js when no render is kept: goja interprets the JavaScript that V8
+  compiles, and Go's garbage collector runs through what React makes.
+  `GOGC` trades memory for it, as in any Go program: in the measures of
+  a page of a table, with each request of other data, `GOGC=400` gave a
+  third more pages a second with 50 requests at once, and twice and a
+  half the memory.
 - A client component that a function without the request renders (a
   module package's page function, called from the app's page) reads the
   URL of the page or layout it is in (`usePathname()`); so does one of an

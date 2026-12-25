@@ -107,7 +107,7 @@ func godeIslandRef(c any, props string) string {
 	return out
 }
 `}
-	helperDefs["godeIsland"] = helperDef{deps: []string{"godeJSURL", "godeHeld"}, imports: []string{"context", "embed", "errors", "fmt", "html", "os", "runtime", "strconv", "sync", "sync/atomic", "time", "crypto/sha256", "github.com/dop251/goja", GonextPkg}, code: godeIslandSrc}
+	helperDefs["godeIsland"] = helperDef{deps: []string{"godeJSURL", "godeHeld"}, imports: []string{"context", "embed", "encoding/json", "errors", "fmt", "html", "os", "runtime", "strconv", "strings", "sync", "sync/atomic", "time", "crypto/sha256", "github.com/dop251/goja", GonextPkg}, code: godeIslandSrc}
 }
 
 const godeIslandSrc = "//go:embed " + ClientSSR + " " + ClientJS + `
@@ -168,6 +168,14 @@ func godeIslandIn(ctx context.Context, i int, props, slots, url, params string) 
 			return out.(string), nil
 		}
 	}
+	if msg, ok := godeIslandThrows.Load(i); ok && !strings.Contains(props, "<gode-island") {
+		// It threw rendered alone before, as one reading the context of a
+		// layout's provider: it is not rendered alone again, to throw
+		// again. The element says so, and the recompose of the page
+		// renders it in the tree of the layout's component holding it,
+		// or alone if none holds it (renderDeferred).
+		return godeIslandTag(i, props, slots, params) + " data-gode-defer=\"" + html.EscapeString(godeIslandDeferred(url, params)) + "\" data-gode-err=\"" + html.EscapeString(msg.(string)) + "\"></gode-island>", nil
+	}
 	if ctx != nil {
 		godeWait(ctx)
 	}
@@ -177,19 +185,13 @@ func godeIslandIn(ctx context.Context, i int, props, slots, url, params string) 
 	}
 	var threw godeIslandThrew
 	if errors.As(err, &threw) {
+		godeIslandThrows.Store(i, threw.msg)
 		// It threw rendered alone, as a component reading the context of
 		// a provider around the server HTML it is in: a client component
 		// holding it renders it again, in its tree. The element says the
 		// error, which gonext reports if no component took it.
-		tag := "<gode-island data-c=\"" + strconv.Itoa(i) + "\" data-p=\"" + html.EscapeString(props) + "\""
-		if slots != "" {
-			tag += " data-s=\"" + slots + "\""
-		}
-		if params != "" && params != "{}" {
-			tag += " data-r=\"" + html.EscapeString(params) + "\""
-		}
 		// Of the same props it throws again: kept as a render is.
-		out, err = tag+" data-gode-err=\""+html.EscapeString(threw.msg)+"\"></gode-island>", nil
+		out, err = godeIslandTag(i, props, slots, params)+" data-gode-err=\""+html.EscapeString(threw.msg)+"\"></gode-island>", nil
 	}
 	if err == nil && pure && key != "" {
 		c := godeIslandCache.Load()
@@ -203,6 +205,32 @@ func godeIslandIn(ctx context.Context, i int, props, slots, url, params string) 
 	}
 	return out, err
 }
+
+// godeIslandTag is the start of the element of client component i, of
+// the props given, without its end: that of a component rendered alone
+// adds its HTML.
+func godeIslandTag(i int, props, slots, params string) string {
+	tag := "<gode-island data-c=\"" + strconv.Itoa(i) + "\" data-p=\"" + html.EscapeString(props) + "\""
+	if slots != "" {
+		tag += " data-s=\"" + slots + "\""
+	}
+	if params != "" && params != "{}" {
+		// The browser does not know the routes: the params cross.
+		tag += " data-r=\"" + html.EscapeString(params) + "\""
+	}
+	return tag
+}
+
+// godeIslandDeferred says the URL and params a component not rendered
+// alone (godeIslandThrows) renders with, if no layout's holds it.
+func godeIslandDeferred(url, params string) string {
+	b, _ := json.Marshal(map[string]string{"u": url, "r": params})
+	return string(b)
+}
+
+// godeIslandThrows holds, by component, the error of the last render of
+// it alone that threw: one that rendered alone since is taken out.
+var godeIslandThrows sync.Map
 
 const (
 	godeIslandKeyMax   = 16 << 10
@@ -259,15 +287,7 @@ func godeIslandRender(i int, props, slots, url, params string) (string, bool, er
 		// one tree the browser hydrates.
 		props = v.String()
 	}
-	tag := "<gode-island data-c=\"" + strconv.Itoa(i) + "\" data-p=\"" + html.EscapeString(props) + "\""
-	if slots != "" {
-		tag += " data-s=\"" + slots + "\""
-	}
-	if params != "" && params != "{}" {
-		// The browser does not know the routes: the params cross.
-		tag += " data-r=\"" + html.EscapeString(params) + "\""
-	}
-	return tag + ">" + out.String() + "</gode-island>", pure, nil
+	return godeIslandTag(i, props, slots, params) + ">" + out.String() + "</gode-island>", pure, nil
 }
 
 // godeIslandRecompose renders again, in the page gonext composed, the
@@ -319,6 +339,15 @@ func godeIslandRecomposed(body, url, params string) (string, bool, error) {
 			return "", false, errors.New(ex.Value().String())
 		}
 		return "", false, err
+	}
+	// Components not rendered alone, for having thrown so, that rendered
+	// alone now (renderDeferred): they are again.
+	if ok := vm.Get("__godeAloneOK"); ok != nil {
+		if o := ok.ToObject(vm); o != nil {
+			for _, k := range o.Keys() {
+				godeIslandThrows.Delete(int(o.Get(k).ToInteger()))
+			}
+		}
 	}
 	return out.String(), !vm.Get("__godeImpure").ToBoolean(), nil
 }

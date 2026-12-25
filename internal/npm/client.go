@@ -462,6 +462,20 @@ const voidTags = new Set(["area", "base", "br", "col", "embed", "hr", "img", "in
 const rawTags = new Set(["script", "style", "textarea", "title"]);
 // parseHTML reads the HTML gode and React write: elements, as
 // {t, a, c, inner}, and text.
+// isSpace says whether the character of code c is one /\s/ matches, as a
+// regular expression's test, run for each character, costs in goja.
+function isSpace(c) {
+  if (c <= 32) return c === 32 || (c >= 9 && c <= 13);
+  return c === 0xa0 || c === 0x1680 || (c >= 0x2000 && c <= 0x200a) || c === 0x2028 || c === 0x2029 || c === 0x202f || c === 0x205f || c === 0x3000 || c === 0xfeff;
+}
+// closeRaw is where, in s from j, the end tag of the raw element tag (a
+// script, a style) starts, in any case, or -1.
+function closeRaw(s, tag, j) {
+  for (let e = s.indexOf("</", j); e >= 0; e = s.indexOf("</", e + 2)) {
+    if (s.slice(e + 2, e + 2 + tag.length).toLowerCase() === tag) return e;
+  }
+  return -1;
+}
 function parseHTML(s) {
   const root = { c: [] };
   const stack = [root];
@@ -488,25 +502,25 @@ function parseHTML(s) {
       continue;
     }
     let j = lt + 1;
-    while (j < s.length && !/[\s/>]/.test(s[j])) j++;
+    for (let c; j < s.length && (c = s.charCodeAt(j)) !== 47 && c !== 62 && !isSpace(c); ) j++;
     const tag = s.slice(lt + 1, j).toLowerCase();
     if (!tag) { text("<"); i = lt + 1; continue; }
     const a = {};
     let selfClosing = false;
     for (;;) {
-      while (j < s.length && /\s/.test(s[j])) j++;
+      while (j < s.length && isSpace(s.charCodeAt(j))) j++;
       if (j >= s.length) break;
       if (s[j] === ">") { j++; break; }
       if (s[j] === "/" ) { selfClosing = s[j + 1] === ">"; j++; continue; }
       let k = j;
-      while (k < s.length && !/[\s=/>]/.test(s[k])) k++;
+      for (let c; k < s.length && (c = s.charCodeAt(k)) !== 61 && c !== 47 && c !== 62 && !isSpace(c); ) k++;
       const name = s.slice(j, k);
       j = k;
       let value = "";
-      while (j < s.length && /\s/.test(s[j])) j++;
+      while (j < s.length && isSpace(s.charCodeAt(j))) j++;
       if (s[j] === "=") {
         j++;
-        while (j < s.length && /\s/.test(s[j])) j++;
+        while (j < s.length && isSpace(s.charCodeAt(j))) j++;
         const q = s[j];
         if (q === '"' || q === "'") {
           const e = s.indexOf(q, j + 1);
@@ -514,7 +528,7 @@ function parseHTML(s) {
           j = e < 0 ? s.length : e + 1;
         } else {
           let e = j;
-          while (e < s.length && !/[\s>]/.test(s[e])) e++;
+          for (let c; e < s.length && (c = s.charCodeAt(e)) !== 62 && !isSpace(c); ) e++;
           value = s.slice(j, e);
           j = e;
         }
@@ -525,7 +539,7 @@ function parseHTML(s) {
     stack[stack.length - 1].c.push(node);
     if (voidTags.has(tag) || selfClosing) { node.inner = ""; node.end = j; i = j; continue; }
     if (rawTags.has(tag)) {
-      const e = s.toLowerCase().indexOf("</" + tag, j);
+      const e = closeRaw(s, tag, j);
       const end = e < 0 ? s.length : e;
       node.inner = s.slice(j, end);
       node.c.push(unescapeHTML(node.inner));
@@ -638,11 +652,58 @@ function attrsOf(a) {
   for (const k in a) out += " " + k + "=\"" + String(a[k]).replace(/&/g, "&amp;").replace(/"/g, "&#34;").replace(/</g, "&lt;").replace(/>/g, "&gt;") + "\"";
   return out;
 }
+// renderDeferred renders alone, in s, the client components gonext's
+// code did not, for having thrown so (data-gode-defer), that no layout's
+// component holds: as it would have, with the URL and params it had, or
+// marked with what they throw.
+const deferMark = " data-gode-defer=\"", islandEnd = "></gode-island>";
+function renderDeferred(s) {
+  let at = s.indexOf(deferMark);
+  if (at < 0) return s;
+  let out = "", pos = 0;
+  while (at >= 0) {
+    const open = s.lastIndexOf("<gode-island", at), close = s.indexOf(islandEnd, at);
+    out += s.slice(pos, open) + renderAlone(parseHTML(s.slice(open, close + islandEnd.length))[0].a);
+    pos = close + islandEnd.length;
+    at = s.indexOf(deferMark, pos);
+  }
+  return out + s.slice(pos);
+}
+// goEscape escapes as Go's html.EscapeString, which gonext's code gives
+// the element of a component rendered alone.
+function goEscape(v) {
+  return String(v).replace(/&/g, "&amp;").replace(/'/g, "&#39;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&#34;");
+}
+function goAttrs(a) {
+  let out = "";
+  for (const k in a) out += " " + k + "=\"" + goEscape(a[k]) + "\"";
+  return out;
+}
+function renderAlone(a) {
+  const d = JSON.parse(a["data-gode-defer"]);
+  const own = Object.assign({}, a);
+  delete own["data-gode-defer"];
+  delete own["data-gode-err"];
+  const url = globalThis.__godeURL, params = globalThis.__godeParams;
+  globalThis.__godeURL = d.u || null;
+  globalThis.__godeParams = d.r ? JSON.parse(d.r) : null;
+  try {
+    const html = renderToString(createElement(comps[+a["data-c"]], props(a["data-p"] || "null", a["data-s"] || "")));
+    globalThis.__godeAloneOK.push(+a["data-c"]);
+    return "<gode-island" + goAttrs(own) + ">" + html + "</gode-island>";
+  } catch (e) {
+    return "<gode-island" + goAttrs(own) + " data-gode-err=\"" + goEscape(String(e)) + "\"></gode-island>";
+  } finally {
+    globalThis.__godeURL = url;
+    globalThis.__godeParams = params;
+  }
+}
 globalThis.__godeRecompose = function (body, url, params) {
   globalThis.__godeURL = url || null;
   globalThis.__godeParams = params ? JSON.parse(params) : null;
   globalThis.__godeImpure = false;
-  return recomposeIn(body, false);
+  globalThis.__godeAloneOK = [];
+  return renderDeferred(recomposeIn(body, false));
 };
 globalThis.__godeRender = function (i, json, slots, url, params) {
   globalThis.__godeURL = url || null;
