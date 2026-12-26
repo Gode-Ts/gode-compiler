@@ -50,6 +50,7 @@ func runCompileLike(args []string, stdout, stderr io.Writer, emit bool) int {
 	emitOnError := fs.Bool("emit-on-error", false, "emit Go even when diagnostics contain errors")
 	strict := fs.Bool("strict", true, "enable strict subset validation")
 	npmRoot := fs.String("npm-root", "", "directory to resolve npm packages from (default: the config's directory)")
+	ssrEngine := fs.String("ssr-engine", os.Getenv("GODE_SSR_ENGINE"), "engine that renders client components on the server: goja|v8 (default: the config's, else goja)")
 	flagArgs, positional := splitFlagArgs(args)
 	if err := fs.Parse(flagArgs); err != nil {
 		return 2
@@ -62,6 +63,9 @@ func runCompileLike(args []string, stdout, stderr io.Writer, emit bool) int {
 	cfg = cfg.WithPackage(*pkg).WithOut(*out)
 	cfg.EmitOnError = *emitOnError
 	cfg.Strict = *strict
+	if *ssrEngine != "" {
+		cfg.SSREngine = *ssrEngine
+	}
 	entry := cfg.Entry
 	if len(positional) > 0 {
 		entry = positional[0]

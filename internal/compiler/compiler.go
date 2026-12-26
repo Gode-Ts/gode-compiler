@@ -418,7 +418,14 @@ func compileOnce(sources []sourceFile, cfg config.Config, srcDir string, npmDirs
 			}
 		}
 	}()
-	goSrc, err := gen.Generate(files, info, gen.Options{Package: cfg.Package, Gonext: gonextRoutes, LocalWeb: localWeb})
+	switch cfg.SSREngine {
+	case "", "goja", "v8":
+	default:
+		pos := diagnostics.Position{Line: 1, Column: 1}
+		result.Diagnostics = append(result.Diagnostics, diagnostics.Errorf(sources[0].path, pos, "GODE_CONFIG_001", "unknown ssrEngine %q: goja or v8", cfg.SSREngine))
+		return result, linked, asked
+	}
+	goSrc, err := gen.Generate(files, info, gen.Options{Package: cfg.Package, Gonext: gonextRoutes, LocalWeb: localWeb, SSREngine: cfg.SSREngine})
 	if err != nil {
 		pos := diagnostics.Position{Line: 1, Column: 1}
 		result.Diagnostics = append(result.Diagnostics, diagnostics.Errorf(sources[0].path, pos, "GODE_CODEGEN_001", "internal compiler error: %v", err))
@@ -431,7 +438,11 @@ func compileOnce(sources []sourceFile, cfg config.Config, srcDir string, npmDirs
 	if len(client) > 0 {
 		result.Client = client
 		result.ClientActions = serverActions(files)
-		goRequires[npm.GojaModule] = npm.GojaVersion
+		if cfg.SSREngine == "v8" {
+			goRequires[gen.V8Module] = gen.V8Version
+		} else {
+			goRequires[npm.GojaModule] = npm.GojaVersion
+		}
 	}
 	if info.UsesPrisma {
 		goRequires[gen.PrismaGoModule] = gen.PrismaGoVersion

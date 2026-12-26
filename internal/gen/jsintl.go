@@ -7,25 +7,11 @@ package gen
 // cases they cover, the time zone Go's. Intl.Locale is left out, as code
 // tests for it.
 func init() {
-	helperDefs["godeJSIntl"] = helperDef{imports: []string{"os", "time", "github.com/dop251/goja"}, deps: []string{"godeNumFormat"}, code: `
+	helperDefs["godeJSIntl"] = helperDef{imports: []string{"github.com/dop251/goja"}, deps: []string{"godeJSIntlShim"}, code: `
 // godeJSIntlInstall sets Intl on vm.
 func godeJSIntlInstall(vm *goja.Runtime) error {
-	zone := os.Getenv("TZ")
-	if zone == "" {
-		zone = time.Local.String()
-	}
-	if zone == "" || zone == "Local" {
-		zone = "UTC"
-	}
-	vm.Set("__godeTimeZone", zone)
-	vm.Set("__godeZoneOffset", func(ms float64, name string) float64 {
-		loc, err := time.LoadLocation(name)
-		if err != nil {
-			return 0
-		}
-		_, off := time.UnixMilli(int64(ms)).In(loc).Zone()
-		return float64(off) / 60
-	})
+	vm.Set("__godeTimeZone", godeJSZone())
+	vm.Set("__godeZoneOffset", godeJSZoneOffset)
 	// Numbers as the program's own toLocaleString writes them, of the
 	// locales of Node's ICU.
 	vm.Set("__godeNumFormat", func(x float64, locales []string, style, currency string, minFD, maxFD, minInt, minSig, maxSig, grouping int) string {
@@ -33,6 +19,33 @@ func godeJSIntlInstall(vm *goja.Runtime) error {
 	})
 	_, err := vm.RunScript("gode_intl.js", godeJSIntlShim)
 	return err
+}
+`}
+	// godeJSIntlShim gives a JavaScript runtime, of any engine, the Intl of
+	// the program: of godeJSZone, godeJSZoneOffset and godeNumFormat.
+	helperDefs["godeJSIntlShim"] = helperDef{imports: []string{"os", "time"}, deps: []string{"godeNumFormat"}, code: `
+// godeJSZone is the time zone dates format in: TZ's, else Go's local one,
+// else UTC.
+func godeJSZone() string {
+	zone := os.Getenv("TZ")
+	if zone == "" {
+		zone = time.Local.String()
+	}
+	if zone == "" || zone == "Local" {
+		zone = "UTC"
+	}
+	return zone
+}
+
+// godeJSZoneOffset is the offset from UTC, in minutes, of the zone name at
+// ms; 0 for a zone Go does not know.
+func godeJSZoneOffset(ms float64, name string) float64 {
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		return 0
+	}
+	_, off := time.UnixMilli(int64(ms)).In(loc).Zone()
+	return float64(off) / 60
 }
 
 const godeJSIntlShim = ` + "`" + `(function () {

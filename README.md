@@ -1963,7 +1963,7 @@ that throw when they render: the program renders no page.
   React's `renderToString` joins its chunks once: goja, unlike V8, copies
   a string each time it adds to it. `GODE_JS_PROFILE=FILE` writes, for
   ten seconds from the first render, a profile of the JavaScript of the
-  renders (`go tool pprof FILE`).
+  renders in goja (`go tool pprof FILE`).
 - A file's default export is imported by its name
   (`import Counter from "./Counter"` for `export default function
   Counter`), as the files of a program share their names.
@@ -2024,6 +2024,25 @@ that throw when they render: the program renders no page.
   a page of a table, with each request of other data, `GOGC=400` gave a
   third more pages a second with 50 requests at once, and twice and a
   half the memory.
+- `"ssrEngine": "v8"` in `gode.json` (or `GODE_SSR_ENGINE=v8`, or
+  godec's `-ssr-engine v8`) renders client components on the server with
+  V8, by cgo (`rogchap.com/v8go`), rather than goja: the same HTML, byte
+  for byte, many times faster. In the measures of that page of a table,
+  of other data each request, a page took 5 ms rather than 56 (Node.js:
+  6), and 50 requests at once gave 730 pages a second rather than 90
+  (Node.js: 210). The build needs a C compiler and C++ (cgo's, as
+  `gcc`/`g++`), for the platform built for only: no cross builds without
+  one for the target, nor `CGO_ENABLED=0`. The binary is some 37 MB
+  larger, and each isolate (one a render at once, up to 8, as goja's
+  runtimes, `GODE_ISLAND_RUNTIMES`) keeps a heap of its own: 8 took some
+  800 MB, 4 some 550 MB, with 570 pages a second. An isolate's context
+  has what goja's runtimes have, not V8's own: the program's `Intl`,
+  which formats as Node.js (V8's ICU of that binding is older: `0 %` for
+  `0%`), and neither `FinalizationRegistry` nor `WeakRef`, which hold
+  what they are given until an event loop the isolate has not runs their
+  callbacks (react-aria's `useId` registers each render's: memory grew
+  without them gone). The binding builds V8 11, of 2023, and is no longer
+  maintained; `tommie/v8go`, which is, builds with clang and libc++.
 - A client component that a function without the request renders (a
   module package's page function, called from the app's page) reads the
   URL of the page or layout it is in (`usePathname()`); so does one of an

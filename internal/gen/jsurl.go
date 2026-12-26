@@ -4,7 +4,7 @@ package gen
 // which it lacks, as Node and browsers have them: next-auth/react and
 // others make URLs as they load. Go's net/url parses and resolves.
 func init() {
-	helperDefs["godeJSURL"] = helperDef{deps: []string{"godeJSIntl"}, imports: []string{"net/url", "strings", "github.com/dop251/goja"}, code: `
+	helperDefs["godeJSURL"] = helperDef{deps: []string{"godeJSIntl", "godeURLParts"}, imports: []string{"github.com/dop251/goja"}, code: `
 // godeJSURLInstall sets URL and URLSearchParams on vm, and Intl.
 func godeJSURLInstall(vm *goja.Runtime) error {
 	vm.Set("__godeURLParse", func(input string, base goja.Value) map[string]any {
@@ -20,18 +20,29 @@ func godeJSURLInstall(vm *goja.Runtime) error {
 	return godeJSIntlInstall(vm)
 }
 
-// godeJSURLParse is the parts of input, resolved against base when given,
-// as a URL names them; an error for what is not an absolute URL.
+// godeJSURLParse is godeURLParts of the base JavaScript gave, if any.
 func godeJSURLParse(input string, base goja.Value) (map[string]any, error) {
+	if base != nil && !goja.IsUndefined(base) && !goja.IsNull(base) {
+		return godeURLParts(input, base.String(), true)
+	}
+	return godeURLParts(input, "", false)
+}
+`}
+	// godeURLParts and godeJSURLShim give a JavaScript runtime, of any
+	// engine, URL and URLSearchParams.
+	helperDefs["godeURLParts"] = helperDef{imports: []string{"net/url", "strings"}, code: `
+// godeURLParts is the parts of input, resolved against base when hasBase,
+// as a URL names them; an error for what is not an absolute URL.
+func godeURLParts(input, base string, hasBase bool) (map[string]any, error) {
 	input = strings.TrimSpace(input)
 	u, err := url.Parse(input)
 	if err != nil {
 		return nil, err
 	}
-	if base != nil && !goja.IsUndefined(base) && !goja.IsNull(base) {
-		b, err := url.Parse(base.String())
+	if hasBase {
+		b, err := url.Parse(base)
 		if err != nil || b.Scheme == "" {
-			return nil, url.InvalidHostError(base.String())
+			return nil, url.InvalidHostError(base)
 		}
 		u = b.ResolveReference(u)
 	}

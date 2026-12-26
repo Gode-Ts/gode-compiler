@@ -46,11 +46,26 @@ func TestHelperNamesUnique(t *testing.T) {
 				}
 			}
 			for _, id := range ids {
-				if prev, dup := declared[id]; dup {
+				if prev, dup := declared[id]; dup && !alternatives(prev, name) {
 					t.Errorf("%s is declared by helpers %s and %s", id, prev, name)
 				}
 				declared[id] = name
 			}
 		}
 	}
+}
+
+// alternatives reports whether helpers a and b are of helperAlternatives:
+// a program has one of them only.
+func alternatives(a, b string) bool {
+	for _, alt := range helperAlternatives {
+		has := map[string]bool{}
+		for _, h := range alt {
+			has[h] = true
+		}
+		if has[a] && has[b] {
+			return true
+		}
+	}
+	return false
 }

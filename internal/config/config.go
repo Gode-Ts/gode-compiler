@@ -21,6 +21,11 @@ type Config struct {
 	// single-pass compiler; anything else ("v2", or empty) the typed
 	// pipeline.
 	Compiler string `json:"compiler"`
+	// SSREngine is the JavaScript engine that renders client components
+	// on the server: "goja" (or empty), of Go, or "v8", by cgo, many times
+	// faster, of a C++ compiler at build time. GODE_SSR_ENGINE and godec's
+	// -ssr-engine set it too.
+	SSREngine string `json:"ssrEngine"`
 	// NPMRoot is where node_modules is looked for, upwards; godec sets it
 	// to the config's directory. The sources' directory is tried too.
 	NPMRoot string `json:"-"`

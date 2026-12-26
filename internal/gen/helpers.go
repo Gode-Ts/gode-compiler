@@ -34,6 +34,15 @@ func (g *gen) helperSource() string {
 	for name := range g.helpers {
 		visit(name)
 	}
+	if g.helpers["godeIsland"] {
+		// The engine that renders client components on the server.
+		engine := "godeIslandGoja"
+		if g.ssrEngine == "v8" {
+			engine = "godeIslandV8"
+		}
+		g.helpers[engine] = true
+		visit(engine)
+	}
 	if g.helpers["godeDate"] && g.helpers["godeJS"] && !g.helpers["godeJSDate"] {
 		// A Date passed as unknown to a package crosses as a Date.
 		g.helpers["godeJSDate"] = true

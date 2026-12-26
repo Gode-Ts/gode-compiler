@@ -27,6 +27,9 @@ type Options struct {
 	// Request, Headers, URL) and is not a Next.js app: it serves no
 	// request, so the API's calls of gonext are gode's own.
 	LocalWeb bool
+	// SSREngine is the engine that renders client components on the
+	// server: "v8", or else goja.
+	SSREngine string
 }
 
 type gen struct {
@@ -43,6 +46,8 @@ type gen struct {
 	// localWeb: the Web API's calls of gonext are gode's own (see
 	// Options.LocalWeb).
 	localWeb bool
+	// ssrEngine is Options.SSREngine.
+	ssrEngine string
 	// throwingNames are the Go names of the program's functions that
 	// throw (namedThrowing).
 	throwingNames map[string]bool
@@ -135,6 +140,7 @@ type fnState struct {
 func Generate(files []*syntax.File, info *check.Info, opts Options) (string, error) {
 	g := &gen{
 		localWeb:     opts.LocalWeb,
+		ssrEngine:    opts.SSREngine,
 		info:         info,
 		imports:      map[string]bool{},
 		helpers:      map[string]bool{},
